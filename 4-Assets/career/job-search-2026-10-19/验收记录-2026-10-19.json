@@ -1,0 +1,220 @@
+{
+  "resumes": [
+    {
+      "rank": 1,
+      "id": "1983624907",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "aa497961dc892641252f5f219b9963df934ad7c778eaa30452811756a45ed9af"
+    },
+    {
+      "rank": 1,
+      "id": "1983624907",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "6ebf07126e29c1ccdb5a0b64359f63ebef2fc78b30bbff0feaa26d1946d78c35"
+    },
+    {
+      "rank": 2,
+      "id": "A202621",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "5193a049d974dfa9dee122d3f2fb9b47e6e588c291484dca24980d2991b23625"
+    },
+    {
+      "rank": 2,
+      "id": "A202621",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "bfaabbad2d85d84f58e296652d6fc8b2df51ca85e4aca10ef575dc3ee1c74135"
+    },
+    {
+      "rank": 3,
+      "id": "A64897",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "54055816ad0054c1bc39a4f7c5f574c4de7f301f77013ccc49451eaed7b60607"
+    },
+    {
+      "rank": 3,
+      "id": "A64897",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "29a3cd7acf3a7381fa3b158d592f6849ce29a62716dd8b747be6d37fab4e7eae"
+    },
+    {
+      "rank": 4,
+      "id": "1984865861",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "d9508f18d16ad7b3c4451f97304bbae8481c15d596a93b7a0e88a0ed5b11735f"
+    },
+    {
+      "rank": 4,
+      "id": "1984865861",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "5b32cbdf2c8e0d88df837afef95b2be3da8e8c360edc5281cca9e8ed3cf0a700"
+    },
+    {
+      "rank": 5,
+      "id": "A118517",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "d690ce4c8a2b96ffcdc8c6cba396c92f9437b04c13fd1f2009ac0d9f6bc51db2"
+    },
+    {
+      "rank": 5,
+      "id": "A118517",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "e5360cc4b1d5df6c42e648aa46b3486557364523d9b878e631e19a614fcf9f84"
+    },
+    {
+      "rank": 6,
+      "id": "A188835",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "71681ad4e4020ad72126ef1fba98013e3130886a6b30cb818b470ff3cb6acd45"
+    },
+    {
+      "rank": 6,
+      "id": "A188835",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "92555a7f829dec8c5b5582eedb0825f2d70f41ffcd928e5d0dcb64d16c6c73db"
+    },
+    {
+      "rank": 7,
+      "id": "A27292A",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "fd04534164b047bfe6f36b3710523c153fa73ced1833dac6f7597b0a9889972e"
+    },
+    {
+      "rank": 7,
+      "id": "A27292A",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "420c4a755ef1151ca4f5a0214b440902860b2e26e40c39441f8da106149d974c"
+    },
+    {
+      "rank": 8,
+      "id": "A78577",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "3ed853aa7a980e455e819232d1ad919f0df157e1ed37886a09970433dad46032"
+    },
+    {
+      "rank": 8,
+      "id": "A78577",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "bad8245daa7c8f4da145a506e327e8512dd3ed6bca9a465f3bdb95e9fd0f6a49"
+    },
+    {
+      "rank": 9,
+      "id": "1984261019",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "ae3af41f5010a8676b3ad4e00d03b2de594ec4f5fa817a5a6dbf43a004e87974"
+    },
+    {
+      "rank": 9,
+      "id": "1984261019",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "a466358d0b082395206e0d2de12e68eba14b83580decda8c83a5e6df7be17091"
+    },
+    {
+      "rank": 10,
+      "id": "b4e1fe04-94e3-4783-a913-df7ba6211bca",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "54bdb07b708b9b82ef3608788be57bf4251b2c1e32fc1aa9dc1b7b0c421b6858"
+    },
+    {
+      "rank": 10,
+      "id": "b4e1fe04-94e3-4783-a913-df7ba6211bca",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "1eebe2df8c447e7307c5528ba2b24782fa84503e04cb66ab49e84eca2d96768b"
+    },
+    {
+      "rank": 11,
+      "id": "1976659819",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "a1db36eea0bbd02b7979b815a64ef3826c1c134439e6c6dc567eea7bc00db039"
+    },
+    {
+      "rank": 11,
+      "id": "1976659819",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "6e19ce46eff35086e7db40acc6667d3266f8e646efb4336151292a6b932dbced"
+    },
+    {
+      "rank": 12,
+      "id": "A79758",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "54723b6c0dc0ca5cfc5be710bd0065471f0557d834e6ac8e9b6876f535d4fcac"
+    },
+    {
+      "rank": 12,
+      "id": "A79758",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "afc9c8c00f992d7e6b98c3d8999073cabaf2100789e49f3b23519928d08c029e"
+    },
+    {
+      "rank": 13,
+      "id": "A27177",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "2463e4b45bb333fa3064368d68d7b2dfe843d38bacef555b958ee9c97554499c"
+    },
+    {
+      "rank": 13,
+      "id": "A27177",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "bb9d8885404163d752417d35525c413d5a043656d8ebd064d3972de2f9230123"
+    },
+    {
+      "rank": 14,
+      "id": "A162162",
+      "variant": "share",
+      "pages": 2,
+      "pdf_sha256": "607c538fe0fe82dbd42b1f38dfc40be8fb412f849f4dbc8ac01450c425ff689c"
+    },
+    {
+      "rank": 14,
+      "id": "A162162",
+      "variant": "application",
+      "pages": 2,
+      "pdf_sha256": "2b938ad496a0887ab9454d02a1331966e06950910518060b37cfdff48c3eb107"
+    }
+  ],
+  "recommended": 14,
+  "official_open": 10,
+  "platform_open": 4,
+  "other_screening_records": 26,
+  "public_html_contact_free": true,
+  "application_contact_from_existing_profile": true,
+  "pdf_pages_all": 2,
+  "ui": {
+    "cards": 14,
+    "official": 10,
+    "platform": 4,
+    "p1": 6,
+    "excluded": 26,
+    "filters": true,
+    "sort": true,
+    "mobileNoHorizontalOverflow": true,
+    "pdfDocxDownloadExact": true,
+    "embeddedFilesChecked": 28,
+    "consoleErrors": []
+  }
+}
