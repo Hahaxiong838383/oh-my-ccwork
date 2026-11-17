@@ -12,6 +12,27 @@ description: Xray 客户端与 VLESS/REALITY 服务端运维，手机节点排�
 - 用户说"切换代理"、"关 v2ray"、"启动 xray"、"代理不通"、"网络不行"
 - 需要检查或修复代理配置时
 
+## VLESS / REALITY 端口不可达模式
+
+手机 v2rayNG 或其他客户端旧节点突然超时、服务器其他端口仍可达时，先读
+[端口路径取证与备用入口](references/reality-port-path.md)。通过双侧包头、正对照和原认证真实请求区分路径与服务故障；
+不要把服务监听、新端口成功或手机恢复等同于全部客户端及冷启动已通过。
+
+## VPS 迁移、双栈节点与电视后台测试
+
+迁移机房或 IP、交付 IPv4/IPv6 节点，或要求不影响电视前台验证新线路时，读
+[迁移与双栈验收](references/migration-dualstack.md)。先核备份与主机身份，再处理运行时引用；
+从实际交付 URI 验证两种地址，电视使用独立有界探针，保留初次失败与正式切换的边界。
+
+## 电视盒 sing-box / SmartTube 模式
+
+电视盒 Android 上的 SmartTube / YouTube DNS、断电后代理恢复或开机缓存问题，先读
+[电视 DNS 与冷启动维护](references/tv-dns-coldboot.md)。该模式维护设备上的 sing-box、
+Magisk 启动链和应用偏好；下面的 `launchctl`、`networksetup`、`~/xray/` 客户端命令不用于电视。
+先核当前前台与用户允许的中断范围，再选择只读取证、下次启动部署或已授权的重启验收。
+启动慢、桌面联网浮窗或重启截图验收，再读
+[启动耗时与联网提示](references/tv-startup-status.md)：按本 boot 的真实就绪门计时，保留播放归属与验收边界。
+
 线路优先级、探针口、软件重启后的选择器恢复和吞吐比较，读
 [电视 HY2 路径与恢复](references/tv-hy2-path-20261112.md)。配置里的 selector 默认值不等于守护优先级；当前线路健康时，空等 5 分钟不会切回更高优先级。
 

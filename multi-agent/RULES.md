@@ -193,9 +193,11 @@ wait
 
 ### 角色定位（v3 重写）
 
+**Git 权限统一遵循 [HOME 宪法 §四](../docs/HOME-AGENTS.md#四并发与冲突多-agent-共存铁律)**：所有智能体均可在用户授权的任务范围内自行 commit / push，由当前任务负责智能体完成；下列角色分工不限制 Git 权限。
+
 | 角色 | 职责 | 不做什么 |
 |------|------|---------|
-| **cc (Claude)** | 想清楚、做决策、编排任务、终验、commit/push、风险预警询问 | 不写大段样板代码、不主评审 |
+| **cc (Claude)** | 想清楚、做决策、编排任务、终验、风险预警询问 | 不写大段样板代码、不主评审 |
 | **A 写码档** | 写码、改文件、跑测试（4 引擎按 stake 升级，omp 路径优先）| 不做架构决策 |
 | **B 调研评审档** | 调研、评审、对抗审查（5 引擎按风格选，三家跨家族对抗能力是 v3 最大新增）| 不写主代码 |
 | **D hermes** | 长时（>30min）、跨平台消息、异步推送 | 不参与同步决策 |
@@ -245,7 +247,7 @@ Layer 2 多 lane 并行产出（各占 blackboard 一行，互不阻塞）：
       ↓
 Layer 3 自动化验收（测试 + lint + type check，cc 主 shell 自跑一遍）
       ↓
-Layer 4 裁决（cc 综合 A 双发实现差异 + B 三发评审 finding + 自验测试 → REVIEW.md，commit/push）
+Layer 4 裁决（cc 综合 A 双发实现差异 + B 三发评审 finding + 自验测试 → REVIEW.md）；验收通过后，由当前任务负责智能体 commit/push
 ```
 
 > **写码 lane 由 cc 按日常路由分派**：普通走 A1（grok-build 最便宜）；超 512k 升 A2（omp grok-4.5 1M）；高 stake 走 A3（omp gpt-5.5）。**高 stake/高难度任务必须 A 双发对比**（A1 + A3，cc 跑测试挑优 / 互为对抗审查）。
@@ -309,7 +311,7 @@ codex exec -C /Users/rayman.chen/mycc --full-auto \
 omp -p --model google-antigravity/gemini-3-flash --thinking high "$(cat /tmp/gemini_prompt.md)"
 ```
 
-> cc 用 Monitor 等引擎退出（不轮询），完成后**主 shell 自跑测试验收**，再由 cc 主线 commit/push（grok/codex sandbox 不让写 .git）。
+> cc 用 Monitor 等引擎退出（不轮询），完成后**主 shell 自跑测试验收**，再由当前任务负责智能体 commit/push（所有智能体同权，按 HOME 宪法 §四执行）。若当前运行环境限制 Git 写入或网络访问，按实际报错处理，不将运行环境限制解释为仅 cc 有提交权限。
 
 ---
 

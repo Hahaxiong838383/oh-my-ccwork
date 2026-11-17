@@ -24,3 +24,5 @@
 浏览器本轮于2026-09-28 16:40:53 CST启动，4小时临时服务预计20:40停止，仍不常驻。X/Google临时PAC已停用，Firefox已恢复Use system proxy settings；未更改全机代理。
 
 2026-09-28 19:07 CST：按用户要求新增小可AI、多模态交互、AI Ontology、H平台四项作品，Upwork由3项增至7项，全部实际发布并刷新逐项回读。第一页已排序为H平台、Ontology、小可AI。完整文案/封面在`4-Assets/career/chenchuan-upwork-expanded-portfolio-2026-09-28.*`及同日封面，链接和阶段见平台资料报告；不重复新增同名项目。
+
+2026-09-29 11:03 CST：用户认为电鸭小表沟通低效，已重新核查七个核心平台及补充站；优先GeoPro兼职产品运营、一小时BA体验任务，AI快速原型作为高竞争备选。完整来源、预算、申请成本、地区与能力限制见[全平台重新筛选](2026-09-29-platform-rescan.md)。本轮未投递/联系/付费，Connects仍0。[remote-all-platform-rescan-20260929]

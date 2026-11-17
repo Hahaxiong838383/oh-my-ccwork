@@ -26,3 +26,13 @@
 - `chenchuan-h-platform-portfolio-cover-2026-09-28.png`：高管 AI 工作平台与团队任务流程概览。
 
 四张图为无联系方式的案例概览，不是生产系统截图；不含内部地址、真实用户数据或凭据。Upwork 总作品数已由 3 项增至 7 项。
+
+## 2026-09-29 GeoPro 申请准备
+
+- `chenchuan-geopro-application-kit-2026-09-29.md`：申请方式、436词英文口播及中文逐页提示、待真实Loom链接的邮件草稿。
+- `chenchuan-geopro-90-day-slides-2026-09-29.pdf` / `.html`：五页英文演示；HTML含独立提词页，已浏览器验证翻页和提词内容。
+- `chenchuan-geopro-profile-2026-09-29.pdf` / `.docx` / `.md`：岗位定制简介，PDF一页；保留真实英语和AI辅助实现边界。
+- `chenchuan-geopro-90-day-plan-2026-09-29.md`：从第8天起的90天详细计划。
+- `chenchuan-geopro-sources-2026-09-29.md`：三款产品、定价、帮助文档与Shopify官方规则来源。
+
+材料已校对、PDF渲染核验；尚未录制Loom或发送申请，待本人录制。没有改动原通用简历。[geopro-application-prepared-20260929]

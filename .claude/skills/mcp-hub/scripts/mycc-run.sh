@@ -5,7 +5,7 @@
 #   1. 代理方向相反：codex/grok 走 CPA 必须直连（吃到代理必卡死），claude 走境外 API 需要代理
 #   2. 审批 flag 各不相同：--approve-for-me / --always-approve / --permission-mode
 #   3. grok 的 repo-local MCP server 需要 --trust，否则静默不启动（症状是空转数分钟）
-#   4. grok 默认模型是 TUI 设置项不是配置字段，headless 必须显式 -m
+#   4. grok 默认模型虽可由 [models].default 配置，仍显式 -m 防配置漂移/静默 fallback
 #
 # 用法: mycc-run <claude|codex|grok> [options] [prompt]
 #       prompt 省略时从 stdin 读。
