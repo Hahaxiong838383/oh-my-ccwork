@@ -2,9 +2,9 @@
   "default_branch": "main",
   "branches": {
     "personal/s24-night-apk": {
-      "task": "小可暗夜剧场 Android APK，个人语音、诊断回传与独立 OTA",
+      "task": "小可 Night V1.0.8 私人通话退出语义、手机控制及头像等宽声脉",
       "state": "keep",
-      "until": "作为 Android 发布维护分支，待 S24 安装验证及后续版本移交后复核。"
+      "until": "V1.0.8 已通过 S24 Ultra 真机体验并打发布标签，保留私人版维护工作树，下版发布后复核。"
     },
     "personal/voice-c-deployment-20261125": {
       "task": "小可私人语音方案 C、飞牛五音色、在线供应商管理与真实通话验收",
@@ -145,6 +145,16 @@
     "codex/personal-voice-admin-20261125": {
       "task": "个人语音管理后台飞牛内网首发、三端交互设计与产品架构",
       "state": "done"
+    },
+    "personal/filler-speedup-20261127": {
+      "task": "私人 Worker 按音色缓存衔接音、缩短普通与搜索等待",
+      "state": "keep",
+      "until": "飞牛预览字幕前一版 Worker 与插话报时前一版 Brain 回滚镜像关联此提交；下一次版本稳定后复核。"
+    },
+    "tv/x96-ipv4-ha": {
+      "task": "X96 电视主备网关、DNS 自动接管和 Armbian 开机审计",
+      "state": "keep",
+      "until": "下次自然冷启动复验后再评估归档。"
     }
   },
   "releases": {
@@ -282,12 +292,12 @@
     },
     "personal-admin": {
       "scope": "personal-voice",
-      "source_commit": "021d9445ebb7fda17df198d16cce4f860bbc522f",
+      "source_commit": "f51d6989d9e7dd71c2791887ee4d82a625a760ec",
       "source_ref": "refs/heads/main",
       "maintainer_branch": "main",
-      "sha256": "7387e1c5b2dda47b27ad663a36052d663efdd63ac0aae57325e21a3dc9798020",
+      "sha256": "4e48a3069f1527c26c161f5b882cac5641a4743f6189ef48179660fd8615a87e",
       "proof": {
-        "object": "05a430c4f355e1e96a67acb762f567201449ada2:2-Projects/realtime-voice-agent/docs/personal-provider-release-20261125.json",
+        "object": "ce33bae730ed3758689abbe92dfa4571d0d17e41:2-Projects/realtime-voice-agent/docs/personal-s24-device-link-release-20261127.json",
         "keys": [
           "deployments",
           "personal-admin"
@@ -297,12 +307,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "bf6e259b6953b845c9f47646bcd275f225e60cb9",
+      "source_commit": "99ec3ef2d12530c66519d001974699bcfe9903cc",
       "source_ref": "refs/heads/personal/s24-night-apk",
       "maintainer_branch": "main",
-      "sha256": "15acd8f46947afd3988fe27d60b3ef0345fa792f6afc38622b34596241297bd4",
+      "sha256": "3623d17c8afe7a6ccf5d6ad70d35ecddc703a681f247ce5b37d1b879a82859e0",
       "proof": {
-        "object": "04bea679de3598b367b6c8b98600f0c211c2eb81:2-Projects/realtime-voice-agent/docs/personal-s24-query-prosody-release-20261127.json",
+        "object": "d690abf49548199f51f937f7c8bafd289ef57607:2-Projects/realtime-voice-agent/docs/personal-s24-playback-release-20261127.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -312,12 +322,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "af28b7216f3eb9c5496e00b8205dcdee5a671e00",
-      "source_ref": "refs/heads/main",
+      "source_commit": "575e0215246ff9f273dd16594d3e0b885942599c",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.8",
       "maintainer_branch": "main",
-      "sha256": "843e6c758585d6c135c92169aadedec3c2203539411aca67953ab53da9d3f7bb",
+      "sha256": "3ff07236cec23355a6de48259a5d402af0ce4c438271e36f4bc4cb7298fb57ce",
       "proof": {
-        "object": "05a430c4f355e1e96a67acb762f567201449ada2:2-Projects/realtime-voice-agent/docs/personal-provider-release-20261125.json",
+        "object": "8a91894218cb14e2b14107975cf957aa49942854:2-Projects/realtime-voice-agent/docs/personal-s24-exit-pulse-release-20261127.json",
         "keys": [
           "deployments",
           "personal-worker"
@@ -372,12 +382,12 @@
     },
     "s24-night-apk": {
       "scope": "personal-voice",
-      "source_commit": "bf6e259b6953b845c9f47646bcd275f225e60cb9",
-      "source_ref": "refs/heads/personal/s24-night-apk",
+      "source_commit": "575e0215246ff9f273dd16594d3e0b885942599c",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.8",
       "maintainer_branch": "personal/s24-night-apk",
-      "sha256": "f4aa79a92b999f08be41a308d3d2e53e0bfb53ff5241d03960183b6b155dec12",
+      "sha256": "9ee441a65ad71132b52d3a1fe3cef4d7582addd4f5af8205059cf75f46a67635",
       "proof": {
-        "object": "04bea679de3598b367b6c8b98600f0c211c2eb81:2-Projects/realtime-voice-agent/docs/personal-s24-query-prosody-release-20261127.json",
+        "object": "8a91894218cb14e2b14107975cf957aa49942854:2-Projects/realtime-voice-agent/docs/personal-s24-exit-pulse-release-20261127.json",
         "keys": [
           "deployments",
           "s24-night-apk"
@@ -387,15 +397,45 @@
     },
     "s24-night-server": {
       "scope": "personal-voice",
-      "source_commit": "74193c85ab268a43f5ff668af122229ee22a2f6b",
+      "source_commit": "47b0ea6099c54a8770c9abbf1ac87fc6c7870d3d",
       "source_ref": "refs/heads/personal/s24-night-apk",
       "maintainer_branch": "personal/s24-night-apk",
-      "sha256": "720779bb36699cb8ff83719be83220ea29f0c08e5e23003a730e9d6c220d78d7",
+      "sha256": "dc7fe8fcae07a59198e13f3066db4fb9e2890f59d32f0381f26af1aeb18a8f39",
       "proof": {
-        "object": "b34551e7412782e5a37d0ce5475f2679e9a9f77b:2-Projects/realtime-voice-agent/docs/personal-s24-night-release-20261126.json",
+        "object": "ce33bae730ed3758689abbe92dfa4571d0d17e41:2-Projects/realtime-voice-agent/docs/personal-s24-device-link-release-20261127.json",
         "keys": [
           "deployments",
           "s24-night-server"
+        ],
+        "digest_key": "sha256"
+      }
+    },
+    "x96-ipv4-ha": {
+      "scope": "tv-gateway",
+      "source_commit": "753de33df10d03e285b9f519a51b4e39eb39c348",
+      "source_ref": "refs/heads/tv/x96-ipv4-ha",
+      "maintainer_branch": "tv/x96-ipv4-ha",
+      "sha256": "38a98ecd441f89c476559fff0405d385c67ea8985247f8b4f60416f45e08cfe9",
+      "proof": {
+        "object": "cce8c504ceb4a69417c07f628b65db8060ba041e:2-Projects/vps-proxy/tv-gateway/release-20261127.json",
+        "keys": [
+          "components",
+          "x96-ipv4-ha"
+        ],
+        "digest_key": "sha256"
+      }
+    },
+    "armbian-tv-ha-audit": {
+      "scope": "tv-gateway",
+      "source_commit": "8734360ac1950d31e4581a1d3146ee60de86dca9",
+      "source_ref": "refs/heads/tv/x96-ipv4-ha",
+      "maintainer_branch": "tv/x96-ipv4-ha",
+      "sha256": "d9ec64185bc22b3caad03f04d0bd04c866ad514059ed462a5e8f8659cc976c05",
+      "proof": {
+        "object": "55abd1ba79f30a0502a505dd95f242da464064b3:2-Projects/vps-proxy/tv-gateway/release-20261127.json",
+        "keys": [
+          "components",
+          "armbian-tv-ha-audit"
         ],
         "digest_key": "sha256"
       }

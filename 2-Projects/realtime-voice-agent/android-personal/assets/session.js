@@ -7,7 +7,40 @@
   const encode = new TextEncoder(), decode = new TextDecoder();
   let session = null;
   const model = { phase: 'idle', status: '准备就绪', mine: '', reply: '', muted: false, active: false, paired: !!host?.paired(), level: 0 };
-  const show = patch => { Object.assign(model, patch); window.NightView?.render({...model}); };
+  const SYNC_PHASES = new Set(['idle', 'listening', 'speaking', 'thinking', 'searching', 'muted', 'connecting', 'error']);
+  const SYNC_HEX = /^#[0-9A-F]{6}$/;
+  const lastSync = { initialized: false, phase: '', muted: false, accent: '' };
+  function normalizeAccent(raw) {
+    if (typeof raw !== 'string') return '#4F7DF3';
+    const s = raw.trim().toUpperCase();
+    return SYNC_HEX.test(s) ? s : '#4F7DF3';
+  }
+  function currentAccent() {
+    return normalizeAccent(window.NightView?.accent?.());
+  }
+  function syncPhase() {
+    const p = String(model.phase || 'idle').trim().toLowerCase();
+    if (p === 'idle' && !model.active && /(失败|错误|无效|异常|拒绝|超时|断开|权限|error|failed|denied|invalid)/i.test(String(model.status || ''))) {
+      return 'error';
+    }
+    return SYNC_PHASES.has(p) ? p : 'idle';
+  }
+  function pushSyncState(localAccentPick, forcedAccent, forceSend) {
+    if (typeof host?.syncState !== 'function') return;
+    const phase = syncPhase();
+    const muted = Boolean(model.muted);
+    const accent = forcedAccent ? normalizeAccent(forcedAccent) : currentAccent();
+    if (!forceSend && !localAccentPick && lastSync.initialized
+      && lastSync.phase === phase && lastSync.muted === muted) {
+      return;
+    }
+    lastSync.initialized = true;
+    lastSync.phase = phase;
+    lastSync.muted = muted;
+    lastSync.accent = accent;
+    host.syncState(phase, muted, accent, Boolean(localAccentPick));
+  }
+  const show = patch => { Object.assign(model, patch); window.NightView?.render({...model}); pushSyncState(false); };
   const mark = name => host?.event?.(name);
   function countOnce(s, bucket, id, kind) {
     const last = s[bucket];
@@ -172,22 +205,24 @@
     const current = () => valid(s) && s.output === output;
     audio.onplaying = () => { if (current()) { clearPlaybackPrompt(s); refresh(s); } };
     audio.onpause = () => { if (current() && audio.paused) promptPlayback(s); };
-    let env = 0, audibleAt = 0;
+    let env = 0, audibleAt = 0, lastPcmAt = -Infinity;
     function measure() {
       if (!valid(s) || s.output !== output) return;
-      // Prefer the analyser reading the subscribed PCM track. The RTC speaker
-      // level is only a fallback when the real meter cannot be created.
-      const pcm = playbackMeter ? playbackMeter.read() : null;
+      const now = performance.now();
+      const pcm = playbackMeter?.read() || 0;
+      if (pcm > .002) lastPcmAt = now;
+      // Some Android WebViews play the track while the Web Audio tap stays flat.
+      // Preserve short pauses in a working tap before using the remote speaker level.
       const rtcLevel = peer.isSpeaking ? peer.audioLevel || 0 : 0;
-      const strength = pcm !== null ? (pcm > .002 ? (pcm - .002) * 8 : 0) : rtcLevel * 2;
-      const target = audio.paused || audio.muted ? 0 : Math.min(1, strength);
+      const strength = now - lastPcmAt < 180 ? Math.max(0, pcm - .002) * 8 : rtcLevel * 2;
+      const playing = !audio.paused && !audio.muted && audio.readyState >= 2 && !track.isMuted;
+      const target = playing ? Math.min(1, strength) : 0;
       env+=(target-env)*(target>env?.62:.24);
       level(env<.001?0:env);
-      const now=performance.now();
-      if (pcm !== null && pcm > .005 && !audio.paused && !audio.muted && !s.hadAudio) { mark('rx_audio'); s.hadAudio=true; }
+      if (target > .025 && !s.hadAudio) { mark('rx_audio'); s.hadAudio=true; }
       if (target>.025) { audibleAt=now; if(!s.audible){s.audible=true;refresh(s);} }
       else if(s.audible && now-audibleAt>320){s.audible=false;refresh(s);}
-      advanceSpeech(s, now, target, !audio.paused && !audio.muted);
+      advanceSpeech(s, now, target, playing);
       output.frame=requestAnimationFrame(measure);
     }
     audio.play().catch(() => { if (current() && audio.paused) promptPlayback(s); });
@@ -246,6 +281,12 @@
       if(!s.ready)mark('connected');
       if(previous && previous.sid!==p.sid){clearSpeech(s,true);s.parts.clear();s.turn=null;}
       s.peer=p;s.ready=true;s.hellos.delete(p.sid);syncOutput(s,workers(s));refresh(s);
+    } else if(topic==='personal.v1.output' && f.type==='turn_stopped' && s.peer?.sid===p.sid
+      && typeof f.segment==='string' && /^SG_[a-f0-9]{12}$/.test(f.segment)){
+      s.stoppedSegment=f.segment;
+      if(s.lastUserCaption===f.segment){
+        s.thinking=false;refresh(s);
+      }
     } else if(topic==='control' && f.type==='cancel.ack' && f.src==='worker' && s.cancel && s.cancel.seq===f.seq && s.trace===f.trace_id){
       mark('cancel_ack');clearTimeout(s.cancel.timer);s.cancel=null;s.thinking=false;s.speaking=false;s.speechActive=false;endSpeech(s);refresh(s);
     } else if(topic==='state' && f.k==='speaking' && typeof f.speaking==='boolean'){
@@ -270,7 +311,7 @@
         }
         if(it.final){s.segments.add(it.id);if(s.segments.size>128)s.segments.delete(s.segments.values().next().value);}
         show({mine:it.text});
-        if(it.final && it.text.trim()){s.thinking=true;refresh(s);}
+        if(it.final && it.text.trim()){s.thinking=it.id!==s.stoppedSegment;refresh(s);}
         continue;
       }
       if(it.text.trim())countOnce(s,'lastReplyCaption',it.id,'rx_caption');
@@ -383,9 +424,29 @@
   }
   window.Voice={
     start,stop:()=>{if(session)finish(session);},mute,interrupt,
-    pair(key){if(session)return;const ok=!!host?.pair(String(key).trim());if(ok)mark('paired');show({paired:ok||!!host?.paired(),status:ok?'设备已配对':'凭据格式无效'});return ok;},
+    pair(key){
+      if(session)return;
+      const ok=!!host?.pair(String(key).trim());
+      if(ok)mark('paired');
+      show({paired:ok||!!host?.paired(),status:ok?'设备已配对':'凭据格式无效'});
+      if(ok)pushSyncState(false,currentAccent(),true);
+      return ok;
+    },
     forget(){if(session)return;host?.forget();show({paired:!!host?.paired(),mine:'',reply:'',status:'已解除本机配对'});},
-    onTicket:settleNative,onPermission:settleNative
+    onTicket:settleNative,onPermission:settleNative,
+    onAccentPick(hex){
+      if(typeof hex!=='string')return;
+      const norm=hex.trim().toUpperCase();
+      if(!SYNC_HEX.test(norm))return;
+      pushSyncState(true,norm,true);
+    },
+    onSyncAccent(hex){
+      if(typeof hex!=='string')return;
+      const norm=hex.trim().toUpperCase();
+      if(!SYNC_HEX.test(norm))return;
+      lastSync.accent=norm;
+      window.NightView?.setAccent?.(norm,'remote');
+    }
   };
   document.addEventListener('visibilitychange',()=>{if(document.hidden && session) finish(session);});
   window.addEventListener('pagehide',()=>{if(session) finish(session);});
