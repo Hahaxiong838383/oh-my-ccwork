@@ -10,6 +10,14 @@ Android 的有线设置始终显示 `.19`。盒端用表 189 选择 IPv4 外网�
 
 2026-11-27 中午在 DIYP 直播期间演练。仅阻断主网关的健康探针，电视于 12:44:02 自动转到 `.254`。12:44:11 恢复探测，12:44:36 自动回到 `.19`。在切换前、备用期间和回切后，普通 UDP/TCP DNS 得到有效回答，HTTPS 下载的 JPEG 均为 4523 字节，抓包确认三种流量的下一跳依次为主、备、主。31 次采样中直播维持同一条 TCP 连接，硬解增加 3368 帧，掉帧、帧错误和硬件错误均为零，默认 netId 一直是 101。已启用开机入口，本次演练在同一次开机内完成。
 
+## SmartTube Beta 开机更新提示
+
+盒端的 Magisk 入口 `/data/adb/service.d/96-smarttube-update.sh` 在 Android 启动完成后读取已装 Beta 的版本码，并以独立提示应用的 UID，通过系统 HTTPS 查询 SmartTube 内置更新器使用的官方 ARMv7 Beta 清单。每次启动成功检查一次，离线时逐步延长重试间隔至 15 分钟。版本相同则安静退出。上游有新版时，等待屏幕亮起、当贝等默认桌面在前台、硬解与媒体会话空闲且无媒体音轨播放，再用遥控器显示对话框。选择“稍后”结束本次提醒；选择“打开 SmartTube”进入官方应用，可在“设置 → 关于 → 检查更新”确认安装。盒子既可使用主网关，也可使用备用网关。
+
+`/data/misc/x96-boot-status/smarttube-update` 依次记录启动编号、状态、已装版本码与名称、官方版本码与名称、成功查询时间戳。状态包括 `retry`、`current`、`installed_ahead`、`available`、`prompted`。在当前启动手动运行一次晚期入口可核对实际请求；同一次启动的已完成记录会去重。现场回滚时移出本入口，按完整参数停止本入口的后台脚本，再移除独立提示包 `cn.hahaxiong.tvupdate`。SmartTube Beta 由其官方更新器管理。
+
+提示包使用本机专属签名。构建入口为 `smarttube-update/build.sh BUILD_DIR OUTPUT.apk KEYSTORE ALIAS`，环境变量 `KS_PASS` 提供密码。离线回归使用 `python3 -B smarttube-update/test-watch.py`。[官方 Beta 更新源配置](https://github.com/yuliskov/SmartTube/blob/32.85/common/src/stbeta/res/values/update_urls.xml)
+
 ## 11 月 27 日主备版本断电开机验收
 
 用户断电重启后，网关审计于 12:56:12 开始记录，13:00:28 得到 `observed_checks_pass`。本次启动的早期网络、SmartTube 传输规则、晚期网络回执分别在第 7、15、25 秒写入。第 32、78、102、154、287 秒五次采样均确认主备守护只有一个实例，旧守护为零。业务默认网关和 UDP/TCP DNS 始终为 `.19`，默认网络编号为 101，配网失败为零，以太网没有全局 IPv6 地址或 IPv6 默认路由。另从电视发起普通 UDP/TCP DNS 和 HTTPS 请求，收到有效回答及 4523 字节的完整 JPEG，抓包确认三者的实际下一跳均为主网关。备用网关的独立探测也通过。本次开机验证的是自动启动和主态；主备往返的实测时序见上一节。

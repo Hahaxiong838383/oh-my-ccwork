@@ -165,6 +165,11 @@
       "task": "维护私人小可的记忆工作室、语音配置与运行回执",
       "state": "keep",
       "until": "主人体验新工作室后复核维护分支；三项服务的实机源码由发布标签保全。"
+    },
+    "tv/smarttube-boot-update": {
+      "task": "X96 自然开机检查 SmartTube Beta 更新并在空闲桌面提示",
+      "state": "keep",
+      "until": "该分支用于追溯盒端现役更新提示组件；组件退役或发布来源迁移后复核归档。"
     }
   },
   "releases": {
@@ -446,6 +451,21 @@
         "keys": [
           "components",
           "armbian-tv-ha-audit"
+        ],
+        "digest_key": "sha256"
+      }
+    },
+    "x96-smarttube-update-prompt": {
+      "scope": "tv-gateway",
+      "source_commit": "c8e757112b4504659503e5c6876a7f04f5788589",
+      "source_ref": "refs/heads/tv/smarttube-boot-update",
+      "maintainer_branch": "tv/smarttube-boot-update",
+      "sha256": "4ec1b261db09863eed1ee2d3e92827d583f1d40bbc65528851e0537fec702882",
+      "proof": {
+        "object": "10667c2db702f9d05c6e7a8f2d89db51ef4727de:2-Projects/vps-proxy/tv-gateway/smarttube-update/release-20261129.json",
+        "keys": [
+          "components",
+          "x96-smarttube-update-prompt"
         ],
         "digest_key": "sha256"
       }
