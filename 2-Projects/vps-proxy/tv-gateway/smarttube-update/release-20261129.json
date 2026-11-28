@@ -1,0 +1,32 @@
+{
+  "scope": "tv-gateway",
+  "maintainer_branch": "tv/smarttube-boot-update",
+  "source_ref": "refs/heads/tv/smarttube-boot-update",
+  "sampled_at": "2026-11-29T01:36:36+08:00",
+  "digest_algorithm": "各实物先计算 SHA256。按规范路径 UTF-8 字节升序，依次拼接路径字节、单个 NUL 字节和原始 32 字节摘要，对全部拼接结果再取 SHA256。",
+  "readback": "在 X96 的 Android 用户 0 下，用 pm path --user 0 cn.hahaxiong.tvupdate 找到以 /base.apk 结尾的已安装文件，以 package/cn.hahaxiong.tvupdate/base.apk 为规范路径。以 root 读取 /data/adb/service.d/96-smarttube-update.sh，采用相对于 / 的路径。两者均对实机文件原始字节取摘要。",
+  "components": {
+    "x96-smarttube-update-prompt": {
+      "host": "X96",
+      "source_commit": "c8e757112b4504659503e5c6876a7f04f5788589",
+      "sha256": "4ec1b261db09863eed1ee2d3e92827d583f1d40bbc65528851e0537fec702882",
+      "files": [
+        {
+          "path": "data/adb/service.d/96-smarttube-update.sh",
+          "sha256": "d7eed958a699cf355997c463674223a039420049a18a80cc749ae35b45799c8c",
+          "source": "2-Projects/vps-proxy/tv-gateway/smarttube-update/96-smarttube-update.sh"
+        },
+        {
+          "path": "package/cn.hahaxiong.tvupdate/base.apk",
+          "sha256": "39e16deade6bd6afb4355871fb15d8ab8c21f0abd9bf24c0d8a8a43bf6da2535",
+          "source": "2-Projects/vps-proxy/tv-gateway/smarttube-update/build.sh"
+        }
+      ]
+    }
+  },
+  "verification": {
+    "device": "当前启动回执为 current，本机与官方 Beta 清单均为 32.85（2475）。",
+    "offline": "test-watch.py 三项离线回归通过，覆盖版本相同及超前、跨启动和已有回执、失败重试、前台播放延后及空闲桌面提示。",
+    "boundary": "本次实物取证发生在已运行的盒上。自然开机和官方以后发布高版本时的电视提示，分别需相应场景的实机回执。"
+  }
+}
