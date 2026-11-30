@@ -5,6 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {Hono} from 'hono';
 import {readWhitebox,publicSources} from './whitebox.js';
 import {createConsoleActivity} from './console-activity.js';
+import {readSceneLibrary,prewarmPhrases} from './cue-scenes.js';
 import {bodyLimit} from 'hono/body-limit';
 import {z} from 'zod';
 import {PersonalMemoryActions, parseMemoryCommand} from './memory-actions.js';
@@ -48,6 +49,7 @@ export class OwnerConsole {
   private readonly db: DatabaseSync;
   private readonly searchlog: DatabaseSync;
   private lastSnapshot='';
+  cuePhrases() {return prewarmPhrases(readSceneLibrary(this.db,this.owner));}
   constructor(private readonly dir:string, private readonly owner:string, private readonly memory:PersonalMemoryActions, private readonly recall:PersonalRecall) {
     this.db=new DatabaseSync(join(dir,'profile.sqlite'));
     this.db.exec('PRAGMA busy_timeout=3000');
@@ -260,7 +262,8 @@ export class OwnerConsole {
       if (!digest || !timingSafeEqual(sha(c.req.header('authorization')??''),digest)) return c.json({error:'管理身份无效'},401);
       await next();
     });
-    routes.use('*',bodyLimit({maxSize:8192}));
+    const smallBody=bodyLimit({maxSize:8192}), sceneBody=bodyLimit({maxSize:256*1024});
+    routes.use('*',(c,next)=>(c.req.path.endsWith('/cue-scenes')?sceneBody:smallBody)(c,next));
     routes.onError((e,c)=>e instanceof ConsoleError ? c.json({error:e.message},e.status) : c.json({error:'大脑后台暂时无法完成操作'},503));
     routes.get('/overview',c=>c.json(this.overview()));
     routes.get('/memories',c=>{

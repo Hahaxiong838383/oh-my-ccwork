@@ -17,6 +17,15 @@ function wordPanel() {
       const last=r.last?'最近房间读取 '+(r.last.revision??'失败')+' · '+new Date(r.last.at).toLocaleString()+(r.last.cloudAsr?' · 在线识别':' · 本地识别'):'等待新通话回执';
       const title=element('h3','通话词表 · 版本 '+r.current.revision);
       const nodes:HTMLElement[]=[title,element('p',last),element('p','本类已发布的自定义词：'+(live.join('、')||'无'))];
+      const asr=k==='asr'||k==='device_asr';
+      const seen=r.last?.effective?.[asr?'recognition':k];
+      const list=(words:string[])=>words.length+' 条'+(words.length?' · '+words.join('、'):'');
+      if(['exit','interrupt'].includes(k)&&Array.isArray(r.last?.builtInStop))
+        nodes.push(element('p','内置停止用语（打断、退出共用）：'+list(r.last.builtInStop)));
+      if(k==='backchannel'&&Array.isArray(r.last?.environmentBackchannel))
+        nodes.push(element('p','Worker 基础附和词：'+list(r.last.environmentBackchannel)));
+      const label=asr?'最近通话识别词（通用与设备合并）':'最近通话实际加载';
+      nodes.push(element('p',label+'：'+(asr&&r.last?.cloudAsr===false?'该通使用本地识别':Array.isArray(seen)?list(seen):'缺测，等待新版 Worker 的通话回执')));
       const publish=async(body:object)=>{
         if(writing)return;writing=true;
         panel!.querySelectorAll('button').forEach(b=>b.disabled=true);

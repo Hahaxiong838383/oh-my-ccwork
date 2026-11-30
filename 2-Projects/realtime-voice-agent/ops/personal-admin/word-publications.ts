@@ -34,8 +34,17 @@ export function wordPublications(file=join(dirname(process.env.PERSONAL_PROVIDER
     let last=null;
     try{
       const s=JSON.parse(readFileSync(receipt,'utf8'));
-      if(Number.isSafeInteger(s.at)&&((s.revision===null)||Number.isSafeInteger(s.revision)) && typeof s.cloudAsr==='boolean')
-        last={at:s.at,revision:s.revision,cloudAsr:s.cloudAsr};
+      if(Number.isSafeInteger(s.at)&&((s.revision===null)||Number.isSafeInteger(s.revision)) && typeof s.cloudAsr==='boolean') {
+        const telemetry: Record<string, string[] | Record<string, string[]>> = {};
+        const strings = (v:unknown):v is string[] => Array.isArray(v) && v.every(w=>typeof w==='string');
+        if (strings(s.builtInStop)) telemetry.builtInStop=s.builtInStop;
+        if (strings(s.environmentBackchannel)) telemetry.environmentBackchannel=s.environmentBackchannel;
+        const keys = ['recognition','interrupt','exit','backchannel'];
+        if (keys.every(k=>strings(s.effective?.[k]))) {
+          telemetry.effective=Object.fromEntries(keys.map(k=>[k,s.effective[k]]));
+        }
+        last={at:s.at,revision:s.revision,cloudAsr:s.cloudAsr,...telemetry};
+      }
     }catch{}
     const drafts=Object.fromEntries(HOTWORD_KINDS.map(k=>{const d=draftOf(k);return [k,d&&{words:d.words,token:token(d.words)}];}));
     return c.json({...reg,last,drafts});

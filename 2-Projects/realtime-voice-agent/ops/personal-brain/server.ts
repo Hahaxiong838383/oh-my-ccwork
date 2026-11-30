@@ -7,6 +7,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { BriefSpeech, briefToolSpeech } from './brief-speech.js';
+import type {CueReceipt} from './cue-scenes.js';
 import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
 import {domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './market-news.js';
 import {forecastFallback} from './weather-fallback.js';
@@ -479,6 +480,8 @@ app.use('/v1/*', async (c, next) => {
   }
   await next();
 });
+app.get('/v1/cue-phrases', c=>c.json(admin.cuePhrases()));
+
 app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const parsed = requestBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: { message: 'invalid request', type: 'invalid_request_error' } }, 400);
@@ -519,6 +522,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const signal = AbortSignal.any([controller.signal, c.req.raw.signal, AbortSignal.timeout(60_000)]);
   const response = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: 'personal-brain' };
   const finish = () => { if (active.get(room) === controller) active.delete(room); };
+  let savedReplyId:string|undefined, sentCue:CueReceipt|undefined;
   const run = async (onText: (text: string) => Promise<void>, onSearch?: () => void, suppressCue?: () => void) => {
     const started=performance.now();
     const revision = memory.revision;
@@ -526,6 +530,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     signal.throwIfAborted();
     const replyId=store && reply.tool!=='memory_action' && memory.revision===revision ?
       persist(room,user.content,reply,voiceTurn) : reply.committedReplyId;
+    savedReplyId=replyId??undefined;
     if (store && reply.tool) {
       try {admin.recordTool(reply.tool,reply.sources,performance.now()-started,room,replyId??null);}
       catch {report('tool_result_record_failed');}
@@ -559,8 +564,11 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
       await chunk({ role: 'assistant', content: '' }, null);
       const write = (text: string) => chunk({ content: text }, null);
       const reply = isVoiceCompletion(tagged, !!c.req.header('x-personal-session'))
-        ? await withVoiceProgress(room, run, write, signal)
+        ? await withVoiceProgress(room, run, write, signal,{text:user.content,onCue:cue=>{sentCue=cue;}})
         : await run(write);
+      if (savedReplyId && sentCue) {
+        try {memory.recordCue(room,savedReplyId,sentCue);} catch {report('cue_receipt_failed');}
+      }
       await chunk({}, 'stop', details(reply));
       await stream.writeSSE({ data: '[DONE]' });
     } catch {

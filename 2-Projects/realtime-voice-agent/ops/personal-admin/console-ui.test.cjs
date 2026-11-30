@@ -11,10 +11,15 @@ async function main() {
   try {
     const page = await browser.newPage({viewport:{width:390,height:844}});
     const errors=[], unknown=[], requests=[];
-    page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+    let acceptDialog=true;page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>acceptDialog?d.accept():d.dismiss());
+    const previewed=[];
     let logged=false, reverted=false, style='default', tools={search:true,weather:true,clock:true};
     let previousQuestion='',failReset=true;
-    let cues={revision:0,chat:['我来看看这个。'],search:['等我查一下哦。'],chatWaitMs:180,searchWaitMs:200};
+    let cues={revision:0,scenes:[
+      {id:'chat',name:'日常对话',keywords:[],phrases:['我来看看这个。'],waitMs:180,enabled:true},
+      {id:'search',name:'联网查询',keywords:[],phrases:['等我查一下哦。'],waitMs:200,enabled:true},
+      {id:'story',name:'讲故事',keywords:['讲个故事'],phrases:['让我想个开头。'],waitMs:350,enabled:true},
+    ]};
     const now=Date.now(), timestamp=new Date(now).toISOString();
     const status={build:'fixture',slots:{jobs:0,capacity:5,at:timestamp},worker:'北京已注册',brain:'在线',ticket:'在线',sampledAt:timestamp};
     const hostile='<img src=x onerror="window.injected=true">';
@@ -100,7 +105,22 @@ async function main() {
       if(p==='/api/brain/tools/history')return out({total:1,items:[{id:1,at:now,tool:'weather',outcome:'with_sources',sourceCount:1,turnMs:400}]});
       if(p==='/api/brain/activity')return out({total:1,days:[{date:'2026-01-02',turns:1,growth:1,extractions:0}],extraction:{available:true,lastAt:null,lastStatus:null},items:[{session:'abc',firstAt:now,lastAt:now,messages:2}]});
       if(p==='/api/brain/conversations/abc')return out({total:3,offset:0,items:[sourceTurn,{id:'u',role:'user',text:hostile,at:now},{id:'a',role:'assistant',text:'收到',at:now}]});
-      if(p==='/api/brain/voice-cues'){if(m==='PUT'){assert.equal(body.revision,cues.revision);cues={...body,revision:1};}return out(cues);}
+      if(p==='/api/cue-preview'){
+        previewed.push(body.text);
+        const n=400,wav=Buffer.alloc(44+2*n);
+        wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);
+        wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);
+        wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(2*n,40);
+        for(let i=0;i<n;i++)wav.writeInt16LE(Math.round(1000*Math.sin(i*.2)),44+i*2);
+        return route.fulfill({contentType:'audio/wav',body:wav});
+      }
+      if(p==='/api/brain/cue-scenes'){
+        if(m==='PUT'){
+          if(body.revision!==cues.revision)return out({error:'版本冲突'},409);
+          cues={...body,revision:cues.revision+1};
+        }
+        return out(cues);
+      }
       if(p==='/api/logout'){logged=false;return out({ok:true});}
       unknown.push(p);return out({error:'未知路径'},404);
     });
@@ -155,7 +175,29 @@ async function main() {
     await id('resetTest').click();await has('testStatus','试问运行中');assert.equal(await page.locator('#testTurns article').count(),2);
     await id('resetTest').click();await has('testStatus','新试问已开始');assert.equal(await id('testTurns').textContent(),'');
     await id('question').fill('还有印象吗');await id('ask').click();await has('testTurns','新的对话');assert.equal(await id('testTurns').textContent().then(t=>t.includes('第一问')),false);
-    await view('filler');await has('cueState','修订 0');await id('chatWait').fill('300');await id('saveCues').click();await has('cueState','修订 1');assert.equal(cues.chatWaitMs,300);
+    await view('filler');await has('cueState','修订 0');assert(await id('cueKeywordBox').isHidden());
+    await id('cueScene').selectOption('story');assert.equal(await id('cueKeywords').inputValue(),'讲个故事');
+    await id('cueWait').fill('300');await id('saveCues').click();await has('cueState','修订 1');
+    assert.equal(cues.scenes.find(s=>s.id==='story').waitMs,300);
+    await id('newCueScene').click();await id('cueName').fill('茶会');
+    await id('cueKeywords').fill('冷泡茶\n盖碗');await id('cuePhrases').fill('好。');
+    await id('saveCues').click();await has('cueState','第 1 句');assert.equal(cues.revision,1);
+    await id('cuePhrases').fill('好呀，我来看看。\n把茶杯拿过来啦。');
+    await id('cuePhrases').evaluate(t=>t.setSelectionRange(t.value.length,t.value.length));
+    await id('cueListen').click();await has('cuePreviewState','第 2 句 · 把茶杯拿过来啦。');
+    assert.deepEqual(previewed,['把茶杯拿过来啦。']);assert.equal(cues.revision,1);
+    assert(await id('cueAudio').evaluate(a=>a.duration>0&&a.readyState>=2));
+    acceptDialog=false;await id('cueScene').selectOption('chat');acceptDialog=true;
+    const newId=await id('cueScene').inputValue();assert.match(newId,/^scene-[a-f0-9-]+$/);assert.equal(await id('cueName').inputValue(),'茶会');
+    await id('saveCues').click();await has('cueState','修订 2');
+    assert.deepEqual(cues.scenes.at(-1),{id:newId,name:'茶会',keywords:['冷泡茶','盖碗'],phrases:['好呀，我来看看。','把茶杯拿过来啦。'],waitMs:350,enabled:true});
+    await id('cueScene').selectOption('chat');await id('cueScene').selectOption(newId);
+    assert.equal(await id('cuePhrases').inputValue(),'好呀，我来看看。\n把茶杯拿过来啦。');
+    await id('cueEnabled').uncheck();await id('saveCues').click();await has('cueState','修订 3');assert.equal(cues.scenes.at(-1).enabled,false);
+    await id('cueName').fill('茶会本机草稿');cues.revision++;cues.scenes.at(-1).name='茶会远端';
+    await id('saveCues').click();await has('cueState','你的输入仍在');assert(await id('saveCues').isDisabled());
+    await view('tools');await view('filler');assert.equal(await id('cueName').inputValue(),'茶会本机草稿');
+    await id('reloadCues').click();await has('cueState','修订 4');assert.equal(await id('cueName').inputValue(),'茶会远端');
     await view('hotwords');await has('privateWordsPanel','版本 2');await id('words').fill('测试热词');await id('saveWords').click();await has('privateWordsPanel','草稿将新增：测试热词');await btn('将此草稿用于下一通').click();await has('privateWordsPanel','版本 3');assert.equal(published,1);
     for(const width of [360,390,768,1280]){
       await page.setViewportSize({width,height:844});

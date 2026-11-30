@@ -888,7 +888,8 @@ pub async fn prebuild_with(room_name: String, metadata: String) -> Result<Prebui
     }
     let personal_voice_key = if speech.is_some() {
         let slot = Arc::new(StdMutex::new(crate::filler::personal_cache::voice_key(&tts_cfg, None)));
-        crate::filler::personal_cache::spawn_prewarm(room_name.clone(), tts_cfg.clone(), slot.clone());
+        let (client, brain) = llm_inner.prewarm_parts();
+        crate::filler::personal_cache::spawn_prewarm(room_name.clone(), tts_cfg.clone(), slot.clone(), client, brain);
         Some(slot)
     } else {
         None
@@ -917,7 +918,7 @@ pub async fn prebuild_with(room_name: String, metadata: String) -> Result<Prebui
     );
     if let (Some(plan), Some(result)) = (&speech, &words) {
         if crate::personal_words::receipt(&room_name, result.as_ref().ok().map(|s| s.revision),
-            matches!(plan.stt.personal_route, crate::stt_volc::PersonalAsrRoute::Online)).is_err() {
+            matches!(plan.stt.personal_route, crate::stt_volc::PersonalAsrRoute::Online), &cfg, &stt_cfg.hotwords).is_err() {
             tracing::warn!("personal word revision receipt unavailable");
         }
     }

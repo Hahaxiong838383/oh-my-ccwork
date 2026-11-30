@@ -170,6 +170,11 @@
       "task": "X96 自然开机检查 SmartTube Beta 更新并在空闲桌面提示",
       "state": "keep",
       "until": "该分支用于追溯盒端现役更新提示组件；组件退役或发布来源迁移后复核归档。"
+    },
+    "personal/scene-library-20261130": {
+      "task": "私人场景衔接语、触发热词和正式通话配置管理",
+      "state": "keep",
+      "until": "本轮用户体验与发布回执核对完成后复查工作树、归档。"
     }
   },
   "releases": {

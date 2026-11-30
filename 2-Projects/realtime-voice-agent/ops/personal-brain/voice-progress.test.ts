@@ -112,3 +112,35 @@ test('default wait windows shorten slow chat and search waits while fast replies
   assert.equal(reply, '现在是北京时间十二点。');
   assert.deepEqual(out, ['现在是北京时间十二点。']);
 });
+
+test('keyword chooses a custom scene; real search overrides it; cancelling and fast replies do not emit receipts',async()=>{
+  const {applySceneLibrary,applyVoiceCues,defaultVoiceCues}=await import('./voice-progress.js');
+  const {fromLegacy,prewarmPhrases,matchScene}=await import('./cue-scenes.js');
+  const lib=fromLegacy(defaultVoiceCues);
+  const local={id:'rainbow',name:'虹',keywords:['故事','讲故事','彩虹故事'],phrases:['我来听听彩虹的声音。'],waitMs:100,enabled:true};
+  lib.scenes.push(local);
+  assert.equal(matchScene(lib.scenes,'我要讲故事').scene.id,'rainbow');
+  assert.equal(matchScene(lib.scenes,'说个普通话题').scene.id,'chat');
+  const prewarm=prewarmPhrases(lib).phrases;
+  assert(prewarm.includes(local.phrases[0]));
+  assert(prewarm.indexOf(local.phrases[0]) < prewarm.indexOf(defaultVoiceCues.chat[1]));
+  applySceneLibrary(lib);
+  try{
+    for (const mode of ['slow','search','fast','brief','off']) {
+      if(mode==='off'){applySceneLibrary({...lib,scenes:lib.scenes.map(s=>({...s,enabled:false}))});}
+      const out:string[]=[], receipts:any[]=[];
+      await withVoiceProgress(testRoom+mode,async(say,search,suppress)=>{
+        if(mode==='search')search();
+        if(mode==='brief')suppress();
+        if(mode!=='fast') await delay(40);
+        await say('这里就是我的回复。');
+      },async text=>{out.push(text);},signal(),{chatWaitMs:10,searchWaitMs:10,text:'来聊彩虹故事',onCue:c=>receipts.push(c)});
+      if(mode==='slow'||mode==='search'){
+        assert.equal(out.length,2);assert.equal(receipts.length,1);
+        assert.equal(receipts[0].sceneId,mode==='slow'?'rainbow':'search');
+        assert.equal(receipts[0].keyword,mode==='slow'?'彩虹故事':null);
+        assert.equal(receipts[0].phrase,out[0]);
+      }else{assert.deepEqual(out,['这里就是我的回复。']);assert.equal(receipts.length,0);}
+    }
+  }finally{applyVoiceCues(defaultVoiceCues);}
+});

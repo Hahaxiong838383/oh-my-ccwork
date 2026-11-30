@@ -21,6 +21,7 @@ globalThis.fetch=async(input,init)=>{
   assert.equal(new URL(input).hostname,'whitebox.invalid');
   const body=JSON.parse(init.body);
   if(body.stream===false)return Response.json({choices:[{message:{content:'{}'}}]});
+  if (body.messages.at(-1)?.content.includes('验收彩虹')) await wait(250);
   const data=JSON.stringify({choices:[{delta:{content:'从前，一朵小浪花找到了灯塔。'},finish_reason:'stop'}]});
   return new Response('data: '+data+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
 };
@@ -38,6 +39,28 @@ try {
     const r=await fetchLocal(base+'/internal/console/whitebox/'+room+query,{headers:{authorization:'Bearer '+key}});
     assert.equal(r.status,200);return r.json();
   }
+  const wHeads={authorization:'Bearer '+worker};
+  assert.equal((await fetchLocal(base+'/v1/cue-phrases')).status,401);
+  const cfgURL=base+'/internal/console/cue-scenes', manage={authorization:'Bearer '+key,'Content-Type':'application/json'};
+  const lib=await (await fetchLocal(cfgURL,{headers:manage})).json();
+  const custom={id:'rainbow',name:'彩虹',keywords:['验收彩虹'],phrases:['我来聊一聊彩虹。'],waitMs:100,enabled:true};
+  const filler=Array.from({length:18},(_,i)=>({id:'fixture'+i,name:'临时'+i,keywords:['临时'+i],enabled:false,
+    waitMs:350,phrases:Array(12).fill('测试一下超出旧限制的请求体。')}));
+  const payload=JSON.stringify({...lib,scenes:[...lib.scenes,...filler,custom]});
+  assert(Buffer.byteLength(payload)>8192);
+  const changed=await fetchLocal(cfgURL,{method:'PUT',headers:manage,body:payload});assert.equal(changed.status,200);
+  assert.equal((await fetchLocal(cfgURL,{method:'PUT',headers:manage,body:payload})).status,409);
+  const warm=await (await fetchLocal(base+'/v1/cue-phrases',{headers:wHeads})).json();
+  assert.equal(warm.revision,lib.revision+1);assert(warm.phrases.includes(custom.phrases[0]));assert(!warm.phrases.includes(filler[0].phrases[0]));
+  const room='pv-'+randomBytes(16).toString('hex');
+  const stream=await fetchLocal(base+'/v1/chat/completions?room='+room,{method:'POST',headers:{...wHeads,'x-personal-turn':'11','content-type':'application/json'},
+    body:JSON.stringify({stream:true,store:true,messages:[{role:'user',content:'我们聊聊验收彩虹吧。'}]})});
+  assert.equal(stream.status,200);assert((await stream.text()).includes(custom.phrases[0]));
+  const seen=(await white(room)).turns[0];
+  assert.equal(seen.voiceTurn,11);
+  assert.deepEqual([seen.cue.sceneId,seen.cue.keyword,seen.cue.phrase,seen.cue.trigger,seen.cue.revision],
+    ['rainbow','验收彩虹',custom.phrases[0],'keyword',warm.revision]);
+  assert(!seen.reply.text.includes(custom.phrases[0]));
   const missing=await fetchLocal(base+'/internal/console/whitebox/other',{headers:{authorization:'Bearer '+key}});assert.equal(missing.status,404);
   const unauthorized=await fetchLocal(base+'/internal/console/whitebox/'+first);assert.equal(unauthorized.status,401);
   await say(first,'记住，我的书签是月牙。',3);

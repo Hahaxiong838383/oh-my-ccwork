@@ -360,11 +360,18 @@ pub mod personal_cache {
     const MAX_CLIP_BYTES: usize = 512_000;
     const PREWARM_PHRASE_TIMEOUT: Duration = Duration::from_secs(15);
 
+    #[derive(serde::Deserialize)]
+    struct Catalog {
+        revision: u64,
+        phrases: Vec<String>,
+    }
+
     #[derive(Default)]
     pub(crate) struct Store {
         entries: HashMap<(String, String), Arc<Vec<u8>>>,
         order: VecDeque<(String, String)>,
         in_flight: HashSet<String>,
+        catalog: Option<Catalog>,
     }
 
     impl Store {
@@ -392,16 +399,20 @@ pub mod personal_cache {
             true
         }
 
-        pub(crate) fn missing_phrases(&self, voice_key: &str) -> Vec<&'static str> {
-            PHRASES
-                .iter()
-                .copied()
-                .filter(|phrase| !self.entries.contains_key(&(voice_key.to_string(), (*phrase).to_string())))
-                .collect()
+        fn configure(&mut self, catalog: Catalog) {
+            if self.catalog.as_ref().is_none_or(|c| c.revision <= catalog.revision) {
+                self.catalog = Some(catalog);
+            }
         }
 
-        fn try_start_prewarm(&mut self, voice_key: &str) -> Option<Vec<&'static str>> {
-            let missing = self.missing_phrases(voice_key);
+        fn try_start_prewarm(&mut self, voice_key: &str) -> Option<Vec<String>> {
+            // Bound startup synthesis costs even if the owner creates many scenes.
+            let choices: Vec<_> = match &self.catalog {
+                Some(c) => c.phrases.iter().take(12).map(String::as_str).collect(),
+                None => PHRASES.to_vec(),
+            };
+            let missing: Vec<_> = choices.into_iter()
+                .filter(|p| self.get(voice_key, p).is_none()).map(str::to_owned).collect();
             if missing.is_empty() || !self.in_flight.insert(voice_key.to_string()) {
                 return None;
             }
@@ -436,6 +447,11 @@ pub mod personal_cache {
 
     pub fn is_phrase(text: &str) -> bool {
         let t = text.trim();
+        if let Ok(state) = store().lock() {
+            if let Some(catalog) = &state.catalog {
+                return catalog.phrases.iter().any(|p| p == t);
+            }
+        }
         PHRASES.contains(&t)
     }
 
@@ -585,8 +601,23 @@ pub mod personal_cache {
         room: String,
         tts_cfg: TtsCfg,
         voice_slot: Arc<Mutex<Option<String>>>,
+        client: reqwest::Client,
+        brain: crate::llm::LlmConfig,
     ) {
         tokio::spawn(async move {
+            if crate::personal::voice_brain(&brain) {
+                let url = format!("{}/cue-phrases", brain.base_url.trim_end_matches('/'));
+                let catalog = async {
+                    client.get(url).bearer_auth(&brain.api_key).timeout(Duration::from_secs(2))
+                        .send().await?.error_for_status()?.json::<Catalog>().await
+                }.await;
+                match catalog {
+                    Ok(c) if c.phrases.len() <= 384 => {
+                        if let Ok(mut state) = store().lock() { state.configure(c); }
+                    }
+                    _ => warn!(room = %room, "personal cue catalog unavailable"),
+                }
+            }
             let vk = match &tts_cfg {
                 TtsCfg::PersonalLocal(base) => {
                     let reported = personal_local_speech::prewarm_and_voice(base).await;
@@ -610,7 +641,8 @@ pub mod personal_cache {
             };
             let _guard = InFlightGuard(vk.clone());
             let mut warmed = 0usize;
-            for phrase in missing {
+            let total = missing.len();
+            for phrase in &missing {
                 match tokio::time::timeout(
                     PREWARM_PHRASE_TIMEOUT,
                     synth_one_detached(&tts_cfg, &vk, phrase),
@@ -634,7 +666,7 @@ pub mod personal_cache {
                 room = %room,
                 voice = %vk,
                 warmed,
-                total = PHRASES.len(),
+                total,
                 "personal filler cache prewarmed"
             );
         });
