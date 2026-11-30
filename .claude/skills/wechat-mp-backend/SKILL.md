@@ -224,6 +224,39 @@ JSON.stringify({visible: ta.offsetParent !== null, val: ta.value.slice(0,20)})
 
 保存后**回读验证**：页面「服务器域名」表格里三行都应显示 `https://bridge.hahaxiong.cc`，且「本月还可修改」次数减 1。
 
+## 六·补·零、★ 名称审核期间简称被锁死（重要顺序规则）
+
+后台 `<a class="table_btn_disabled">` 是**禁用态**，点了没任何反应（不是坐标问题、不是选择器问题）。
+
+**实测**：提交名称修改（16:02）后回看列表：
+
+```json
+links[0] 名称  修改  class=table_btn_disabled   ← 审核中，锁
+links[1] 简称  修改  class=table_btn_disabled   ← 同一把锁，也锁
+links[2] 头像  修改  class=""                    ← 可用
+links[3] 介绍  修改  class=""                    ← 可用
+```
+
+**规则**：**名称审核期间，名称和简称两个字段一起锁死**，只锁这两个。
+
+**正确顺序**：
+
+1. 先改**名称**（提交 → 扫码验证 → 审核中）
+2. **等 7 个工作日**审核通过
+3. 再改**简称**
+
+**反了就要等**：先改简称再改名称没问题；但名称一提交，简称就动不了了。
+
+**另一个好消息**：名称「审核中」时后台显示「当前还能修改 1 次」——**审核期间不扣次数，只有审核通过才扣**。所以被拒不亏。
+
+**判断禁用态的方法**（不要靠点不动猜）：
+
+```js
+Array.from(document.querySelectorAll("a"))
+  .filter(e => e.textContent.trim() === "修改")
+  .map((e,i) => ({i, disabled: (e.className||"").includes("disabled"), href: e.getAttribute("href")}))
+```
+
 ## 六·补、改「小程序简介」（介绍字段）
 
 路径：设置 → 基本设置 → 「介绍」行 → 修改
