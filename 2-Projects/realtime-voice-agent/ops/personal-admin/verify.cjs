@@ -84,10 +84,14 @@ async function verify() {
     const wordState=await open('hotwords','/api/word-publications');
     assert.ok(Number.isSafeInteger(wordState.current.revision));
     await page.waitForFunction(n=>document.getElementById('privateWordsPanel').textContent.includes('版本 '+n),wordState.current.revision);
-    const cues=await open('filler','/api/brain/voice-cues');
+    const cues=await open('filler','/api/brain/cue-scenes');
     assert.ok(Number.isSafeInteger(cues.revision));
     await page.waitForFunction(rev=>document.getElementById('cueState').textContent.includes('修订 '+rev),cues.revision);
-    assert.equal(await page.locator('#chatWait').inputValue(),String(cues.chatWaitMs));
+    const selected=await page.locator('#cueScene').inputValue();
+    const scene=cues.scenes.find(s=>s.id===selected);
+    assert.equal(await page.locator('#cueWait').inputValue(),String(scene.waitMs));
+    assert.equal(await page.locator('#cuePhrases').inputValue(),scene.phrases.join('\n'));
+    assert.equal(await page.locator('#cueScene option').count(),cues.scenes.length);
     await open('operations','/api/operations');
     await page.waitForFunction(()=>document.getElementById('opsTime').textContent.startsWith('采样时间'));
     const devices=(await read('devices')).devices;

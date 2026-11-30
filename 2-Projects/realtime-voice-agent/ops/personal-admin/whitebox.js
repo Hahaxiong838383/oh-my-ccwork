@@ -166,6 +166,11 @@ function evidence(t, id) {
     if(id==='context')return hit('同通反馈关联','事件同时保留被评价的回复和反馈原话。',{replyId:t.reply.id,eventIds:list.map(g=>g.id)},records);
     return change(list.length+' 条事件','核对下列事件中的原回答、反馈原话和撤回状态。登记样例后，后续是否实际选入仍需另有回执。',{replyId:t.reply.id,eventIds:list.map(g=>g.id)},records);
   }
+  if(id==='audio' && t.cue) {
+    const cue=t.cue;
+    const reason=cue.trigger==='lookup'?'已进入联网查询':cue.trigger==='keyword'?'命中场景词「'+cue.keyword+'」':'日常对话等待';
+    return hit(cue.sceneName,reason+'。大脑已向语音流发出「'+cue.phrase+'」。',{...cue,replyId:t.reply.id,postFillerAudioMs:timing.post_filler_audio??null});
+  }
   const stage={asr:'asr_final',control:'commit',tts:'first_audio',audio:'post_filler_audio'};
   if(id==='timing')return Object.values(stage).some(field=>finite(timing[field]))||finite(timing.speakable)
     ? hit('阶段采样','时间通过房间和 Worker 轮次精确关联。两个计时起点在图中分组显示。',timing) : miss('当前回复缺少可关联的 Worker 时间采样。');

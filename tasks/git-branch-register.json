@@ -170,6 +170,11 @@
       "task": "X96 自然开机检查 SmartTube Beta 更新并在空闲桌面提示",
       "state": "keep",
       "until": "该分支用于追溯盒端现役更新提示组件；组件退役或发布来源迁移后复核归档。"
+    },
+    "personal/scene-library-20261130": {
+      "task": "私人场景衔接语、触发热词和正式通话配置管理",
+      "state": "keep",
+      "until": "本轮用户体验与发布回执核对完成后复查工作树、归档。"
     }
   },
   "releases": {
@@ -307,12 +312,12 @@
     },
     "personal-admin": {
       "scope": "personal-voice",
-      "source_commit": "5f2f9935f2b8365cc3b36cdc6834786526edf657",
-      "source_ref": "refs/tags/release/personal-voice/whitebox-v3-20261128",
+      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+      "source_ref": "refs/tags/release/personal-voice/scene-library-20261130",
       "maintainer_branch": "main",
-      "sha256": "530891b50482095a3bc4bf8719cd97fbfe81c3b94a5ce32d825d38f10b327bfb",
+      "sha256": "674842d038ec4240d151bb71f9a66111dc25c9920ff117d1ef6624fcd1dde851",
       "proof": {
-        "object": "553db6efc33b1ce453421c03a85b095f4a3d86b6:2-Projects/realtime-voice-agent/docs/personal-whitebox-v3-release-20261128.json",
+        "object": "b50f93d90ddcbb780cd903473cff427d68483963:2-Projects/realtime-voice-agent/docs/personal-scene-library-release-20261130.json",
         "keys": [
           "deployments",
           "personal-admin"
@@ -322,12 +327,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "5f2f9935f2b8365cc3b36cdc6834786526edf657",
-      "source_ref": "refs/tags/release/personal-voice/whitebox-v3-20261128",
+      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+      "source_ref": "refs/tags/release/personal-voice/scene-library-20261130",
       "maintainer_branch": "main",
-      "sha256": "427e413a1c2e853ce04ea23aaf301df606ebbf52b1f5e90ba2fceb23cae350b9",
+      "sha256": "63d1fa54153283563cedc3fa02bf4e09751f878f5f8a91f32826f352bce3a193",
       "proof": {
-        "object": "553db6efc33b1ce453421c03a85b095f4a3d86b6:2-Projects/realtime-voice-agent/docs/personal-whitebox-v3-release-20261128.json",
+        "object": "b50f93d90ddcbb780cd903473cff427d68483963:2-Projects/realtime-voice-agent/docs/personal-scene-library-release-20261130.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -337,12 +342,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "5f2f9935f2b8365cc3b36cdc6834786526edf657",
-      "source_ref": "refs/tags/release/personal-voice/whitebox-v3-20261128",
+      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+      "source_ref": "refs/tags/release/personal-voice/scene-library-20261130",
       "maintainer_branch": "main",
-      "sha256": "5d72a19726c4f6db686c8117fc0cb89235df2b2bea5ab2dccf093297eab9838f",
+      "sha256": "f01aaa41546f4e37962c7cf66a7e57b96b55a044a93fb336d1e0b986a32b49d2",
       "proof": {
-        "object": "553db6efc33b1ce453421c03a85b095f4a3d86b6:2-Projects/realtime-voice-agent/docs/personal-whitebox-v3-release-20261128.json",
+        "object": "b50f93d90ddcbb780cd903473cff427d68483963:2-Projects/realtime-voice-agent/docs/personal-scene-library-release-20261130.json",
         "keys": [
           "deployments",
           "personal-worker"

@@ -63,7 +63,7 @@ impl WordSnapshot {
     }
 }
 
-pub fn receipt(room: &str, revision: Option<u64>, cloud_asr: bool) -> io::Result<()> {
+pub fn receipt(room: &str, revision: Option<u64>, cloud_asr: bool, config: &PipelineConfig, recognition: &[String]) -> io::Result<()> {
     let Some(status) = std::env::var_os("PERSONAL_STATUS_FILE") else {
         return Ok(());
     };
@@ -73,7 +73,18 @@ pub fn receipt(room: &str, revision: Option<u64>, cloud_asr: bool) -> io::Result
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    let value = serde_json::json!({"at":at,"revision":revision,"cloudAsr":cloud_asr,"room":room});
+    let sorted = |words: &std::collections::HashSet<String>| {
+        let mut values: Vec<_> = words.iter().cloned().collect();
+        values.sort();
+        values
+    };
+    let value = serde_json::json!({
+        "at":at,"revision":revision,"cloudAsr":cloud_asr,"room":room,
+        "effective":{"interrupt":sorted(&config.hotwords),"exit":sorted(&config.exit_hotwords),
+            "backchannel":sorted(&config.backchannel.words),"recognition":recognition},
+        "builtInStop":sorted(&crate::personal::stop_words()),
+        "environmentBackchannel":sorted(&BackchannelCfg::from_env().words),
+    });
     let result = fs::write(&tmp, value.to_string()).and_then(|_| fs::rename(&tmp, path));
     if result.is_err() {
         let _ = fs::remove_file(tmp);

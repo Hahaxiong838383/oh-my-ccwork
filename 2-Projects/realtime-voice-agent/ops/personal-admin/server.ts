@@ -35,7 +35,9 @@ app.use('*',async(c,next)=>{
   if (c.req.method!=='GET' && c.req.header('X-Voice-Admin')!=='1') return c.json({error:'请求来源无效'},403);
   await next();
 });
-app.use('/api/*',bodyLimit({maxSize:16384}));
+const ordinaryBody = bodyLimit({maxSize:16384});
+const sceneBody = bodyLimit({maxSize:256*1024});
+app.use('/api/*',(c,next)=>(c.req.path==='/api/brain/cue-scenes' ? sceneBody : ordinaryBody)(c,next));
 app.get('/',c=>c.html(page));
 function ownerSignedIn(c:Context) {
   return (sessions.get(getCookie(c,'voice_owner') || '') || 0) > Date.now();
@@ -206,9 +208,9 @@ const checkDeviceOrigin = (c: {req: {url: string; header: (name: string) => stri
   isSameOriginRequest(c.req.url, c.req.header('Origin'), c.req.header('Sec-Fetch-Site'), process.env.TALK_SITE_ORIGIN);
 // Only the owner console session is allowed to exercise these private brain routes.
 const consoleRoutes: Record<string,RegExp> = {
-  GET: /^(?:whitebox\/[A-Za-z0-9_-]{1,128}|overview|activity|memories|memories\/[a-f0-9]{64}|turns\/[A-Za-z0-9_-]{1,128}\/memories|extractions|growth\/snapshots|growth|search|tools\/history|voice-cues|conversations\/[A-Za-z0-9_-]{1,128})$/,
+  GET: /^(?:whitebox\/[A-Za-z0-9_-]{1,128}|overview|activity|memories|memories\/[a-f0-9]{64}|turns\/[A-Za-z0-9_-]{1,128}\/memories|extractions|growth\/snapshots|growth|search|tools\/history|voice-cues|cue-scenes|conversations\/[A-Za-z0-9_-]{1,128})$/,
   POST: /^(?:memory-preview|memories|memories\/[a-f0-9]{64}\/review|growth\/[A-Za-z0-9_-]{1,128}\/revoke)$/,
-  PUT: /^(?:tools|style|voice-cues|memories\/[A-Za-z0-9:._-]{1,180})$/,
+  PUT: /^(?:tools|style|voice-cues|cue-scenes|memories\/[A-Za-z0-9:._-]{1,180})$/,
   DELETE: /^memories\/[A-Za-z0-9:._-]{1,180}$/,
 };
 app.use('/api/word-publications',async(c,next)=>{if(!checkDeviceOrigin(c))return c.json({error:'请求来源无效'},403);await next();});
@@ -277,6 +279,26 @@ app.post('/api/devices/:id/command', async c => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({error:'请求无效'}, 400);
   try { return c.json(await sendDeviceCommand(NIGHT_BRIDGE_SOCKET, c.req.param('id'), (body as Record<string, unknown>).action)); }
   catch (error) { return nightBridgeFail(c, error); }
+});
+app.post('/api/cue-preview',async c=>{
+  if (!checkDeviceOrigin(c)) return c.json({error:'请求来源无效'},403);
+  const body=await c.req.json().catch(()=>null);
+  const text=typeof body?.text==='string' ? body.text.trim() : '';
+  if (!text || [...text].length>40) return c.json({error:'请选择一条 1 至 40 字的短语'},400);
+  try {
+    const res=await voiceRequest('/v1/tts','POST',{text});
+    const size=Number(res.headers.get('X-Audio-Bytes'));
+    if (!res.ok || size<=0 || size>4_000_000 || size%2!==0 || res.headers.get('X-Sample-Rate')!=='24000') throw Error();
+    const pcm=Buffer.from(await res.arrayBuffer());
+    if (pcm.length!==size) throw Error();
+    const header=Buffer.alloc(44);
+    header.write('RIFF');header.writeUInt32LE(36+size,4);header.write('WAVEfmt ',8);
+    header.writeUInt32LE(16,16);header.writeUInt16LE(1,20);header.writeUInt16LE(1,22);
+    header.writeUInt32LE(24000,24);header.writeUInt32LE(48000,28);
+    header.writeUInt16LE(2,32);header.writeUInt16LE(16,34);header.write('data',36);
+    header.writeUInt32LE(size,40);
+    return new Response(new Uint8Array(Buffer.concat([header,pcm])),{headers:{'Content-Type':'audio/wav','Cache-Control':'no-store'}});
+  } catch {return c.json({error:'本地短语试听暂时不可用'},503);}
 });
 app.post('/api/voices/preview',async c=>{
   const data=await c.req.json().catch(()=>({}));

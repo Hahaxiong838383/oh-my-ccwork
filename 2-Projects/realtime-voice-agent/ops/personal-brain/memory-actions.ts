@@ -1,3 +1,4 @@
+import type {CueReceipt} from './cue-scenes.js';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -148,6 +149,8 @@ export class PersonalMemoryActions {
         CREATE INDEX IF NOT EXISTS personal_trace_voice_turn ON personal_turn_trace(account_id,session_id,voice_turn)
           WHERE voice_turn IS NOT NULL;
         CREATE TABLE IF NOT EXISTS personal_whitebox_retired(account_id TEXT NOT NULL,msg_id TEXT NOT NULL,PRIMARY KEY(account_id,msg_id))`);
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('personal_turn_trace') WHERE name='cue_json'").get())
+        this.db.exec('ALTER TABLE personal_turn_trace ADD COLUMN cue_json TEXT');
       // Pre-upgrade masks did not distinguish a newly written fact from an erased source.
       if (!hadRetirementLedger) this.db.exec('INSERT OR IGNORE INTO personal_whitebox_retired SELECT account_id,msg_id FROM personal_history_mask');
       this.db.exec('COMMIT');
@@ -157,6 +160,11 @@ export class PersonalMemoryActions {
   recordTrace(room:string,userId:string,replyId:string,route:string,voiceTurn:number|null,style:string|null) {
     this.db.prepare('INSERT INTO personal_turn_trace(account_id,session_id,user_id,reply_id,route,voice_turn,style) VALUES(?,?,?,?,?,?,?)')
       .run(this.owner,room,userId,replyId,route,voiceTurn,style);
+  }
+
+  recordCue(room:string,replyId:string,cue:CueReceipt) {
+    this.db.prepare('UPDATE personal_turn_trace SET cue_json=? WHERE account_id=? AND session_id=? AND reply_id=?')
+      .run(JSON.stringify(cue),this.owner,room,replyId);
   }
 
   recordRecall(replyId:string, selection?:{memoryIds:string[];sourceIds:string[]},direct=false) {

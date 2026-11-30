@@ -28,7 +28,8 @@ button.light,a.action{color:#294c42}.workspace{grid-template-columns:188px minma
 @media(max-width:850px){.workspace{grid-template-columns:minmax(0,1fr)}.bar{min-height:52px}.runtime{margin:10px 0}.mem-work{grid-template-columns:minmax(210px,.85fr) minmax(255px,1.2fr)}}
 @media(max-width:680px){.mem-work{display:block;min-height:0}.mem-choice{min-height:60px}.mem-list{border-right:none}.mem-detail{padding:13px 12px}.mem-work:not(.has-detail) .mem-detail,.mem-work.has-detail .mem-list{display:none}.mem-back:not([hidden]){display:inline-flex!important}.mem-counts{gap:6px;margin:10px 0}.mem-counts button{padding:9px 8px}.mem-counts button::after{top:12px;right:8px;width:5px;height:5px}.mem-counts strong{font-size:21px}.mem-title{align-items:flex-start}.mem-title .actions{gap:5px}.mem-title button{font-size:13px;padding:6px 10px;min-height:36px}.mem-stats{grid-template-columns:1fr 1fr}.mem-splitform{grid-template-columns:1fr;gap:0}.mem-form{padding:10px}.mem-filters{width:100%}.mem-detail h3{font-size:20px}.mem-tabs{margin-top:8px}.mem-detail button{min-height:42px}.mem-detail .mem-back{margin-bottom:8px}}
 #msg:not(:empty){position:fixed;right:clamp(14px,3.6vw,54px);bottom:15px;max-width:min(530px,calc(100vw - 28px));margin:0;padding:9px 15px;background:#183c32;color:#fff;border-radius:8px;box-shadow:0 3px 12px #142c261f;z-index:5;pointer-events:none}.mem-chart .mem-help{margin-block:9px 14px}
-.open-brain-map{font:inherit;color:inherit;text-decoration:underline;text-underline-offset:3px}.tabs .open-brain-map{padding:.6rem .8rem;display:block;text-decoration:none;font-weight:650}.open-brain-map:hover,.open-brain-map:focus-visible{text-decoration:underline}</style></head><body>
+.open-brain-map{font:inherit;color:inherit;text-decoration:underline;text-underline-offset:3px}.tabs .open-brain-map{padding:.6rem .8rem;display:block;text-decoration:none;font-weight:650}.open-brain-map:hover,.open-brain-map:focus-visible{text-decoration:underline}.cue-picker,.cue-head,.cue-secondary{display:flex;align-items:center;gap:12px}.cue-picker select,.cue-head>div{flex:1;min-width:0}.cue-picker button,.cue-secondary button{flex:none}#cueEditor{margin:16px 0 0;padding:0;border:0;min-width:0}.cue-head{align-items:flex-end}.cue-toggle{display:inline-flex;align-items:center;gap:8px;min-height:44px;white-space:nowrap;margin:0}.cue-toggle input{width:1.1rem;height:1.1rem;accent-color:var(--violet)}.cue-wait{max-width:10em}.cue-head+p,.cue-secondary{margin-top:12px}.cue-secondary,.cue-legacy{border-top:1px solid var(--line);padding-top:14px}.cue-legacy{margin-top:16px}.cue-legacy summary{cursor:pointer;color:var(--muted)}#cueForm small{font-weight:400}#cueState{overflow-wrap:anywhere}@media(max-width:560px){.cue-secondary{flex-wrap:wrap}.cue-picker{gap:6px}.cue-picker button{padding-inline:9px}}
+</style></head><body>
 <header><div class="bar"><div class="identity"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>小可私人管理</div><div class="actions" id="ownerLinks" hidden><a class="action" href="/talk/">打开对话 ↗</a><button class="light" id="logout">退出</button></div></div></header>
 <main>
 <section id="login" class="card"><h1>管理员登录</h1><form id="signin"><label for="pass">管理员口令</label><input id="pass" type="password" autocomplete="current-password" required><div class="actions"><button>登录工作室</button></div></form></section>
@@ -120,11 +121,20 @@ button.light,a.action{color:#294c42}.workspace{grid-template-columns:188px minma
 </div>
 </div>
 <div class="inside" id="hotwords" hidden><h2>热词管理</h2><div id="privateWordsPanel"></div><p class="sub">编辑词表后可查看私人通话支持的发布范围。私人语音保留内置打断指令。</p><label for="kind">词表</label><select id="kind"><option value="asr">语音识别</option><option value="interrupt">打断</option><option value="exit">退出</option><option value="device_asr">设备指令</option><option value="backchannel">播放中附和</option></select><label for="words">每行一个词</label><textarea id="words" rows="5"></textarea><p class="diff" id="diff"></p><div class="actions"><button id="saveWords">保存草稿</button><small id="edited"></small></div></div>
-<div class="inside" id="filler" hidden><h2>通话衔接语</h2><p class="sub">个人大脑按下次对话轮次读取。每行一句，清空一类可停用该类。</p>
-<form id="cueForm"><div class="grid"><div><label for="chatCues">日常对话短语</label><textarea id="chatCues" rows="4" disabled></textarea><label for="chatWait">日常等待（毫秒）</label><input id="chatWait" type="number" min="100" max="3000" step="1" required disabled></div>
-<div><label for="searchCues">联网查询短语</label><textarea id="searchCues" rows="4" disabled></textarea><label for="searchWait">查询等待（毫秒）</label><input id="searchWait" type="number" min="100" max="3000" step="1" required disabled></div></div>
-<div class="actions"><button id="saveCues" type="submit" disabled>应用到对话</button><button type="button" class="light" data-reload>重读衔接语</button></div><p id="cueState" class="subtle" role="status"></p></form>
-<h3>按风格设置的概率草稿</h3><p class="sub">单独保存在后台；当前私人通话尚未加载此组概率。</p><div class="grid" id="probs"></div><div class="actions"><button id="saveProbs">写入后台</button></div><p class="readout">保存草稿后可重新读取。</p></div>
+<div class="inside" id="filler" hidden><div class="spread"><h2>通话衔接语</h2><button id="reloadCues" type="button" class="light">重读场景</button></div>
+<label for="cueScene">对话场景</label><div class="cue-picker"><select id="cueScene" disabled></select><button type="button" id="newCueScene" class="light" disabled>新建场景</button></div>
+<form id="cueForm"><fieldset id="cueEditor" disabled><div class="cue-head"><div><label for="cueName">场景名称</label><input id="cueName" maxlength="32" required autocomplete="off"></div>
+<label class="cue-toggle" for="cueEnabled"><input type="checkbox" id="cueEnabled">启用场景</label></div>
+<p id="cueMatch" class="subtle"></p><div id="cueKeywordBox"><label for="cueKeywords">场景热词 <small>每行一个</small></label><textarea id="cueKeywords" rows="3" placeholder="例如，聊剧本" aria-describedby="cueMatch"></textarea></div>
+<label for="cuePhrases">衔接短语 <small>每行一句</small></label><textarea id="cuePhrases" rows="5" placeholder="我来想一想。" aria-describedby="cuePhraseHint"></textarea>
+<p id="cuePhraseHint" class="subtle">每句 6–40 字，末尾用句号、问号或叹号。每个场景最多 12 句。</p>
+<div class="actions"><button id="cueListen" class="light" type="button">试听光标所在行</button><small>使用飞牛当前本地音色，可试听未保存的短语。</small></div>
+<audio id="cueAudio" controls hidden aria-label="衔接短语试听"></audio><p id="cuePreviewState" class="subtle" role="status"></p>
+<label for="cueWait">等多久再说衔接语（毫秒）</label><input id="cueWait" class="cue-wait" type="number" min="100" max="3000" step="1" required>
+<p class="subtle">正文先准备好时，小可直接回答。</p></fieldset>
+<div class="actions"><button id="saveCues" type="submit" disabled>保存并应用到通话</button><span id="cueState" class="subtle" role="status"></span></div>
+</form><div class="cue-secondary"><p class="subtle">场景热词匹配已识别的原话。需要改善人名、专有词的语音识别时，可另行配置识别热词。</p><button type="button" class="light" id="cueToWords">打开热词管理</button></div>
+<details class="cue-legacy"><summary>历史风格概率草稿</summary><p class="subtle">仅保存在后台，私人通话使用上面的场景设置。</p><div class="grid" id="probs"></div><div class="actions"><button id="saveProbs">保存概率草稿</button></div></details></div>
 <section class="inside" id="diagnostics" hidden><h2>试问个人大脑</h2><p class="sub">可接着上一句追问，验证回答、工具和搜索来源。约 30 分钟无操作后上下文过期。试问与手机通话独立，不写入个人记忆。</p>
 <div class="records" id="testTurns" aria-label="本页试问记录"></div>
 <form id="diagnose"><label for="question">测试问题</label><input id="question" placeholder="例如，北京现在几点？" maxlength="600" required><div class="actions"><button id="ask">发送试问</button><button id="resetTest" type="button" class="light">新试问</button></div></form><p id="testStatus" class="subtle" role="status"></p></section></section></div>
@@ -138,7 +148,7 @@ const PHASE_LABELS={idle:'空闲',ready:'就绪',connecting:'连接中',connecte
 const ACTION_LABELS={sync_logs:'回传日志',check_update:'检查更新'};
 function showOwner(active){
   el('login').hidden=active;el('panel').hidden=!active;el('ownerLinks').hidden=!active;
-  if(!active){++viewSequence;++testSequence;setTestBusy(false);closeTranscript();resetMemoryView();memoryMode('library');savedBrain=null;latestOps=null;cueRevision=null;
+  if(!active){++viewSequence;++testSequence;setTestBusy(false);closeTranscript();resetMemoryView();memoryMode('library');savedBrain=null;latestOps=null;resetCueEditor();
     for(const id of ["turnTiming","privateWordsPanel","memoryRows","growthRows","searchRows","activityRows","overviewSummary","overviewDevices","overviewProviders","relationFacts","traitList","testTurns","testStatus"])el(id).replaceChildren();el("memoryText").value="";el("question").value="";
     clearInterval(interval);clearSample();deviceList=null;selectedDevice=null;deviceColorDrafts={};deviceFetchSeq++}
 }
@@ -146,11 +156,11 @@ function clearSample(){
   const audio=el('sample');audio.pause();audio.removeAttribute('src');audio.load();audio.hidden=true;
   if(sampleUrl)URL.revokeObjectURL(sampleUrl);sampleUrl=null;
 }
-async function api(path,method='GET',body){
-  const r=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json','X-Voice-Admin':'1'},
+async function api(path,method='GET',body,signal){
+  const r=await fetch('/api/'+path,{method,signal,headers:{'Content-Type':'application/json','X-Voice-Admin':'1'},
     body:body===undefined?undefined:JSON.stringify(body)});
-  if(!r.ok){if(r.status===401)showOwner(false);const err=await r.json().catch(()=>({}));throw Error(err.error||'请求失败')}
-  return path==='voices/preview'?r.blob():r.json();
+  if(!r.ok){if(r.status===401)showOwner(false);const err=await r.json().catch(()=>({}));throw Object.assign(Error(err.error||'请求失败'),{status:r.status})}
+  return path==='voices/preview'||path==='cue-preview'?r.blob():r.json();
 }
 function handle(fn){return async e=>{e.preventDefault();el('msg').textContent='';try{await fn()}catch(err){el('msg').textContent=err.message}}}
 function status(s){
@@ -1093,13 +1103,14 @@ async function loadCurrentView(){
     jobs.push(request('turn-timing',renderTiming,message=>empty('turnTiming',message)));
   }
   if(view==='activity')jobs.push(readActivity(sequence));
-  if(view==='filler')jobs.push(readCues(sequence));
+  if(view==='filler')jobs.push(readCues());
   await Promise.all(jobs);
 }
 function openView(name){
   if(name==='whitebox'){location.assign('/workbench');return;}
   const buttons=[...document.querySelectorAll('[data-view]')];
   if(!buttons.some(b=>b.dataset.view===name))return;
+  if(currentView==='filler'&&name!=='filler')stopCuePreview();
   if(currentView==='activity'&&name!=='activity')closeTranscript();
   if(currentView==='devices'&&name!=='devices'){el('deviceHistory').open=false;diagnosticsDevice=null;++diagnosticsSeq;}
   currentView=name;
@@ -1126,26 +1137,132 @@ el('toolForm').onsubmit=handle(async()=>{
 el('mobileView').onchange=()=>openView(el('mobileView').value);
 for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>openView(b.dataset.view);
 for(const b of document.querySelectorAll('[data-reload]'))b.onclick=handle(async()=>{b.disabled=true;try{await loadCurrentView();}finally{b.disabled=false;}});
-let cueRevision=null,transcriptSeq=0;
-const cueFields=['chatCues','searchCues','chatWait','searchWait'];
-function setCueAccess(on){for(const id of [...cueFields,'saveCues'])el(id).disabled=!on;}
-async function readCues(seq){
-  cueRevision=null;setCueAccess(false);
-  try{
-    const value=await api('brain/voice-cues');
-    if(seq!==viewSequence||el('panel').hidden)return;
-    if(!Array.isArray(value.chat)||!Array.isArray(value.search)||!Number.isSafeInteger(value.revision))throw Error('衔接语配置不完整');
-    cueRevision=value.revision;el('chatCues').value=value.chat.join('\n');el('searchCues').value=value.search.join('\n');
-    el('chatWait').value=value.chatWaitMs;el('searchWait').value=value.searchWaitMs;
-    el('cueState').textContent='大脑配置修订 '+cueRevision+' · 每类最多 12 句，每句 6 至 40 字（含句末标点）。';setCueAccess(true);
-  }catch(error){if(seq===viewSequence)el('cueState').textContent=error.message;}
+let transcriptSeq=0;
+let cueLibrary=null, cueId='', cueDirty=false, cueBusy=false, cueStale=false, cueRequest=0;
+function setCueControls(){
+  const ready=!!cueLibrary&&!cueBusy;
+  el('cueEditor').disabled=!ready;el('cueScene').disabled=!ready;
+  el('newCueScene').disabled=!ready||cueLibrary.scenes.length>=32;
+  el('saveCues').disabled=!ready||!cueDirty||cueStale;
+  el('reloadCues').disabled=cueBusy;
 }
+function resetCueEditor(){
+  stopCuePreview();
+  ++cueRequest;cueLibrary=null;cueId='';cueDirty=false;cueBusy=false;cueStale=false;
+  el('cueForm').reset();el('cueScene').replaceChildren();el('cueState').textContent='';setCueControls();
+}
+function showCue(scene,isNew=false){
+  stopCuePreview();
+  cueId=scene.id;cueDirty=isNew;cueStale=false;
+  const options=cueLibrary.scenes.map(s=>new Option(s.name+(s.enabled?'':' · 已停用'),s.id));
+  if(isNew)options.push(new Option('新场景 · 未保存',cueId));
+  el('cueScene').replaceChildren(...options);el('cueScene').value=cueId;
+  el('cueName').value=scene.name;el('cueEnabled').checked=scene.enabled;
+  el('cueWait').value=scene.waitMs;el('cueKeywords').value=scene.keywords.join('\n');
+  el('cuePhrases').value=scene.phrases.join('\n');
+  const fixed=cueId==='chat'||cueId==='search';
+  el('cueKeywordBox').hidden=fixed;
+  el('cueMatch').textContent=cueId==='chat'?'没有命中专属场景时，用这个场景接话。':cueId==='search'?'实际开始联网查询时，用这个场景接话。':'原话命中多个热词时，优先用最长的热词；同长度优先自建场景。最多 32 个热词。';
+  el('cueState').textContent=isNew?'新场景尚未保存。':'当前修订 '+cueLibrary.revision;setCueControls();
+}
+function discardCue(){
+  return !cueDirty||confirm('当前场景的修改尚未保存。放弃这些修改？');
+}
+async function readCues(force=false){
+  if(cueBusy||(!force&&cueDirty))return;
+  const request=++cueRequest;cueBusy=true;setCueControls();el('cueState').textContent='正在读取场景…';
+  try{
+    const library=await api('brain/cue-scenes');
+    if(request!==cueRequest)return;
+    if(!Number.isSafeInteger(library.revision)||!Array.isArray(library.scenes)||!library.scenes.length)throw Error('场景配置不完整');
+    cueLibrary=library;
+    showCue(library.scenes.find(s=>s.id===cueId)||library.scenes[0]);
+  }catch(error){if(request===cueRequest)el('cueState').textContent=error.message;}
+  finally{if(request===cueRequest){cueBusy=false;setCueControls();}}
+}
+el('cueScene').onchange=()=>{
+  const selected=el('cueScene').value;
+  if(!discardCue()){el('cueScene').value=cueId;return;}
+  showCue(cueLibrary.scenes.find(s=>s.id===selected));
+};
+el('newCueScene').onclick=()=>{
+  if(!discardCue())return;
+  showCue({id:'scene-'+crypto.randomUUID(),name:'',enabled:true,waitMs:350,keywords:[],phrases:[]},true);
+  el('cueName').focus();
+};
+el('reloadCues').onclick=()=>{if(discardCue())void readCues(true);};
+el('cueToWords').onclick=()=>openView('hotwords');
+let cuePreviewUrl='',cuePreviewRequest=null;
+function stopCuePreview(){
+  if(cuePreviewRequest){cuePreviewRequest.abort();cuePreviewRequest=null;}
+  const audio=el('cueAudio');
+  if(cuePreviewUrl){
+    audio.pause();audio.removeAttribute('src');audio.load();
+    URL.revokeObjectURL(cuePreviewUrl);cuePreviewUrl='';
+  }
+  audio.hidden=true;el('cuePreviewState').textContent='';
+}
+el('cueListen').onclick=async()=>{
+  stopCuePreview();
+  const field=el('cuePhrases'), pos=field.selectionStart;
+  const line=field.value.slice(0,pos).split('\n').length;
+  const text=(field.value.split('\n')[line-1]||'').trim();
+  const status=el('cuePreviewState');
+  if(!text||text.length>40){status.textContent='请将光标放在一行 1–40 字的短语上。';field.focus();return;}
+  const request=new AbortController();cuePreviewRequest=request;
+  status.textContent='正在生成第 '+line+' 句的本地音色试听…';
+  try{
+    const wav=await api('cue-preview','POST',{text},request.signal);
+    if(request.signal.aborted)return;
+    if(!wav.size||!wav.type.startsWith('audio/'))throw Error('试听未返回音频，请重试。');
+    const audio=el('cueAudio');
+    cuePreviewUrl=URL.createObjectURL(wav);audio.src=cuePreviewUrl;audio.hidden=false;
+    try{await audio.play();}
+    catch(e){if(e.name!=='NotAllowedError')throw e;}
+    if(!request.signal.aborted)status.textContent='第 '+line+' 句 · '+text;
+  }catch(error){
+    if(!request.signal.aborted){stopCuePreview();status.textContent=error.message||'音频播放失败，请重试。';}
+  }
+};
+el('cueAudio').onerror=()=>{
+  if(!cuePreviewUrl||el('cueAudio').currentSrc!==cuePreviewUrl)return;
+  stopCuePreview();el('cuePreviewState').textContent='音频播放失败，请重试。';
+};
+window.addEventListener('pagehide',stopCuePreview);
+el('cueForm').oninput=event=>{
+  if(event.target===el('cuePhrases'))stopCuePreview();
+  cueDirty=true;if(!cueStale)el('cueState').textContent='有修改尚未保存。';
+  setCueControls();
+};
+window.addEventListener('beforeunload',event=>{if(cueDirty){event.preventDefault();event.returnValue='';}});
 el('cueForm').onsubmit=handle(async()=>{
-  if(cueRevision===null)return;
-  const split=id=>el(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
-  const body={revision:cueRevision,chat:split('chatCues'),search:split('searchCues'),chatWaitMs:el('chatWait').valueAsNumber,searchWaitMs:el('searchWait').valueAsNumber};
-  setCueAccess(false);try{await api('brain/voice-cues','PUT',body);el('msg').textContent='已应用通话衔接语';await readCues(viewSequence);}
-  catch(error){setCueAccess(true);throw error;}
+  if(!cueLibrary||cueBusy||cueStale||!cueDirty)return;
+  const lines=id=>el(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const scene={id:cueId,name:el('cueName').value.trim(),enabled:el('cueEnabled').checked,
+    waitMs:el('cueWait').valueAsNumber,keywords:lines('cueKeywords'),phrases:lines('cuePhrases')};
+  const previous=cueLibrary.scenes;
+  const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/gu,'');
+  const invalid=(field,message)=>{el('cueState').textContent=message;el(field).focus();};
+  if(!scene.name||/[<>]/u.test(scene.name))return invalid('cueName','请输入有效的场景名称。');
+  if(previous.some(s=>s.id!==cueId&&normalize(s.name)===normalize(scene.name)))return invalid('cueName','已有同名场景，请换个名称。');
+  if(scene.keywords.length>32||scene.keywords.some(s=>s.length>32||/[\p{Cc}<>]/u.test(s)))
+    return invalid('cueKeywords','每个热词最多 32 字，每个场景最多 32 个热词。');
+  if(new Set(scene.keywords.map(normalize)).size!==scene.keywords.length)return invalid('cueKeywords','热词有重复，请合并后保存。');
+  if(scene.phrases.length>12)return invalid('cuePhrases','每个场景最多 12 句衔接短语。');
+  const badLine=scene.phrases.findIndex(s=>s.length<6||s.length>40||!/^[^\p{Cc}<>。！？!?]+[。！？!?]$/u.test(s));
+  if(badLine!==-1)return invalid('cuePhrases','第 '+(badLine+1)+' 句须为 6–40 字，整句末尾使用句号、问号或叹号。');
+  const scenes=previous.some(s=>s.id===cueId)?previous.map(s=>s.id===cueId?scene:s):[...previous,scene];
+  const request=++cueRequest;cueBusy=true;setCueControls();
+  try{
+    const library=await api('brain/cue-scenes','PUT',{revision:cueLibrary.revision,scenes});
+    if(request!==cueRequest)return;
+    cueLibrary=library;
+    showCue(library.scenes.find(s=>s.id===cueId));el('cueState').textContent='已保存 · 修订 '+library.revision+'，下一轮回复生效。';
+  }catch(error){
+    if(request!==cueRequest)return;
+    cueStale=error.status===409;
+    el('cueState').textContent=cueStale?'另一处已保存新版本。你的输入仍在，可先复制，再重读场景核对。':error.message;
+  }finally{if(request===cueRequest){cueBusy=false;setCueControls();}}
 });
 function closeTranscript(){++transcriptSeq;el('transcript').hidden=true;el('turnRows').replaceChildren();el('turnPager').replaceChildren();}
 el('hideTranscript').onclick=closeTranscript;

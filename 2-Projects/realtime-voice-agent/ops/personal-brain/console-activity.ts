@@ -1,18 +1,11 @@
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {Hono} from 'hono';
-import {z} from 'zod';
-import {applyVoiceCues, defaultVoiceCues} from './voice-progress.js';
+import {applySceneLibrary} from './voice-progress.js';
+import {cuesSchema, scenesSchema, readSceneLibrary, mergeLegacy, toLegacy, type SceneLibrary} from './cue-scenes.js';
 
 const dayMs = 86400000;
 const utc8 = 8 * 3600000;
-const phrase = z.string().trim().min(6).max(40).regex(/^[^\p{Cc}<>。！？!?]+[。！？!?]$/u);
-const cuesSchema = z.object({
-  revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
-  chat: z.array(phrase).max(12), search: z.array(phrase).max(12),
-  chatWaitMs: z.number().int().min(100).max(3000), searchWaitMs: z.number().int().min(100).max(3000),
-}).strict();
-
 function page(offset = '0', limit = '25') {
   if (!/^\d{1,8}$/.test(offset) || !/^\d{1,2}$/.test(limit) || +limit < 1 || +limit > 50) return null;
   return {offset: +offset, limit: +limit};
@@ -29,24 +22,35 @@ export function createConsoleActivity(dataDir: string, owner: string, redact: (t
   const profile = new DatabaseSync(join(dataDir, 'profile.sqlite'));
   const chats = new DatabaseSync(join(dataDir, 'conversations.sqlite'), {readOnly:true});
   profile.exec('CREATE TABLE IF NOT EXISTS personal_voice_cues (owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, settings TEXT NOT NULL)');
-  const readCues = () => {
-    const row = profile.prepare('SELECT settings FROM personal_voice_cues WHERE owner=?').get(owner);
-    return row ? cuesSchema.parse(JSON.parse(String(row.settings))) : defaultVoiceCues;
-  };
-  applyVoiceCues(readCues());
+  if (!profile.prepare("SELECT 1 FROM pragma_table_info('personal_voice_cues') WHERE name='scene_settings'").get())
+    profile.exec('ALTER TABLE personal_voice_cues ADD COLUMN scene_settings TEXT');
+  const read = () => readSceneLibrary(profile,owner);
+  applySceneLibrary(read());
+  function save(library:SceneLibrary) {
+    const next={...library,revision:library.revision+1};
+    const result=profile.prepare(`INSERT INTO personal_voice_cues(owner,revision,settings,scene_settings)
+      SELECT ?,?,?,? WHERE ?=COALESCE((SELECT revision FROM personal_voice_cues WHERE owner=?),0)
+      ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision,settings=excluded.settings,scene_settings=excluded.scene_settings`)
+      .run(owner,next.revision,JSON.stringify(toLegacy(next)),JSON.stringify(next),library.revision,owner);
+    if (!result.changes) return null;
+    applySceneLibrary(next);
+    return next;
+  }
   const app = new Hono();
-  app.get('/voice-cues', c => c.json(readCues()));
+  const stale={error:'场景已在别处修改，请刷新后再保存。'};
+  app.get('/cue-scenes',c=>c.json(read()));
+  app.put('/cue-scenes',async c=>{
+    const parsed=scenesSchema.safeParse(await c.req.json().catch(()=>null));
+    if (!parsed.success) return c.json({error:'请检查场景名称、关键词、等待时间和短语格式。保留日常聊天和联网查询，名称与标识须唯一。'},400);
+    const next=save(parsed.data);
+    return next?c.json(next):c.json(stale,409);
+  });
+  app.get('/voice-cues', c => c.json(toLegacy(read())));
   app.put('/voice-cues', async c => {
     const parsed = cuesSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({error:'请核对等待时间和短语长度，每句以句号、问号或感叹号结尾。'},400);
-    const next = {...parsed.data, revision:parsed.data.revision + 1};
-    const saved = profile.prepare(`INSERT INTO personal_voice_cues(owner,revision,settings)
-      SELECT ?,?,? WHERE ?=COALESCE((SELECT revision FROM personal_voice_cues WHERE owner=?),0)
-      ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision, settings=excluded.settings`)
-      .run(owner,next.revision,JSON.stringify(next),parsed.data.revision,owner);
-    if (!saved.changes) return c.json({error:'衔接语已在别处修改，请刷新后再保存。'},409);
-    applyVoiceCues(next);
-    return c.json(next);
+    const next=save(mergeLegacy(read(),parsed.data));
+    return next?c.json(toLegacy(next)):c.json(stale,409);
   });
   app.get('/activity', c => {
     const paging = page(c.req.query('offset'), c.req.query('limit'));
