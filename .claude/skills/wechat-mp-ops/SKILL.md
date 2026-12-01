@@ -61,7 +61,11 @@ docker exec -u abc -e DISPLAY=:1 wxdt-ide sh -c \
 - **角色与灯面**。用项目 README 中的生成命令从原始设定图出透明 PNG，逐款标头像框与头盔屏幕位置。按需加载的组件在所属分包读取角色位图，主包通过 `componentPlaceholder` 声明占位。覆盖旧眼部的局部底图与新 LED 同时就绪后再显示。父页刷新重复传入同一 `src` 时保留已加载位图，避免只换表情时角色消失。
 - **实测与交付**。同步源文件到 IDE 实际打开的工程，编译后各抽一个分包角色走通试穿。同一角色只换灯面，回首页并重进伙伴页，检查身份、表情和选中态。预览码要能独立解码，回执写面板显示的失效时间。分别记录开发者工具画面、手机扫码结果及正式发布状态。
 
-词途伙伴角色的锁定基线为 MyAgent 标签 `wordpath-mp-v0.2.0`。该版本记录了字体、返回规范与原图重建命令。[小程序 README](https://github.com/Hahaxiong838383/MyAgent/blob/wordpath-mp-v0.2.0/2-Projects/P02-英语学习App/miniprogram/README.md)
+- **伙伴入口与编辑**。在首页直接点角色图，核对页面栈顶为伙伴页。进入编辑后分别保存和取消，返回首页、重进伙伴页复核两端的口号与穿戴状态。
+- **多科地图与成绩返回**。用同一账户分别完成一个英语单元和一个语文字帖，切科再切回，核对两科的当前位置、共同积分和重复提交次数。批改页返回练习后还要开成绩时，等待 `navigateBack` 成功和练习页 `onShow`，待视图恢复再打开；在开发者工具中从真实入口走一遍返回链。
+- **字帖与识别**。对照 Android 发布版字帖资源，用含最长一行的主题实际导出 PNG 和 PDF，检查末字、边距、纸型和 PDF 内嵌图像，并用微信打开 PDF。向实际批改接口上传具名测试样张，核对识别文本、是否走了离线分支和计数。把样张种类写进回执，手写准确率另用有标注的手写样本检验。
+
+词途方案 B 的体验基线为 MyAgent 标签 `wordpath-mp-baseline-20261201-b`，验收条目见[版本记录](https://github.com/Hahaxiong838383/MyAgent/blob/main/2-Projects/P02-英语学习App/miniprogram/VERSION.md)。角色原图与表情的历史基线见[角色版 README](https://github.com/Hahaxiong838383/MyAgent/blob/wordpath-mp-v0.2.0/2-Projects/P02-英语学习App/miniprogram/README.md)。
 
 ## 三、发音：家里 Piper（不要用插件）
 
