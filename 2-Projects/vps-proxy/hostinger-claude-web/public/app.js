@@ -1,0 +1,468 @@
+const paths = {
+  terminal: "M4 5l6 6-6 6m8 1h7",
+  threads: "M3 4h15v11H8l-4 4v-4H3z M21 8v11h-8",
+  search: "M15 15l5 5 M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
+  tasks: "M3 6l2 2 3-4m3 3h10M3 15l2 2 3-4m3 3h10",
+  books: "M3 4h4v16H3z M10 4h4v16h-4z M16 6l3-1 4 14-3 1z",
+  side: "M3 4h18v16H3z M9 4v16",
+  diff: "M3 4h18v16H3z M12 4v16 M5 10h5m4 0h5m-2.5-2.5v5",
+  more: "M4 12h.3m7.4 0h.3m7.4 0h.3",
+  folder: "M3 7V5h6l2 2h10v12H3z",
+  new: "M14 5H5v15h15v-9 M10 14l1-4 8-8 3 3-8 8z",
+  history: "M3 9a9 9 0 1 1 1 9M3 4v5h5m4-2v5l3 2",
+  network:
+    "M8 6h8M6 9v6m12-6v6M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h6v6h-6z",
+  file: "M5 3h9l5 5v13H5z M14 3v6h5",
+  x: "M6 6l12 12M18 6L6 18",
+};
+for (const el of document.querySelectorAll("[data-i]"))
+  el.innerHTML =
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' +
+    paths[el.dataset.i] +
+    '"/></svg>';
+const $ = (s) => document.querySelector(s),
+  app = $("#app"),
+  dlg = $("#dialog"),
+  body = $("#body");
+let state = { live: [], projects: [] },
+  past = [],
+  historyError = "",
+  selected = "",
+  ws,
+  term,
+  fit,
+  owner = false,
+  timer,
+  reviewSerial = 0;
+const enc = new TextEncoder(),
+  light = matchMedia("(prefers-color-scheme:dark)");
+const origin = location.origin;
+function el(tag, txt, cls) {
+  const n = document.createElement(tag);
+  if (txt != null) n.textContent = txt;
+  if (cls) n.className = cls;
+  return n;
+}
+function button(txt, fn, cls = "option") {
+  const n = el("button", txt, cls);
+  n.onclick = fn;
+  return n;
+}
+function theme() {
+  const c = getComputedStyle(document.documentElement),
+    v = (k) => c.getPropertyValue(k).trim();
+  return {
+    background: v("--canvas"),
+    foreground: v("--ink"),
+    cursor: v("--accent"),
+    selectionBackground: light.matches ? "#49645e" : "#c3d9d2",
+  };
+}
+async function api(url, data) {
+  const r = await fetch(
+    url,
+    data === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        },
+  );
+  if (!r.ok) throw Error((await r.text()).slice(0, 150) || r.status);
+  return r.json();
+}
+function say(msg) {
+  $("#status").textContent = msg;
+}
+function dialog(title) {
+  $("#heading").textContent = title;
+  body.replaceChildren();
+  if (!dlg.open) dlg.showModal();
+}
+function fail(e) {
+  dialog("操作未完成");
+  body.append(el("p", e.message));
+}
+function item(row, live) {
+  const b = button(
+    "",
+    () => (live ? attach(row.key) : preview(row)),
+    "item" + (live && row.key === selected ? " selected" : ""),
+  );
+  b.title = row.title;
+  const icon = el("span", live ? "❯" : "◷", "mono");
+  b.append(icon, el("span", row.title, "label"));
+  if (!live && row.time)
+    b.append(
+      el(
+        "time",
+        new Date(row.time).toLocaleDateString("zh-CN", {
+          month: "numeric",
+          day: "numeric",
+        }),
+      ),
+    );
+  return b;
+}
+function draw() {
+  const l = $("#live"),
+    h = $("#recent");
+  l.replaceChildren(...state.live.map((x) => item(x, true)));
+  if (!state.live.length) l.append(button("新建会话", newSession));
+  h.replaceChildren(
+    ...past
+      .filter((x) => !state.live.some((s) => s.sid === x.id))
+      .map((x) => item(x, false)),
+  );
+  if (!h.children.length)
+    h.append(el("p", historyError || "暂无历史会话", "note"));
+}
+async function getState() {
+  state = await api("/api/state");
+  draw();
+}
+async function getPast() {
+  try {
+    past = await api("/api/history");
+    historyError = "";
+  } catch {
+    historyError = "历史索引暂不可用";
+  }
+  draw();
+}
+async function preview(r) {
+  dialog("历史会话");
+  body.append(
+    el("h3", r.title),
+    el("p", r.cwd || "原项目路径未知", "note"),
+    el("p", new Date(r.time).toLocaleString(), "note"),
+    button("接回会话", () => launch({ resume: r.id }), "primary"),
+  );
+  const section = el("section", null, "history-preview");
+  body.append(section);
+  section.textContent = "正在读取开头的对话…";
+  try {
+    const messages = await api("/api/preview?id=" + encodeURIComponent(r.id));
+    section.replaceChildren();
+    if (!messages.length) section.append(el("p", "暂无可预览的文字", "note"));
+    for (const m of messages) {
+      section.append(
+        el("b", m.role === "user" ? "你" : "Claude"),
+        el("p", m.text),
+      );
+    }
+  } catch (e) {
+    section.textContent = e.message;
+  }
+}
+async function launch(data) {
+  try {
+    const b = body.querySelector(".primary");
+    if (b) b.disabled = true;
+    const r = await api("/api/session", data);
+    await getState();
+    attach(r.key);
+    dlg.close();
+  } catch (e) {
+    fail(e);
+  }
+}
+function newSession() {
+  dialog("新建会话");
+  const title = el("input", null, "find"),
+    dirs = el("select");
+  title.id = "name";
+  title.maxLength = 70;
+  title.placeholder = "例如：检查部署脚本";
+  dirs.id = "project";
+  for (const path of state.projects) {
+    const o = el("option", path);
+    o.value = path;
+    dirs.append(o);
+  }
+  for (const [txt, id, input] of [
+    ["会话名称", "name", title],
+    ["项目目录", "project", dirs],
+  ]) {
+    const lab = el("label", txt);
+    lab.htmlFor = id;
+    body.append(lab, input);
+  }
+  body.append(
+    button(
+      "打开官方 CLI",
+      () => launch({ title: title.value, cwd: dirs.value }),
+      "primary",
+    ),
+  );
+  title.focus();
+}
+function fitTerm() {
+  if (!term || !$("#screen").clientWidth || !$("#screen").clientHeight) return;
+  fit.fit();
+  if (ws?.readyState === 1)
+    ws.send(
+      JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }),
+    );
+}
+function attach(key) {
+  clearTimeout(timer);
+  if (dlg.open) dlg.close();
+  if (ws) {
+    ws.onclose = null;
+    ws.close();
+  }
+  if (term) {
+    term.dispose();
+    term = null;
+  }
+  selected = key;
+  localStorage.setItem("hcw-last", key);
+  const row = state.live.find((s) => s.key === key);
+  $("#title").textContent = row?.title || key;
+  $("#cwd").textContent = row?.cwd || "Hostinger";
+  app.classList.remove("mobilelist");
+  review(false);
+  draw();
+  term = new Terminal({
+    theme: theme(),
+    fontFamily: '"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace',
+    fontSize: 14,
+    lineHeight: 1.16,
+    cursorBlink: true,
+    scrollback: 2500,
+    screenReaderMode: true,
+    allowProposedApi: false,
+  });
+  fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open($("#screen"));
+  fitTerm();
+  say("正在接回终端");
+  owner = false;
+  $("#take").hidden = true;
+  const sock = new WebSocket(
+    origin.replace(/^http/, "ws") + "/ws?key=" + encodeURIComponent(key),
+  );
+  ws = sock;
+  sock.binaryType = "arraybuffer";
+  sock.onopen = () => {
+    if (ws === sock) fitTerm();
+  };
+  sock.onmessage = (e) => {
+    if (ws !== sock) return;
+    if (typeof e.data === "string") {
+      const d = JSON.parse(e.data);
+      if (d.type === "role") {
+        owner = d.writer;
+        term.options.disableStdin = !owner;
+        $("#take").hidden = owner;
+        say(owner ? "已连接 · 可以输入" : "已连接 · 只读");
+        if (owner && !dlg.open) term.focus();
+        fitTerm();
+      }
+    } else term.write(new Uint8Array(e.data));
+  };
+  term.onData((s) => {
+    if (owner && sock.readyState === 1) sock.send(enc.encode(s));
+  });
+  term.onBinary((s) => {
+    if (owner && sock.readyState === 1)
+      sock.send(Uint8Array.from(s, (c) => c.charCodeAt(0)));
+  });
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    owner = false;
+    $("#take").hidden = true;
+    say("连接断开 · 正在重试");
+    timer = setTimeout(async () => {
+      if (ws !== sock) return;
+      try {
+        await getState();
+        if (!state.live.some((s) => s.key === key)) {
+          say("会话已结束");
+          getPast();
+          return;
+        }
+      } catch {}
+      if (ws === sock) attach(key);
+    }, 2000);
+  };
+}
+$("#take").onclick = () => {
+  if (ws?.readyState === 1) ws.send(JSON.stringify({ type: "take" }));
+};
+new ResizeObserver(() => requestAnimationFrame(fitTerm)).observe($("#screen"));
+light.addEventListener("change", () => {
+  if (term) term.options.theme = theme();
+});
+async function review(on) {
+  const serial = ++reviewSerial;
+  app.classList.toggle("review", on);
+  app.classList.remove("mobilelist");
+  $("#reviewToggle").setAttribute("aria-expanded", on);
+  $("#reviewLabel").textContent = on ? "结束审阅" : "检查改动";
+  if (!on) return;
+  const box = $("#diff");
+  box.replaceChildren(el("p", "读取工作树…", "reviewmeta"));
+  try {
+    const r = await api("/api/review?key=" + encodeURIComponent(selected));
+    if (serial !== reviewSerial) return;
+    box.replaceChildren(
+      el(
+        "p",
+        !r.git
+          ? "当前目录不在 Git 仓库内"
+          : r.branch +
+              " · " +
+              (r.sections.length ? "工作区改动" : "工作区干净"),
+        "reviewmeta",
+      ),
+    );
+    for (const s of r.sections || []) {
+      const sec = el("div", null, "snippet"),
+        code = el("pre", null, "code");
+      sec.append(
+        el("div", s.label + (s.limited ? " · 已截断" : ""), "file"),
+        code,
+      );
+      for (const line of s.text.split("\n"))
+        code.append(
+          el(
+            "span",
+            line,
+            line.startsWith("+") ? "plus" : line.startsWith("-") ? "minus" : "",
+          ),
+        );
+      box.append(sec);
+    }
+  } catch (e) {
+    if (serial === reviewSerial) box.replaceChildren(el("p", e.message));
+  }
+}
+function sidebar() {
+  if (app.classList.contains("review")) review(false);
+  app.classList.toggle(
+    matchMedia("(max-width:760px)").matches ? "mobilelist" : "collapsed",
+  );
+}
+$("#sideToggle").onclick = sidebar;
+$("#sessions").onclick = sidebar;
+$("#close").onclick = () => review(false);
+$("#reviewToggle").onclick = () => review(!app.classList.contains("review"));
+const commands = {
+  模型与计划: ["/model", "/plan"],
+  用量与上下文: ["/usage", "/context"],
+  记忆与工具: ["/memory", "/mcp", "/plugin"],
+  任务: ["/tasks"],
+  检查点: ["/rewind"],
+  分支与导出: ["/branch", "/export"],
+  全部命令: ["/help"],
+};
+function panel(name) {
+  dialog(name);
+  if (name === "新建会话") return newSession();
+  if (name === "连接信息") {
+    body.append(
+      el("p", location.host, "mono"),
+      el("p", "Tailscale 私网 · Hostinger · 官方 Claude Code"),
+      el("p", selected || "尚未接入会话", "note"),
+    );
+    return;
+  }
+  if (commands[name]) {
+    body.append(el("p", "点选命令后，可在官方 CLI 提示符粘贴并回车。", "note"));
+    for (const cmd of commands[name])
+      body.append(
+        button(cmd, async (e) => {
+          try {
+            if (!navigator.clipboard) throw Error();
+            await navigator.clipboard.writeText(cmd);
+            e.target.textContent = cmd + " · 已复制";
+          } catch {
+            const inp = el("input", null, "find mono command");
+            inp.value = cmd;
+            inp.readOnly = true;
+            e.target.replaceWith(inp);
+            inp.focus();
+            inp.select();
+            if (document.execCommand("copy")) inp.title = "已复制";
+          }
+        }),
+      );
+    return;
+  }
+  if (name === "搜索会话和操作") {
+    const input = el("input", null, "find");
+    input.placeholder = "输入会话名或操作";
+    body.append(input);
+    input.oninput = () => {
+      for (const b of body.querySelectorAll("button"))
+        b.hidden = !b.textContent
+          .toLowerCase()
+          .includes(input.value.toLowerCase());
+    };
+    input.focus();
+    for (const r of state.live)
+      body.append(button(r.title, () => attach(r.key)));
+    for (const r of past) body.append(button(r.title, () => preview(r)));
+  }
+  for (const k of ["新建会话", "检查改动", ...Object.keys(commands)])
+    body.append(
+      button(k, () => {
+        if (k === "检查改动") {
+          dlg.close();
+          review(true);
+        } else panel(k);
+      }),
+    );
+}
+document
+  .querySelectorAll("[data-page]")
+  .forEach((b) => (b.onclick = () => panel(b.dataset.page)));
+$("#dismiss").onclick = () => dlg.close();
+dlg.addEventListener("close", () => {
+  if (owner && term) term.focus();
+});
+$("#shortcut").textContent = /Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    panel("搜索会话和操作");
+  } else if (
+    e.key === "Escape" &&
+    !dlg.open &&
+    app.classList.contains("review")
+  )
+    review(false);
+});
+async function boot() {
+  try {
+    await getState();
+    const last = localStorage.getItem("hcw-last");
+    const key =
+      state.live.find((s) => s.key === last)?.key ||
+      state.live.find((s) => s.key === "hostinger-claude")?.key ||
+      state.live[0]?.key;
+    if (key) attach(key);
+    else {
+      say("请选择项目以启动会话");
+      newSession();
+    }
+    getPast();
+  } catch (e) {
+    say("连接失败 · " + e.message);
+    setTimeout(boot, 5000);
+  }
+}
+boot();
+setInterval(() => {
+  if (!document.hidden) getState().catch(() => {});
+}, 20000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    getState().catch(() => {});
+    getPast();
+  }
+});

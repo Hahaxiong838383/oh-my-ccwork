@@ -1,0 +1,14 @@
+[Unit]
+Description=Hostinger Claude private terminal
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/mycc/2-Projects/hostinger-claude-web
+ExecStartPre=/usr/bin/gzip -nkf node_modules/@xterm/xterm/lib/xterm.js node_modules/@xterm/addon-fit/lib/addon-fit.js node_modules/@xterm/xterm/css/xterm.css
+ExecStart=/usr/bin/python3 -B server.py
+Restart=on-failure
+RestartSec=4
+UMask=0077
+
+[Install]
+WantedBy=default.target

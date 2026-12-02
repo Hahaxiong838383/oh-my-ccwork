@@ -1,0 +1,15 @@
+{
+  "service": "hostinger-claude-web.service",
+  "date": "2026-12-02",
+  "cli_version": "2.1.331",
+  "sha256": "40e7efb90e5d2854e8d1a406a71770c21eaea9c0aaf751ea504a33f4059d3346",
+  "algorithm": "In the application directory: sha256sum <listed relative files in order> | sha256sum. The installed user unit was separately compared with the listed service file.",
+  "files": ["configure-access.py", "history.mjs", "hostinger-claude-web.service", "package-lock.json", "package.json", "public/app.css", "public/app.js", "public/index.html", "server.py"],
+  "checks": [
+    "MacBook Air Chrome and maxtkf-server Brave opened the private entry from their own Tailscale connections.",
+    "Air submitted a code word, Windows took over and retrieved it from the same official CLI without repeating it. Air rejoined read-only and saw the second answer.",
+    "On the disposable project, staged and unstaged Git diffs rendered on demand.",
+    "Windows pasted Chinese into the CLI. After /exit, the history preview included the dialogue. The official --resume command restored the same session UUID; both browsers viewed it. The test CLI was closed.",
+    "Web service restart preserved the live tmux process. Unknown device, wrong host, and cross-origin session creation were denied."
+  ]
+}
