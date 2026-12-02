@@ -11,6 +11,12 @@ const scenes: Plate[] = [
   ['autumn.webp', '秋日场景与装扮', 980, 652],
 ]
 
+const personalClips: [file: string, title: string, duration: string][] = [
+  ['night-theatre-talk', '换一张脸，继续和小可说话', '2:15'],
+  ['night-theatre-interrupt', '通话中打断金色小牛', '0:21'],
+  ['night-theatre-listen', '等待开口时的表情', '0:09'],
+]
+
 function Figure({ plate, caption }: { plate: Plate; caption?: string }) {
   const [file, title, width, height] = plate
   const src = file.startsWith('/') ? file : base + file
@@ -31,14 +37,14 @@ export function XiaokeGallery() {
         <div>
           <p className={styles.line}>KidsHub AI · 青少年智能读写台</p>
           <h1>小可与成长世界</h1>
-          <p>照片里，孩子们面前摆着爱视可空间光学读写台。小可就是这台读写设备里的 AI 语音伙伴。孩子可以直接和它说话，也可以在屏幕上照料自己的生态缸。我想知道，过些日子再开口，小可还能不能接上上次的话。</p>
+          <p>我为青少年开发了一款 AI 语音助手，给它取名叫「小可」。照片里，孩子们用的就是它最早搭载的爱视可空间光学读写台。孩子可以直接和它说话，也可以在屏幕上照料自己的生态缸。我想知道，过些日子再开口，小可还能不能接上上次的话。</p>
           <a className={styles.official} href="https://www.eyescare-ai.com/" target="_blank" rel="noopener noreferrer">访问 EyesCare 爱视可产品官网 ↗</a>
         </div>
         <Figure plate={['/media/health-education/classroom-students.jpg', '孩子们在教室里使用读写台', 1280, 853]} caption="教室里的读写台 · 照片来自本站「K12 儿童智能硬件」项目" />
       </header>
 
       <nav aria-label="小可项目页目录">
-        <a href="#device">读写台界面</a><a href="#reunion">隔了 22 天的对话</a><a href="#limits">小可记错的时候</a><a href="#mechanism">下一次怎样接话</a>
+        <a href="#device">读写台界面</a><a href="#personal-demo">个人版录屏</a><a href="#reunion">隔了 22 天的对话</a><a href="#limits">小可记错的时候</a><a href="#mechanism">下一次怎样接话</a>
       </nav>
 
       <section id="device" className={styles.scenes}>
@@ -101,6 +107,27 @@ export function XiaokeGallery() {
         <Figure plate={['prompt-traits.png', '回答前实际选入的说话倾向', 805, 20]} caption="另一台设备的后台原图，仅截取说话倾向这一行。这里能查到模型拿到了哪些数值；核对最终措辞要看回复，核对设备有没有播出要看播放回执。" />
         <Figure plate={['memory-design.webp', '语音、记忆和下一轮回答的技术流程图', 3440, 2196]} caption="点击放大。上半部是当场回答的路线，下半部是聊天结束后的学习；沿着回到顶部的箭头，可以找到下一轮取用记忆的位置。" />
         <p className={styles.source}>实录整理于 2026 年 11 月 26 日。18 个有真实对话的内测设备账号中，有 17 个留下了小笔记。查看时，10 台把观察画像放进了回答前的提示，13 台带上了过往的接话示例。设备可能共用，也包含成人对话。</p>
+      </section>
+      <section id="personal-demo" className={styles.chapter}>
+        <h2>小可私人版的三段手机实录</h2>
+        <p>为了反复验证语音交互、长期记忆和说话习惯的变化，我把小可做成了可以独立运行的安卓 App。下面三段是中文版「小可·暗夜剧场」的原始手机录屏。可以从第一段看起，换一种外观后，同一次对话还能继续。</p>
+        <div className={styles.players}>
+          {personalClips.map(([file, title, duration]) => (
+            <figure key={file}>
+              <video
+                src={`/media/kidshub-personal-20261202/${file}.mp4`}
+                poster={`/media/kidshub-personal-20261202/${file}.webp`}
+                aria-label={title}
+                width={540}
+                height={1172}
+                controls
+                preload="none"
+                playsInline
+              />
+              <figcaption>{title} · {duration}</figcaption>
+            </figure>
+          ))}
+        </div>
       </section>
       <section className={styles.end}>
         <h2>我负责的部分</h2>

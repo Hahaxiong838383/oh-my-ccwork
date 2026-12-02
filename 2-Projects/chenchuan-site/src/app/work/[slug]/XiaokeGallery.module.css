@@ -14,7 +14,9 @@
 .story summary { cursor:pointer; padding:12px 0; }
 .story section[id] { scroll-margin-top:84px; }
 .scenes,.chapter { border-bottom:1px solid #d9ded3; }
-.scenegrid,.ledger { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; margin-top:16px; }
+.scenegrid,.ledger,.players { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; margin-top:16px; }
+.players { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.players video { display:block; width:100%; height:auto; background:#111; border:1px solid #d7dbd2; border-radius:9px; }
 .official { display:inline-block; margin-top:12px; padding-block:5px; color:var(--green); font-size:14px; font-weight:600; text-decoration:underline; text-underline-offset:4px; }
 .scenes details { margin-top:12px; }
 .scenes details .scenegrid { grid-template-columns:repeat(4,minmax(0,1fr)); }
@@ -30,7 +32,7 @@
 .steps strong { display:block; margin-bottom:5px; }
 .end { background:#edf1e8; }
 @media (max-width:760px) {
- .hero,.ledger,.steps { grid-template-columns:minmax(0,1fr); }
+ .hero,.ledger,.steps,.players { grid-template-columns:minmax(0,1fr); }
  .scenegrid { grid-template-columns:minmax(0,1fr); }
  .scenes details .scenegrid { grid-template-columns:repeat(2,minmax(0,1fr)); }
  .story { border-radius:12px; }
