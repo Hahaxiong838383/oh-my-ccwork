@@ -114,12 +114,13 @@ function manage(row) {
   dialog("管理会话");
   body.append(el("h3", row.title),
     button("重命名", () => editSession(row, "rename")),
-    button("删除会话", () => editSession(row, "delete"), "option danger"));
+    button(row.loginToken ? "结束待授权终端" : "删除会话", () => editSession(row, row.loginToken ? "close-login" : "delete"), "option danger"));
 }
 function editSession(row, action) {
   const sid = row.key ? row.sid : row.id;
   const rename = action === "rename";
-  dialog(rename ? "重命名会话" : "删除会话");
+  const closingLogin = action === "close-login";
+  dialog(rename ? "重命名会话" : closingLogin ? "结束待授权终端" : "删除会话");
   const input = el("input", null, "find");
   if (rename) {
     input.value = row.title;
@@ -127,6 +128,8 @@ function editSession(row, action) {
     input.setAttribute("aria-label", "新会话名称");
     body.append(input);
     if (!sid) body.append(el("p", "此 SSH 终端未报告会话 ID。此处可改侧栏名称，官方会话名可在终端用 /rename 修改。", "note"));
+  } else if (closingLogin) {
+    body.append(el("h3", row.title), el("p", "关闭停在登录页的 CLI 后，此项会从「运行中」移除。已有历史和项目文件会保留。", "note"));
   } else {
     body.append(el("h3", row.title));
     if (row.key && (!row.managed || row.busy)) {
@@ -138,17 +141,16 @@ function editSession(row, action) {
   }
   const actions = el("div", null, "session-actions");
   const cancel = button("取消", () => dlg.close(), "action");
-  const submit = button(rename ? "保存名称" : row.key ? "结束并删除" : "确认删除", async () => {
+  const submit = button(rename ? "保存名称" : closingLogin ? "确认结束终端" : row.key ? "结束并删除" : "确认删除", async () => {
     if (submit.disabled) return;
     if (rename && !input.value.trim()) { input.focus(); return; }
     submit.disabled = true;
     try {
       await api("/api/session/manage", { action, sid, key: row.key,
-        title: rename ? input.value.trim() : undefined, confirm: rename ? undefined : sid });
+        title: rename ? input.value.trim() : undefined, confirm: rename ? undefined : closingLogin ? row.loginToken : sid });
       await Promise.all([getState(), getPast()]);
       if (!rename && row.key && selected === row.key) {
-        localStorage.removeItem("hcw-last");
-        $("#title").textContent = "会话已删除";
+        finishView(closingLogin ? "终端已结束" : "会话已删除");
       }
       dlg.close();
     } catch (e) { fail(e); }
@@ -265,6 +267,25 @@ function fitTerm() {
       JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }),
     );
 }
+function finishView(title) {
+  clearTimeout(timer);
+  if (ws) {
+    ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
+  if (term) term.dispose();
+  term = null;
+  selected = "";
+  owner = false;
+  localStorage.removeItem("hcw-last");
+  review(false);
+  $("#take").hidden = true;
+  $("#title").textContent = title;
+  $("#cwd").textContent = "Hostinger";
+  say("会话已结束");
+  draw();
+}
 function attach(key) {
   clearTimeout(timer);
   if (dlg.open) dlg.close();
@@ -339,8 +360,9 @@ function attach(key) {
       if (ws !== sock) return;
       try {
         await getState();
+        if (ws !== sock) return;
         if (!state.live.some((s) => s.key === key)) {
-          say("会话已结束");
+          finishView("终端已结束");
           getPast(true);
           return;
         }

@@ -2,7 +2,7 @@
   "service": "hostinger-claude-web.service",
   "date": "2026-12-02",
   "cli_version": "2.1.331",
-  "sha256": "f00a7d51a66a239cd4d8c52045a342bd375589322cee720b43a5fbfa4aee346b",
+  "sha256": "c3d86d19470edc6f230e94e9a42cca47213ea57714fa07556253c6bc805c93f7",
   "algorithm": "In the application directory: sha256sum <listed relative files in order> | sha256sum. The installed user unit was separately compared with the listed service file.",
   "files": [
     "configure-access.py",
@@ -16,10 +16,8 @@
     "server.py"
   ],
   "checks": [
-    "Desktop and narrow-screen Chromium showed all five icon labels. Narrow buttons fit their text.",
-    "Browser tests on the private VPS entry renamed a running official CLI session, exited the CLI, confirmed the persisted SDK title, renamed the historical entry, and canceled a delete without losing it.",
-    "In a dedicated session the browser resumed the renamed history and confirmed end-and-delete. A separate historical fixture was deleted directly in the browser. Both disappeared from the official index.",
-    "An empty live session survived an unconfirmed request and disappeared after confirmed deletion. A foreign-origin management request was rejected."
+    "Browser opened the real legacy SSH tmux login chooser. A stale instance confirmation returned 409. Cancel preserved the process. Explicit confirmation closed only that CLI and cleared its terminal on screen.",
+    "Compared all remaining tmux session names and PIDs, and all four official history UUIDs before and after closing."
   ],
-  "previous_release": "ec7c83986cab892fde5d262f4c794a92c1488848"
+  "previous_release": "3b883fbb92cf8db6e8cdd427eb869efb0cc40e0d"
 }

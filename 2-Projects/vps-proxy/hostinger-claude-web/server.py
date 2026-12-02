@@ -104,6 +104,21 @@ def process_record(pid):
         return {}
 
 
+async def login_terminal_token(pid, pane):
+    # Only a single, direct official CLI showing its sign-in chooser can use this path.
+    proc = Path(f"/proc/{pid}")
+    try:
+        if (proc/"exe").resolve(strict=True).parent != CLI.resolve(strict=True).parent:
+            return ""
+        start = (proc/"stat").read_text().rsplit(") ", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return ""
+    rc, screen = await run("tmux", "capture-pane", "-p", "-t", pane)
+    if rc or b"Select login method" not in screen or b"Claude account" not in screen:
+        return ""
+    return f"{pane}:{pid}:{start}"
+
+
 async def sessions():
     rc, raw = await run("tmux", "list-sessions", "-F", "#{session_name}")
     data = []
@@ -111,12 +126,13 @@ async def sessions():
         if not valid_name.fullmatch(key):
             continue
         rc, info = await run("tmux", "display-message", "-p", "-t", "="+key+":",
-                             "#{pane_current_path}\t#{pane_pid}\t#{@hcw_title}\t#{@hcw_id}")
+                             "#{pane_current_path}\t#{pane_pid}\t#{@hcw_title}\t#{@hcw_id}\t#{pane_id}\t#{session_windows}:#{window_panes}")
         if not rc:
-            cwd, pid, title, sid = info.decode(errors="replace").rstrip("\n").split("\t", 3)
+            cwd, pid, title, sid, pane, layout = info.decode(errors="replace").rstrip("\n").split("\t")
             record = process_record(pid)
             current = record.get("sessionId") or sid
-            data.append(dict(key=key, cwd=cwd, title=title or key, sid=current, pid=int(pid),
+            login = await login_terminal_token(pid, pane) if not record and layout == "1:1" else ""
+            data.append(dict(key=key, cwd=cwd, title=title or key, sid=current, pid=int(pid), loginToken=login,
                              managed=key.startswith("hcw-") and bool(record.get("sessionId")),
                              busy=record.get("status") != "idle"))
     return data
@@ -204,7 +220,7 @@ def registered_pids(sid):
             if p.stem.isdecimal() and process_record(p.stem).get("sessionId") == sid}
 
 
-async def stop_managed_session(row, sid):
+async def stop_cli(row, sid, login_token=None):
     # Pin the exact process before rechecking its live CLI identity.
     try:
         fd = os.pidfd_open(row["pid"])
@@ -212,7 +228,11 @@ async def stop_managed_session(row, sid):
         return
     try:
         record = process_record(row["pid"])
-        if not row["managed"] or record.get("sessionId") != sid or record.get("status") != "idle":
+        if login_token is not None:
+            latest = await find(row["key"])
+            if not login_token or latest["loginToken"] != login_token or latest["pid"] != row["pid"] or process_record(row["pid"]):
+                raise web.HTTPConflict(text="终端状态已变化，请重新打开会话菜单。")
+        elif not row["managed"] or record.get("sessionId") != sid or record.get("status") != "idle":
             raise web.HTTPConflict(text="请等当前任务完成，或在官方终端输入 /exit，再从最近会话删除。")
         signal.pidfd_send_signal(fd, signal.SIGTERM)
         poller = select.poll()
@@ -227,7 +247,7 @@ async def manage_session(req):
     global hist_cache, history_version
     data = await req.json()
     action, sid, key = data.get("action"), data.get("sid"), data.get("key")
-    if action not in {"rename", "delete"}:
+    if action not in {"rename", "delete", "close-login"}:
         raise web.HTTPBadRequest()
     title = data.get("title", "")
     if action == "rename" and (not isinstance(title, str) or not title.strip()
@@ -238,6 +258,11 @@ async def manage_session(req):
         row = next((r for r in live if r["key"] == key), None)
         if key and (not row or row["sid"] != sid):
             raise web.HTTPConflict(text="会话已切换，请刷新列表后重试。")
+        if action == "close-login":
+            if not row or not row["loginToken"] or data.get("confirm") != row["loginToken"]:
+                raise web.HTTPConflict(text="待授权终端已变化，请刷新后再试。")
+            await stop_cli(row, sid, row["loginToken"])
+            return web.json_response({"ok": True})
         if not sid and row and action == "rename":
             # Legacy SSH launcher does not always publish a Claude session UUID.
             rc, _ = await run("tmux", "set-option", "-t", key, "@hcw_title", title.strip())
@@ -270,7 +295,7 @@ async def manage_session(req):
                 if rc:
                     raise web.HTTPServiceUnavailable(text="无法核对官方会话记录")
                 empty_live = not json.loads(exists)
-                await stop_managed_session(row, sid)
+                await stop_cli(row, sid)
         args = [title.strip()] if action == "rename" else []
         async with hist_lock:
             hist_cache = (0, [])
