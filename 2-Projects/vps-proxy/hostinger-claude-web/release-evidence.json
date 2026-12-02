@@ -2,14 +2,24 @@
   "service": "hostinger-claude-web.service",
   "date": "2026-12-02",
   "cli_version": "2.1.331",
-  "sha256": "40e7efb90e5d2854e8d1a406a71770c21eaea9c0aaf751ea504a33f4059d3346",
+  "sha256": "f00a7d51a66a239cd4d8c52045a342bd375589322cee720b43a5fbfa4aee346b",
   "algorithm": "In the application directory: sha256sum <listed relative files in order> | sha256sum. The installed user unit was separately compared with the listed service file.",
-  "files": ["configure-access.py", "history.mjs", "hostinger-claude-web.service", "package-lock.json", "package.json", "public/app.css", "public/app.js", "public/index.html", "server.py"],
+  "files": [
+    "configure-access.py",
+    "history.mjs",
+    "hostinger-claude-web.service",
+    "package-lock.json",
+    "package.json",
+    "public/app.css",
+    "public/app.js",
+    "public/index.html",
+    "server.py"
+  ],
   "checks": [
-    "MacBook Air Chrome and maxtkf-server Brave opened the private entry from their own Tailscale connections.",
-    "Air submitted a code word, Windows took over and retrieved it from the same official CLI without repeating it. Air rejoined read-only and saw the second answer.",
-    "On the disposable project, staged and unstaged Git diffs rendered on demand.",
-    "Windows pasted Chinese into the CLI. After /exit, the history preview included the dialogue. The official --resume command restored the same session UUID; both browsers viewed it. The test CLI was closed.",
-    "Web service restart preserved the live tmux process. Unknown device, wrong host, and cross-origin session creation were denied."
-  ]
+    "Desktop and narrow-screen Chromium showed all five icon labels. Narrow buttons fit their text.",
+    "Browser tests on the private VPS entry renamed a running official CLI session, exited the CLI, confirmed the persisted SDK title, renamed the historical entry, and canceled a delete without losing it.",
+    "In a dedicated session the browser resumed the renamed history and confirmed end-and-delete. A separate historical fixture was deleted directly in the browser. Both disappeared from the official index.",
+    "An empty live session survived an unconfirmed request and disappeared after confirmed deletion. A foreign-origin management request was rejected."
+  ],
+  "previous_release": "ec7c83986cab892fde5d262f4c794a92c1488848"
 }

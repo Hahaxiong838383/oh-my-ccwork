@@ -39,3 +39,5 @@ journalctl --user -u hostinger-claude-web -n 25
 ```
 
 访问返回 403 时先检查浏览器所在电脑的 Tailscale 设备身份、代理是否绕过私网、以及地址栏是否使用配置的主机和端口。网页连接断开会尝试重连。检查改动只读展示暂存、未暂存差异及未跟踪文件名；大差异有长度上限。停用 Web 入口可用 `systemctl --user disable --now hostinger-claude-web`。
+
+每条会话右侧的「⋯」可重命名或删除。网页调用官方 SDK 的 `renameSession` 和 `deleteSession`，删除前会显示目标名称并要求确认。空闲的 Web 终端可以直接结束并删除；正在执行任务时先等待完成。旧 SSH 终端若未报告官方会话 ID，网页可改其侧栏名称，官方对话名称请用 `/rename` 修改。退出后可到「最近」管理历史。

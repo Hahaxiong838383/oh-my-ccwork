@@ -103,7 +103,62 @@ function item(row, live) {
         }),
       ),
     );
-  return b;
+  const wrap = el("div", null, "session-row");
+  const menu = button("⋯", () => manage(row), "session-menu");
+  menu.setAttribute("aria-label", "管理会话 " + row.title);
+  menu.title = "管理会话";
+  wrap.append(b, menu);
+  return wrap;
+}
+function manage(row) {
+  dialog("管理会话");
+  body.append(el("h3", row.title),
+    button("重命名", () => editSession(row, "rename")),
+    button("删除会话", () => editSession(row, "delete"), "option danger"));
+}
+function editSession(row, action) {
+  const sid = row.key ? row.sid : row.id;
+  const rename = action === "rename";
+  dialog(rename ? "重命名会话" : "删除会话");
+  const input = el("input", null, "find");
+  if (rename) {
+    input.value = row.title;
+    input.maxLength = 70;
+    input.setAttribute("aria-label", "新会话名称");
+    body.append(input);
+    if (!sid) body.append(el("p", "此 SSH 终端未报告会话 ID。此处可改侧栏名称，官方会话名可在终端用 /rename 修改。", "note"));
+  } else {
+    body.append(el("h3", row.title));
+    if (row.key && (!row.managed || row.busy)) {
+      body.append(el("p", "请先在此终端输入 /exit；结束后可从「最近」删除历史会话。", "note"));
+      return;
+    }
+    body.append(el("p", (row.key ? "将结束这个终端，并" : "将") +
+      "永久删除这条 Claude Code 对话和它的子代理记录。项目文件会保留。", "note"));
+  }
+  const actions = el("div", null, "session-actions");
+  const cancel = button("取消", () => dlg.close(), "action");
+  const submit = button(rename ? "保存名称" : row.key ? "结束并删除" : "确认删除", async () => {
+    if (submit.disabled) return;
+    if (rename && !input.value.trim()) { input.focus(); return; }
+    submit.disabled = true;
+    try {
+      await api("/api/session/manage", { action, sid, key: row.key,
+        title: rename ? input.value.trim() : undefined, confirm: rename ? undefined : sid });
+      await Promise.all([getState(), getPast()]);
+      if (!rename && row.key && selected === row.key) {
+        localStorage.removeItem("hcw-last");
+        $("#title").textContent = "会话已删除";
+      }
+      dlg.close();
+    } catch (e) { fail(e); }
+  }, rename ? "primary" : "action danger");
+  actions.append(cancel, submit);
+  body.append(actions);
+  if (rename) {
+    input.select();
+    input.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) submit.click(); };
+  } else cancel.focus();
 }
 function draw() {
   const l = $("#live"),
@@ -119,12 +174,16 @@ function draw() {
     h.append(el("p", historyError || "暂无历史会话", "note"));
 }
 async function getState() {
+  const previous = state.historyVersion;
   state = await api("/api/state");
+  const current = state.live.find(s => s.key === selected);
+  if (current) $("#title").textContent = current.title;
   draw();
+  if (previous !== undefined && state.historyVersion !== previous) await getPast();
 }
-async function getPast() {
+async function getPast(refresh = false) {
   try {
-    past = await api("/api/history");
+    past = await api("/api/history" + (refresh ? "?refresh=1" : ""));
     historyError = "";
   } catch {
     historyError = "历史索引暂不可用";
@@ -282,7 +341,7 @@ function attach(key) {
         await getState();
         if (!state.live.some((s) => s.key === key)) {
           say("会话已结束");
-          getPast();
+          getPast(true);
           return;
         }
       } catch {}

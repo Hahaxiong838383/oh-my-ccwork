@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import select
 import shlex
 import signal
 import struct
@@ -30,6 +31,7 @@ identity_cache = {}
 hist_lock = asyncio.Lock()
 start_lock = asyncio.Lock()
 hist_cache = (0, [])
+history_version = 0
 valid_name = re.compile(r'hostinger-claude|hcw-[a-f0-9]{12}')
 
 
@@ -92,12 +94,14 @@ def projects():
                            and not p.name.startswith("."))
 
 
-def session_uuid(pid):
+def process_record(pid):
     try:
         record = json.loads((HOME / f".claude/sessions/{int(pid)}.json").read_text())
-        return str(uuid.UUID(record["sessionId"]))
-    except (OSError, ValueError, KeyError):
-        return ""
+        # procStart is Linux /proc/PID/stat field 22 in the CLI registry.
+        start = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[19]
+        return record if record.get("pid") == int(pid) and str(record.get("procStart")) == start else {}
+    except (OSError, ValueError, KeyError, IndexError):
+        return {}
 
 
 async def sessions():
@@ -110,7 +114,11 @@ async def sessions():
                              "#{pane_current_path}\t#{pane_pid}\t#{@hcw_title}\t#{@hcw_id}")
         if not rc:
             cwd, pid, title, sid = info.decode(errors="replace").rstrip("\n").split("\t", 3)
-            data.append(dict(key=key, cwd=cwd, title=title or key, sid=session_uuid(pid) or sid))
+            record = process_record(pid)
+            current = record.get("sessionId") or sid
+            data.append(dict(key=key, cwd=cwd, title=title or key, sid=current, pid=int(pid),
+                             managed=key.startswith("hcw-") and bool(record.get("sessionId")),
+                             busy=record.get("status") != "idle"))
     return data
 
 
@@ -121,10 +129,10 @@ async def find(key):
     raise web.HTTPNotFound(text="会话已结束")
 
 
-async def history():
+async def history(refresh=False):
     global hist_cache
     async with hist_lock:
-        if hist_cache[0] < time.monotonic():
+        if refresh or hist_cache[0] < time.monotonic():
             rc, raw = await run("node", BASE/"history.mjs", timeout=15, limit=1048576)
             if rc:
                 raise web.HTTPServiceUnavailable(text="官方历史索引暂不可用")
@@ -133,11 +141,11 @@ async def history():
 
 
 async def state(req):
-    return web.json_response(dict(live=await sessions(), projects=list(map(str, projects()))))
+    return web.json_response(dict(live=await sessions(), projects=list(map(str, projects())), historyVersion=history_version))
 
 
 async def recent(req):
-    return web.json_response(await history())
+    return web.json_response(await history(refresh=req.query.get("refresh") == "1"))
 
 
 async def preview(req):
@@ -189,6 +197,95 @@ async def launch(req):
         if rc:
             raise web.HTTPServiceUnavailable(text="无法启动官方 CLI")
         return web.json_response({"key": key})
+
+
+def registered_pids(sid):
+    return {int(p.stem) for p in (HOME/".claude/sessions").glob("*.json")
+            if p.stem.isdecimal() and process_record(p.stem).get("sessionId") == sid}
+
+
+async def stop_managed_session(row, sid):
+    # Pin the exact process before rechecking its live CLI identity.
+    try:
+        fd = os.pidfd_open(row["pid"])
+    except ProcessLookupError:
+        return
+    try:
+        record = process_record(row["pid"])
+        if not row["managed"] or record.get("sessionId") != sid or record.get("status") != "idle":
+            raise web.HTTPConflict(text="请等当前任务完成，或在官方终端输入 /exit，再从最近会话删除。")
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        if not await asyncio.to_thread(poller.poll, 6000):
+            raise web.HTTPConflict(text="CLI 正在退出，历史仍保留。请稍后重试。")
+    finally:
+        os.close(fd)
+
+
+async def manage_session(req):
+    global hist_cache, history_version
+    data = await req.json()
+    action, sid, key = data.get("action"), data.get("sid"), data.get("key")
+    if action not in {"rename", "delete"}:
+        raise web.HTTPBadRequest()
+    title = data.get("title", "")
+    if action == "rename" and (not isinstance(title, str) or not title.strip()
+                               or len(title) > 70 or not title.isprintable()):
+        raise web.HTTPBadRequest(text="名称需为 1 至 70 个可显示字符。")
+    async with start_lock:
+        live = await sessions()
+        row = next((r for r in live if r["key"] == key), None)
+        if key and (not row or row["sid"] != sid):
+            raise web.HTTPConflict(text="会话已切换，请刷新列表后重试。")
+        if not sid and row and action == "rename":
+            # Legacy SSH launcher does not always publish a Claude session UUID.
+            rc, _ = await run("tmux", "set-option", "-t", key, "@hcw_title", title.strip())
+            if rc:
+                raise web.HTTPConflict(text="终端已退出")
+            return web.json_response({"labelOnly": True})
+        try:
+            if str(uuid.UUID(sid)) != sid:
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            raise web.HTTPConflict(text="此终端尚未报告 Claude 会话 ID，请在 CLI 输入 /exit 后从最近会话操作。")
+        matches = [r for r in live if r["sid"] == sid]
+        if not key and matches:
+            raise web.HTTPConflict(text="会话正在运行，请从运行中选择它。")
+        if not row:
+            entry = next((r for r in await history() if r["id"] == sid), None)
+            if not entry:
+                raise web.HTTPNotFound(text="会话已不在列表中")
+            if action == "delete" and any(not r["sid"] and r["cwd"] == entry["cwd"] for r in live):
+                raise web.HTTPConflict(text="这个项目有未报告会话 ID 的 SSH 终端，请先在该终端确认并退出。")
+        empty_live = False
+        if action == "delete":
+            if data.get("confirm") != sid:
+                raise web.HTTPBadRequest(text="请确认要删除的会话")
+            pids = registered_pids(sid)
+            if len(matches) > 1 or pids - ({row["pid"]} if row else set()):
+                raise web.HTTPConflict(text="其他官方 CLI 正在使用这条会话，请先在该终端退出。")
+            if row:
+                rc, exists = await run("node", BASE/"history.mjs", "exists", sid)
+                if rc:
+                    raise web.HTTPServiceUnavailable(text="无法核对官方会话记录")
+                empty_live = not json.loads(exists)
+                await stop_managed_session(row, sid)
+        args = [title.strip()] if action == "rename" else []
+        async with hist_lock:
+            hist_cache = (0, [])
+            history_version = time.time_ns() // 1000000
+            rc, _ = await run("node", BASE/"history.mjs", action, sid, *args, timeout=15)
+            if rc == 3 and empty_live:
+                # A never-used CLI may exit without writing a transcript.
+                checked, exists = await run("node", BASE/"history.mjs", "exists", sid)
+                if not checked and not json.loads(exists):
+                    rc = 0
+            if rc:
+                raise web.HTTPConflict(text="官方 SDK 未能完成操作，请刷新会话列表后重试。")
+        if row and action == "rename":
+            await run("tmux", "set-option", "-t", key, "@hcw_title", title.strip())
+        return web.json_response({"ok": True})
 
 
 async def review(req):
@@ -325,6 +422,7 @@ for url, path in {"/":"public/index.html","/app.css":"public/app.css","/app.js":
                   "/xterm.css":"node_modules/@xterm/xterm/css/xterm.css"}.items():
     app.router.add_get(url,file(path))
 app.add_routes([web.get("/api/state",state),web.get("/api/history",recent),web.get("/api/preview",preview),web.post("/api/session",launch),
+                web.post("/api/session/manage",manage_session),
                 web.get("/api/review",review),web.get("/ws",stream)])
 if __name__ == "__main__":
     web.run_app(app,host=CONFIG["address"],port=PORT,access_log=None)

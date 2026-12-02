@@ -1,9 +1,27 @@
 import {
+  deleteSession,
+  getSessionInfo,
   getSessionMessages,
+  renameSession,
   listSessions,
 } from "@anthropic-ai/claude-agent-sdk";
 
-if (process.argv[2]) {
+const [action, sid, title] = process.argv.slice(2);
+if (action === "rename") {
+  await renameSession(sid, title);
+  if ((await getSessionInfo(sid))?.customTitle !== title)
+    throw new Error("Official title verification failed");
+} else if (action === "delete") {
+  try {
+    await deleteSession(sid);
+  } catch (error) {
+    if (!error.message.startsWith(`Session ${sid} not found`)) throw error;
+    process.exitCode = 3;
+  }
+  if (await getSessionInfo(sid)) throw new Error("Official session still exists");
+} else if (action === "exists") {
+  console.log(JSON.stringify(Boolean(await getSessionInfo(sid))));
+} else if (action) {
   const messages = await getSessionMessages(process.argv[2], { limit: 12 });
   const preview = messages.flatMap(({ type, message }) => {
     const content = message?.content;
