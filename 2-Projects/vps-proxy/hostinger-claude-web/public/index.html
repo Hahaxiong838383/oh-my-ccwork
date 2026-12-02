@@ -14,6 +14,7 @@
         <span class="mark" data-i="terminal"></span>
         <button class="icon navbtn sel" id="sessions"><span data-i="threads"></span>会话</button>
         <button class="icon navbtn" data-page="搜索会话和操作"><span data-i="search"></span>搜索</button>
+        <button class="icon navbtn" data-page="会话操作"><span data-i="controls"></span>会话操作</button>
         <button class="icon navbtn" data-page="任务"><span data-i="tasks"></span>任务</button>
         <span class="divider"></span>
         <button class="icon navbtn" data-page="记忆与工具"><span data-i="books"></span>记忆与工具</button>
@@ -34,10 +35,8 @@
         <button class="search" data-page="搜索会话和操作">
           <span data-i="search"></span>搜索会话<kbd id="shortcut"></kbd>
         </button>
-        <div class="group">运行中</div>
-        <div id="live"></div>
-        <div class="group">最近</div>
-        <div id="recent"></div>
+        <div class="group">项目目录</div>
+        <div id="folders"></div>
       </aside>
       <main>
         <header class="bar">
@@ -54,14 +53,7 @@
           <span class="grow"></span
           ><button class="action" id="reviewToggle" aria-expanded="false">
             <span data-i="diff"></span
-            ><span id="reviewLabel">检查改动</span></button
-          ><button
-            class="icon"
-            data-i="more"
-            data-page="会话操作"
-            title="更多操作"
-            aria-label="更多操作"
-          ></button>
+            ><span id="reviewLabel">检查改动</span></button>
         </header>
         <div class="work">
           <section class="terminal">
@@ -74,6 +66,10 @@
               </div>
             </div>
             <div id="screen"></div>
+            <form id="draftBar" hidden>
+              <input id="localDraft" autocomplete="off" maxlength="4000" aria-label="本地单行草稿" placeholder="本地输入，放入终端后按回车发送" />
+              <button class="action" type="submit">放入终端</button>
+            </form>
           </section>
           <section id="review" aria-label="工作区改动">
             <div class="row">
@@ -105,8 +101,8 @@
       </div>
       <div class="panelbody" id="body"></div>
     </dialog>
-    <script src="/xterm.js"></script>
-    <script src="/fit.js"></script>
-    <script src="/app.js"></script>
+    <script defer src="/xterm.js"></script>
+    <script defer src="/fit.js"></script>
+    <script defer src="/app.js"></script>
   </body>
 </html>

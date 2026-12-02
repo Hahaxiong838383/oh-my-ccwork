@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import fcntl
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -126,13 +127,13 @@ async def sessions():
         if not valid_name.fullmatch(key):
             continue
         rc, info = await run("tmux", "display-message", "-p", "-t", "="+key+":",
-                             "#{pane_current_path}\t#{pane_pid}\t#{@hcw_title}\t#{@hcw_id}\t#{pane_id}\t#{session_windows}:#{window_panes}")
+                             "#{pane_current_path}\t#{pane_pid}\t#{@hcw_title}\t#{@hcw_id}\t#{pane_id}\t#{session_windows}:#{window_panes}\t#{@hcw_dir}")
         if not rc:
-            cwd, pid, title, sid, pane, layout = info.decode(errors="replace").rstrip("\n").split("\t")
+            cwd, pid, title, sid, pane, layout, launch_dir = info.decode(errors="replace").rstrip("\n").split("\t")
             record = process_record(pid)
             current = record.get("sessionId") or sid
             login = await login_terminal_token(pid, pane) if not record and layout == "1:1" else ""
-            data.append(dict(key=key, cwd=cwd, title=title or key, sid=current, pid=int(pid), loginToken=login,
+            data.append(dict(key=key, cwd=cwd, projectDir=launch_dir or record.get("cwd"), title=title or key, sid=current, pid=int(pid), loginToken=login,
                              managed=key.startswith("hcw-") and bool(record.get("sessionId")),
                              busy=record.get("status") != "idle"))
     return data
@@ -158,6 +159,34 @@ async def history(refresh=False):
 
 async def state(req):
     return web.json_response(dict(live=await sessions(), projects=list(map(str, projects())), historyVersion=history_version))
+
+
+def ping_route(via):
+    region = re.fullmatch(r"DERP\(([\w-]+)\)", via)
+    if region:
+        return {"kind": "derp", "region": region[1]}
+    if via.startswith("peer-relay("):
+        return {"kind": "peer-relay"}
+    address, sep, port = via.rpartition(":")
+    if sep and port.isdigit():
+        with contextlib.suppress(ValueError):
+            ipaddress.ip_address(address.strip("[]"))
+            return {"kind": "direct"}
+    return {"kind": "unknown"}
+
+
+async def connection(req):
+    # Probe only the authenticated caller. A cold peer can answer over DERP
+    # before NAT traversal completes; use the last reply and retain the first.
+    try:
+        _, raw = await run("tailscale", "ping", "--c=3", "--until-direct=true",
+                           "--timeout=2s", req.remote, timeout=10)
+    except TimeoutError:
+        raw = b""
+    hops = re.findall(r"(?m)^pong from .+ via (.+) in \S+$", raw.decode(errors="replace"))
+    paths = [ping_route(via) for via in hops]
+    last = paths[-1] if paths else {"kind": "unknown"}
+    return web.json_response({**last, "first": paths[0] if paths else None})
 
 
 async def recent(req):
@@ -209,6 +238,7 @@ async def launch(req):
         rc, _ = await run("systemd-run", "--user", "--scope", "--quiet", "tmux", "new-session", "-d", "-s", key, "-c", cwd, "-x", "110", "-y", "32",
                           command, ";", "set-option", "-t", key, "@hcw_id", sid,
                           ";", "set-option", "-t", key, "@hcw_title", title,
+                          ";", "set-option", "-t", key, "@hcw_dir", str(cwd),
                           ";", "set-option", "-t", key, "status", "off")
         if rc:
             raise web.HTTPServiceUnavailable(text="无法启动官方 CLI")
@@ -406,7 +436,9 @@ async def stream(req):
                                 break
             elif msg.type == WSMsgType.TEXT:
                 data = json.loads(msg.data)
-                if data.get("type") == "resize":
+                if data.get("type") == "latency" and isinstance(data.get("seq"), int):
+                    await ws.send_json({"type": "latency", "seq": data["seq"]})
+                elif data.get("type") == "resize":
                     window_size(master,data["cols"],data["rows"])
                 elif data.get("type") == "take":
                     writers[key] = ws
@@ -446,7 +478,7 @@ for url, path in {"/":"public/index.html","/app.css":"public/app.css","/app.js":
                   "/fit.js":"node_modules/@xterm/addon-fit/lib/addon-fit.js",
                   "/xterm.css":"node_modules/@xterm/xterm/css/xterm.css"}.items():
     app.router.add_get(url,file(path))
-app.add_routes([web.get("/api/state",state),web.get("/api/history",recent),web.get("/api/preview",preview),web.post("/api/session",launch),
+app.add_routes([web.get("/api/state",state),web.get("/api/connection",connection),web.get("/api/history",recent),web.get("/api/preview",preview),web.post("/api/session",launch),
                 web.post("/api/session/manage",manage_session),
                 web.get("/api/review",review),web.get("/ws",stream)])
 if __name__ == "__main__":

@@ -736,3 +736,21 @@ kbd {
 .session-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 16px; }
 .danger { color: var(--red); }
 .session-actions button { padding: 7px 12px; margin: 0; }
+
+.project-folder { position: relative; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.project-folder summary { display:flex; align-items:center; gap:7px; padding:8px 26px 8px 3px; cursor:pointer; border-radius:6px; list-style:none; }
+.project-folder summary::-webkit-details-marker { display:none; }
+.project-folder summary::before { content:"›"; color:var(--sub); font-size:16px; transition:transform .12s; }
+.project-folder details[open] > summary::before { transform:rotate(90deg); }
+.project-folder summary:hover,.folder-add:hover { background:var(--sel); }
+.folder-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.folder-count,.folder-section { font-size:11px; color:var(--sub); }
+.folder-section { padding:3px 8px 1px 17px; }
+.folder-add { position:absolute; top:7px; right:0; width:25px; height:25px; color:var(--accent); }
+.project-folder .session-row { margin-left:5px; }
+.connection-reading { margin:10px 0; font-variant-numeric:tabular-nums; }
+.panelbody .draft-choice { border-top:1px solid var(--line); margin-top:18px; padding-top:12px; color:var(--ink); }
+#draftBar { display:flex; align-items:center; gap:8px; margin:0 clamp(8px,2.3vw,32px) 12px; }
+#localDraft { flex:1; min-width:0; background:var(--code); border:1px solid var(--line); border-radius:7px; padding:7px 10px; }
+nav { overflow-y:auto; }
+.navbtn { flex-shrink:0; }

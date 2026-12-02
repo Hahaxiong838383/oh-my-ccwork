@@ -2,7 +2,7 @@
   "service": "hostinger-claude-web.service",
   "date": "2026-12-02",
   "cli_version": "2.1.331",
-  "sha256": "c3d86d19470edc6f230e94e9a42cca47213ea57714fa07556253c6bc805c93f7",
+  "sha256": "c33597be4a5b6d50f4a9944400a7f3d51c7aa7713b0a11197ef3a08e4a57a914",
   "algorithm": "In the application directory: sha256sum <listed relative files in order> | sha256sum. The installed user unit was separately compared with the listed service file.",
   "files": [
     "configure-access.py",
@@ -16,8 +16,11 @@
     "server.py"
   ],
   "checks": [
-    "Browser opened the real legacy SSH tmux login chooser. A stale instance confirmation returned 409. Cancel preserved the process. Explicit confirmation closed only that CLI and cleared its terminal on screen.",
-    "Compared all remaining tmux session names and PIDs, and all four official history UUIDs before and after closing."
+    "Air Chrome and maxtkf-server Brave: the sidebar session actions opened, project folder toggles persisted after reload, and the folder add button preselected the exact VPS directory.",
+    "Each device took over the same disposable official terminal. The locally typed test text was absent from the PTY until explicitly inserted. The echo appeared in the CLI on both devices; no model request was needed.",
+    "Final terminal WebSocket RTT over five samples per browser: Air median 224 ms, Windows median 232 ms. Both showed direct UDP. Browser-to-visible-CLI echo samples were 250 and 248 ms respectively.",
+    "Reverse peer probing also observed an occasional cold DERP(yecao) response from Air. The connection panel uses up to three Tailscale probes, stopping on direct, and reports the last measured route separately from WebSocket RTT.",
+    "Route parsing checked for direct IPv4, direct IPv6, DERP, peer relay and unattributed replies."
   ],
-  "previous_release": "3b883fbb92cf8db6e8cdd427eb869efb0cc40e0d"
+  "previous_release": "57b57eb9f70511ea4f03fe5ba087419228857df0"
 }

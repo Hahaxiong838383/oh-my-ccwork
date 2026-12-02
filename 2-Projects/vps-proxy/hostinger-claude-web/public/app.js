@@ -6,7 +6,7 @@ const paths = {
   books: "M3 4h4v16H3z M10 4h4v16h-4z M16 6l3-1 4 14-3 1z",
   side: "M3 4h18v16H3z M9 4v16",
   diff: "M3 4h18v16H3z M12 4v16 M5 10h5m4 0h5m-2.5-2.5v5",
-  more: "M4 12h.3m7.4 0h.3m7.4 0h.3",
+  controls: "M3 7h5m4 0h9M3 17h10m4 0h4 M8 4h4v6H8z M13 14h4v6h-4z",
   folder: "M3 7V5h6l2 2h10v12H3z",
   new: "M14 5H5v15h15v-9 M10 14l1-4 8-8 3 3-8 8z",
   history: "M3 9a9 9 0 1 1 1 9M3 4v5h5m4-2v5l3 2",
@@ -162,18 +162,65 @@ function editSession(row, action) {
     input.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) submit.click(); };
   } else cancel.focus();
 }
+const drafts = new Map();
+let draftMode = localStorage.getItem("hcw-local-draft") === "1";
+let lastFolderRender = "";
+let folderOpen = {};
+try { folderOpen = JSON.parse(localStorage.getItem("hcw-folders")) || {}; } catch {}
+
 function draw() {
-  const l = $("#live"),
-    h = $("#recent");
-  l.replaceChildren(...state.live.map((x) => item(x, true)));
-  if (!state.live.length) l.append(button("新建会话", newSession));
-  h.replaceChildren(
-    ...past
-      .filter((x) => !state.live.some((s) => s.sid === x.id))
-      .map((x) => item(x, false)),
-  );
-  if (!h.children.length)
-    h.append(el("p", historyError || "暂无历史会话", "note"));
+  const signature = JSON.stringify([state.live, state.projects, past, selected, historyError]);
+  if (signature === lastFolderRender) return;
+  lastFolderRender = signature;
+  const groups = new Map();
+  function group(dir) {
+    const key = dir || "";
+    if (!groups.has(key)) groups.set(key, { dir: key, live: [], recent: [] });
+    return groups.get(key);
+  }
+  const saved = new Map(past.map(row => [row.id, row]));
+  const running = new Set(state.live.map(row => row.sid));
+  for (const row of state.live)
+    group(row.projectDir || saved.get(row.sid)?.cwd || row.cwd).live.push(row);
+  for (const row of past)
+    if (!running.has(row.id)) group(row.cwd).recent.push(row);
+
+  const byFolder = [...groups.values()].sort((a,b) =>
+    Number(Boolean(b.live.length)) - Number(Boolean(a.live.length)) ||
+    (b.recent[0]?.time || 0) - (a.recent[0]?.time || 0) || a.dir.localeCompare(b.dir));
+  const tree = $("#folders");
+  tree.replaceChildren();
+  const leaves = byFolder.map(g => g.dir.split("/").filter(Boolean).pop() || g.dir);
+  for (const [i, g] of byFolder.entries()) {
+    const label = g.dir === state.projects[0] ? "主目录" : !g.dir ? "目录未知" :
+      leaves.indexOf(leaves[i]) === leaves.lastIndexOf(leaves[i]) ? leaves[i] : g.dir;
+    const box = el("div", null, "project-folder"), details = el("details");
+    const summary = el("summary");
+    summary.title = g.dir || label;
+    summary.append(el("span", label, "folder-name"), el("span", String(g.live.length+g.recent.length), "folder-count"));
+    details.open = folderOpen[g.dir] ?? (g.live.length > 0 || i === 0);
+    summary.addEventListener("click", e => {
+      e.preventDefault();
+      details.open = !details.open;
+      folderOpen[g.dir] = details.open;
+      localStorage.setItem("hcw-folders", JSON.stringify(folderOpen));
+    });
+    details.append(summary);
+    for (const [rows, live] of [[g.live, true], [g.recent, false]]) {
+      if (!rows.length) continue;
+      details.append(el("div", live ? "运行中" : "最近", "folder-section"),
+        ...rows.map(row => item(row, live)));
+    }
+    box.append(details);
+    if (state.projects.includes(g.dir)) {
+      const add = button("+", () => newSession(g.dir), "folder-add");
+      add.title = "在此目录新建会话";
+      add.setAttribute("aria-label", "在此目录新建会话 " + g.dir);
+      box.append(add);
+    }
+    tree.append(box);
+  }
+  if (!groups.size || historyError) tree.append(el("p",historyError || "暂无会话","note"));
 }
 async function getState() {
   const previous = state.historyVersion;
@@ -229,7 +276,7 @@ async function launch(data) {
     fail(e);
   }
 }
-function newSession() {
+function newSession(project) {
   dialog("新建会话");
   const title = el("input", null, "find"),
     dirs = el("select");
@@ -242,6 +289,7 @@ function newSession() {
     o.value = path;
     dirs.append(o);
   }
+  if (state.projects.includes(project)) dirs.value = project;
   for (const [txt, id, input] of [
     ["会话名称", "name", title],
     ["项目目录", "project", dirs],
@@ -267,6 +315,23 @@ function fitTerm() {
       JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }),
     );
 }
+function updateDraft() {
+  $("#draftBar").hidden = !draftMode || !selected;
+  $("#localDraft").disabled = !owner;
+  $("#draftBar button").disabled = !owner;
+  $("#localDraft").value = drafts.get(selected) || "";
+}
+$("#localDraft").oninput = e => drafts.set(selected, e.target.value);
+$("#draftBar").onsubmit = e => {
+  e.preventDefault();
+  const value = $("#localDraft").value;
+  if (!value || /[\x00-\x1f\x7f-\x9f]/.test(value) || !owner || ws?.readyState !== WebSocket.OPEN) return;
+  term.paste(value);
+  drafts.delete(selected);
+  updateDraft();
+  term.focus();
+};
+
 function finishView(title) {
   clearTimeout(timer);
   if (ws) {
@@ -276,8 +341,10 @@ function finishView(title) {
   }
   if (term) term.dispose();
   term = null;
+  drafts.delete(selected);
   selected = "";
   owner = false;
+  updateDraft();
   localStorage.removeItem("hcw-last");
   review(false);
   $("#take").hidden = true;
@@ -289,6 +356,12 @@ function finishView(title) {
 function attach(key) {
   clearTimeout(timer);
   if (dlg.open) dlg.close();
+  if (selected === key && ws?.readyState === WebSocket.OPEN) {
+    app.classList.remove("mobilelist");
+    review(false);
+    term.focus();
+    return;
+  }
   if (ws) {
     ws.onclose = null;
     ws.close();
@@ -321,6 +394,7 @@ function attach(key) {
   fitTerm();
   say("正在接回终端");
   owner = false;
+  updateDraft();
   $("#take").hidden = true;
   const sock = new WebSocket(
     origin.replace(/^http/, "ws") + "/ws?key=" + encodeURIComponent(key),
@@ -336,10 +410,11 @@ function attach(key) {
       const d = JSON.parse(e.data);
       if (d.type === "role") {
         owner = d.writer;
+        updateDraft();
         term.options.disableStdin = !owner;
         $("#take").hidden = owner;
         say(owner ? "已连接 · 可以输入" : "已连接 · 只读");
-        if (owner && !dlg.open) term.focus();
+        if (owner && !dlg.open && document.activeElement !== $("#localDraft")) term.focus();
         fitTerm();
       }
     } else term.write(new Uint8Array(e.data));
@@ -354,6 +429,7 @@ function attach(key) {
   sock.onclose = () => {
     if (ws !== sock) return;
     owner = false;
+    updateDraft();
     $("#take").hidden = true;
     say("连接断开 · 正在重试");
     timer = setTimeout(async () => {
@@ -441,17 +517,81 @@ const commands = {
   分支与导出: ["/branch", "/export"],
   全部命令: ["/help"],
 };
+let probeSequence = 0;
+function socketRoundTrip(sock) {
+  return new Promise((resolve, reject) => {
+    const seq = ++probeSequence;
+    const start = performance.now();
+    function finish(ms) {
+      clearTimeout(timer);
+      sock.removeEventListener("message", receive);
+      sock.removeEventListener("close", closed);
+      if (ms == null) reject(new Error("终端连接中断或探测超时"));
+      else resolve(ms);
+    }
+    function receive(e) {
+      if (typeof e.data !== "string") return;
+      const data = JSON.parse(e.data);
+      if (data.type === "latency" && data.seq === seq) finish(performance.now() - start);
+    }
+    function closed() { finish(null); }
+    const timer = setTimeout(closed, 3500);
+    sock.addEventListener("message", receive);
+    sock.addEventListener("close", closed);
+    try { sock.send(JSON.stringify({type:"latency",seq})); } catch { closed(); }
+  });
+}
+function connectionPanel() {
+  const route = el("p", "", "connection-reading");
+  const latency = el("p", "", "connection-reading");
+  const toggle = el("input"); toggle.type = "checkbox"; toggle.checked = draftMode;
+  toggle.onchange = () => {
+    draftMode = toggle.checked;
+    localStorage.setItem("hcw-local-draft", draftMode ? "1" : "0");
+    updateDraft();
+  };
+  const label = el("label", null, "draft-choice");
+  label.append(toggle, document.createTextNode(" 在此浏览器启用本地输入"));
+  const retest = button("重新检测", measure, "action");
+  body.append(el("h3","浏览器 → Hostinger"), route, latency, retest,
+    el("p","网页由 Tailscale 自动选路。DMIT 11449 用于 SSH 桌面入口。","note"), label,
+    el("p","先在本机写好单行文字，再放入官方终端。方向键、快捷键和交互菜单仍在终端操作。","note"));
+  async function measure() {
+    retest.disabled = true;
+    route.textContent = "正在检测 Tailscale 路径…";
+    latency.textContent = "正在测量终端往返…";
+    const sock = ws;
+    await Promise.all([
+      (async () => {
+        try {
+          const d = await api("/api/connection");
+          const nameOf = hop => ({direct:"UDP 直连",derp:"DERP 中继 · "+hop.region,"peer-relay":"节点中继"}[hop.kind] || "暂未测得");
+          const changed = d.first && d.first.kind !== d.kind;
+          route.textContent = "Tailscale 路径 · " + (changed ? nameOf(d.first) + " → " : "") + nameOf(d);
+        } catch {route.textContent = "暂时无法检测 Tailscale 路径";}
+      })(),
+      (async () => {
+        if (sock?.readyState !== WebSocket.OPEN) { latency.textContent = "打开运行会话后可测终端往返"; return; }
+        const samples = [];
+        try {
+          for(let i=0;i<5;i++) {
+            if(!dlg.open || !latency.isConnected || ws !== sock) return;
+            samples.push(await socketRoundTrip(sock));
+          }
+          samples.sort((a,b)=>a-b);
+          latency.textContent = "终端通道往返 · "+Math.round(samples[2])+" ms（5 次中位数）";
+        } catch (e) {latency.textContent = e.message;}
+      })()
+    ]);
+    retest.disabled = false;
+  }
+  measure();
+}
+
 function panel(name) {
   dialog(name);
   if (name === "新建会话") return newSession();
-  if (name === "连接信息") {
-    body.append(
-      el("p", location.host, "mono"),
-      el("p", "Tailscale 私网 · Hostinger · 官方 Claude Code"),
-      el("p", selected || "尚未接入会话", "note"),
-    );
-    return;
-  }
+  if (name === "连接信息") return connectionPanel();
   if (commands[name]) {
     body.append(el("p", "点选命令后，可在官方 CLI 提示符粘贴并回车。", "note"));
     for (const cmd of commands[name])
@@ -476,18 +616,22 @@ function panel(name) {
   }
   if (name === "搜索会话和操作") {
     const input = el("input", null, "find");
-    input.placeholder = "输入会话名或操作";
+    input.placeholder = "搜索会话名、项目目录或操作";
     body.append(input);
     input.oninput = () => {
       for (const b of body.querySelectorAll("button"))
-        b.hidden = !b.textContent
+        b.hidden = !(b.textContent + " " + (b.dataset.folder || ""))
           .toLowerCase()
           .includes(input.value.toLowerCase());
     };
     input.focus();
-    for (const r of state.live)
-      body.append(button(r.title, () => attach(r.key)));
-    for (const r of past) body.append(button(r.title, () => preview(r)));
+    const running = new Set(state.live.map(r => r.sid));
+    for (const r of [...state.live, ...past.filter(r => !running.has(r.id))]) {
+      const choice = button(r.title, () => r.key ? attach(r.key) : preview(r));
+      choice.dataset.folder = r.projectDir || r.cwd || "";
+      choice.title = choice.dataset.folder;
+      body.append(choice);
+    }
   }
   for (const k of ["新建会话", "检查改动", ...Object.keys(commands)])
     body.append(
@@ -520,6 +664,7 @@ document.addEventListener("keydown", (e) => {
 });
 async function boot() {
   try {
+    getPast();
     await getState();
     const last = localStorage.getItem("hcw-last");
     const key =
@@ -531,7 +676,6 @@ async function boot() {
       say("请选择项目以启动会话");
       newSession();
     }
-    getPast();
   } catch (e) {
     say("连接失败 · " + e.message);
     setTimeout(boot, 5000);
