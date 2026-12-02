@@ -184,12 +184,12 @@
   },
   "releases": {
     "hostinger-claude-web.service": {
-      "source_commit": "57b57eb9f70511ea4f03fe5ba087419228857df0",
+      "source_commit": "1e007991cae9fc9d181b57e8f80d7b675f0a7bc6",
       "source_ref": "refs/heads/feat/hostinger-claude-web",
       "maintainer_branch": "feat/hostinger-claude-web",
-      "sha256": "c3d86d19470edc6f230e94e9a42cca47213ea57714fa07556253c6bc805c93f7",
+      "sha256": "c33597be4a5b6d50f4a9944400a7f3d51c7aa7713b0a11197ef3a08e4a57a914",
       "proof": {
-        "object": "57b57eb9f70511ea4f03fe5ba087419228857df0:2-Projects/vps-proxy/hostinger-claude-web/release-evidence.json",
+        "object": "1e007991cae9fc9d181b57e8f80d7b675f0a7bc6:2-Projects/vps-proxy/hostinger-claude-web/release-evidence.json",
         "digest_key": "sha256"
       }
     },
