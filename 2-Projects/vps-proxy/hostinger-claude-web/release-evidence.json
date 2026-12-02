@@ -2,7 +2,7 @@
   "service": "hostinger-claude-web.service",
   "date": "2026-12-02",
   "cli_version": "2.1.331",
-  "sha256": "c33597be4a5b6d50f4a9944400a7f3d51c7aa7713b0a11197ef3a08e4a57a914",
+  "sha256": "c3fa8979c2ba1ff9bd9df33404f520056b24104d55f708c50cdbf51ff754dcdc",
   "algorithm": "In the application directory: sha256sum <listed relative files in order> | sha256sum. The installed user unit was separately compared with the listed service file.",
   "files": [
     "configure-access.py",
@@ -13,14 +13,15 @@
     "public/app.css",
     "public/app.js",
     "public/index.html",
-    "server.py"
+    "server.py",
+    "workspace.py"
   ],
   "checks": [
-    "Air Chrome and maxtkf-server Brave: the sidebar session actions opened, project folder toggles persisted after reload, and the folder add button preselected the exact VPS directory.",
-    "Each device took over the same disposable official terminal. The locally typed test text was absent from the PTY until explicitly inserted. The echo appeared in the CLI on both devices; no model request was needed.",
-    "Final terminal WebSocket RTT over five samples per browser: Air median 224 ms, Windows median 232 ms. Both showed direct UDP. Browser-to-visible-CLI echo samples were 250 and 248 ms respectively.",
-    "Reverse peer probing also observed an occasional cold DERP(yecao) response from Air. The connection panel uses up to three Tailscale probes, stopping on direct, and reports the last measured route separately from WebSocket RTT.",
-    "Route parsing checked for direct IPv4, direct IPv6, DERP, peer relay and unattributed replies."
+    "Created a VPS directory with spaces and Chinese characters through the Air browser. Selected it in the new session picker, opened an official CLI there, and accessed the same project and running session from Windows.",
+    "Air Chrome and Windows Brave each attached a different real client-local text file and clicked Send once. After final deployment the same official CLI returned the distinct private test strings from both files. A text-only prompt also received its expected reply.",
+    "An attachment-only submission with two same-name Unicode files on a 60-column terminal yielded the distinct contents of both files. Replaying the same request ID returned success and the official transcript contained exactly one matching user turn.",
+    "A fresh browser showed the local composer by default. The browser rejected a 33 MiB file, the API rejected a submission without the writer lease (409), and folder creation rejected a multi-component name (400).",
+    "Verified source bundle digest independently on the VPS and checkout, matched the installed systemd unit, and confirmed both pre-existing CLI process IDs survived service restarts."
   ],
-  "previous_release": "57b57eb9f70511ea4f03fe5ba087419228857df0"
+  "previous_release": "1e007991cae9fc9d181b57e8f80d7b675f0a7bc6"
 }

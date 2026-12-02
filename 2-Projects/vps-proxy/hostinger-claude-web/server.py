@@ -9,6 +9,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import secrets
 import shlex
 import signal
 import struct
@@ -19,6 +20,8 @@ import uuid
 
 from aiohttp import WSMsgType, web
 
+import workspace
+
 BASE = Path(__file__).resolve().parent
 HOME = Path.home()
 PROJECTS = HOME / "mycc/2-Projects"
@@ -28,6 +31,7 @@ PORT = CONFIG["port"]
 HOSTS = {f'{h}:{PORT}' for h in [CONFIG["address"], CONFIG["dns"]]}
 peers = {}
 writers = {}
+input_locks = {}
 identity_cache = {}
 hist_lock = asyncio.Lock()
 start_lock = asyncio.Lock()
@@ -91,8 +95,8 @@ async def headers(req, resp):
 
 
 def projects():
-    return [HOME] + sorted(p for p in PROJECTS.iterdir() if p.is_dir() and p.resolve() == p
-                           and not p.name.startswith("."))
+    defaults = sorted(p for p in PROJECTS.iterdir() if p.is_dir() and not p.name.startswith(".")) if PROJECTS.is_dir() else []
+    return list(dict.fromkeys([HOME, *defaults, *map(Path, workspace.selected_folders())]))
 
 
 def process_record(pid):
@@ -158,7 +162,7 @@ async def history(refresh=False):
 
 
 async def state(req):
-    return web.json_response(dict(live=await sessions(), projects=list(map(str, projects())), historyVersion=history_version))
+    return web.json_response(dict(live=await sessions(), projects=list(map(str, projects())), historyVersion=history_version, pinned=workspace.selected_folders(), defaultFolder=str(PROJECTS if PROJECTS.is_dir() else HOME)))
 
 
 def ping_route(via):
@@ -224,8 +228,7 @@ async def launch(req):
             title = title or entry["title"]
             args += ["--resume", str(uuid.UUID(sid))]
         else:
-            if cwd not in projects():
-                raise web.HTTPBadRequest(text="请选择现有项目目录")
+            cwd = workspace.directory(str(cwd))
             sid = str(uuid.uuid4())
             args += ["--session-id", sid]
         if len(live) >= 8:
@@ -369,7 +372,111 @@ def window_size(master, cols, rows):
 async def role(key):
     for ws in list(peers.get(key, {})):
         if not ws.closed:
-            await ws.send_json(dict(type="role", writer=writers.get(key) is ws))
+            await ws.send_json(dict(type="role", writer=writers.get(key) is ws,
+                                    lease=ws["lease"] if writers.get(key) is ws else None))
+
+
+async def prompt_value(pane, *, ignore_suggestion=False):
+    """Read the editor around the live cursor, excluding previous user turns."""
+    rc, position = await run("tmux", "display-message", "-p", "-t", pane, "#{cursor_x} #{cursor_y} #{pane_height}")
+    if rc or not position.strip():
+        return None
+    x, y, height = map(int, position.split())
+    rc, raw = await run("tmux", "capture-pane", "-p", "-S", "-128", "-t", pane)
+    lines = raw.decode(errors="replace").splitlines()
+    cursor = len(lines) - height + y
+    if rc or not 0 <= cursor < len(lines):
+        return None
+    # On short screens the CLI scrolls the first lines of a long draft and
+    # labels the upper border "↑ … more". The visible tail still belongs to
+    # the editor even though the prompt glyph has scrolled out of view.
+    borders = [i for i, line in enumerate(lines) if line.lstrip().startswith("───")]
+    if len(borders) < 2:
+        return None
+    top, bottom = borders[-2:]
+    if not top < cursor <= bottom or bottom <= top + 1:
+        return None
+    block = [line.strip() for line in lines[top+1:bottom]]
+    if block[0].startswith("❯"):
+        block[0] = block[0][1:].strip()
+    elif "↑" not in lines[top]:
+        return None
+    value = "".join(block).replace("\xa0", " ").strip()
+    if ignore_suggestion and x == 2 and value.startswith("Try "):
+        return ""
+    return value
+
+
+async def compose(req):
+    key = req.query.get("key", "")
+    nonce = req.headers.get("X-Request-Id", "")
+    if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+        raise web.HTTPBadRequest(text="无效的发送编号。")
+    sender = writers.get(key)
+    def check_owner():
+        if (sender is None or sender.closed or writers.get(key) is not sender
+                or sender["remote"] != req.remote
+                or not secrets.compare_digest(sender["lease"], req.headers.get("X-Writer", ""))):
+            raise web.HTTPConflict(text="输入权已变化，请接管目标会话后再发送。")
+    check_owner()
+    if workspace.receipt(nonce, key):
+        return web.json_response({"sent": True})
+    lock = input_locks[key]
+    async with workspace.receive_draft(req, check_owner) as (text, paths, temp):
+        async with lock:
+            check_owner()
+            if workspace.receipt(nonce, key):
+                return web.json_response({"sent": True})
+            row = await find(key)
+            rc, info = await run("tmux", "display-message", "-p", "-t", "="+key+":",
+                                 "#{pane_id} #{pane_pid}")
+            if rc or not info.strip():
+                raise web.HTTPConflict(text="终端已关闭。")
+            pane, pid = info.decode().split()
+            def ready():
+                rec = process_record(pid)
+                return row["sid"] and rec.get("sessionId") == row["sid"] and rec.get("status") == "idle"
+            before = await prompt_value(pane, ignore_suggestion=True)
+            if not ready() or before != "":
+                raise web.HTTPConflict(text="请先完成官方终端当前的操作，或清空已有输入，再发送草稿。")
+            dest = workspace.UPLOADS / nonce
+            references = " ".join("@"+str(dest/p) for p in paths)
+            message = (text.strip() or "请查看附件。") + (" " + references + " " if references else "")
+            # tmux's private paste buffer is loaded through stdin, keeping user text out of argv.
+            buf = "hcw-"+nonce
+            proc = await asyncio.create_subprocess_exec("tmux","load-buffer","-b",buf,"-",
+                                                        stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            await proc.communicate(message.encode())
+            if proc.returncode:
+                raise web.HTTPConflict(text="终端暂时无法接收草稿。")
+            try:
+                check_owner()
+                workspace.remember(nonce, key, sent=False)
+                if paths:
+                    temp.rename(dest)
+                rc, _ = await run("tmux","paste-buffer","-p","-d","-b",buf,"-t",pane)
+                if rc:
+                    raise web.HTTPConflict(text="投递状态待核对，请查看终端。")
+                # Wait for the official TUI to render the paste before issuing Return.
+                for _ in range(25):
+                    await asyncio.sleep(0.08)
+                    value = await prompt_value(pane)
+                    if value and value != before and (value.startswith(message.strip()[:10]) or
+                                                      value.startswith("[Pasted text") or
+                                                      value.endswith(message.strip()[-10:])):
+                        break
+                else:
+                    raise web.HTTPConflict(text="未确认 CLI 已接收草稿，请查看终端。")
+                check_owner()
+                if not ready():
+                    raise web.HTTPConflict(text="终端状态已变化，请查看草稿。")
+                rc, _ = await run("tmux","send-keys","-t",pane,"Enter")
+                if rc:
+                    raise web.HTTPConflict(text="未确认提交，请查看终端。")
+                workspace.remember(nonce, key, sent=True)
+            finally:
+                await run("tmux","delete-buffer","-b",buf)
+    return web.json_response({"sent": True})
 
 
 async def stream(req):
@@ -394,6 +501,9 @@ async def stream(req):
     os.set_blocking(master,False)
     loop = asyncio.get_running_loop()
     readable = asyncio.Event()
+    ws["lease"] = secrets.token_urlsafe(24)
+    ws["remote"] = req.remote
+    lock = input_locks.setdefault(key, asyncio.Lock())
     clients = peers.setdefault(key,{})
     clients[ws] = tty
     if initial:
@@ -425,15 +535,16 @@ async def stream(req):
         await role(key)
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
-                if writers.get(key) is ws:
-                    view = memoryview(msg.data)
-                    while view:
-                        try:
-                            view = view[os.write(master,view):]
-                        except BlockingIOError:
-                            await asyncio.sleep(.01)
-                            if writers.get(key) is not ws:
-                                break
+                async with lock:
+                    if writers.get(key) is ws:
+                        view = memoryview(msg.data)
+                        while view:
+                            try:
+                                view = view[os.write(master,view):]
+                            except BlockingIOError:
+                                await asyncio.sleep(.01)
+                                if writers.get(key) is not ws:
+                                    break
             elif msg.type == WSMsgType.TEXT:
                 data = json.loads(msg.data)
                 if data.get("type") == "latency" and isinstance(data.get("seq"), int):
@@ -441,7 +552,9 @@ async def stream(req):
                 elif data.get("type") == "resize":
                     window_size(master,data["cols"],data["rows"])
                 elif data.get("type") == "take":
-                    writers[key] = ws
+                    async with lock:
+                        ws["lease"] = secrets.token_urlsafe(24)
+                        writers[key] = ws
                     for client, path in list(clients.items()):
                         await run("tmux","refresh-client","-t",path,"-f",
                                   "!ignore-size" if client is ws else "ignore-size")
@@ -452,6 +565,7 @@ async def stream(req):
             writers.pop(key,None)
         if not clients:
             peers.pop(key,None)
+            input_locks.pop(key,None)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError,ConnectionError):
             await task
@@ -479,7 +593,10 @@ for url, path in {"/":"public/index.html","/app.css":"public/app.css","/app.js":
                   "/xterm.css":"node_modules/@xterm/xterm/css/xterm.css"}.items():
     app.router.add_get(url,file(path))
 app.add_routes([web.get("/api/state",state),web.get("/api/connection",connection),web.get("/api/history",recent),web.get("/api/preview",preview),web.post("/api/session",launch),
-                web.post("/api/session/manage",manage_session),
+                web.post("/api/session/manage",manage_session), web.post("/api/compose",compose),
+                web.get("/api/directories",workspace.browse), web.post("/api/directories/create",workspace.create_folder),
+                web.post("/api/directories/select",workspace.select_folder),
                 web.get("/api/review",review),web.get("/ws",stream)])
 if __name__ == "__main__":
+    workspace.initialize()
     web.run_app(app,host=CONFIG["address"],port=PORT,access_log=None)

@@ -754,3 +754,15 @@ kbd {
 #localDraft { flex:1; min-width:0; background:var(--code); border:1px solid var(--line); border-radius:7px; padding:7px 10px; }
 nav { overflow-y:auto; }
 .navbtn { flex-shrink:0; }
+.folder-heading,.picker-line,.draft-controls,.attachment-list,.file-chip { display:flex;align-items:center;gap:8px; }
+.folder-heading {justify-content:space-between;margin-left:0;margin-right:0;}
+.folder-heading .action {font-size:11px;padding:3px 6px;}
+.picker-line .find {flex:1;min-width:0;}
+.dir-list {max-height:26vh;min-height:36px;overflow:auto;margin:10px 0;}
+.dir-choice::before {content:"▸";color:var(--sub);margin-right:7px;}
+#draftBar {display:block;}
+.attachment-list {flex-wrap:wrap;}
+.file-chip {background:var(--sel);border-radius:6px;padding:2px 6px;font-size:12px;max-width:100%;margin-bottom:5px;}
+.file-chip span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.draft-controls .action {flex:none;}
+#draftStatus {padding:4px 0 0;}

@@ -35,7 +35,7 @@
         <button class="search" data-page="搜索会话和操作">
           <span data-i="search"></span>搜索会话<kbd id="shortcut"></kbd>
         </button>
-        <div class="group">项目目录</div>
+        <div class="group folder-heading">项目目录<button id="pickFolder" class="action" title="选择或新建 VPS 文件夹">选择文件夹</button></div>
         <div id="folders"></div>
       </aside>
       <main>
@@ -67,8 +67,14 @@
             </div>
             <div id="screen"></div>
             <form id="draftBar" hidden>
-              <input id="localDraft" autocomplete="off" maxlength="4000" aria-label="本地单行草稿" placeholder="本地输入，放入终端后按回车发送" />
-              <button class="action" type="submit">放入终端</button>
+              <div id="draftFiles" class="attachment-list"></div>
+              <div class="draft-controls">
+                <input type="file" multiple id="filePicker" hidden />
+                <button class="action" type="button" id="addFiles">添加附件</button>
+                <input id="localDraft" autocomplete="off" maxlength="4000" aria-label="本地单行草稿" placeholder="输入消息或添加附件…" />
+                <button class="action" id="sendDraft" type="submit">发送到终端</button>
+              </div>
+              <div id="draftStatus" class="note" role="status" hidden></div>
             </form>
           </section>
           <section id="review" aria-label="工作区改动">

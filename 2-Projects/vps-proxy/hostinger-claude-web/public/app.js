@@ -32,6 +32,7 @@ let state = { live: [], projects: [] },
   term,
   fit,
   owner = false,
+  writerLease = "",
   timer,
   reviewSerial = 0;
 const enc = new TextEncoder(),
@@ -163,13 +164,13 @@ function editSession(row, action) {
   } else cancel.focus();
 }
 const drafts = new Map();
-let draftMode = localStorage.getItem("hcw-local-draft") === "1";
+let draftMode = localStorage.getItem("hcw-local-draft") !== "0";
 let lastFolderRender = "";
 let folderOpen = {};
 try { folderOpen = JSON.parse(localStorage.getItem("hcw-folders")) || {}; } catch {}
 
 function draw() {
-  const signature = JSON.stringify([state.live, state.projects, past, selected, historyError]);
+  const signature = JSON.stringify([state.live, state.projects, state.pinned, past, selected, historyError]);
   if (signature === lastFolderRender) return;
   lastFolderRender = signature;
   const groups = new Map();
@@ -178,6 +179,7 @@ function draw() {
     if (!groups.has(key)) groups.set(key, { dir: key, live: [], recent: [] });
     return groups.get(key);
   }
+  for (const path of state.pinned || []) group(path);
   const saved = new Map(past.map(row => [row.id, row]));
   const running = new Set(state.live.map(row => row.sid));
   for (const row of state.live)
@@ -212,7 +214,7 @@ function draw() {
         ...rows.map(row => item(row, live)));
     }
     box.append(details);
-    if (state.projects.includes(g.dir)) {
+    if (g.dir) {
       const add = button("+", () => newSession(g.dir), "folder-add");
       add.title = "在此目录新建会话";
       add.setAttribute("aria-label", "在此目录新建会话 " + g.dir);
@@ -276,20 +278,23 @@ async function launch(data) {
     fail(e);
   }
 }
-function newSession(project) {
+function newSession(project, initialTitle = "") {
   dialog("新建会话");
   const title = el("input", null, "find"),
     dirs = el("select");
   title.id = "name";
+  title.value = initialTitle;
   title.maxLength = 70;
   title.placeholder = "例如：检查部署脚本";
   dirs.id = "project";
-  for (const path of state.projects) {
+  const options = new Set(state.projects);
+  if (typeof project === "string" && project) options.add(project);
+  for (const path of options) {
     const o = el("option", path);
     o.value = path;
     dirs.append(o);
   }
-  if (state.projects.includes(project)) dirs.value = project;
+  if (options.has(project)) dirs.value = project;
   for (const [txt, id, input] of [
     ["会话名称", "name", title],
     ["项目目录", "project", dirs],
@@ -298,6 +303,8 @@ function newSession(project) {
     lab.htmlFor = id;
     body.append(lab, input);
   }
+  body.append(button("浏览或新建 VPS 文件夹", () =>
+    folderPicker(dirs.value, path => newSession(path, title.value), () => newSession(dirs.value, title.value)), "action"));
   body.append(
     button(
       "打开官方 CLI",
@@ -307,6 +314,124 @@ function newSession(project) {
   );
   title.focus();
 }
+$("#pickFolder").onclick = () => folderPicker(state.defaultFolder || state.projects[0], () => dlg.close(), () => dlg.close());
+function folderPicker(initial, onSelect, onBack) {
+  dialog("选择 VPS 文件夹");
+  const path = el("input", null, "find");
+  path.setAttribute("aria-label", "VPS 目录路径");
+  const line = el("div", null, "picker-line");
+  const up = button("上一级", () => load(current.parent), "action");
+  const go = button("前往", () => load(path.value), "action");
+  line.append(up, path, go);
+  const hidden = el("input");
+  hidden.type = "checkbox";
+  const show = el("label");
+  show.append(hidden, document.createTextNode(" 显示隐藏目录"));
+  const list = el("div", null, "dir-list");
+  const error = el("div", null, "note");
+  error.setAttribute("role", "status");
+  const name = el("input", null, "find");
+  name.placeholder = "新文件夹名称";
+  name.setAttribute("aria-label", name.placeholder);
+  const makeLine = el("div", null, "picker-line");
+  const create = button(
+    "新建文件夹",
+    async () => {
+      const parent = current?.path;
+      if (!parent || !name.value.trim()) {
+        name.focus();
+        return;
+      }
+      create.disabled = true;
+      try {
+        const result = await api("/api/directories/create", {
+          parent,
+          name: name.value,
+        });
+        if (!list.isConnected) return;
+        name.value = "";
+        await load(result.path);
+      } catch (e) {
+        error.textContent = e.message;
+      } finally {
+        create.disabled = false;
+      }
+    },
+    "action",
+  );
+  makeLine.append(name, create);
+  const choose = button(
+    "使用此目录",
+    async () => {
+      if (!current) return;
+      choose.disabled = true;
+      try {
+        const r = await api("/api/directories/select", { path: current.path });
+        await getState();
+        if (list.isConnected) onSelect(r.path);
+      } catch (e) {
+        error.textContent = e.message;
+        choose.disabled = false;
+      }
+    },
+    "primary",
+  );
+  const actions = el("div", null, "session-actions");
+  actions.append(button("返回", onBack, "action"), choose);
+  body.append(line, show, list, makeLine, error, actions);
+  let current = null,
+    serial = 0;
+  async function load(value) {
+    const ticket = ++serial;
+    current = null;
+    choose.disabled = up.disabled = create.disabled = true;
+    path.value = value || "";
+    list.replaceChildren();
+    error.textContent = "正在读取目录…";
+    try {
+      const r = await api(
+        "/api/directories?" +
+          new URLSearchParams({
+            path: value || "~",
+            hidden: hidden.checked ? "1" : "0",
+          }),
+      );
+      if (serial !== ticket || !list.isConnected) return;
+      current = r;
+      path.value = r.path;
+      up.disabled = r.path === r.parent;
+      choose.disabled = create.disabled = false;
+      list.replaceChildren(
+        ...r.dirs.map((n) =>
+          button(
+            n,
+            () => load((r.path === "/" ? "" : r.path) + "/" + n),
+            "option dir-choice",
+          ),
+        ),
+      );
+      error.textContent = r.dirs.length ? "" : "此处没有可显示的子目录。";
+    } catch (e) {
+      if (ticket === serial) error.textContent = e.message;
+    }
+  }
+  hidden.onchange = () => load(current?.path || path.value);
+  path.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) go.click();
+  };
+  name.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) create.click();
+  };
+  path.oninput = () => {
+    current = null;
+    serial++;
+    choose.disabled = up.disabled = create.disabled = true;
+    list.replaceChildren();
+    error.textContent = "点「前往」打开此路径。";
+  };
+  load(initial);
+}
+
 function fitTerm() {
   if (!term || !$("#screen").clientWidth || !$("#screen").clientHeight) return;
   fit.fit();
@@ -315,21 +440,116 @@ function fitTerm() {
       JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }),
     );
 }
-function updateDraft() {
-  $("#draftBar").hidden = !draftMode || !selected;
-  $("#localDraft").disabled = !owner;
-  $("#draftBar button").disabled = !owner;
-  $("#localDraft").value = drafts.get(selected) || "";
+function draftFor(key) {
+  if (!drafts.has(key))
+    drafts.set(key, {
+      text: "",
+      files: [],
+      nonce: "",
+      sending: false,
+      status: "",
+    });
+  return drafts.get(key);
 }
-$("#localDraft").oninput = e => drafts.set(selected, e.target.value);
-$("#draftBar").onsubmit = e => {
-  e.preventDefault();
-  const value = $("#localDraft").value;
-  if (!value || /[\x00-\x1f\x7f-\x9f]/.test(value) || !owner || ws?.readyState !== WebSocket.OPEN) return;
-  term.paste(value);
-  drafts.delete(selected);
+function updateDraft() {
+  const bar = $("#draftBar"),
+    input = $("#localDraft");
+  bar.hidden = !draftMode || !selected;
+  if (bar.hidden) return;
+  const d = draftFor(selected),
+    locked = !owner || d.sending;
+  input.disabled = $("#addFiles").disabled = locked;
+  $("#sendDraft").disabled = locked || (!d.text.trim() && !d.files.length);
+  $("#sendDraft").textContent = d.sending ? "正在发送…" : "发送到终端";
+  if (input.value !== d.text) input.value = d.text;
+  $("#draftFiles").replaceChildren(
+    ...d.files.map((f, i) => {
+      const chip = el("span", null, "file-chip");
+      chip.append(el("span", f.name));
+      const remove = button(
+        "×",
+        () => {
+          d.files.splice(i, 1);
+          d.nonce = d.status = "";
+          updateDraft();
+        },
+        "remove-file",
+      );
+      remove.disabled = locked;
+      remove.setAttribute("aria-label", "移除 " + f.name);
+      chip.append(remove);
+      return chip;
+    }),
+  );
+  $("#draftStatus").hidden = !d.status;
+  $("#draftStatus").textContent = d.status;
+}
+$("#localDraft").oninput = (e) => {
+  const d = draftFor(selected);
+  d.text = e.target.value;
+  d.nonce = d.status = "";
   updateDraft();
-  term.focus();
+};
+$("#addFiles").onclick = () => $("#filePicker").click();
+$("#filePicker").onchange = (e) => {
+  const d = draftFor(selected),
+    next = [...d.files, ...e.target.files];
+  e.target.value = "";
+  if (
+    next.length > 8 ||
+    next.some((f) => f.size > 32 * 1024 ** 2) ||
+    next.reduce((n, f) => n + f.size, 0) > 64 * 1024 ** 2
+  )
+    d.status = "最多 8 个附件，单个限 32 MiB，合计限 64 MiB。";
+  else {
+    d.files = next;
+    d.status = d.nonce = "";
+  }
+  updateDraft();
+};
+$("#draftBar").onsubmit = async (e) => {
+  e.preventDefault();
+  const key = selected,
+    d = draftFor(key);
+  if (
+    d.sending ||
+    !owner ||
+    !writerLease ||
+    !key ||
+    (!d.text.trim() && !d.files.length)
+  )
+    return;
+  if (!d.nonce)
+    d.nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
+  const form = new FormData();
+  form.append(
+    "draft",
+    JSON.stringify({ text: d.text, names: d.files.map((f) => f.name) }),
+  );
+  for (const f of d.files) form.append("file", f, "upload");
+  d.sending = true;
+  d.status = d.files.length ? "正在上传附件并提交…" : "正在提交…";
+  updateDraft();
+  try {
+    const res = await fetch("/api/compose?" + new URLSearchParams({ key }), {
+      method: "POST",
+      headers: { "X-Writer": writerLease, "X-Request-Id": d.nonce },
+      body: form,
+    });
+    if (!res.ok) throw Error((await res.text()).slice(0, 200) || "未能提交");
+    const ack = await res.json();
+    if (!ack.sent) throw Error("未收到提交确认，请查看终端。");
+    d.text = d.nonce = "";
+    d.files = [];
+    d.status = "已提交到官方 CLI";
+  } catch (err) {
+    d.status = err.message;
+  } finally {
+    d.sending = false;
+    if (selected === key) updateDraft();
+  }
 };
 
 function finishView(title) {
@@ -353,9 +573,9 @@ function finishView(title) {
   say("会话已结束");
   draw();
 }
-function attach(key) {
+function attach(key, preserveDialog = false) {
   clearTimeout(timer);
-  if (dlg.open) dlg.close();
+  if (dlg.open && !preserveDialog) dlg.close();
   if (selected === key && ws?.readyState === WebSocket.OPEN) {
     app.classList.remove("mobilelist");
     review(false);
@@ -410,6 +630,7 @@ function attach(key) {
       const d = JSON.parse(e.data);
       if (d.type === "role") {
         owner = d.writer;
+        writerLease = d.lease || "";
         updateDraft();
         term.options.disableStdin = !owner;
         $("#take").hidden = owner;
@@ -443,7 +664,7 @@ function attach(key) {
           return;
         }
       } catch {}
-      if (ws === sock) attach(key);
+      if (ws === sock) attach(key, true);
     }, 2000);
   };
 }
@@ -555,7 +776,7 @@ function connectionPanel() {
   const retest = button("重新检测", measure, "action");
   body.append(el("h3","浏览器 → Hostinger"), route, latency, retest,
     el("p","网页由 Tailscale 自动选路。DMIT 11449 用于 SSH 桌面入口。","note"), label,
-    el("p","先在本机写好单行文字，再放入官方终端。方向键、快捷键和交互菜单仍在终端操作。","note"));
+    el("p","可添加本地文件；点击「发送到终端」会上传附件并提交这条消息。","note"));
   async function measure() {
     retest.disabled = true;
     route.textContent = "正在检测 Tailscale 路径…";
@@ -671,8 +892,8 @@ async function boot() {
       state.live.find((s) => s.key === last)?.key ||
       state.live.find((s) => s.key === "hostinger-claude")?.key ||
       state.live[0]?.key;
-    if (key) attach(key);
-    else {
+    if (key) attach(key, true);
+    else if (!dlg.open) {
       say("请选择项目以启动会话");
       newSession();
     }
