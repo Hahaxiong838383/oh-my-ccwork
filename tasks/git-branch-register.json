@@ -1,6 +1,11 @@
 {
   "default_branch": "main",
   "branches": {
+    "fix/wechat-mp-keepalive-20261202": {
+      "task": "修复微信公众平台保活心跳的登录态误报（home-studio）",
+      "state": "keep",
+      "until": "按用户要求独立部署，保留维护分支和工作树，另有授权时再合入。"
+    },
     "personal/s24-night-apk": {
       "task": "私人暗夜剧场 S24 头像、交互与 APK 发布维护",
       "state": "keep",
