@@ -1,6 +1,11 @@
 {
   "default_branch": "main",
   "branches": {
+    "feat/hostinger-claude-web": {
+      "task": "Hostinger 官方 Claude Code 私网 Web 工作台与双机接续",
+      "state": "keep",
+      "until": "生产版本合入 main 并复核发布摘要后归档"
+    },
     "personal/s24-night-apk": {
       "task": "私人暗夜剧场 S24 头像、交互与 APK 发布维护",
       "state": "keep",
@@ -178,6 +183,16 @@
     }
   },
   "releases": {
+    "hostinger-claude-web.service": {
+      "source_commit": "ec7c83986cab892fde5d262f4c794a92c1488848",
+      "source_ref": "refs/heads/feat/hostinger-claude-web",
+      "maintainer_branch": "feat/hostinger-claude-web",
+      "sha256": "40e7efb90e5d2854e8d1a406a71770c21eaea9c0aaf751ea504a33f4059d3346",
+      "proof": {
+        "object": "ec7c83986cab892fde5d262f4c794a92c1488848:2-Projects/vps-proxy/hostinger-claude-web/release-evidence.json",
+        "digest_key": "sha256"
+      }
+    },
     "voice-worker-rust.service": {
       "source_commit": "786a135bcc2f42037b117ec2d3582fcb3af2409b",
       "source_ref": "refs/heads/codex/p003-voice-onboarding-20261117",
