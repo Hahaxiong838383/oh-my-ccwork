@@ -1,6 +1,11 @@
 {
   "default_branch": "main",
   "branches": {
+    "skills/wordpath-041-release-20261202": {
+      "task": "固化词途小程序 0.4.1 正式版的发版与家庭隔离验收技能",
+      "state": "keep",
+      "until": "供多机同步或按权限合入后收口；主分支的既有改动独立保留。"
+    },
     "personal/s24-night-apk": {
       "task": "私人暗夜剧场 S24 头像、交互与 APK 发布维护",
       "state": "keep",
