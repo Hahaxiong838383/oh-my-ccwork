@@ -98,12 +98,20 @@ export class RecordsStore{
  preflight(c:Credential,records:{origin_grant_id?:unknown;origin_epoch?:unknown}[]){return this.transaction(()=>{const i=this.device(c);for(const r of records)this.origin(i,r);this.rate(c.sn,'upload',Date.now());return i;});}
  private legacyScope(i:Identity):{scope:LegacyScope;key:string}|null{
   const raw=process.env.ARK_RECORDS_LEGACY_SCOPE_JSON?.trim();if(!raw)return null;
-  let scope:LegacyScope;try{scope=LegacyScopeSchema.parse(JSON.parse(raw));}catch{throw new RecordsError(503,'records_configuration_invalid');}
+  let scopes:LegacyScope[];
+  try{
+   const value=JSON.parse(raw);
+   scopes=z.array(LegacyScopeSchema).max(50).parse(Array.isArray(value)?value:[value]);
+   if(new Set(scopes.map(s=>s.sn)).size!==scopes.length)throw Error('duplicate_scope_sn');
+  }catch{throw new RecordsError(503,'records_configuration_invalid');}
+  const scope=scopes.find(s=>s.sn===i.sn);if(!scope)return null;
   const {save_ids,...identity}=scope;
   if(Object.entries(identity).some(([k,v])=>i[k as keyof Identity]!==v))return null;
   if(this.o.validParentAccount&&!this.o.validParentAccount(i.parent_account_id))return null;
   if(this.db.prepare('SELECT COUNT(*) n FROM devices.device_registry WHERE account_id=?').get(i.account_id)!.n!==1)return null;
-  // The immutable key represents explicit read/import authorization, never a claimed original owner.
+  // Hash only this device's unchanged scope: adding/reordering other devices must
+  // preserve previously accepted history and cursors. This is explicit read/import
+  // authorization, never a claimed original owner.
   return {scope,key:createHash('sha256').update(canonical(scope)).digest('hex')};
  }
  /** A claimed save on sync alone is insufficient to issue a wallet authorization. */

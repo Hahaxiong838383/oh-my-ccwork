@@ -100,6 +100,8 @@ export function readParentDashboard(publicId: string, accountId: string, authRol
         present: p?.present ?? null,
         led_enabled: p?.led_enabled ?? null,
         brightness_level: p?.brightness_level ?? null,
+        volume_percent: p?.volume_percent ?? null,
+        signal_strength: p?.signal_strength ?? null,
         // Keep the device's reported semantic value. Do not invert modes to compensate
         // for a particular Launcher build's MCU decoder; unknown modes stay unknown.
         color_mode: p?.color_mode === 'cool' || p?.color_mode === 'normal' || p?.color_mode === 'warm' ? p.color_mode : null,

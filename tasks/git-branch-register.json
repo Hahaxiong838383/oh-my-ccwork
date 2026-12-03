@@ -175,6 +175,12 @@
       "task": "私人场景衔接语、触发热词和正式通话配置管理",
       "state": "keep",
       "until": "本轮用户体验与发布回执核对完成后复查工作树、归档。"
+    },
+    "codex/p003-v465-data-20261203": {
+      "task": "P003 v465 遥测与 R1 数据上传联调开放；独立服务端发布，旧 mini008 家长任务脏树继续保全",
+      "state": "active",
+      "worktree": "Mac Studio:/Users/fu-121/.codex/worktrees/p003-v465-data-20261203",
+      "handoff": "会话433 codex，复用本分支继续v465数据通信"
     }
   },
   "releases": {
