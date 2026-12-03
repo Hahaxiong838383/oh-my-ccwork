@@ -33,12 +33,12 @@ else if(mode==='prepare'){
  writeFileSync(backup+'/prepared.json',serial({eligible,scopes,new_grants:results,env_sha256:envSha}),{mode:0o600});console.log(serial({prepared:true,eligible:eligible.length,new_grants:results.length,preserved_scopes:oldScopes.length}));
 }else if(mode==='apply-env'){
  const p=JSON.parse(readFileSync(backup+'/prepared.json'));assert.equal(envSha,p.env_sha256,'env changed concurrently');
- assert.deepEqual(eligible,p.eligible,'identity changed');
+ assert.equal(JSON.stringify(eligible),JSON.stringify(p.eligible),'identity changed');
  const changes={ARK_RECORDS_SN_ALLOW:p.eligible.map(x=>x.sn).join(','),ARK_RECORDS_LEGACY_SCOPE_JSON:JSON.stringify(p.scopes),ARK_RECORDS_GLOBAL_UPLOAD_PER_MINUTE:'300',ARK_RECORDS_GLOBAL_UPLOAD_PER_HOUR:'6000',ARK_RECORDS_GLOBAL_RECORDS:'500000',ARK_RECORDS_GLOBAL_PAYLOAD_BYTES:String(50*33554432)};
  let text=rawEnv;for(const[k,v]of Object.entries(changes)){const re=new RegExp('^'+k+'=.*$','gm');assert(!v.includes("'"));const line=k+"='"+v+"'";if(re.test(text))text=text.replace(re,()=>line);else text+='\n'+line+'\n';}
  writeFileSync(root+'/.env.local.v465-next',text,{mode:0o600});assert.equal(createHash('sha256').update(readFileSync(root+'/.env.local')).digest('hex'),envSha);renameSync(root+'/.env.local.v465-next',root+'/.env.local');console.log(serial({env_updated:Object.keys(changes),scope_count:p.scopes.length}));
 }else if(mode==='enable'){
- const p=JSON.parse(readFileSync(backup+'/prepared.json'));assert.deepEqual(eligible,p.eligible,'identity changed');assert.equal(JSON.parse(process.env.ARK_RECORDS_LEGACY_SCOPE_JSON).length,p.scopes.length);
+ const p=JSON.parse(readFileSync(backup+'/prepared.json'));assert.equal(JSON.stringify(eligible),JSON.stringify(p.eligible),'identity changed');assert.equal(JSON.parse(process.env.ARK_RECORDS_LEGACY_SCOPE_JSON).length,p.scopes.length);
  const results=[];for(const d of eligible){await req(`/api/admin/device-config/sn/${d.sn}`,'PUT',{key:'ark_records.enabled',value:true});results.push(d.sn.slice(-8));}writeFileSync(backup+'/enabled.json',serial({at:new Date().toISOString(),devices:results}),{mode:0o600});console.log(serial({enabled:results}));
 }else throw Error('unknown mode');
 for(const d of [devices,ark,accounts,config])d.close();

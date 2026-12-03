@@ -178,9 +178,10 @@
     },
     "codex/p003-v465-data-20261203": {
       "task": "P003 v465 遥测与 R1 数据上传联调开放；独立服务端发布，旧 mini008 家长任务脏树继续保全",
-      "state": "active",
+      "state": "keep",
       "worktree": "Mac Studio:/Users/fu-121/.codex/worktrees/p003-v465-data-20261203",
-      "handoff": "会话433 codex，复用本分支继续v465数据通信"
+      "handoff": "会话433 codex，复用本分支继续v465数据通信",
+      "until": "端侧旧凭据兼容及微信真机联调回执完成后收口"
     }
   },
   "releases": {
@@ -223,10 +224,10 @@
       }
     },
     "p003-voice": {
-      "source_commit": "ad462f203664467eca1097e6fe7323599cb3ceb5",
-      "source_ref": "refs/tags/archive/2026-11/integrate/p003-server-live-20261119",
-      "maintainer_branch": "main",
-      "sha256": "090624b4df44be59b6ad8e2461e3828bc4170a9cd46c895965c4d7c998722303",
+      "source_commit": "ec4956ee23d67141dbed6dd2157cc90ca7f8819a",
+      "source_ref": "refs/heads/codex/p003-v465-data-20261203",
+      "maintainer_branch": "codex/p003-v465-data-20261203",
+      "sha256": "60cc4a66363df69c99917d0cf3a441cfb06732e847b7b5b1f27cb52787780859",
       "proof": {
         "kind": "p003-server-manifest"
       }
