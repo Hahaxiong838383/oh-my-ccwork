@@ -1,0 +1,52 @@
+[
+  {
+    "record_suffix": "4",
+    "raw_reader_match": true,
+    "logical_day": "2026-11-30",
+    "resource_changes": [],
+    "item_changes": [
+      {
+        "operation": "acquired",
+        "item_instance_id": "legacy:cee276bbd3f463848f2d75b32b2b010494c15ed25aa99f9c",
+        "item_identity_source": "legacy_derived",
+        "item_id": "K-ACC-001",
+        "item_kind": "unknown",
+        "quantity": 1,
+        "state": "active",
+        "acquisition_evidence": "grant_and_inventory"
+      }
+    ]
+  },
+  {
+    "record_suffix": "3",
+    "raw_reader_match": true,
+    "logical_day": "2026-11-30",
+    "resource_changes": [
+      {
+        "resource_id": "M-CARD-001",
+        "before": 0,
+        "after": 1,
+        "delta": 1
+      }
+    ],
+    "item_changes": []
+  },
+  {
+    "record_suffix": "2",
+    "raw_reader_match": true,
+    "logical_day": "2026-11-30",
+    "resource_changes": [],
+    "item_changes": [
+      {
+        "operation": "acquired",
+        "item_instance_id": "legacy:7ceed8606a782b032f925a1377e80a5130e624f9c5c18b4c",
+        "item_identity_source": "legacy_derived",
+        "item_id": "E01-DEC-001",
+        "item_kind": "tank_component",
+        "quantity": 1,
+        "state": "pending_activation",
+        "acquisition_evidence": "grant_and_inventory"
+      }
+    ]
+  }
+]

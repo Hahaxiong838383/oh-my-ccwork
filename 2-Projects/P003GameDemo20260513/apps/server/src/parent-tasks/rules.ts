@@ -12,7 +12,7 @@ export type Progress = { usage_seconds:number; received_usage:boolean; qualified
 export type TaskItem = Rule & {
   task_id:string; occurrence_id:string; definition_version:number; rule_version:number; state:State;
   period_start_ms:number; period_end_ms:number; progress:Progress; device_received_version:number|null;
-  actions:string[]; settlement_id:string|null;
+  actions:string[]; settlement_id:string|null; series_repeat:Rule['repeat'];
 };
 
 export function objectBody(input: unknown): Record<string,unknown> {
