@@ -12,6 +12,7 @@ import time
 
 MEDIA_DOMAINS = tuple(tuple(name.split(b".")) for name in (
     b"youtube.com", b"googlevideo.com", b"ytimg.com", b"youtubei.googleapis.com"))
+UPDATE_HOSTS = {(b"github", b"com"), (b"release-assets", b"githubusercontent", b"com")}
 DOT_PATHS = (("hk-hy2", "8.8.8.8", "dns.google"),
              ("hk-v6", "1.1.1.1", "cloudflare-dns.com"))
 PROBE_BASE = 19201  # dsh-gen-probe.py indexes the deployed probe-map.json from this port.
@@ -57,11 +58,34 @@ def questions(packet):
     return result, offset
 
 
-def media_a(qs):
+def fallback_scope(qs):
     if len(qs) != 1:
-        return False
+        return None
     labels, qtype, qclass = qs[0]
-    return (qtype, qclass) == (1, 1) and any(labels[-len(tail):] == tail for tail in MEDIA_DOMAINS)
+    if (qtype, qclass) == (1, 1):
+        if labels in UPDATE_HOSTS:
+            return "update"
+        if any(labels[-len(tail):] == tail for tail in MEDIA_DOMAINS):
+            return "media"
+    return None
+
+
+def empty_update_answer(reply):
+    # A truncated reply belongs to the client's TCP retry. Preserve genuine negative rcodes.
+    if reply[2] & 2 or reply[3] & 15:
+        return False
+    _, offset = questions(reply)
+    for _ in range(int.from_bytes(reply[6:8], "big")):
+        _, offset = name_at(reply, offset)
+        if offset + 10 > len(reply):
+            raise ValueError("short answer header")
+        rtype, rclass, _, size = struct.unpack_from("!HHIH", reply, offset)
+        offset += 10 + size
+        if offset > len(reply):
+            raise ValueError("short answer data")
+        if (rtype, rclass, size) == (1, 1, 4):
+            return False
+    return True
 
 
 def check_reply(query, qs, reply):
@@ -130,11 +154,11 @@ class Resolver:
         self.tls = ssl.create_default_context()
         self.last_report = {}
 
-    def report(self, path, result):
-        key = (path, result)
+    def report(self, scope, path, result):
+        key = (scope, path, result)
         now = time.monotonic()
         if now - self.last_report.get(key, -60) >= 60:
-            logging.info("media A fallback %s via %s", result, path)
+            logging.info("%s A fallback %s via %s", scope, result, path)
             self.last_report[key] = now
 
     async def resolve(self, query, tcp=False):
@@ -144,17 +168,19 @@ class Resolver:
             qs, end = questions(query)
         except ValueError:
             return None
-        allowed = not query[2] & 0x78 and media_a(qs)
+        scope = None if query[2] & 0x78 else fallback_scope(qs)
         original = None
         try:
             reply = await asyncio.wait_for(primary(self.host, self.port, query, tcp),
-                                          PRIMARY_BUDGET if allowed else 6)
-            original = check_reply(query, qs, reply)
-            if not allowed or (reply[3] & 15) != 2:  # Preserve NODATA, NXDOMAIN, REFUSED and TC.
-                return original
+                                          PRIMARY_BUDGET if scope else 6)
+            check_reply(query, qs, reply)
+            empty = scope == "update" and empty_update_answer(reply)
+            original = reply
+            if not scope or ((reply[3] & 15) != 2 and not empty):
+                return reply
         except IO_ERRORS:
             pass
-        if not allowed:
+        if not scope:
             return None
         try:
             tags = json.loads(self.probe_map.read_text())
@@ -171,14 +197,18 @@ class Resolver:
                 check_reply(query, qs, reply)
                 if (reply[3] & 15) not in (0, 3):
                     continue
-                self.report(tag, "answered")
+                if scope == "update" and empty_update_answer(reply):
+                    if original is None:
+                        original = reply
+                    continue
+                self.report(scope, tag, "answered")
                 if not tcp and len(reply) > 512:
                     # A conservative truncated reply lets an EDNS or legacy client retry via TCP.
                     return reply[:2] + bytes([reply[2] | 2, reply[3]]) + query[4:6] + bytes(6) + query[12:end]
                 return reply
             except IO_ERRORS:
                 continue
-        self.report("all", "unavailable")
+        self.report(scope, "all", "unavailable")
         return original or (query[:2] + bytes([query[2] | 0x80, 0x82]) + query[4:6] + bytes(6) + query[12:end])
 
 
