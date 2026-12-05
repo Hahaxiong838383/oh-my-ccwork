@@ -171,6 +171,11 @@
       "state": "keep",
       "until": "该分支用于追溯盒端现役更新提示组件；组件退役或发布来源迁移后复核归档。"
     },
+    "tv/smarttube-release-dns": {
+      "task": "SmartTube 官方更新发布主机的 IPv4 DNS 回退",
+      "state": "keep",
+      "until": "分支保留用于追溯 Armbian 现役 DNS 中继；组件退役或登记迁移后复核归档。"
+    },
     "personal/scene-library-20261130": {
       "task": "私人场景衔接语、触发热词和正式通话配置管理",
       "state": "keep",
@@ -480,6 +485,17 @@
           "x96-smarttube-update-prompt"
         ],
         "digest_key": "sha256"
+      }
+    },
+    "armbian-tv-dns-relay": {
+      "scope": "tv-gateway-dns",
+      "source_commit": "616f31b25adec42436b340608dcb80eeaf6c5047",
+      "source_ref": "refs/heads/tv/smarttube-release-dns",
+      "maintainer_branch": "tv/smarttube-release-dns",
+      "sha256": "bddafa03fb928c2ba585c582bc538caec783593842b391f13cd0bc5ac9deb9f0",
+      "proof": {
+        "kind": "file",
+        "object": "616f31b25adec42436b340608dcb80eeaf6c5047:2-Projects/vps-proxy/tv-gateway/dsh-dns-relay.py"
       }
     }
   }
