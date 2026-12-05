@@ -18,6 +18,14 @@ Android 的有线设置始终显示 `.19`。盒端用表 189 选择 IPv4 外网�
 
 提示包使用本机专属签名。构建入口为 `smarttube-update/build.sh BUILD_DIR OUTPUT.apk KEYSTORE ALIAS`，环境变量 `KS_PASS` 提供密码。离线回归使用 `python3 -B smarttube-update/test-watch.py`。[官方 Beta 更新源配置](https://github.com/yuliskov/SmartTube/blob/32.85/common/src/stbeta/res/values/update_urls.xml)
 
+### SmartTube 原生更新下载的香港出口（2026-12-05）
+
+Armbian 主网关把电视 TUN 来源 `192.168.1.144/32`、TCP 443、目的域名为 `github.com` 或 `release-assets.githubusercontent.com` 的新连接送到 `hk-hy2`。规则在 TLS 嗅探之后、一般路由之前生效。运行中可从回环 Clash API 的 `/rules` 核对匹配条件，从 `/connections` 核对上述两个域的实际 `chains`。
+
+09:12 原生下载器经 `direct` 超时。09:18 网关观测到两个发布域名均命中香港规则，SmartTube 自带检查器用 2.137 秒识别最新版 32.87（2477），原生下载器用 3.855 秒读完 25,625,420 字节，SHA-256 为 `cb034f249107805336982e2bb0a71c3a693ff453370c3bc5d9802047d9efd920`。期间 DIYP 沿同一局域网 TCP 连接继续播放，硬解帧增至 16320，掉帧和错误均为零。
+
+重建私有网关配置时，在网关上运行 `python3 github-download-route.py /etc/dsh-gateway/config.json <新文件路径>`，把规则合入候选，再用 `sing-box check -c <新文件路径>` 校验。[配置生成脚本](smarttube-update/github-download-route.py) 与 [规则](smarttube-update/github-download-rule.json) 应放在同一目录。替换配置前将现役文件保存为仅 root 可读的备份。sing-box 1.14.4 的 SIGHUP 会重建内部实例并断开其承载的现有连接。此次在确认前台 DIYP 正由家庭局域网直接收流后加载，随后回读同一直播连接、硬解帧和原出口选择器。回滚时恢复备份并按同样条件加载。
+
 ## 11 月 27 日主备版本断电开机验收
 
 用户断电重启后，网关审计于 12:56:12 开始记录，13:00:28 得到 `observed_checks_pass`。本次启动的早期网络、SmartTube 传输规则、晚期网络回执分别在第 7、15、25 秒写入。第 32、78、102、154、287 秒五次采样均确认主备守护只有一个实例，旧守护为零。业务默认网关和 UDP/TCP DNS 始终为 `.19`，默认网络编号为 101，配网失败为零，以太网没有全局 IPv6 地址或 IPv6 默认路由。另从电视发起普通 UDP/TCP DNS 和 HTTPS 请求，收到有效回答及 4523 字节的完整 JPEG，抓包确认三者的实际下一跳均为主网关。备用网关的独立探测也通过。本次开机验证的是自动启动和主态；主备往返的实测时序见上一节。
