@@ -187,6 +187,11 @@
       "worktree": "Mac Studio:/Users/fu-121/.codex/worktrees/p003-v465-data-20261203",
       "handoff": "会话433 codex，复用本分支继续v465数据通信",
       "until": "端侧旧凭据兼容及微信真机联调回执完成后收口"
+    },
+    "tv/smarttube-github-route-20261205": {
+      "task": "X96 原生更新器的 GitHub HTTPS 发布下载选路",
+      "state": "keep",
+      "until": "保留作为主网关现役发布规则的可追溯引用，组件退役或维护迁移后再归档。"
     }
   },
   "releases": {
@@ -497,6 +502,18 @@
         "kind": "file",
         "object": "616f31b25adec42436b340608dcb80eeaf6c5047:2-Projects/vps-proxy/tv-gateway/dsh-dns-relay.py"
       }
+    },
+    "armbian-x96-github-release-route": {
+      "scope": "tv-gateway-route",
+      "source_commit": "93691634ab8a87936803dd63d88366a85dd6f697",
+      "source_ref": "refs/heads/tv/smarttube-github-route-20261205",
+      "maintainer_branch": "tv/smarttube-github-route-20261205",
+      "sha256": "1d1f11f6b6fa58249cf754e4672e4311aa00cd8b2b2a8eb622f245c609392393",
+      "proof": {
+        "kind": "file",
+        "object": "93691634ab8a87936803dd63d88366a85dd6f697:2-Projects/vps-proxy/tv-gateway/smarttube-update/github-download-rule.json"
+      },
+      "readback": "从现役 /etc/dsh-gateway/config.json 抽取唯一含 github.com 的精确 domain 规则，以 JSON sort_keys=True、indent=2、UTF-8 加换行序列化后取 SHA256。Clash API /rules 同时回读精确来源、两域和 hk-hy2。"
     }
   }
 }
