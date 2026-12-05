@@ -1,6 +1,6 @@
 ---
 name: xray
-description: Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Claude 的 SSH 入口、固定 ISP 出口、回显测速与部署验收，手机节点排障、VPS 迁移与双栈接入，Android 电视盒后台测试、X96 静态 IPv4 冷启动、DIYP 直播与 SmartTube 卡顿、YouTube DNS、启动提速与联网浮窗，网关 TUN 分流、双网关冗余、多出口择优、IPv6 出口与证书续期，以及 X 平台定向路由（ZGO）与 DSH 进程局部代理核验。Netflix 登录、遥控适配和 DRM 不在此技能范围内。
+description: Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Claude 的 SSH 入口、固定 ISP 出口、回显测速与部署验收，手机节点排障、VPS 迁移与双栈接入，Android 电视盒后台测试、X96 静态 IPv4 冷启动、DIYP 直播、SmartTube 卡顿与更新转圈、YouTube DNS、启动提速与联网浮窗，网关 TUN 分流、双网关冗余、多出口择优、IPv6 出口与证书续期，以及 X 平台定向路由（ZGO）与 DSH 进程局部代理核验。Netflix 登录、遥控适配和 DRM 不在此技能范围内。
 ---
 
 # xray - Xray 代理管理
@@ -33,6 +33,8 @@ description: Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Cla
 迁移机房或 IP、交付 IPv4/IPv6 节点，或要求不影响电视前台验证新线路时，读
 [迁移与双栈验收](references/migration-dualstack.md)。先核备份与主机身份，再处理运行时引用；
 从实际交付 URI 验证两种地址，电视使用独立有界探针，保留初次失败与正式切换的边界。
+
+SmartTube 开机提示有新版，进入「设置 → 关于 → 检查更新」一直转圈时，分别验证原生检查器读版本清单、原生下载器取完整 APK 两步。前台有人观看时可在盒上后台验证。[SmartTube 原生更新排障](references/tv-gateway-architecture-20261121.md#smarttube-原生更新转圈)
 
 ## X96 断电后无网、DIYP 断流或 SmartTube 卡住
 
