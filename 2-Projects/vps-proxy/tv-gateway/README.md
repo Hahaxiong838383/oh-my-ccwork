@@ -69,6 +69,10 @@ SmartTube 32.80 在同一位置反复重载，音视频缓冲见底。故障窗�
 
 升级时先将中继部署到网关并确认回环 TCP 19553 已监听，再应用本目录 TCP 服务单元。离线回归运行 `python3 dsh-dns-relay-test.py` 和 `bash dsh-media-test.sh`。验证备用路径时，在单独的回环测试端口启动中继，将测试进程的主上游指向本地未监听端口。实测 UDP 与 TCP 各获得 8 条 A 记录。生产盒端验证了 YouTube UDP、缩略图 TCP、央视 IPv4、YouTube AAAA 空回答与无效域名 NXDOMAIN。
 
+2026-12-04 21:27:29，SmartTube 更新器记录下载主机无地址。翌晨复核时主 DNS 已能返回 4 条 IPv4 地址，旧中继的备用名单遗漏了这条更新路径。当时上游究竟超时还是返回空答案，现存日志无法区分。
+
+12 月 5 日开始，`github.com` 和 `release-assets.githubusercontent.com` 两个精确主机的 A 查询在主上游超时、SERVFAIL 或成功应答中缺少 IPv4 地址时，经证书校验的备用 DoT 查询。两种协议的 NXDOMAIN、截断应答及普通 AAAA 查询沿用原处理。部署前在独立回环端口分别模拟三种主上游故障，两个主机的 UDP、TCP 共 12 项均取回 IPv4 地址。生产 DNS 切换后，两个主机分别取得 1 条和 4 条 A 记录。
+
 ## 冷启动通过后的第二次播放错误
 
 11 月 26 日 20:17:57 起，SmartTube 的两条流先超时，随后 YouTube 及缩略图域名报 `UnknownHostException`。网关同期记录电视 UDP DNS 超时，媒体和远程 DNS 都走失联的 ZGO 出口。Android 默认网络仍为 101。原线路短暂恢复后，同片又停在 607.024 秒。出口守护已连续两次探测失败，但旧逻辑只将播放器状态 6（缓冲）列入恢复条件，漏掉了状态 7（错误）且硬解已停止的现场。
