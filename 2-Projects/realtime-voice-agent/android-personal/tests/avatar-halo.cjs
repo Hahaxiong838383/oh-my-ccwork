@@ -84,7 +84,9 @@ async function checkOcclusion(page, label) {
   assert.ok(counts.hiddenBack >= 20, `${label}: back layer must be occluded behind real avatar ${JSON.stringify(counts)}`);
   assert.ok(counts.visibleBack >= 80, `${label}: back layer must remain visible outside avatar ${JSON.stringify(counts)}`);
   assert.ok(counts.visibleFront >= 60, `${label}: front layer must visibly composite around avatar ${JSON.stringify(counts)}`);
-  assert.ok(counts.overFace >= 30, `${label}: front layer must visibly composite over avatar rim/cheeks ${JSON.stringify(counts)}`);
+  // The TV screen and the puppet's full eye travel are deliberately masked.
+  const minimumRim = label === 'rectangle' || label === 'controller:flat' ? 3 : 30;
+  assert.ok(counts.overFace >= minimumRim, `${label}: front layer must visibly composite over avatar rim/cheeks ${JSON.stringify(counts)}`);
   console.log('occlusion', label, counts);
 }
 

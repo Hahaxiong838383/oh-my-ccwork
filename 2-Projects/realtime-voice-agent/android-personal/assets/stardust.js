@@ -94,6 +94,7 @@
     }
     const micro = box.w < 118;
     function outsideEyes() {
+      if (family === 'open') return smooth(.86,1.18,Math.max(Math.abs(x*radius/head.rx),Math.abs(y*vertical/head.ry+.10)/.82));
       if (family === 'robot') return smooth(.74,1.15,Math.max(Math.abs(x*radius/head.rx),Math.abs(y*vertical/head.ry)));
       return smooth(.61,1.27,Math.hypot(x*radius/(head.rx*.85),(y*vertical/head.ry+.10)/.48));
     }
@@ -102,6 +103,14 @@
     for (const ctx of surface) {
       ctx.save();
       ctx.beginPath(); ctx.rect(0,0,box.w,box.h*(speaking ? .895 : 1)); ctx.clip();
+    }
+    if (family === 'open') {
+      // Soft sprites can bleed past their centres. Keep the complete eye travel
+      // area clear while the user drags a wide or narrow puppet to its limits.
+      front.beginPath();
+      front.rect(0,0,box.w,box.h);
+      front.rect(head.x-.86*head.rx,head.y-.80*head.ry,1.72*head.rx,1.40*head.ry);
+      front.clip('evenodd');
     }
     back.globalCompositeOperation = 'source-over';
     glow(back,head.x,head.y,radius*1.23,'2,5,13',.73);
