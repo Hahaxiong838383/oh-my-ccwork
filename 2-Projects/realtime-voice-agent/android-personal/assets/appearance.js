@@ -116,7 +116,7 @@
     const el = id => document.getElementById(id);
     const host = el('avatar-engine'), app = el('app'), grid = el('avatar-grid');
     const filters = el('avatar-families'), picker = el('avatar-expression'), groups = el('avatar-group');
-    let familyId, variantId, browsedId, opened = false, picked = false;
+    let familyId, variantId, browsedId, opened = false, restoring = null;
     let boopFlat = false;
     const viewButton = el('avatar-view');
     const fallback = {family:'classic', variant:'night'};
@@ -127,10 +127,11 @@
       tears.hidden = true;
     }
 
-    function mount(id, variant, save, flat = boopFlat) {
+    function mount(id, variant, flat = boopFlat) {
       const family = families.get(id);
       const item = family?.variants.find(v => v.id === variant);
-      if (!item || (id === familyId && variant === variantId && boopFlat === flat)) return;
+      if (!item) return false;
+      if (id === familyId && variant === variantId && boopFlat === flat) return true;
       const numbered = id === 'boop' && variant.startsWith('skin-');
       // Construct the new head at its final size before retiring the old renderer.
       const slot = document.createElement('div');
@@ -143,7 +144,7 @@
           slot.remove();
           el('appearance-name').textContent = '头像未能载入';
           console.error('Avatar mount failed', id, error);
-          return;
+          return false;
         }
       }
       clearTears();
@@ -160,9 +161,14 @@
       el('appearance-credit').textContent = credits[id] || '';
       picker.replaceChildren(new Option('选择表情', ''));
       for (const exp of family.expressions) picker.add(new Option(exp.label || exp.id, exp.id));
-      if (save) {
-        try { global.localStorage.setItem(storageKey, JSON.stringify({family:id, variant, flat})); } catch (_) {}
-      }
+      return true;
+    }
+
+    function choose(id, variant, flat = boopFlat) {
+      if (!mount(id, variant, flat)) return;
+      restoring = null;
+      // A tap on the temporary default while a saved family loads is also a choice.
+      try { global.localStorage.setItem(storageKey, JSON.stringify({family:id, variant, flat})); } catch (_) {}
     }
 
     function snapshot() {
@@ -254,15 +260,20 @@
         label.textContent = variant.label || variant.id;
         button.append(label);
         button.addEventListener('click', () => {
-          picked = true;
-          mount(id, variant.id, true);
+          choose(id, variant.id);
           for (const card of grid.children) card.setAttribute('aria-pressed', String(familyId === id && card.dataset.variant === variantId));
         });
         grid.append(button);
       }
-      const entry = grid.querySelector('[aria-pressed=true]') || grid.firstElementChild;
+      const selected = grid.querySelector('[aria-pressed=true]');
+      const entry = selected || grid.firstElementChild;
       if (entry) entry.tabIndex = 0;
       grid.scrollTop = 0; grid.scrollLeft = 0;
+      if (selected) requestAnimationFrame(() => {
+        if (opened && grid.contains(selected)) {
+          grid.scrollTop = selected.offsetTop - (grid.clientHeight - selected.offsetHeight) / 2;
+        }
+      });
     }
 
     // Tab enters the gallery once. Arrow keys browse without changing the live
@@ -290,7 +301,7 @@
       button.addEventListener('click', () => showFamily(id));
       filters.append(button);
     }
-    viewButton.addEventListener('click', () => mount(familyId, variantId, true, !boopFlat));
+    viewButton.addEventListener('click', () => choose(familyId, variantId, !boopFlat));
     picker.addEventListener('change', () => {
       const id = picker.value;
       if (id && !orb.active) {
@@ -302,12 +313,13 @@
     try { saved = JSON.parse(global.localStorage.getItem(storageKey)); } catch (_) {}
     mount(fallback.family, fallback.variant, false);
     if (saved && saved.family !== 'classic' && Object.hasOwn(familyNames,saved.family)) {
+      restoring = saved;
       loadFamily(saved.family).then(() => {
-        if (!picked) {
-          mount(saved.family,saved.variant,false,saved.flat === true);
-          if (opened && browsedId === familyId) showFamily(familyId);
-        }
-      }).catch(() => {});
+        if (restoring !== saved) return;
+        restoring = null;
+        mount(saved.family, saved.variant, saved.flat === true);
+        if (opened && browsedId === saved.family) showFamily(browsedId);
+      }).catch(() => { restoring = null; });
     }
 
     return {
@@ -317,11 +329,9 @@
         opened = open;
         app.classList.toggle('appearance-open', open);
         if (open) {
-          showFamily(familyId);
+          showFamily(restoring ? restoring.family : familyId);
           requestAnimationFrame(() => {
             if (!opened) return;
-            const selected = grid.querySelector('[aria-pressed=true]');
-            if (selected) grid.scrollTop = selected.offsetTop - (grid.clientHeight - selected.offsetHeight) / 2;
             el('appearance-done').focus({preventScroll:true});
           });
         }

@@ -14,14 +14,26 @@
     { name: 'loom', light: [242,179,100], dark: [33,23,15] },
     { name: 'glass', light: [189,161,248], dark: [24,20,36] }
   ];
-  const alphabet = '01abcdefghijklmnopqrstuvwxyz', columns = 20, rows = 36;
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz', columns = 20, rows = 36;
+  const codes = '01' + alphabet;
+  const orbit = document.getElementById('letter-orbit');
+  const letters = Array.from(alphabet, glyph => {
+    const span = document.createElement('span');
+    span.textContent = glyph;
+    span.hidden = true;
+    orbit.append(span);
+    return span;
+  });
   const pool = Array.from({length: columns*rows}, (_, id) => ({
     id, col: Math.floor(id/rows), row: id%rows, returning: null,
-    glyph: alphabet[(11*(id%rows)+9*Math.floor(id/rows))%28], job: null
+    glyph: codes[(11*(id%rows)+9*Math.floor(id/rows))%codes.length], job: null
   }));
+  const gatherers = pool.filter(p => p.id % 87 === 0 && alphabet.includes(p.glyph));
+  gatherers.forEach((p, i) => { p.gatherIndex = i; });
+  let gathering = 0;
   const jobs = new Set(), captions = new Map(), masks = new Map(), bag = [];
   let style = 0, previous = 0, turn = 0, active = false, changedAt = -1000;
-  let frame = 0, lastFrame = 0, formation = 0, width = 1, height = 1;
+  let frame = 0, lastFrame = 0, width = 1, height = 1;
   let flown = 0, touches = 0, cuts = 0;
   const mix = (a,b,t) => a+(b-a)*t;
   const clamp = n => Math.min(1,Math.max(0,n));
@@ -54,39 +66,107 @@
   function beginCall(){if(active)return;active=true;turn=0;bag.length=0;drawStyle();wake();}
   function nextRound(){if(!active)return;showImmediately();drawStyle();wake();}
   function interrupt(){if(active){showImmediately();cuts++;wake();}}
-  function endCall(){active=false;showImmediately();formation=0;wake();}
+  function endCall(){active=false;showImmediately();wake();}
   function slot(p,t) {
     const period=height+22, speed=(p.col%2?1:-1)*(12+(p.col*7)%10);
     const y=((p.row/rows*period+(p.col*13)%21+t*.001*speed)%period+period)%period;
     return {x:(p.col+.5)*width/columns,y:y-11};
   }
-  function haloBounds(orb, origin) {
-    const sphere = window.NightView?.sphereBounds();
-    // Skins occupy their own inset mount. The sphere exposes its animated projection.
-    const skin = sphere ? null : rect(skinMount, origin);
-    const cx = sphere ? orb.x + sphere.x * orb.w : skin.x + skin.w / 2;
-    const cy = sphere ? orb.y + sphere.y * orb.h : skin.y + skin.h / 2;
-    const rx = sphere ? sphere.rx * orb.w : skin.w / 2;
-    const ry = sphere ? sphere.ry * orb.h : skin.h / 2;
-    return {cx, cy, rx: Math.min(orb.w * .465, rx + orb.w * .095),
-      ry: Math.min(orb.h * .418, ry + orb.h * .058)};
-  }
-  function haloPose(p, t, which, halo) {
-    // All styles share an angular phase so a shuffle can morph the paths continuously.
-    const angle = (p.id * .618034 % 1) * Math.PI * 2 + t * .00030;
-    const lane = Math.floor(p.id / 3) % 2 ? 1 : -1;
-    const dx = Math.cos(angle), dy = Math.sin(angle);
-    let x = dx, y = dy;
-    if (which === 0) {
-      y = dy * (1 + lane * .048) + dx * lane * .115;
-    } else if (which === 1) {
-      const weave = 1 + lane * .059 * Math.sin(3 * angle - t * .0008);
-      x *= weave; y *= weave;
-    } else {
-      x *= .94 + .23 * dy * dy;
-      y *= 1 + lane * .039;
+  // Sample only the skin's alpha. Its canvas can have a large transparent margin
+  // (and a CSS transform), so its DOM rectangle is not the visible head.
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 56;
+  const probeCtx = probe.getContext('2d', {willReadFrequently:true});
+  let sampledSkin, ink, sampledAt = -Infinity;
+  function skinInk(layer, t) {
+    if (!probeCtx || (sampledSkin === layer && t - sampledAt < 250)) return ink;
+    sampledSkin = layer; sampledAt = t; ink = null;
+    const n = probe.width;
+    probeCtx.clearRect(0, 0, n, n);
+    probeCtx.drawImage(layer, 0, 0, n, n);
+    const pixels = probeCtx.getImageData(0, 0, n, n).data;
+    let left = n, top = n, right = -1, bottom = -1;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      if (pixels[(y*n+x)*4+3] < 48) continue;
+      left = Math.min(left,x); right = Math.max(right,x);
+      top = Math.min(top,y); bottom = Math.max(bottom,y);
     }
-    return {x: halo.cx + halo.rx * x, y: halo.cy + halo.ry * y};
+    if (right >= left) ink = {
+      x:(left+right+1)/(2*n)-.5, y:(top+bottom+1)/(2*n)-.5,
+      rx:(right-left+1)/(2*n), ry:(bottom-top+1)/(2*n)
+    };
+    return ink;
+  }
+  function headBounds(orb, t) {
+    const sphere = window.NightView?.sphereBounds();
+    if (sphere) return {x:sphere.x*orb.w, y:sphere.y*orb.h, rx:sphere.rx*orb.w, ry:sphere.ry*orb.h};
+    const origin = face.getBoundingClientRect();
+    const boop = skinMount.querySelector('boop-face')?.shadowRoot;
+    const shell = boop?.querySelector('.view-3d')?.shadowRoot?.querySelector('.wall > path') || boop?.querySelector('#head');
+    const layer = skinMount.querySelector('canvas');
+    if (layer && layer.width && layer.height && layer.clientWidth && layer.clientHeight) {
+      const bounds = skinInk(layer,t);
+      if (bounds) {
+        const box = rect(layer,origin), css = getComputedStyle(layer).transform;
+        const m = new DOMMatrix(css === 'none' ? undefined : css);
+        const w = layer.clientWidth, h = layer.clientHeight;
+        return {
+          x:box.x+box.w/2+m.a*w*bounds.x+m.c*h*bounds.y,
+          y:box.y+box.h/2+m.b*w*bounds.x+m.d*h*bounds.y,
+          rx:Math.abs(m.a)*w*bounds.rx+Math.abs(m.c)*h*bounds.ry,
+          ry:Math.abs(m.b)*w*bounds.rx+Math.abs(m.d)*h*bounds.ry
+        };
+      }
+    }
+    const box = rect(shell || skinMount,origin);
+    return {x:box.x+box.w/2,y:box.y+box.h/2,rx:box.w/2,ry:box.h/2};
+  }
+
+  function skinChanged() { sampledAt = -Infinity; wake(); }
+
+  // A circular orbit pitched about the x axis, then rolled in screen space.
+  // Signed z controls perspective, ink and which side of the real head paints.
+  const planes = [
+    {pitch:.65, roll:-.24}, {pitch:.59, roll:.29}, {pitch:.80, roll:-.06}
+  ];
+  function drawOrbit(orb, t, clock, blend, tint) {
+    const head = headBounds(orb,t);
+    const rx = Math.min(orb.w*.48,head.rx*1.26+orb.w*.035);
+    const ry = Math.min(orb.h*.44,head.ry*1.20);
+    const pitch = mix(planes[previous].pitch,planes[style].pitch,blend);
+    const roll = mix(planes[previous].roll,planes[style].roll,blend);
+    const cos = Math.cos(roll), sin = Math.sin(roll);
+    function project(angle) {
+      const z = Math.sin(angle)*Math.cos(pitch), perspective = 1/(1-.19*z);
+      const x = rx*Math.cos(angle)*perspective, y = ry*Math.sin(angle)*Math.sin(pitch)*perspective;
+      return {x:head.x+x*cos-y*sin, y:head.y+x*sin+y*cos, z};
+    }
+    // Keep slots stable while the head turns. Only compact previews thin them out.
+    const count = Math.max(6,Math.min(26,Math.round(orb.w/10)));
+    const font = Math.max(8,Math.min(18,rx*.14));
+    orbit.style.color = 'rgb('+tint+')';
+    for (let i=0; i<letters.length; i++) {
+      const el = letters[i];
+      if (el.hidden !== (i>=count)) el.hidden = i>=count;
+      if (el.hidden) continue;
+      const angle = (i+.37)*Math.PI*2/count + clock*.00031;
+      // Compact layouts advance their alphabet at the rear of each revolution.
+      const lap = count < 26 ? Math.floor(angle/(2*Math.PI)+.25) : 0;
+      const glyph = alphabet[(Math.floor(i*26/count)+lap)%26];
+      if (el.textContent !== glyph) el.textContent = glyph;
+      const pos = project(angle);
+      const depth = (1+pos.z)/2;
+      const size = font*(.62+.75*depth);
+      const left = pos.x-size/2;
+      const top = pos.y-size/2;
+      el.style.transform = 'translate('+left.toFixed(2)+'px,'+top.toFixed(2)+'px) scale('+(size/20).toFixed(3)+')';
+      el.style.opacity = (.32+.66*depth).toFixed(3);
+      el.style.zIndex = pos.z<0 ? '-1' : '2';
+    }
+    // Thinking borrows real letters from the scrolling columns and gathers them
+    // between orbital glyphs. Drawing these on the rear field leaves the face clear.
+    return gathering > .01 ? gatherers.map((p,i) =>
+      project((Math.floor(i*count/gatherers.length)+.87)*Math.PI*2/count+clock*.00031)) : [];
   }
   function path(from,to,k,which) {
     const s=ease(k), dx=to.x-from.x, dy=to.y-from.y;
@@ -153,21 +233,21 @@
   function animate(t) {
     frame=0;if(document.hidden)return;
     if(t-lastFrame<30){wake();return;}
-    const dt=Math.min(80,t-lastFrame);lastFrame=t;
+    const dt = Math.min(80,t-lastFrame);
+    lastFrame=t;
     const origin=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,1.5);
     width=origin.width;height=origin.height;
     if(!width||!height){wake();return;}
     const w=Math.round(width*dpr),h=Math.round(height*dpr);
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.textAlign='center';ctx.textBaseline='middle';
-    const blend=ease((t-changedAt)/720), tint=rgb(themes[previous].light,themes[style].light,blend);
+    const blend=reduced.matches ? 1 : ease((t-changedAt)/720), tint=rgb(themes[previous].light,themes[style].light,blend);
     ctx.fillStyle='rgb('+rgb(themes[previous].dark,themes[style].dark,blend)+')';ctx.fillRect(0,0,width,height);
     const orb=rect(face,origin),clip=rect(subtitles,origin);
-    const halo=haloBounds(orb,origin);
-    const thinking=active&&['thinking','searching'].includes(app.dataset.phase);
-    formation+=((thinking?1:0)-formation)*(1-Math.exp(-dt/155));
-    if(reduced.matches)formation=0;
     const clock=reduced.matches?0:t, paints=[];
+    const thinking = active && ['thinking','searching','waiting'].includes(app.dataset.phase);
+    gathering = reduced.matches ? 0 : mix(gathering,thinking ? 1 : 0,1-Math.exp(-dt/160));
+    const targets = drawOrbit(orb,t,clock,blend,tint);
     for(const job of jobs){
       if(t<job.at)continue;
       const box=rect(job.el,origin);
@@ -207,17 +287,11 @@
         if(k>=1)p.returning=null;
         else {dotText(p.glyph,mix(from.x,home.x,k),mix(from.y,home.y,k),mix(2,9,k),'rgba('+tint+','+mix(.5,.18,k)+')');continue;}
       }
-      const rim = p.id % 15 === 0;
-      const gather = p.id % (orb.w < 150 ? 12 : 6) === 0;
-      if(active && !reduced.matches && (rim || (gather && formation > .008))){
-        const a=haloPose(p,clock,previous,halo), b=haloPose(p,clock,style,halo);
-        const targetX=mix(a.x,b.x,blend), targetY=mix(a.y,b.y,blend);
-        const k=rim ? 1 : formation;
-        const depth=clamp(.5 + .5*(targetY-halo.cy)/Math.max(1,halo.ry));
-        const size=Math.max(4,Math.min(10.5,orb.w*.034))*(.92+.14*depth);
-        dotText(p.glyph,mix(home.x,targetX,k),mix(home.y,targetY,k),mix(9,size,k),
-          'rgba('+tint+','+mix(.18,.57+.22*depth+.10*formation,k)+')');
-      }else dotText(p.glyph,home.x,home.y,9,'rgba('+tint+','+(p.row%3===0?.23:.15)+')');
+      const target = targets[p.gatherIndex];
+      if (target) {
+        dotText(p.glyph,mix(home.x,orb.x+target.x,gathering),mix(home.y,orb.y+target.y,gathering),
+          9+gathering,'rgba('+tint+','+mix(.18,.54,gathering)+')');
+      } else dotText(p.glyph,home.x,home.y,9,'rgba('+tint+','+(p.row%3===0?.23:.15)+')');
     }
     for(const v of paints)dotText(v.glyph,v.pos.x,v.pos.y,v.size,'rgba('+tint+','+v.alpha+')');
     if(!reduced.matches||blend<1)wake();
@@ -225,6 +299,9 @@
   function wake(){if(!frame&&!document.hidden)frame=requestAnimationFrame(animate);}
   document.addEventListener('visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(frame);frame=0;showImmediately();}else wake();});
   reduced.addEventListener('change',()=>{if(reduced.matches)showImmediately();wake();});
+  new ResizeObserver(wake).observe(face);
+  new MutationObserver(skinChanged).observe(skinMount,{childList:true,subtree:true});
+  new MutationObserver(wake).observe(app,{attributes:true,attributeFilter:['data-avatar','data-phase']});
   window.addEventListener('resize',wake);
   window.NightLetters={beginCall,nextRound,interrupt,endCall,caption,
     snapshot:()=>({round:turn,style:themes[style].name,flown,landed:touches,interrupts:cuts})};

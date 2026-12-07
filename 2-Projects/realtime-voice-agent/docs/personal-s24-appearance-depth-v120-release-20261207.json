@@ -1,0 +1,57 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-07T10:24:10+08:00",
+  "release_tag": "release/personal-voice/v1.0.20",
+  "deployments": {
+    "s24-night-apk": {
+      "source_commit": "e82082224b3e056bd2763137cbfdd93a6a446d8b",
+      "versionCode": 1000020,
+      "versionName": "V1.0.20",
+      "url": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000020.apk",
+      "size": 1101038,
+      "sha256": "3544e9cd939dc3e73e8cb912962aebe938b834f6509a9cff61096d7c6b15d439",
+      "signer_sha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f"
+    }
+  },
+  "acceptance": {
+    "baseline": "公网 V1.0.19 正式包复现背景覆盖系列按钮、延迟载入时图库未跟随已选系列及主动选回暗夜球未持久化。",
+    "picker": "相同冷启动覆盖用例在正式包还原四系列、可见标签和已选卡片。延迟载入期间的手动选择在重启后保持。",
+    "open_model_solid_pixel_count": {
+      "V1.0.19": {
+        "listening": 22662,
+        "thinking": 1852,
+        "connecting": 24450,
+        "error": 2698
+      },
+      "V1.0.20": {
+        "listening": 22627,
+        "thinking": 22240,
+        "connecting": 22649,
+        "error": 22575
+      }
+    },
+    "compositor": "在 S24 比例 Chromium 上按组合截图比较远端字被真实头像遮挡、近端字画在头部前方。覆盖暗夜球、趣物偶、碰碰脸立体/平面、机器头，含冷启动、减弱动效及紧凑布局。",
+    "real_private_voice": {
+      "rounds": [
+        1,
+        2,
+        3,
+        3,
+        4
+      ],
+      "styles": [
+        "orbit",
+        "loom",
+        "glass",
+        "glass",
+        "orbit"
+      ],
+      "interrupts": 1,
+      "one_room": true,
+      "audible": true,
+      "accent": "#EC4899"
+    },
+    "android": "Android 14 / API 34 模拟器，使用实际正式签名 APK。从 V1.0.19 的番茄红电视和 #EC4899 覆盖安装 V1.0.20；核对系统版本、升级回执、四系列标签、缩略图、选中记号与配色。S24 本机未代测。",
+    "ota": "75 项包体检查通过；两处飞牛文件、公网 APK 全量及同一正式证书交叉核验。"
+  }
+}
