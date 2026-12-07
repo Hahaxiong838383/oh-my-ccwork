@@ -1,0 +1,118 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-07T09:52:11+08:00",
+  "release_tag": "release/personal-voice/v1.0.19",
+  "deployments": {
+    "s24-night-apk": {
+      "source_commit": "41a68db2728233b8bfb3966c9d26abed6eadf4a9",
+      "versionCode": 1000019,
+      "versionName": "V1.0.19",
+      "url": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000019.apk",
+      "size": 1101038,
+      "sha256": "50367bdaa7eeef7719d402dc79a003dcdbe224f8b5ab4ca96345de388e283c49",
+      "signer_sha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f"
+    }
+  },
+  "acceptance": {
+    "environment": "正式签名 APK 解包、S24 比例 Chromium 布局回归；用录制中文语音连接实际私人语音房。",
+    "negative_control": {
+      "version": "V1.0.18",
+      "style": "loom",
+      "phase": "listening",
+      "pixels_left_right_top_bottom": [
+        0,
+        0,
+        0,
+        548
+      ]
+    },
+    "halo_pixels_left_right_top_bottom": {
+      "glass": {
+        "listening": [
+          381,
+          485,
+          256,
+          355
+        ],
+        "thinking": [
+          1013,
+          1101,
+          868,
+          1062
+        ],
+        "speaking": [
+          429,
+          402,
+          253,
+          439
+        ]
+      },
+      "loom": {
+        "listening": [
+          409,
+          418,
+          275,
+          394
+        ],
+        "thinking": [
+          1030,
+          1057,
+          865,
+          1104
+        ],
+        "speaking": [
+          379,
+          393,
+          273,
+          506
+        ]
+      },
+      "orbit": {
+        "listening": [
+          388,
+          349,
+          281,
+          402
+        ],
+        "thinking": [
+          1051,
+          1025,
+          818,
+          1154
+        ],
+        "speaking": [
+          425,
+          372,
+          222,
+          498
+        ]
+      }
+    },
+    "live_room": {
+      "one_room": true,
+      "audible": true,
+      "style_sequence": [
+        "glass",
+        "orbit",
+        "loom",
+        "loom",
+        "orbit"
+      ],
+      "round_sequence": [
+        1,
+        2,
+        3,
+        3,
+        4
+      ],
+      "interrupts": 1,
+      "landed": 1037,
+      "accent": "#EC4899"
+    },
+    "checks": [
+      "签名及包体验证 75 项",
+      "转写与字幕、插话、洗牌、减弱动态、播放链、外观和 OTA 面板回归",
+      "飞牛发布目录、缓存目录及公网下载包逐字节摘要核验"
+    ]
+  }
+}
