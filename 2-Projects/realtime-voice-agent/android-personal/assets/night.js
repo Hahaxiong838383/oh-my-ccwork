@@ -186,6 +186,11 @@
     subtitlesEl.scrollTop = subtitlesEl.scrollHeight;
   }
 
+  function setCaption(el, text) {
+    if (window.NightLetters) window.NightLetters.caption(el, text);
+    else el.textContent = text;
+  }
+
   function applyStateToDom(prevState) {
     var s = currentState;
 
@@ -225,12 +230,12 @@
     if (mineWrapEl && mineTextEl) {
       if (s.mine) {
         if (mineTextEl.textContent !== s.mine) {
-          mineTextEl.textContent = s.mine;
+          setCaption(mineTextEl, s.mine);
           subtitleChanged = true;
         }
         mineWrapEl.hidden = false;
       } else {
-        mineTextEl.textContent = '';
+        if (mineTextEl.textContent) setCaption(mineTextEl, '');
         mineWrapEl.hidden = true;
       }
     }
@@ -238,12 +243,12 @@
     if (replyWrapEl && replyTextEl) {
       if (s.reply) {
         if (replyTextEl.textContent !== s.reply) {
-          replyTextEl.textContent = s.reply;
+          setCaption(replyTextEl, s.reply);
           subtitleChanged = true;
         }
         replyWrapEl.hidden = false;
       } else {
-        replyTextEl.textContent = '';
+        if (replyTextEl.textContent) setCaption(replyTextEl, '');
         replyWrapEl.hidden = true;
       }
     }

@@ -1,0 +1,75 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-07T09:28:06+08:00",
+  "release_tag": "release/personal-voice/v1.0.18",
+  "deployments": {
+    "s24-night-apk": {
+      "source_commit": "630874c7cf037cf7893317c59874db3da28054da",
+      "versionCode": 1000018,
+      "versionName": "V1.0.18",
+      "url": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000018.apk",
+      "size": 1101038,
+      "sha256": "bd6c187e096047711e318f840f09cfa4e566d4c584795fd74d7d4ca665a97695",
+      "signer_sha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f"
+    }
+  },
+  "acceptance": {
+    "passed": true,
+    "environment": "正式签名 APK 的 WebView 资源，在 Chromium 用合成中文麦克风连接私人正式签票、LiveKit 与语音 Worker。一次真实通话内核验。",
+    "rounds": [
+      {
+        "input": "one",
+        "round": 1,
+        "style": "orbit",
+        "audible_pcm_samples_observed": 65,
+        "accent": "#EC4899",
+        "bargeIn": false
+      },
+      {
+        "input": "two",
+        "round": 2,
+        "style": "glass",
+        "audible_pcm_samples_observed": 1,
+        "accent": "#EC4899",
+        "bargeIn": false
+      },
+      {
+        "input": "long",
+        "round": 3,
+        "style": "loom",
+        "audible_pcm_samples_observed": 73,
+        "accent": "#EC4899",
+        "bargeIn": false
+      },
+      {
+        "input": "clock",
+        "round": 3,
+        "style": "loom",
+        "audible_pcm_samples_observed": 80,
+        "accent": "#EC4899",
+        "bargeIn": true
+      },
+      {
+        "input": "after",
+        "round": 4,
+        "style": "orbit",
+        "audible_pcm_samples_observed": 43,
+        "accent": "#EC4899",
+        "bargeIn": false
+      }
+    ],
+    "paint": {
+      "mine": 1449,
+      "reply": 1040,
+      "minePending": 93,
+      "replyPending": 60
+    },
+    "android": "Android 模拟器安装同一候选包，核对维护版本、头像外观与配色；用户 S24 自行 OTA 体验。",
+    "binary_checks": "签名与 V1.0.17 一致。飞牛两处 SHA-256 与公网完整下载均匹配候选包。",
+    "checks": [
+      "签名包 75 项静态校验",
+      "播放链、外观、OTA 首页回归",
+      "语音识别修订、字母着陆、六轮洗牌与减少动态效果"
+    ]
+  }
+}
