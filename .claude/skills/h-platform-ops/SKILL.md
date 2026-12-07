@@ -27,6 +27,10 @@ BYOS 多用户飞书 agent 网关。用户扫码得自己的 Bot + 隔离 agent 
 
 ### 飞书原私聊与测试基线
 
+- 验 Excel 日期汇总时，核对本人原私聊的文件消息和 SHA-256。已收到的同一文件可以直接复用，另外发送一条带随机码的汇总请求，给出日期、金额列和范围，预期数字留在验收端。确认生产执行器调用了 `read_xlsx`，从完成卡读回笔数、金额，并与同任务最终答复核对。读取原始行再手算无法覆盖日期筛选。
+- 从完整源码计算网关与执行器依赖清单，再对比独立候选包。对 `personal_documents.py` 和 `read_xlsx.py` 分别做缺失与改写回归。发布时分别记录两个进程的在途数、静默秒数、实际代码目录与清单摘要，核对发布前后的 Bot 身份集合。
+- 验「全选并开启」要记录新卡绑定的原私聊与消息摘要，取得本人实点回调，再核对策略版本、卡片随机值和各项权限服务的实际答复。若旧策略本已全选，数量相同仍须看到本次写入的新版本。[dev198 生产验收与回滚](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/de7210d641af405f51e82bc1422b0a91d414c589/docs/rollbacks/2026-12-07-dev198-pr4-production.md)
+
 - 验普通对话时，在已授权的本人原私聊实发一条需要拼接两段随机字符的消息。回读该 Bot 的完成卡，核对正文与预期逐字一致，再用同一任务的 `task_end.reply` 交叉核对。验续聊时再比对发送前后的 H 会话和原生 CLI 会话。
 - 验「新会话」时分别走文字 `/new` 和本人点击原卡两个入口。核对各自的来源身份、会话轮换和就绪卡，再发送校验消息。仅在已获准重置会话时运行仓内 `scripts/verify-feishu-new-session.mjs`；两个入口分别使用 `--send-and-reset` 和 `--wait-for-click-and-send`。
 - RPC 回收与定时任务重启测试要先把请求推进到待验证状态。前者等执行器 ACK 后从 `rpc.inspect` 确认活请求，后者进入任务回调后从磁盘核对 `startedAt`。新增测试文件要用覆盖清单检查并跑项目根目录的 `npm test`。并行跑两套全量前先确认 H-Lite 使用独立的临时数据库。[复现与验收记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/e50bd5088235744d17cb845357e2373dd017c1d9/docs/rollbacks/2026-12-07-feishu-new-session.md)

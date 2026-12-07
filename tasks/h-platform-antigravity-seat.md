@@ -19,3 +19,7 @@
 飞书 CLI 升到 1.0.100 后，读取私聊历史和附件的检查漏掉了「新会话」按钮。网关收到点击时漏传本人及原私聊信息，执行器拒绝初始化。修复后，本人文字 `/new` 与原卡真实点击分别通过会话轮换及下一条消息回读。网关为 `b0f83737`，执行器为 `2fb8a336`。
 
 测试提交 `bf72c6e` 补入 10 个漏跑的测试文件，并消除了 RPC 回收和定时任务恢复用例对固定等待时间的依赖。全量 Node 测试 1,648 项、Linux Python 测试 24 项通过。16:49 北京时间在原私聊再次实发，Bot 完成卡与 Antigravity 最终答复逐字相符，原会话延续，15 个 Bot 在线。本次生产对话验收覆盖 Rayman 单席。[项目回执与回滚点](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/e50bd5088235744d17cb845357e2373dd017c1d9/docs/rollbacks/2026-12-07-feishu-new-session.md)
+
+## 12 月 7 日 · PR #4 在 dev198 上线
+
+生产网关与执行器均为 main 的 `f4e9d62c8f32cd5f89f38092b46a89b3e7aa8eb9`，各自实物清单 390 项。发布时在途均为 0，网关静默 1467 秒、执行器静默 60 秒，原 15 个 Bot 全部恢复。Rayman 原私聊用同一份 Excel 的日期汇总回读到 2 笔、300 元。本人实点新卡后，卡片和策略版本更新，16 项权限逐项回读生效。保留运维分支供下次发布比对。[实物、验收及回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/de7210d641af405f51e82bc1422b0a91d414c589/docs/rollbacks/2026-12-07-dev198-pr4-production.md)
