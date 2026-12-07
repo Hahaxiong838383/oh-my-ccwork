@@ -874,14 +874,11 @@ body {
 
 /* Keep the opaque field behind the picker, including its unpositioned tabs and labels. */
 .night-app { isolation:isolate; }
-/* The real painted head occludes the back half, including transparent cutouts. */
+/* The actual skin paints between the far and near particle hemispheres. */
 .avatar-wrap { isolation:isolate; }
-#letter-orbit { display:contents; pointer-events:none; }
-#letter-orbit > span {
-  position:absolute; left:0; top:0; width:1em;
-  font:600 20px/1 var(--font-mono); text-align:center;
-  transform-origin:0 0; pointer-events:none;
-}
+#stardust-back, #stardust-front { position:absolute; inset:0; pointer-events:none; }
+#stardust-back { z-index:-2; }
+#stardust-front { z-index:3; }
 
 #letter-field { position:absolute; z-index:-1; inset:0; width:100%; height:100%; pointer-events:none; }
 .letter-pending { opacity:0; }
