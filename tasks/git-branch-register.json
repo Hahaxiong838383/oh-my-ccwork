@@ -197,6 +197,11 @@
       "task": "私人小可字幕飞字、四系外观、呼吸星尘与 OTA",
       "state": "keep",
       "until": "保留为私人手机端维护分支；V1.0.21 由发布标签固定，下次更换维护分支时复核。"
+    },
+    "codex/h-antigravity-seat-ops": {
+      "task": "tasks/h-platform-antigravity-seat.md",
+      "state": "keep",
+      "until": "保留单席验收与运维技能；合入知识库或后续发布接管后复核。"
     }
   },
   "releases": {
