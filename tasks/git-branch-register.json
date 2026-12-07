@@ -194,9 +194,9 @@
       "until": "保留作为主网关现役发布规则的可追溯引用，组件退役或维护迁移后再归档。"
     },
     "personal/letter-shuffle-20261207": {
-      "task": "私人小可字幕飞字、三款轮换、环绕头像的字符光环与 OTA",
+      "task": "私人小可字幕飞字、立体字母、外观恢复与 OTA",
       "state": "keep",
-      "until": "保留作为私人手机端现行维护分支；V1.0.19 源码以发布标签保全，下次替换维护分支时复核。"
+      "until": "保留为私人手机端维护分支；V1.0.20 由发布标签固定，下次更换维护分支时复核。"
     }
   },
   "releases": {
@@ -424,12 +424,12 @@
     },
     "s24-night-apk": {
       "scope": "personal-voice",
-      "source_commit": "41a68db2728233b8bfb3966c9d26abed6eadf4a9",
-      "source_ref": "refs/tags/release/personal-voice/v1.0.19",
+      "source_commit": "e82082224b3e056bd2763137cbfdd93a6a446d8b",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.20",
       "maintainer_branch": "personal/letter-shuffle-20261207",
-      "sha256": "50367bdaa7eeef7719d402dc79a003dcdbe224f8b5ab4ca96345de388e283c49",
+      "sha256": "3544e9cd939dc3e73e8cb912962aebe938b834f6509a9cff61096d7c6b15d439",
       "proof": {
-        "object": "5704223501210b87e5655944858c456097cf9950:2-Projects/realtime-voice-agent/docs/personal-s24-avatar-halo-v119-release-20261207.json",
+        "object": "7da74027190fdbd1d3e6671f774681cee5dddbf1:2-Projects/realtime-voice-agent/docs/personal-s24-appearance-depth-v120-release-20261207.json",
         "keys": [
           "deployments",
           "s24-night-apk"
