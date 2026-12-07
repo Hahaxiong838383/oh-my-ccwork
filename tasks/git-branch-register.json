@@ -192,6 +192,11 @@
       "task": "X96 原生更新器的 GitHub HTTPS 发布下载选路",
       "state": "keep",
       "until": "保留作为主网关现役发布规则的可追溯引用，组件退役或维护迁移后再归档。"
+    },
+    "personal/letter-shuffle-20261207": {
+      "task": "私人小可 V1.0.18 字幕飞字、三款轮换与 OTA",
+      "state": "keep",
+      "until": "S24 体验反馈后复核，发布源码由 v1.0.18 标签保全。"
     }
   },
   "releases": {
@@ -419,12 +424,12 @@
     },
     "s24-night-apk": {
       "scope": "personal-voice",
-      "source_commit": "f8ec2480cf93386ea23d0214f24bdbdb0bc5e0ea",
-      "source_ref": "refs/tags/release/personal-voice/v1.0.17",
-      "maintainer_branch": "personal/s24-night-apk",
-      "sha256": "6429aba7e42eb8a6ef72206035114a19a6e4f26042a56885f2a6099dba619614",
+      "source_commit": "630874c7cf037cf7893317c59874db3da28054da",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.18",
+      "maintainer_branch": "personal/letter-shuffle-20261207",
+      "sha256": "bd6c187e096047711e318f840f09cfa4e566d4c584795fd74d7d4ca665a97695",
       "proof": {
-        "object": "96ee4f2baa6e6e5b5d57f98638ff7bf804e28f3d:2-Projects/realtime-voice-agent/docs/personal-s24-ota-feedback-v117-release-20261128.json",
+        "object": "1e70aa9695c881595d9832f54d722dfe2bb6a1c9:2-Projects/realtime-voice-agent/docs/personal-s24-letter-shuffle-v118-release-20261207.json",
         "keys": [
           "deployments",
           "s24-night-apk"
