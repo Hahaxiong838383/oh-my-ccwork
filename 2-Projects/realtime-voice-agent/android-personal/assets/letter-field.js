@@ -6,6 +6,7 @@
   if (!ctx) return;
   const app = document.getElementById('app');
   const face = document.getElementById('avatar-wrap');
+  const skinMount = document.getElementById('avatar-engine');
   const subtitles = document.getElementById('subtitles');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const themes = [
@@ -59,15 +60,33 @@
     const y=((p.row/rows*period+(p.col*13)%21+t*.001*speed)%period+period)%period;
     return {x:(p.col+.5)*width/columns,y:y-11};
   }
-  function pose(p,t,which,orb) {
-    const angle=(p.id*.618034%1)*Math.PI*2, u=2*((p.id*37)%101)/100-1;
-    const x=orb.x+orb.w/2,y=orb.y+orb.h*.49,r=orb.w*.42;
-    if(which===0){const inner=p.row%3===1, a=angle+t*(inner?-.00044:.00050);
-      const dx=Math.cos(a)*r*(inner?.83:1.1);
-      return {x:x+dx,y:y+Math.sin(a)*r*(inner?.23:.40)+dx*(inner?-.14:.23)};}
-    if(which===1)return {x:x+u*r,y:y+orb.h*.33+r*.10*Math.sin(u*3.5+t*.0018+p.col*.5)};
-    const a=angle+t*.001*(.5+.76*(1-Math.abs(u)));
-    return {x:x+Math.cos(a)*r*(.13+.56*Math.abs(u)),y:y+orb.h*.21+u*r*.53+Math.sin(a)*r*.06};
+  function haloBounds(orb, origin) {
+    const sphere = window.NightView?.sphereBounds();
+    // Skins occupy their own inset mount. The sphere exposes its animated projection.
+    const skin = sphere ? null : rect(skinMount, origin);
+    const cx = sphere ? orb.x + sphere.x * orb.w : skin.x + skin.w / 2;
+    const cy = sphere ? orb.y + sphere.y * orb.h : skin.y + skin.h / 2;
+    const rx = sphere ? sphere.rx * orb.w : skin.w / 2;
+    const ry = sphere ? sphere.ry * orb.h : skin.h / 2;
+    return {cx, cy, rx: Math.min(orb.w * .465, rx + orb.w * .095),
+      ry: Math.min(orb.h * .418, ry + orb.h * .058)};
+  }
+  function haloPose(p, t, which, halo) {
+    // All styles share an angular phase so a shuffle can morph the paths continuously.
+    const angle = (p.id * .618034 % 1) * Math.PI * 2 + t * .00030;
+    const lane = Math.floor(p.id / 3) % 2 ? 1 : -1;
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    let x = dx, y = dy;
+    if (which === 0) {
+      y = dy * (1 + lane * .048) + dx * lane * .115;
+    } else if (which === 1) {
+      const weave = 1 + lane * .059 * Math.sin(3 * angle - t * .0008);
+      x *= weave; y *= weave;
+    } else {
+      x *= .94 + .23 * dy * dy;
+      y *= 1 + lane * .039;
+    }
+    return {x: halo.cx + halo.rx * x, y: halo.cy + halo.ry * y};
   }
   function path(from,to,k,which) {
     const s=ease(k), dx=to.x-from.x, dy=to.y-from.y;
@@ -144,6 +163,7 @@
     const blend=ease((t-changedAt)/720), tint=rgb(themes[previous].light,themes[style].light,blend);
     ctx.fillStyle='rgb('+rgb(themes[previous].dark,themes[style].dark,blend)+')';ctx.fillRect(0,0,width,height);
     const orb=rect(face,origin),clip=rect(subtitles,origin);
+    const halo=haloBounds(orb,origin);
     const thinking=active&&['thinking','searching'].includes(app.dataset.phase);
     formation+=((thinking?1:0)-formation)*(1-Math.exp(-dt/155));
     if(reduced.matches)formation=0;
@@ -187,14 +207,16 @@
         if(k>=1)p.returning=null;
         else {dotText(p.glyph,mix(from.x,home.x,k),mix(from.y,home.y,k),mix(2,9,k),'rgba('+tint+','+mix(.5,.18,k)+')');continue;}
       }
-      if(formation>.008 && p.id%3===0){
-        const a=pose(p,clock,previous,orb),b=pose(p,clock,style,orb);
-        const target={x:mix(a.x,b.x,blend),y:mix(a.y,b.y,blend)};
-        dotText(p.glyph,mix(home.x,target.x,formation),mix(home.y,target.y,formation),7,'rgba('+tint+','+mix(.18,.72,formation)+')');
-      }else if(active && !reduced.matches && p.id%15===0){
-        const a=pose(p,clock,previous,orb),b=pose(p,clock,style,orb);
-        const x=orb.x+orb.w/2,y=orb.y+orb.h*.80;
-        dotText(p.glyph,x+(mix(a.x,b.x,blend)-x)*.46,y+(mix(a.y,b.y,blend)-orb.y-orb.h*.5)*.18,6,'rgba('+tint+',.42)');
+      const rim = p.id % 15 === 0;
+      const gather = p.id % (orb.w < 150 ? 12 : 6) === 0;
+      if(active && !reduced.matches && (rim || (gather && formation > .008))){
+        const a=haloPose(p,clock,previous,halo), b=haloPose(p,clock,style,halo);
+        const targetX=mix(a.x,b.x,blend), targetY=mix(a.y,b.y,blend);
+        const k=rim ? 1 : formation;
+        const depth=clamp(.5 + .5*(targetY-halo.cy)/Math.max(1,halo.ry));
+        const size=Math.max(4,Math.min(10.5,orb.w*.034))*(.92+.14*depth);
+        dotText(p.glyph,mix(home.x,targetX,k),mix(home.y,targetY,k),mix(9,size,k),
+          'rgba('+tint+','+mix(.18,.57+.22*depth+.10*formation,k)+')');
       }else dotText(p.glyph,home.x,home.y,9,'rgba('+tint+','+(p.row%3===0?.23:.15)+')');
     }
     for(const v of paints)dotText(v.glyph,v.pos.x,v.pos.y,v.size,'rgba('+tint+','+v.alpha+')');
