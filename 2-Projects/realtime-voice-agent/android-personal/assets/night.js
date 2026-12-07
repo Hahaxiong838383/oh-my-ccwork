@@ -449,6 +449,13 @@
     render: render,
     level: level,
     avatarRequest: request => appearance?.voiceRequest(request),
+    // Normalized silhouette of the currently drawn sphere, including breathing and head tilt.
+    sphereBounds: function () {
+      if (!orb || orb.skin || !orb.geometry || !orb.width || !orb.height) return null;
+      const {cx, cy, rx, ry, cos, sin} = orb.geometry;
+      return {x: cx/orb.width, y: cy/orb.height,
+        rx: Math.hypot(rx*cos, ry*sin)/orb.width, ry: Math.hypot(rx*sin, ry*cos)/orb.height};
+    },
     accent: function () {
       return committedColor;
     },
