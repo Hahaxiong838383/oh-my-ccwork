@@ -16,14 +16,6 @@
   ];
   const alphabet = 'abcdefghijklmnopqrstuvwxyz', columns = 20, rows = 36;
   const codes = '01' + alphabet;
-  const orbit = document.getElementById('letter-orbit');
-  const letters = Array.from(alphabet, glyph => {
-    const span = document.createElement('span');
-    span.textContent = glyph;
-    span.hidden = true;
-    orbit.append(span);
-    return span;
-  });
   const pool = Array.from({length: columns*rows}, (_, id) => ({
     id, col: Math.floor(id/rows), row: id%rows, returning: null,
     glyph: codes[(11*(id%rows)+9*Math.floor(id/rows))%codes.length], job: null
@@ -124,49 +116,12 @@
 
   function skinChanged() { sampledAt = -Infinity; wake(); }
 
-  // A circular orbit pitched about the x axis, then rolled in screen space.
-  // Signed z controls perspective, ink and which side of the real head paints.
-  const planes = [
-    {pitch:.65, roll:-.24}, {pitch:.59, roll:.29}, {pitch:.80, roll:-.06}
-  ];
-  function drawOrbit(orb, t, clock, blend, tint) {
-    const head = headBounds(orb,t);
-    const rx = Math.min(orb.w*.48,head.rx*1.26+orb.w*.035);
-    const ry = Math.min(orb.h*.44,head.ry*1.20);
-    const pitch = mix(planes[previous].pitch,planes[style].pitch,blend);
-    const roll = mix(planes[previous].roll,planes[style].roll,blend);
-    const cos = Math.cos(roll), sin = Math.sin(roll);
-    function project(angle) {
-      const z = Math.sin(angle)*Math.cos(pitch), perspective = 1/(1-.19*z);
-      const x = rx*Math.cos(angle)*perspective, y = ry*Math.sin(angle)*Math.sin(pitch)*perspective;
-      return {x:head.x+x*cos-y*sin, y:head.y+x*sin+y*cos, z};
-    }
-    // Keep slots stable while the head turns. Only compact previews thin them out.
-    const count = Math.max(6,Math.min(26,Math.round(orb.w/10)));
-    const font = Math.max(8,Math.min(18,rx*.14));
-    orbit.style.color = 'rgb('+tint+')';
-    for (let i=0; i<letters.length; i++) {
-      const el = letters[i];
-      if (el.hidden !== (i>=count)) el.hidden = i>=count;
-      if (el.hidden) continue;
-      const angle = (i+.37)*Math.PI*2/count + clock*.00031;
-      // Compact layouts advance their alphabet at the rear of each revolution.
-      const lap = count < 26 ? Math.floor(angle/(2*Math.PI)+.25) : 0;
-      const glyph = alphabet[(Math.floor(i*26/count)+lap)%26];
-      if (el.textContent !== glyph) el.textContent = glyph;
-      const pos = project(angle);
-      const depth = (1+pos.z)/2;
-      const size = font*(.62+.75*depth);
-      const left = pos.x-size/2;
-      const top = pos.y-size/2;
-      el.style.transform = 'translate('+left.toFixed(2)+'px,'+top.toFixed(2)+'px) scale('+(size/20).toFixed(3)+')';
-      el.style.opacity = (.32+.66*depth).toFixed(3);
-      el.style.zIndex = pos.z<0 ? '-1' : '2';
-    }
-    // Thinking borrows real letters from the scrolling columns and gathers them
-    // between orbital glyphs. Drawing these on the rear field leaves the face clear.
-    return gathering > .01 ? gatherers.map((p,i) =>
-      project((Math.floor(i*count/gatherers.length)+.87)*Math.PI*2/count+clock*.00031)) : [];
+  // Thinking still borrows characters from the scrolling field. They dissolve
+  // into fine points on the silhouette, then return to their own column slots.
+  function gatherTarget(index, head, box, clock) {
+    const angle = (index+.37)*Math.PI*2/gatherers.length + clock*.00031;
+    const radius = Math.min(box.w*.47, box.h*.44, Math.max(head.rx,head.ry)*1.21);
+    return {x:head.x+Math.cos(angle)*radius, y:head.y+Math.sin(angle)*radius*.92};
   }
   function path(from,to,k,which) {
     const s=ease(k), dx=to.x-from.x, dy=to.y-from.y;
@@ -247,7 +202,9 @@
     const clock=reduced.matches?0:t, paints=[];
     const thinking = active && ['thinking','searching','waiting'].includes(app.dataset.phase);
     gathering = reduced.matches ? 0 : mix(gathering,thinking ? 1 : 0,1-Math.exp(-dt/160));
-    const targets = drawOrbit(orb,t,clock,blend,tint);
+    const head = headBounds(orb,t);
+    const phase = app.dataset.phase;
+    window.NightStardust?.draw(head,orb,dt/1000,phase,app.dataset.avatar,window.NightView?.stardustLevel() || 0,reduced.matches);
     for(const job of jobs){
       if(t<job.at)continue;
       const box=rect(job.el,origin);
@@ -287,10 +244,15 @@
         if(k>=1)p.returning=null;
         else {dotText(p.glyph,mix(from.x,home.x,k),mix(from.y,home.y,k),mix(2,9,k),'rgba('+tint+','+mix(.5,.18,k)+')');continue;}
       }
-      const target = targets[p.gatherIndex];
-      if (target) {
-        dotText(p.glyph,mix(home.x,orb.x+target.x,gathering),mix(home.y,orb.y+target.y,gathering),
-          9+gathering,'rgba('+tint+','+mix(.18,.54,gathering)+')');
+      if (gathering>.01 && p.gatherIndex!==undefined) {
+        const target=gatherTarget(p.gatherIndex,head,orb,clock);
+        const x=mix(home.x,orb.x+target.x,gathering), y=mix(home.y,orb.y+target.y,gathering);
+        const dust=ease((gathering-.56)/.44), alpha=mix(.18,.54,gathering);
+        if (dust<.995) dotText(p.glyph,x,y,mix(9,2,dust),'rgba('+tint+','+alpha*(1-dust)+')');
+        if (dust>0) {
+          ctx.fillStyle='rgba('+tint+','+alpha*dust+')';
+          ctx.fillRect(x-.6,y-.6,1.2,1.2);
+        }
       } else dotText(p.glyph,home.x,home.y,9,'rgba('+tint+','+(p.row%3===0?.23:.15)+')');
     }
     for(const v of paints)dotText(v.glyph,v.pos.x,v.pos.y,v.size,'rgba('+tint+','+v.alpha+')');
@@ -303,7 +265,7 @@
   new MutationObserver(skinChanged).observe(skinMount,{childList:true,subtree:true});
   new MutationObserver(wake).observe(app,{attributes:true,attributeFilter:['data-avatar','data-phase']});
   window.addEventListener('resize',wake);
-  window.NightLetters={beginCall,nextRound,interrupt,endCall,caption,
+  window.NightLetters={refresh:wake,beginCall,nextRound,interrupt,endCall,caption,
     snapshot:()=>({round:turn,style:themes[style].name,flown,landed:touches,interrupts:cuts})};
   wake();
 })();

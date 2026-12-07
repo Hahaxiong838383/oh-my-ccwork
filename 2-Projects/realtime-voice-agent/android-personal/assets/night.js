@@ -139,6 +139,7 @@
     document.documentElement.style.setProperty('--accent', hex);
     document.documentElement.style.setProperty('--accent-rgb', rgb.r + ', ' + rgb.g + ', ' + rgb.b);
 
+    global.NightStardust?.setColor(hex);
     if (colorHexEl) {
       colorHexEl.textContent = hex;
     }
@@ -448,6 +449,11 @@
   global.NightView = {
     render: render,
     level: level,
+    stardustLevel: function () {
+      if (!orb || !orb.active) return 0;
+      if (orb.phase === 'speaking' || orb.phase === 'streaming') return currentState.muted ? 0 : orb.playback;
+      return orb.phase === 'listening' ? orb.micTarget * .2 : 0;
+    },
     avatarRequest: request => appearance?.voiceRequest(request),
     // Normalized silhouette of the currently drawn sphere, including breathing and head tilt.
     sphereBounds: function () {

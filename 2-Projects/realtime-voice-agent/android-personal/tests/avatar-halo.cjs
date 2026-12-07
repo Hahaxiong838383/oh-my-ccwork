@@ -4,79 +4,88 @@ const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
-function glyphs() {
-  return [...document.querySelectorAll('#letter-orbit > span:not([hidden])')].map(el => {
-    const box = el.getBoundingClientRect(), css = getComputedStyle(el);
-    return {ch:el.textContent,x:box.x,y:box.y,w:box.width,h:box.height,
-      alpha:Number(css.opacity),front:Number(css.zIndex)>0,color:css.color};
-  });
-}
-
-function checkLetters(items, full) {
-  assert.ok(items.length >= 6 && items.length <= 26);
-  if (full) assert.equal(items.map(i => i.ch).sort().join(''),'abcdefghijklmnopqrstuvwxyz');
-  assert.ok(items.every(i => /^[a-z]$/.test(i.ch)));
-  assert.equal(new Set(items.map(i => i.color)).size,1);
-  const front = items.filter(i => i.front), back = items.filter(i => !i.front);
-  assert.ok(front.length >= 3 && back.length >= 3);
-  assert.ok(Math.max(...front.map(i => i.h)) > 1.5*Math.min(...back.map(i => i.h)));
-  assert.ok(Math.max(...front.map(i => i.alpha)) > 2*Math.min(...back.map(i => i.alpha)));
-}
-
-// Compare the compositor's pixels at the same instant, with/without the real
-// avatar and with/without the letters. A fake rear mask would fail the control
-// with the avatar removed. An all-background orbit would fail the front check.
-async function checkOcclusion(page, family) {
-  await page.evaluate(() => { window.holdFrames = true; });
-  const items = await page.evaluate(glyphs);
-  const rect = await page.locator('#avatar-wrap').boundingBox();
-  const clip = {x:Math.floor(rect.x),y:Math.floor(rect.y),width:Math.ceil(rect.width),height:Math.ceil(rect.height)};
-  const shots = [];
-  async function capture() {
-    shots.push((await page.screenshot({clip})).toString('base64'));
+// Read the actual layer pixels; hue and occupied areas cannot be inferred from CSS.
+function measureLayer(c) {
+  const {width:w,height:h} = c, data = c.getContext('2d').getImageData(0,0,w,h).data;
+  const channels = [0,0,0], head = NightView.sphereBounds();
+  let lit=0, eyes=0, pulse=0;
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+    const i=(y*w+x)*4, alpha=data[i+3]/255;
+    if (alpha*Math.max(data[i],data[i+1],data[i+2]) < 12) continue;
+    lit++;
+    if (head && Math.abs(x/w-head.x)<head.rx*.35 && Math.abs(y/h-head.y+.10*head.ry)<head.ry*.18) eyes++;
+    if (y/h>.90) pulse++;
+    for (let ch=0; ch<3; ch++) channels[ch]+=data[i+ch]*alpha;
   }
-  await capture();
-  const hideLetters = await page.addStyleTag({content:'#letter-orbit > span {visibility:hidden}'});
-  await capture();
-  const hideHead = await page.addStyleTag({content:'#avatar-engine,#orb-canvas,#avatar-tears {visibility:hidden}'});
-  await capture();
-  await hideLetters.evaluate(el => el.remove());
-  await capture();
-  await hideHead.evaluate(el => el.remove());
-  await page.evaluate(() => { window.holdFrames = false; });
-  const counts = await page.evaluate(async ({shots,clip,items}) => {
-    const [both,head,blank,letters] = await Promise.all(shots.map(async png => {
-      const img = new Image();
-      img.src = 'data:image/png;base64,'+png;
-      await img.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = img.width; canvas.height = img.height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img,0,0);
-      return ctx.getImageData(0,0,img.width,img.height).data;
-    }));
-    const delta = (a,b,j) => Math.max(...[0,1,2].map(k => Math.abs(a[j+k]-b[j+k])));
-    let hiddenBack=0, visibleBack=0, overFace=0;
-    for (const item of items) {
-      let hidden=0, outside=0, inside=0;
-      for (let y=Math.max(0,Math.floor(item.y-clip.y)); y<Math.min(clip.height,item.y+item.h-clip.y); y++) {
-        for (let x=Math.max(0,Math.floor(item.x-clip.x)); x<Math.min(clip.width,item.x+item.w-clip.x); x++) {
-          const j=4*(y*clip.width+x);
-          if (delta(letters,blank,j)<16) continue;
-          const avatar=delta(head,blank,j)>20, ink=delta(both,head,j);
-          if (avatar && ink<3) hidden++;
-          if (avatar && ink>12) inside++;
-          if (!avatar && ink>12) outside++;
-        }
-      }
-      if (!item.front && hidden>=4) hiddenBack++;
-      if (!item.front && outside>=4) visibleBack++;
-      if (item.front && inside>=4) overFace++;
+  return {lit,eyes,pulse,channels};
+}
+
+async function checkOcclusion(page, label) {
+  await page.evaluate(() => { window.holdFrames = true; });
+  const rect = await page.locator('#avatar-wrap').boundingBox();
+  const clip = {
+    x: Math.floor(rect.x), y: Math.floor(rect.y),
+    width: Math.ceil(rect.width), height: Math.ceil(rect.height),
+  };
+  const shot = async () => (await page.screenshot({clip})).toString('base64');
+  let hideFront, hideBack, hideHead, hideBack2;
+  let shots;
+  try {
+    const both = await shot();
+    hideFront = await page.addStyleTag({content: '#stardust-front { visibility: hidden !important; }'});
+    hideBack = await page.addStyleTag({content: '#stardust-back { visibility: hidden !important; }'});
+    const headOnly = await shot();
+    hideHead = await page.addStyleTag({content: '#avatar-engine, #orb-canvas, #avatar-tears { visibility: hidden !important; }'});
+    const blank = await shot();
+    await hideBack.evaluate(el => el.remove()); hideBack = null;
+    const backOnly = await shot();
+    await hideFront.evaluate(el => el.remove()); hideFront = null;
+    hideBack2 = await page.addStyleTag({content: '#stardust-back { visibility: hidden !important; }'});
+    const frontOnly = await shot();
+    shots = [both, headOnly, blank, backOnly, frontOnly];
+  } finally {
+    for (const tag of [hideFront, hideBack, hideBack2, hideHead]) {
+      if (tag) await tag.evaluate(el => el.remove()).catch(() => {});
     }
-    return {hiddenBack,visibleBack,overFace};
-  },{shots,clip,items});
-  assert.ok(counts.hiddenBack>0 && counts.visibleBack>0 && counts.overFace>0,family+' '+JSON.stringify(counts));
-  console.log(family,counts);
+    await page.evaluate(() => { window.holdFrames = false; });
+  }
+
+  const counts = await page.evaluate(async encoded => {
+    const buffers = await Promise.all(encoded.map(async png => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + png;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      return ctx.getImageData(0, 0, img.width, img.height).data;
+    }));
+    const [both, head, blank, backOnly, frontOnly] = buffers;
+    const delta = (a, b, j) => Math.max(
+      Math.abs(a[j] - b[j]), Math.abs(a[j + 1] - b[j + 1]), Math.abs(a[j + 2] - b[j + 2])
+    );
+    let hiddenBack = 0, visibleBack = 0, overFace = 0, visibleFront = 0;
+    for (let j = 0; j < both.length; j += 4) {
+      const av = delta(head, blank, j);
+      const avatar = av > 20, bg = av < 6;
+      const backInk = delta(backOnly, blank, j) > 16;
+      const frontInk = delta(frontOnly, blank, j) > 16;
+      const noFront = delta(frontOnly, blank, j) < 5;
+      const diff = delta(both, head, j);
+      if (avatar && backInk && noFront && diff < 5) hiddenBack++;
+      if (bg && backInk && diff > 10) visibleBack++;
+      if (avatar && frontInk && diff > 10) overFace++;
+      if (bg && frontInk && diff > 10) visibleFront++;
+    }
+    return {hiddenBack, visibleBack, overFace, visibleFront};
+  }, shots);
+
+  assert.ok(counts.hiddenBack >= 20, `${label}: back layer must be occluded behind real avatar ${JSON.stringify(counts)}`);
+  assert.ok(counts.visibleBack >= 80, `${label}: back layer must remain visible outside avatar ${JSON.stringify(counts)}`);
+  assert.ok(counts.visibleFront >= 60, `${label}: front layer must visibly composite around avatar ${JSON.stringify(counts)}`);
+  assert.ok(counts.overFace >= 30, `${label}: front layer must visibly composite over avatar rim/cheeks ${JSON.stringify(counts)}`);
+  console.log('occlusion', label, counts);
 }
 
 (async () => {
@@ -108,31 +117,35 @@ async function checkOcclusion(page, family) {
       });
     });
     await page.goto(pathToFileURL(path.resolve(process.argv[2] || 'assets','index.html')).href);
-    await page.waitForFunction(() => document.querySelector('#letter-orbit > span:not([hidden])') && NightView.sphereBounds());
+    const front=page.locator('#stardust-front'), back=page.locator('#stardust-back');
+    await page.waitForFunction(() => !!NightView.sphereBounds());
+    assert.equal(await page.locator('#letter-orbit').count(),0);
     assert.equal(await page.evaluate(() => NightLetters.snapshot().round),0);
-    checkLetters(await page.evaluate(glyphs),true);
     await checkOcclusion(page,'classic idle');
-    const before = await page.evaluate(glyphs);
-    await page.waitForTimeout(350);
-    const after = await page.evaluate(glyphs);
-    assert.ok(after.some((g,i) => Math.abs(g.x-before[i].x)>4),'cold idle orbit moves');
-
-    await page.evaluate(() => {
-      NightView.render({paired:true,active:true,phase:'listening'});
-      NightLetters.beginCall();
-    });
-    const styles = [];
-    for (let i=0;i<3;i++) {
-      if (i) await page.evaluate(() => NightLetters.nextRound());
-      styles.push(await page.evaluate(() => NightLetters.snapshot().style));
-      await page.evaluate(() => NightView.render({phase:'thinking'}));
-      await page.waitForTimeout(800);
-      checkLetters(await page.evaluate(glyphs),true);
-      await page.evaluate(() => NightView.render({phase:'speaking',level:.9}));
-      const rect = await page.locator('#avatar-wrap').boundingBox();
-      assert.ok((await page.evaluate(glyphs)).every(g => g.y+g.h < rect.y+rect.height*.9),'pulse band is clear');
+    const before=await front.evaluate(el => el.toDataURL());
+    await page.waitForTimeout(250);
+    assert.notEqual(await front.evaluate(el => el.toDataURL()),before,'cold idle particles move');
+    for (const [hex,dominant] of [['#10B981',1],['#EC4899',0],['#4F7DF3',2]]) {
+      await page.evaluate(hex=>NightView.setAccent(hex,'local'),hex);
+      await page.waitForTimeout(180);
+      for (const layer of [front,back]) {
+        const {channels,lit}=await layer.evaluate(measureLayer);
+        assert.ok(lit>100 && channels.indexOf(Math.max(...channels))===dominant,'visible particles match '+hex);
+        assert.equal(await layer.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+      }
     }
-    assert.equal(new Set(styles).size,3);
+    await page.evaluate(()=>{NightLetters.beginCall();NightView.render({paired:true,active:true,phase:'speaking',level:.95});});
+    await page.waitForTimeout(450);
+    const reading=await front.evaluate(measureLayer);
+    assert.ok(reading.lit>300 && reading.eyes===0,'eyes remain clear '+JSON.stringify(reading));
+    assert.equal(reading.pulse,0,'voice waveform retains its own strip');
+    assert.equal((await back.evaluate(measureLayer)).pulse,0);
+    assert.equal(await page.evaluate(()=>NightView.stardustLevel()),.95);
+    await page.evaluate(()=>NightView.render({muted:true}));
+    assert.equal(await page.evaluate(()=>NightView.stardustLevel()),0,'mute clears the playback drive');
+    await page.evaluate(()=>NightView.render({phase:'listening',muted:false}));
+    await page.evaluate(()=>NightView.micLevel(.75));
+    assert.ok(Math.abs(await page.evaluate(()=>NightView.stardustLevel())-.15)<.0001);
     await page.evaluate(() => { NightLetters.endCall(); NightView.render({active:false,phase:'idle'}); });
     for (const [family,variant] of [['open','controller:flat'],['boop','classic-3d'],['boop','classic-2d'],['robot','rectangle']]) {
       await page.locator('#btn-palette').click();
@@ -167,20 +180,20 @@ async function checkOcclusion(page, family) {
     }
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.reload();
-    await page.waitForFunction(() => document.querySelector('#app').dataset.avatar === 'robot' &&
-      document.querySelector('#letter-orbit > span:not([hidden])'));
-    await page.waitForTimeout(450);
-    const still = await page.evaluate(glyphs);
-    checkLetters(still,true);
-    await page.waitForTimeout(400);
-    assert.deepEqual(await page.evaluate(glyphs),still,'reduced-motion cold idle is static');
+    await page.waitForFunction(() => document.querySelector('#app').dataset.avatar === 'robot');
+    await page.waitForTimeout(650);
+    const still=await front.evaluate(el=>el.toDataURL());
+    assert.ok((await front.evaluate(measureLayer)).lit>150,'reduced motion retains a visible shell');
+    await page.waitForTimeout(350);
+    assert.equal(await front.evaluate(el=>el.toDataURL()),still,'reduced-motion particles are static');
     await page.locator('#btn-palette').click();
     await page.setViewportSize({width:320,height:590});
-    await page.waitForTimeout(250);
-    const compact = await page.evaluate(glyphs);
-    checkLetters(compact,false);
-    assert.ok(compact.length<still.length && compact.every(g => g.h>=5),'legible compact preview');
+    await page.waitForTimeout(300);
+    const box=await back.boundingBox();
+    assert.ok(box.width<118,'compact gallery');
+    assert.ok((await back.evaluate(measureLayer)).lit>15,'compact shell remains visible behind the head');
+    assert.equal((await front.evaluate(measureLayer)).lit,0,'compact face stays clear');
     assert.deepEqual(errors,[]);
-    console.log('PASS cold idle, depth/occlusion, shuffle, pulse clearance, compact gallery and reduced motion');
+    console.log('PASS stardust motion, skin occlusion, live accent, voice drive, clear eyes and pulse, compact layouts and reduced motion');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode=1; });
