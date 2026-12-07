@@ -1,6 +1,6 @@
 ---
 name: voice-agent-ops
-description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + 排障 SOP。触发词:"/voice-ops"、"voice 部署"、"voice-agent 排障"、"voice-hk 连不上/无声/没反应"、"语音 agent 无声"、"部署 voice worker"、"热词增减/改热词"、"说单个字没反应"、"没有字幕"、"rust 灰度线/voice-worker-rust"、"小可暗夜剧场表情/搜索/响应慢"、"私人小可头像中文名/实时换色"。涵盖:HK ECS 部署链(rsync editable+systemd)、排障决策树(通话中无声/重连无反应/局部无声/5G 直连不通/单字被上游丢弃)、rtc_probe 验收姿势(三通道:音频/字幕/metrics)、延迟分解四锚点、TURN relay、承接音与 bench 工具、热词增减 SOP、Rust 灰度线运维。
+description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + 排障 SOP。触发词:"/voice-ops"、"voice 部署"、"voice-agent 排障"、"voice-hk 连不上/无声/没反应"、"语音 agent 无声"、"部署 voice worker"、"热词增减/改热词"、"说单个字没反应"、"没有字幕"、"rust 灰度线/voice-worker-rust"、"小可暗夜剧场表情/搜索/响应慢"、"私人小可头像中文名/实时换色"、"小可呼吸星尘/字幕飞字/安卓 OTA 验收"。涵盖:HK ECS 部署链(rsync editable+systemd)、排障决策树(通话中无声/重连无反应/局部无声/5G 直连不通/单字被上游丢弃)、rtc_probe 验收姿势(三通道:音频/字幕/metrics)、延迟分解四锚点、TURN relay、承接音与 bench 工具、热词增减 SOP、Rust 灰度线运维。
 ---
 
 # voice-agent-ops — 部署与排障 SOP
@@ -14,6 +14,8 @@ description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + �
 S24 暗夜剧场说话时表情单一、补报城市后查询失败、或已听到衔接语却迟迟没有正文时，按个人语音房复测。[表情、查询追问与延时验收](references/personal-studio-release.md#暗夜剧场的表情查询追问与延时)
 
 调整头像名称、皮肤或色盘时，用旧版已选的头像覆盖升级，再检查手指松开前的头像颜色。[安卓头像命名与实时换色](references/personal-studio-release.md#安卓头像命名与实时换色)
+
+维护私人版头像环绕、字幕飞字或安卓 OTA 时，查看[头像动效与 OTA 验收](references/personal-studio-release.md#头像动效与-ota-验收)，按实际头像、实际播放和已安装包分别取证。
 
 ## 已归档的 P003 运维记录
 
