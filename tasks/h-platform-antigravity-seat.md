@@ -23,3 +23,7 @@
 ## 12 月 7 日 · PR #4 在 dev198 上线
 
 生产网关与执行器均为 main 的 `f4e9d62c8f32cd5f89f38092b46a89b3e7aa8eb9`，各自实物清单 390 项。发布时在途均为 0，网关静默 1467 秒、执行器静默 60 秒，原 15 个 Bot 全部恢复。Rayman 原私聊用同一份 Excel 的日期汇总回读到 2 笔、300 元。本人实点新卡后，卡片和策略版本更新，16 项权限逐项回读生效。保留运维分支供下次发布比对。[实物、验收及回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/de7210d641af405f51e82bc1422b0a91d414c589/docs/rollbacks/2026-12-07-dev198-pr4-production.md)
+
+## 12 月 8 日 · Rayman 定时任务
+
+dev198 网关与执行器已发布 `78952b78`。10:08 从 Rayman 原飞书私聊读到定时自检卡「H-0094 每日链路自检正常」，另一次本人实发也收到匹配回复。工时任务实读本人 P2、日历、工时与待审记录，日报草稿由官方 CLI 生成。填报、审批只做模拟，首次真实业务结果待 18:30 自然触发后核账。发布前后的 15 个 Bot 和那条已批准保留的送达重试均已核对。[实测与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/d5ddfd6b4b934bcd5cb0a28663dcb46171a8527c/docs/rollbacks/2026-12-08-dev198-antigravity-schedules.md)
