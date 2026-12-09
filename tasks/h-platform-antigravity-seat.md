@@ -34,4 +34,4 @@ dev198 网关与执行器已发布 `78952b78`。10:08 从 Rayman 原飞书私聊
 
 ## 12 月 9 日 · 飞书逐条转发附件与并行任务
 
-12:02 的三份 Excel 均已下载，说明先进入官方 CLI，后到的文件任务被 H 的同会话限制拒绝。原文件已核对来源并逐份只读找回。dev198 网关、执行器上线 `c5fe485`。13:38 原私聊逐条转发 XLSX、TXT，两份内容均由 Bot 正确读回。另发的独立任务与附件任务重叠 6.663 秒，两张完成卡对应各自结果，主会话映射一致。15 个 Bot 全部恢复，两条经批准的卡片送达重试均保留。[实发验收与回滚点](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/3dda34a82d87b09a1aa098961bdb8714847aa0e4/docs/rollbacks/2026-12-09-dev198-forwarded-attachments.md)
+12:02 的三份 Excel 均已下载，说明先进入官方 CLI，后到的文件任务被 H 的同会话限制拒绝。原文件已核对来源并逐份只读找回。dev198 网关、执行器上线 `c5fe485`。13:38 原私聊逐条转发 XLSX、TXT，两份内容均由 Bot 正确读回。另发的独立任务与附件任务重叠 6.663 秒，两张完成卡对应各自结果，主会话映射一致。15 个 Bot 全部恢复，两条经批准的卡片送达重试均保留。Rayman 在生产回卡核对后确认可用。[实发验收与回滚点](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/35b1db6ff58f65cdfbda765f7d9596f53f28e84b/docs/rollbacks/2026-12-09-dev198-forwarded-attachments.md)
