@@ -6956,3 +6956,9 @@ ssh dev198 'systemctl --user restart feishu-grok-bridge'
 用户说转发的文件没收到时，按这条原私聊消息依次核对飞书消息类型与来源、网关下载文件的大小及摘要、执行器本次提示中的附件路径、Bot 实际读出的内容。文字和文件可以在同一秒分别到达，下载完成顺序会颠倒。按入站时间登记同批消息，待下载结束后连同说明提交。对已经落盘的漏件，先核对原私聊和当前会话，再只读找回。
 
 并行验收用两份仅在内容中含校验值的专用文件，分别转发后给出读取说明。第一项开始后另发一条独立指令；核对两个官方会话及各自目录、两段执行时间确实重叠、两张原私聊完成卡逐一命中预期，以及主会话可继续。校验值放在文件里，发给 Bot 的说明只写读取位置。专门测一次说明先完成、较大附件后完成的情况，再测首项仍在执行时发来的独立指令。将实际转发方式和已读格式写入回执。[dev198 实测](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/3dda34a82d87b09a1aa098961bdb8714847aa0e4/docs/rollbacks/2026-12-09-dev198-forwarded-attachments.md)
+
+### 混合附件正文与飞书电子表格追加
+
+附件路径齐全时，继续核对官方 CLI 最后使用的工具、读取结果以及原私聊完成卡。用虚构 DOCX（含正文或表格文字）、PDF 和多张图片区分文档解析、图片识别与投递故障。链接可在同批另一条说明中，须回查本人原消息、私聊、工作表与单元格范围。对 Wiki 先查目标对象类型，再选择 Sheets 或 Base 工具。[混合批次生产验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/6bab36bc5b5e3f5fa8173688090364cce9230720/docs/rollbacks/2026-12-09-dev198-word-sheet-read.md)
+
+Sheets 追加行先核对真实表头及业务键列。以同一个键测试首次提交、重复提交及同键不同值，核对实际行数和全行单元格。回执丢失时先查表。另用新键验证撤权后的写入被拒且表内零行。用专用表存虚构行，分别记录候选工具的真实 API 结果、当前线上执行器版本和本人启用的授权范围。[单席候选验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/4027adc7795f5afc2b7ed10a3a420b4300971278/docs/rollbacks/2026-12-09-dev198-sheets-append-candidate.md)

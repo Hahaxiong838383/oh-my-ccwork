@@ -35,3 +35,9 @@ dev198 网关与执行器已发布 `78952b78`。10:08 从 Rayman 原飞书私聊
 ## 12 月 9 日 · 飞书逐条转发附件与并行任务
 
 12:02 的三份 Excel 均已下载，说明先进入官方 CLI，后到的文件任务被 H 的同会话限制拒绝。原文件已核对来源并逐份只读找回。dev198 网关、执行器上线 `c5fe485`。13:38 原私聊逐条转发 XLSX、TXT，两份内容均由 Bot 正确读回。另发的独立任务与附件任务重叠 6.663 秒，两张完成卡对应各自结果，主会话映射一致。15 个 Bot 全部恢复，两条经批准的卡片送达重试均保留。Rayman 在生产回卡核对后确认可用。[实发验收与回滚点](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/35b1db6ff58f65cdfbda765f7d9596f53f28e84b/docs/rollbacks/2026-12-09-dev198-forwarded-attachments.md)
+
+## 12 月 9 日 · 混合附件正文与飞书电子表格追加
+
+13:58 的六份附件全部到达。执行器读取 Word 时尝试调用未获准的 Python，同批说明里的 Wiki 分享链接也未识别。dev198 执行器 `d7fb9f3` 已提供当轮 DOCX 正文并从同批本人消息定位资料链接。14:10 在本人原私聊用虚构 Word、PDF、四张图片和限定工作表的链接实测，Bot 完成卡给出两个校验码、四种颜色和目标工作表名。15 个 Bot 在线。[生产读取与回滚](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/6bab36bc5b5e3f5fa8173688090364cce9230720/docs/rollbacks/2026-12-09-dev198-word-sheet-read.md)
+
+14:27 在候选执行器 `08be37f` 的独立会话，使用专用表和本人飞书身份验收 Sheets 写入。官方 CLI 新增虚构行，整行回读正确，重复提交后该编号仍只有一行。同键冲突保留原值，撤权后新编号写入被拒，表内查到零行。生产仍为 16 项授权。真实简历表本轮只读。任务分支继续保留，供后续获准上线时核对候选提交与授权范围。[专用表验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/4027adc7795f5afc2b7ed10a3a420b4300971278/docs/rollbacks/2026-12-09-dev198-sheets-append-candidate.md)
