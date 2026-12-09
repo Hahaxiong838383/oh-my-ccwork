@@ -31,3 +31,7 @@ dev198 网关与执行器已发布 `78952b78`。10:08 从 Rayman 原飞书私聊
 ## 12 月 9 日 · 工时审批回读
 
 昨天本人 8 小时已入账，7 条成员记录完成直属领导审批后，仍由本人在项目经理节点处理。原验收在第一节点后清空模拟队列，漏掉同一记录继续流转的情形。dev198 单独发布执行器 `47637f18`，模拟验证同 ID 两次节点回执、按 7 条去重计数。原私聊实发通过。7 条真实记录留给正常流程，首次真实两级审批结果待自然触发后核账。[发布与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/f7c45b2dfd0f4789fb3dc3f295916e69f0fa5d9a/docs/rollbacks/2026-12-09-dev198-hours-approval-stages.md)
+
+## 12 月 9 日 · 飞书逐条转发附件与并行任务
+
+12:02 的三份 Excel 均已下载，说明先进入官方 CLI，后到的文件任务被 H 的同会话限制拒绝。原文件已核对来源并逐份只读找回。dev198 网关、执行器上线 `c5fe485`。13:38 原私聊逐条转发 XLSX、TXT，两份内容均由 Bot 正确读回。另发的独立任务与附件任务重叠 6.663 秒，两张完成卡对应各自结果，主会话映射一致。15 个 Bot 全部恢复，两条经批准的卡片送达重试均保留。[实发验收与回滚点](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/3dda34a82d87b09a1aa098961bdb8714847aa0e4/docs/rollbacks/2026-12-09-dev198-forwarded-attachments.md)

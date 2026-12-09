@@ -6950,3 +6950,9 @@ ssh dev198 'systemctl --user restart feishu-grok-bridge'
 验收从调度器触发无副作用的自检，在原私聊回读完成卡，将正文与同次执行轨迹对应，再从本人私聊实发独立校验消息。涉及工时填报、审批的任务分别记录真实读取、模拟写入与首次实际业务回读。发布如获准豁免一条已有送达重试，要按持久记录标识核对前后状态，其余在途和静默时间逐项核对。[dev198 实例与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/d5ddfd6b4b934bcd5cb0a28663dcb46171a8527c/docs/rollbacks/2026-12-08-dev198-antigravity-schedules.md)
 
 工时审批回读需同时看 `approvalRecordId`、`approvalStage` 和 `actionable`。同一记录可能由同一人先做直属领导审批，再做项目经理审批。验收覆盖同一 ID 的两次节点回执、同节点暂未刷新、部分失败与权限变化。分别核对当日工时和审批结果，避免把后段失败误报为整次填报失败。[两级审批故障与验收实例](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/f7c45b2dfd0f4789fb3dc3f295916e69f0fa5d9a/docs/rollbacks/2026-12-09-dev198-hours-approval-stages.md)
+
+### 飞书逐条转发附件与并行任务
+
+用户说转发的文件没收到时，按这条原私聊消息依次核对飞书消息类型与来源、网关下载文件的大小及摘要、执行器本次提示中的附件路径、Bot 实际读出的内容。文字和文件可以在同一秒分别到达，下载完成顺序会颠倒。按入站时间登记同批消息，待下载结束后连同说明提交。对已经落盘的漏件，先核对原私聊和当前会话，再只读找回。
+
+并行验收用两份仅在内容中含校验值的专用文件，分别转发后给出读取说明。第一项开始后另发一条独立指令；核对两个官方会话及各自目录、两段执行时间确实重叠、两张原私聊完成卡逐一命中预期，以及主会话可继续。将实际转发方式和已读格式写入回执。[dev198 实测](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/3dda34a82d87b09a1aa098961bdb8714847aa0e4/docs/rollbacks/2026-12-09-dev198-forwarded-attachments.md)
