@@ -27,3 +27,7 @@
 ## 12 月 8 日 · Rayman 定时任务
 
 dev198 网关与执行器已发布 `78952b78`。10:08 从 Rayman 原飞书私聊读到定时自检卡「H-0094 每日链路自检正常」，另一次本人实发也收到匹配回复。工时任务实读本人 P2、日历、工时与待审记录，日报草稿由官方 CLI 生成。填报、审批只做模拟，首次真实业务结果待 18:30 自然触发后核账。发布前后的 15 个 Bot 和那条已批准保留的送达重试均已核对。[实测与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/d5ddfd6b4b934bcd5cb0a28663dcb46171a8527c/docs/rollbacks/2026-12-08-dev198-antigravity-schedules.md)
+
+## 12 月 9 日 · 工时审批回读
+
+昨天本人 8 小时已入账，7 条成员记录完成直属领导审批后，仍由本人在项目经理节点处理。原验收在第一节点后清空模拟队列，漏掉同一记录继续流转的情形。dev198 单独发布执行器 `47637f18`，模拟验证同 ID 两次节点回执、按 7 条去重计数。原私聊实发通过。7 条真实记录留给正常流程，首次真实两级审批结果待自然触发后核账。[发布与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/f7c45b2dfd0f4789fb3dc3f295916e69f0fa5d9a/docs/rollbacks/2026-12-09-dev198-hours-approval-stages.md)

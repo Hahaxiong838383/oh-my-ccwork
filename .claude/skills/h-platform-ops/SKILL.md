@@ -6948,3 +6948,5 @@ ssh dev198 'systemctl --user restart feishu-grok-bridge'
 定时触发从 H 重读已保存的本人任务，核对租户、Bot、收件人、定义摘要及本次触发。仅需生成文本的定时任务使用空的临时目录、新 CLI 会话和完整输入。交互工作区可能引导模型探查文件和运行命令，遇到无正文应核对该次官方工具调用及终态。
 
 验收从调度器触发无副作用的自检，在原私聊回读完成卡，将正文与同次执行轨迹对应，再从本人私聊实发独立校验消息。涉及工时填报、审批的任务分别记录真实读取、模拟写入与首次实际业务回读。发布如获准豁免一条已有送达重试，要按持久记录标识核对前后状态，其余在途和静默时间逐项核对。[dev198 实例与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/d5ddfd6b4b934bcd5cb0a28663dcb46171a8527c/docs/rollbacks/2026-12-08-dev198-antigravity-schedules.md)
+
+工时审批回读需同时看 `approvalRecordId`、`approvalStage` 和 `actionable`。同一记录可能由同一人先做直属领导审批，再做项目经理审批。验收覆盖同一 ID 的两次节点回执、同节点暂未刷新、部分失败与权限变化。分别核对当日工时和审批结果，避免把后段失败误报为整次填报失败。[两级审批故障与验收实例](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/f7c45b2dfd0f4789fb3dc3f295916e69f0fa5d9a/docs/rollbacks/2026-12-09-dev198-hours-approval-stages.md)
