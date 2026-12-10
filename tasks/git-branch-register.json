@@ -338,12 +338,12 @@
     },
     "personal-admin": {
       "scope": "personal-voice",
-      "source_commit": "3923b64cd1168bd183b3343a54f026d431fcbeb6",
-      "source_ref": "refs/tags/release/personal-voice/v1.0.23",
+      "source_commit": "3a5e41390dcb193209b17d757e7fdc104c41f0dc",
+      "source_ref": "refs/tags/release/personal-voice/privacy-turns-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "7bad3e989c11ffd1785decebab6cd6ad8538f2b6fe1be85d91b12483f04394ab",
+      "sha256": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
       "proof": {
-        "object": "e81e576e798fd37d1f7413ac48ef06fccd91258e:2-Projects/realtime-voice-agent/docs/personal-s24-v123-speaker-release-20261210.json",
+        "object": "4ef1d19eb8da4afd50065e19c4421d46e1c2eaf3:2-Projects/realtime-voice-agent/docs/personal-privacy-owner-release-20261211.json",
         "keys": [
           "deployments",
           "personal-admin"
@@ -353,12 +353,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "78d4517de83ee7f59ca55fd62f243c7c42ed3c2a",
-      "source_ref": "refs/tags/release/personal-voice/brain-evidence-checks-20261210",
+      "source_commit": "3a5e41390dcb193209b17d757e7fdc104c41f0dc",
+      "source_ref": "refs/tags/release/personal-voice/privacy-turns-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "f1d12a6169b8ecba0d8c157b6cdadbfa19edcba593663dada59934916c621c73",
+      "sha256": "13e71a82da8e6770332862f177d7eb5a2c982cc44f516cf2979a09c51c45d549",
       "proof": {
-        "object": "b573abe33ed43395578e6151c1c849bb67052e9a:2-Projects/realtime-voice-agent/docs/personal-brain-evidence-checks-release-20261210.json",
+        "object": "4ef1d19eb8da4afd50065e19c4421d46e1c2eaf3:2-Projects/realtime-voice-agent/docs/personal-privacy-owner-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
