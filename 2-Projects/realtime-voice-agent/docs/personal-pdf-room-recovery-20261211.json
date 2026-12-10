@@ -1,0 +1,106 @@
+{
+  "scope": "私人小可，Android 选 PDF 与断线恢复；历史在线证据均按合成测试身份和房间筛选。",
+  "apk": {
+    "name": "V1.0.33",
+    "versionCode": 1000033,
+    "held": true,
+    "source": "c0b29c9d3d74b6f4289ca1f784804305efbf65d8",
+    "sha256": "31dd35403b4249c4e6533556df2427347b910d36b8d113f4f699574f096c3d61",
+    "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+    "packageChecksPassed": 88
+  },
+  "priorFailures": [
+    {
+      "clientDeparture": "PEER_CONNECTION_DISCONNECTED",
+      "secondsFromActive": 52.224,
+      "secondsBeforeWorkerLeft": 4.082
+    },
+    {
+      "clientDeparture": "PEER_CONNECTION_DISCONNECTED",
+      "secondsFromActive": 46.335,
+      "secondsBeforeWorkerLeft": 3.758
+    }
+  ],
+  "reconnectControl": {
+    "roomLifetimeSeconds": 183.746,
+    "sameRoomAndParticipantResumes": 3
+  },
+  "cause": "两次先有手机 RTC 连接中断，Worker 等待替代连接后退出并删除原房。较晚的重连使用旧房名进入不同房间，里面没有原 Worker。只对这两个历史 Android 模拟器样本成立。",
+  "localBrowserReplay": {
+    "method": "读取两版正式签名 APK 内的网页资源，用相同房名和两个不同房间 SID 回放；注入 RTC 事件和发送记录器。",
+    "v32": {
+      "before": 1,
+      "active": true,
+      "sent": 2,
+      "status": "小可正在回复…"
+    },
+    "v33": {
+      "before": 1,
+      "active": false,
+      "sent": 1,
+      "status": "原通话已结束，请重新开启通话。"
+    },
+    "clickDuringReconnect": {
+      "v32DocumentFrames": 2,
+      "v33DocumentFrames": 0
+    },
+    "positive": "原房 SID 保持时保留预览，待机主再次点击发送。"
+  },
+  "limitations": [
+    "导致手机 RTC 首次掉线的具体系统或网络事件缺测。",
+    "S24 实体手机及其扬声器缺测。"
+  ],
+  "productionOta": "V1.0.23",
+  "physicalS24Tested": false,
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-pdf-room-lifetime-20261211",
+  "android15ProductionService": [
+    {
+      "version": "V1.0.32",
+      "pickerSeconds": 3,
+      "observation": "B 已接入，答长按复位键 8 秒，引用打开原生第 5 页。"
+    },
+    {
+      "version": "V1.0.32",
+      "pickerSeconds": 95,
+      "observation": "B 可预览，服务端尚未确认；原物理房间离开后，同名新房没有原 Worker。"
+    },
+    {
+      "version": "V1.0.33",
+      "pickerSeconds": 95,
+      "observation": "返回后可见 B 预览。按确认时显示通话连接中断，随后提示原通话已结束，请重新开启通话。"
+    },
+    {
+      "version": "V1.0.33",
+      "pickerSeconds": 2.225,
+      "observation": "手动开启新的临时通话，重新选 B 并确认，答长按复位键 8 秒；点击引用实际打开原生第 5 页。"
+    }
+  ],
+  "publicOtaReadback": {
+    "sampledAt": "2026-12-11T05:40:24.257342+08:00",
+    "version": "V1.0.23",
+    "versionCode": 1000023,
+    "apkBytes": 1166981,
+    "downloadedSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "afterNativeTests": {
+    "health": "healthy",
+    "strictModel": "deepseek-v4-flash",
+    "privateRooms": 0,
+    "participants": 0,
+    "workerJobs": 0,
+    "queued": 0,
+    "running": 0,
+    "atUTC": "2026-12-10T21:45:35.564549+00:00"
+  },
+  "testCleanup": {
+    "temporaryCredentialsRevoked": 3,
+    "qaContainerAndNetworkRemoved": true,
+    "testRoomConversationRows": 0,
+    "testRoomTurnTraceRows": 0,
+    "testRoomSearchLedgerRows": 0,
+    "testRoomToolResultRows": 0
+  },
+  "runtimeVerification": "候选两段 JS 已和 Git 提交逐字节比对；线上仍使用已采样的原 APK。另核了随包 LiveKit 2.15.6 客户端的 getSid() 和重连事件。",
+  "manifestSha256": "1ae9681c0b8790e72394375797b6e8517742ba6d01aeaeca5b86ceb3de92da0c",
+  "nativeEvidenceManifestSha256": "b50c56860d8c50d717df09197c7fba6c9c105a7131817f9b377402384f2c4380"
+}
