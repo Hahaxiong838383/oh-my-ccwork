@@ -16,6 +16,7 @@ import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnaps
 import { reportSource, ReportFollowups } from './report-evidence.js';
 import { PersonalBackground, backgroundAction } from './personal-background.js';
 import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './personal-document.js';
+import { PersonalRoutines } from './personal-routines.js';
 import { PersonalHome } from './personal-home.js';
 import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import { parseHanziQuery } from './hanzi-dict.js';
@@ -139,6 +140,7 @@ const dialogue = new PrivateDialogue({
   },
 });
 const home = new PersonalHome();
+const routines = new PersonalRoutines(dataDir,ownerId,home,listsStore);
 const documents = new PersonalDocuments();
 const reports = new ReportFollowups();
 const background = new PersonalBackground((q,room,signal,store)=>querySearch(q,room,signal,undefined,store,false));
@@ -403,7 +405,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
 
 type Reply = {
   dialogue?:DialogueTurnMetadata;
-  document?:DocumentCitation|{cleared:true}; operation?:{verified:boolean;transaction?:string}; modelReceipt?:PersonalModelReceipt;
+  document?:DocumentCitation|{cleared:true}; operation?:{verified:boolean;transaction?:string;steps?:{number:number;action:string;status:string;dependsOn?:number}[]}; modelReceipt?:PersonalModelReceipt;
   text: string; route?:string; style?:string; committedReplyId?:string|null;
   sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean;
   selection?:{memoryIds:string[];sourceIds:string[]};
@@ -578,6 +580,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   const doc=documents.answer(room,raw);
   if(doc) return {...await direct(doc.text,'document'),document:doc.citation ?? (doc.cleared ? {cleared:true} : undefined)};
+  const routine=await routines.handle(room,raw,effectiveStore,signal,requestId);
+  if(routine) return {...await direct(routine.text,'routine'),operation:{verified:routine.verified,transaction:routine.transaction,steps:routine.steps}};
   const homeReply=await home.handle(room,raw,signal,requestId);
   if (homeReply) return {...await direct(homeReply.text,'home'),operation:{verified:homeReply.verified,transaction:homeReply.transaction}};
   if (/^(?:(?:请问|小可)[，, ]*)?(?:刚才|上(?:一|个)?(?:轮|次|句)|刚刚).{0,12}(?:(?:用|是|走|调).{0,5}(?:哪|什么).{0,4}(?:版|型号|模型)|查过资料|用过工具)/u.test(raw)) {

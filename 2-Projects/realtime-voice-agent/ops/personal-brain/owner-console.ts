@@ -249,7 +249,7 @@ export class OwnerConsole {
     return Number(this.db.prepare('SELECT COUNT(*) AS n FROM growth_event WHERE account_id=?').get(this.owner)?.n ?? 0);
   }
   recordTool(tool:string,sources:readonly {title:string;url:string}[]|undefined,turnMs:number,room:string,replyId:string|null,operation?:{verified:boolean;transaction?:string}) {
-    if (!['clock','weather','search','search_cancel','memory','memory_action','style','capabilities','home','route_receipt','document','notes','lists','privacy','hanzi_dict','hanzi_clarify','calculator','translation','translation_playback','practice','dialogue_settings','dialogue_hold'].includes(tool)) return;
+    if (!['clock','weather','search','search_cancel','memory','memory_action','style','capabilities','home','routine','route_receipt','document','notes','lists','privacy','hanzi_dict','hanzi_clarify','calculator','translation','translation_playback','practice','dialogue_settings','dialogue_hold'].includes(tool)) return;
     const now=Date.now();
     this.searchlog.exec('BEGIN IMMEDIATE');
     try {

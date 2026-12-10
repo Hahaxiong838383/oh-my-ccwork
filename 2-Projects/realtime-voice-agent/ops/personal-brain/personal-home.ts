@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
 type Action = 'turn_on'|'turn_off'|'status';
+export type BoundSwitch={id:string; label:string; action:'turn_on'|'turn_off'};
 type Device = { id:string; name:string; area:string; aliases:string[]; write:boolean };
 type Pending = { action:Action; choices:Device[]; confirmation:boolean; expires:number };
 type Config = { devices:Device[]; base:string; token:string };
 
-export type HomeResult = { text:string; verified:boolean; transaction?:string };
+export type HomeResult = { text:string; verified:boolean; transaction?:string; observed?:number };
 const result = (text:string, verified=false, transaction?:string):HomeResult => ({text,verified,transaction});
 const compact = (s:string) => s.replace(/[，,。？?！!、\s]/gu,'').replace(/^小可/u,'');
 const label = (d:Device) => d.area+d.name;
@@ -50,10 +51,25 @@ export class PersonalHome {
   }
   private config:()=>Config;
   private transport:typeof fetch;
-  async handle(room:string, raw:string, signal:AbortSignal, requestId?:string):Promise<HomeResult|undefined> {
+  bindSwitch(raw:string):BoundSwitch|undefined {
+    const req=parse(raw);
+    if(!req || req.action==='status') return;
+    let devices:Device[];
+    try { devices=this.config().devices; } catch { return; }
+    const matches=devices.filter(d=>d.write && aliases(d).includes(req.target));
+    if(matches.length!==1) return;
+    return {id:matches[0].id,label:label(matches[0]),action:req.action};
+  }
+  async runBound(room:string,step:BoundSwitch,signal:AbortSignal,requestId:string):Promise<HomeResult>{
+    return (await this.handle(room,'',signal,requestId,step)) ?? result('设备步骤没有执行。');
+  }
+  async readBound(room:string,step:BoundSwitch,signal:AbortSignal):Promise<HomeResult>{
+    return (await this.handle(room,'',signal,undefined,{...step,action:'status'})) ?? result('没有取得本次设备状态。');
+  }
+  async handle(room:string, raw:string, signal:AbortSignal, requestId?:string,bound?:{id:string;label:string;action:Action}):Promise<HomeResult|undefined> {
     const text=compact(raw);
     const pending=this.pending.get(room);this.pending.delete(room);
-    let req=parse(text);
+    let req=bound ? {action:bound.action,target:bound.label} : parse(text);
     let selected:Device|undefined,confirmed=false;
     if (!req && pending && pending.expires>Date.now()) {
       if (/^(取消|不用了|算了|别操作了)$/u.test(text)) return result('好，已取消这次设备操作。');
@@ -71,7 +87,7 @@ export class PersonalHome {
     try {
       const cfg=this.config();
       if (!cfg.token || !cfg.devices.length) return result('私人中控还没有配置可用的语音设备。');
-      const matches=cfg.devices.filter(d=>selected ? d.id===selected.id :
+      const matches=cfg.devices.filter(d=>bound ? d.id===bound.id : selected ? d.id===selected.id :
         aliases(d).includes(target.replace(/这盏|这台|这个/gu,'')) || (target==='灯' && d.name.endsWith('灯')));
       const hold=(choices:Device[],confirmation=false)=>{
         if(this.pending.size>=64)this.pending.delete(this.pending.keys().next().value!);
@@ -98,7 +114,7 @@ export class PersonalHome {
         const synced=Date.parse(entity.synced_at);
         if(!Number.isFinite(synced)||synced<Math.floor(started/1000)*1000||synced>Date.now()+1000||![0,1].includes(entity.state))
           return result(name+'没有本次刷新后的状态。');
-        return result(name+'现在'+stateWord(entity.state)+'。',true);
+        return {...result(name+'现在'+stateWord(entity.state)+'。',true),observed:entity.state};
       }
       const receipt=await call('/api/v1/services/switch/'+action,{entity_id:d.id,confirmed});
       if(receipt?.status==='needs_confirmation'){hold([d],true);return result('请确认要'+(action==='turn_on'?'打开':'关闭')+name+'。');}
