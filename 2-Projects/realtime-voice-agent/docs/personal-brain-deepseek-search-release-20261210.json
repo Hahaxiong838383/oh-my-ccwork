@@ -428,6 +428,74 @@
       "qaCredentialRevoked": true,
       "physicalS24Tested": false,
       "receipt": "personal-search-site-release-20261211.json"
+    },
+    {
+      "runAt": "2026-12-11T05:27:21+08:00",
+      "brainSource": "e222a1568dbe9e4b5996110430c0dad40d220a4f",
+      "client": "私人版线上 Brain，独立临时会话，文字输入",
+      "checks": [
+        {
+          "name": "关键词查询",
+          "question": "帮我查一下 DeepSeek 官方 Search 接口每次最多能返回多少条结果？只查 DeepSeek 官方文档。",
+          "start": "2026-12-10T21:27:21.270Z",
+          "end": "2026-12-10T21:27:22.405Z",
+          "text": "DeepSeek官方Search接口的count参数控制返回结果数，最多50条。不传count时默认返回10条。",
+          "urls": [
+            "https://api-docs.deepseek.com/guides/search/?trk=article-ssr-frontend-pulse_little-text-block"
+          ],
+          "passed": true,
+          "observedServiceEvents": [
+            "deepseek_search_evidence"
+          ]
+        },
+        {
+          "name": "读取给定链接",
+          "question": "读一下这个网页，Fetch 返回的正文是什么格式？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+          "start": "2026-12-10T21:27:22.405Z",
+          "end": "2026-12-10T21:27:23.207Z",
+          "text": "Fetch 接口抓取单个网页，以 Markdown 文本返回页面内容。",
+          "urls": [
+            "https://api-docs.deepseek.com/zh-cn/guides/search/"
+          ],
+          "passed": true,
+          "observedServiceEvents": [
+            "deepseek_fetch_content"
+          ]
+        },
+        {
+          "name": "按序号追读",
+          "question": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+          "start": "2026-12-10T21:27:23.208Z",
+          "end": "2026-12-10T21:27:24.113Z",
+          "text": "抓取网页用 Fetch 接口，HTTP 方法是 POST。",
+          "urls": [
+            "https://api-docs.deepseek.com/zh-cn/guides/search/"
+          ],
+          "passed": true,
+          "observedServiceEvents": [
+            "deepseek_fetch_content"
+          ]
+        },
+        {
+          "name": "禁止联网",
+          "question": "不要联网，读一下 https://api-docs.deepseek.com/zh-cn/guides/search/",
+          "start": "2026-12-10T21:27:24.113Z",
+          "end": "2026-12-10T21:27:24.124Z",
+          "text": "这轮已关闭外部查询。",
+          "urls": [],
+          "passed": true,
+          "observedServiceEvents": []
+        }
+      ],
+      "attribution": "按四个连续请求的时间窗统计私人 Brain 服务事件，结合每轮回答和原文地址核对。",
+      "temporaryRoomRetired": true,
+      "retainedRows": {
+        "conversation": 0,
+        "personal_turn_trace": 0,
+        "tasks": 0,
+        "personal_tool_result": 0
+      },
+      "physicalS24Tested": false
     }
   ]
 }
