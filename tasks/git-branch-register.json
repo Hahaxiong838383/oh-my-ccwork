@@ -357,12 +357,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "92a8aef848045e79d82ec44b41b0d1ee4c792494",
-      "source_ref": "refs/tags/release/personal-voice/landmark-followup-20261211",
+      "source_commit": "3752d26db5cfe523f1cd4aa7c0c9d298e1d0ac09",
+      "source_ref": "refs/tags/release/personal-voice/addressed-replay-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "5c541a0f2a4b1f778c49aba557a63d76bfae8ca09474f5b37006abd8340f89a3",
+      "sha256": "6d91bd1fb5b8690da959e186e99917e2618abefdf4639cfe66174c4cc5a0e895",
       "proof": {
-        "object": "62889b47f2935a227aff8ce7eca49e6199cb3323:2-Projects/realtime-voice-agent/docs/personal-landmark-followup-release-20261211.json",
+        "object": "a00e77648f9ed1b7f996a768e86f372a8d4fbc6d:2-Projects/realtime-voice-agent/docs/personal-natural-playback-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
