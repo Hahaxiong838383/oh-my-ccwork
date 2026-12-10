@@ -1,0 +1,159 @@
+{
+  "scope": "personal-voice",
+  "source_commit": "a595650bc95c69ee1a2bc888bc9f6ec60e6965f6",
+  "sampled_at": "2026-12-10T15:10:20+00:00",
+  "deployed_at": "2026-12-10T15:09:18+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "a595650bc95c69ee1a2bc888bc9f6ec60e6965f6",
+      "source_ref": "refs/tags/release/personal-voice/brain-private-session-20261210",
+      "sha256": "b2a24b772277d5334f1849f0fa331ab367327a1f6d13755aa15774399e24e6cd",
+      "files": {
+        "/app/server.mjs": "b2a24b772277d5334f1849f0fa331ab367327a1f6d13755aa15774399e24e6cd"
+      },
+      "image_id": "sha256:67f1ecff02c531dfed58a9ee50a4df1bf0999986f221cc8f7ee5f225118b6f0d",
+      "previous_image_id": "sha256:c889fb699735b47789ec16f1af50c1a9059c73a48737e057047f8c30e5c06a4b",
+      "health": "healthy"
+    }
+  },
+  "comparison": {
+    "baseline": "2026-12-10T15:07:23+00:00",
+    "components": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "androidVersion": "1.0.23",
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "preDeployIdle": {
+    "privateRooms": 0,
+    "participants": 0,
+    "jobs": 0
+  },
+  "rollbackRehearsal": {
+    "databases": 3,
+    "tables": 42,
+    "baselineRows": 1179,
+    "imageOld": "sha256:c889fb699735b47789ec16f1af50c1a9059c73a48737e057047f8c30e5c06a4b",
+    "imageCandidate": "sha256:67f1ecff02c531dfed58a9ee50a4df1bf0999986f221cc8f7ee5f225118b6f0d",
+    "phases": [
+      {
+        "phase": "upgrade",
+        "legacyRowsPreserved": 1179,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      },
+      {
+        "phase": "rollback",
+        "legacyRowsPreserved": 1179,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": false
+      },
+      {
+        "phase": "reupgrade",
+        "legacyRowsPreserved": 1179,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      }
+    ],
+    "productionStartTimeUnchanged": true,
+    "network": "none",
+    "disk": "tmpfs",
+    "sameOwnerAsProduction": true
+  },
+  "postDeployPeer": {
+    "clockTool": "clock",
+    "conversions": [
+      176.7,
+      190.6
+    ],
+    "locked": "deepseek-v4-flash",
+    "requested": "deepseek-v4-flash",
+    "reported": "deepseek-flash",
+    "replyReceived": true,
+    "store": false,
+    "handoffOpened": true,
+    "handoffRetired": true
+  },
+  "scope17": {
+    "at": "2026-12-10T15:10:59.484Z",
+    "defaultSaveSettingInRequest": true,
+    "temporaryReceipts": {
+      "start": true,
+      "status": true,
+      "combined": true
+    },
+    "subsequentClockVerified": true,
+    "retired": true,
+    "roomRowCounts": {
+      "conversation": 0,
+      "personal_turn_trace": 0,
+      "tasks": 0,
+      "personal_tool_result": 0
+    }
+  },
+  "searchAndFetchBeforeRollout": {
+    "questionsThroughPrivateBrainHttp": [
+      {
+        "kind": "search",
+        "answer": "官方文档说，抓取接口把网页正文以Markdown文本返回。",
+        "sources": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "mentionsMarkdown": true,
+        "officialSource": true
+      },
+      {
+        "kind": "fetch",
+        "answer": "Fetch接口抓取一个网页，用Markdown文本返回页面内容。",
+        "sources": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "mentionsMarkdown": true,
+        "officialSource": true
+      }
+    ],
+    "intervalToolEvents": {
+      "collectedAt": "2026-12-10T14:59:41+00:00",
+      "eventCounts": {
+        "deepseek_search_evidence": 1,
+        "deepseek_fetch_content": 1
+      }
+    }
+  },
+  "publicRtc": {
+    "client": "production /talk/ in Chromium with virtual microphone",
+    "guideInput": "Questions via the text control of the connected RTC client; independent audio fixture for the spoken date question",
+    "checks": [
+      "fresh QA room, temporary mode acknowledged and read back",
+      "live microphone ASR, dated caption and remote audio",
+      "guide via query Markdown and original guide in both citations",
+      "guide via URL Markdown and original guide in both citations",
+      "explicit page, 2025-10-07 and exact source https://www.python.org/downloads/release/python-3140/",
+      "general search, 2024-10-07 and official source https://mail.python.org/archives/list/python-announce-list@python.org/message/H6XNON547KWKIC3R2FHWIIBG6VJFANB7/",
+      "ordinal follow-up, release date checked against the selected first source",
+      "cited government article event June 30, verified publication 2024-06-30, same visible source",
+      "unsolicited background answer, date, official citation and remote audio",
+      "blocked URL, general search and background job, each without citations"
+    ],
+    "temporaryRoomEvidence": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    },
+    "temporaryQaCredentialRevoked": true
+  },
+  "externalFetchObservation": {
+    "url": "https://peps.python.org/pep-0719/",
+    "candidateFailedRequestMs": 15020,
+    "sameCandidateSameUrlRepeatMs": 1122,
+    "repeatReturnedSourceAndDate": "2024-10-07"
+  },
+  "physicalS24TestedThisRelease": false
+}
