@@ -176,6 +176,35 @@
       "physicalS24Tested": false,
       "temporaryRoomRetired": true,
       "qaCredentialRevoked": true
+    },
+    {
+      "brainSource": "38420e7fcaff9ed7301c3111fb9fd8533810808f",
+      "bundleSha256": "23ed39b6431fb21360142072180dac26f578881b97bedfbc1b17735052da8f62",
+      "workerSource": "7f725d1fb722ea88cd4e90fff908ef8af9292471",
+      "client": "私人公网网页通话用文字提问，另用 V1.0.23 和 V1.0.29 签名页面合成语音查同一指南。",
+      "toolWindows": [
+        {
+          "label": "guide via query",
+          "startUtc": "2026-12-10T18:34:51.872Z",
+          "endUtc": "2026-12-10T18:34:53.305Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "guide via URL",
+          "startUtc": "2026-12-10T18:34:53.305Z",
+          "endUtc": "2026-12-10T18:34:54.471Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        }
+      ],
+      "result": "两次文字问答各取得 Markdown，Worker 引用与页面均有指定中文原文。语音问答也取得官方指南链接和数字音轨。",
+      "receipt": "personal-bridge-screenshot-release-20261211.json",
+      "physicalS24Tested": false,
+      "temporaryRoomRetired": true,
+      "qaCredentialRevoked": true
     }
   ]
 }

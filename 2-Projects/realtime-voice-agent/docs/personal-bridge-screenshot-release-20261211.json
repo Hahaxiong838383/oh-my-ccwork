@@ -1,0 +1,424 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T18:34:11+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "38420e7fcaff9ed7301c3111fb9fd8533810808f",
+      "source_ref": "refs/tags/release/personal-voice/progress-cue-brain-20261211",
+      "sha256": "23ed39b6431fb21360142072180dac26f578881b97bedfbc1b17735052da8f62",
+      "image_id": "sha256:4f14c63d89a7b0aa6e38128fd56038e59164cd8b45ce099166e9db650f55d2cf",
+      "previous_image_id": "sha256:5a44330c60a7cddcc8ee160b857d623011b11eff7609edd14c79e4981d737cc9",
+      "files": {
+        "/app/server.mjs": "23ed39b6431fb21360142072180dac26f578881b97bedfbc1b17735052da8f62"
+      }
+    },
+    "personal-worker": {
+      "source_commit": "7f725d1fb722ea88cd4e90fff908ef8af9292471",
+      "source_ref": "refs/tags/release/personal-voice/progress-cue-worker-20261211",
+      "sha256": "e7e0f39097cf71d34f96dd0fa83da0b5f57919e9c55ef50cd5915f15c333cdc3",
+      "image_id": "sha256:c207ed35a13b4d17bce976499c7e8622ae00f480c1c959bb2e0bdb39bb871bf9",
+      "previous_image_id": "sha256:5dcdfa048ba1e10246f64f6d842440e08fcec08b04f2bfa75d8de6809e97bc8a",
+      "files": {
+        "/usr/local/bin/voice-rust-worker": "e7e0f39097cf71d34f96dd0fa83da0b5f57919e9c55ef50cd5915f15c333cdc3"
+      }
+    }
+  },
+  "comparison": {
+    "before": "2026-12-10T18:31:58+00:00",
+    "components": 13,
+    "changed": [
+      "personal-brain",
+      "personal-worker"
+    ],
+    "publicApk": "V1.0.23",
+    "publicApkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "releaseChecks": {
+    "brainRoomsBefore": {
+      "privateRooms": 0,
+      "participants": 0,
+      "jobs": 0
+    },
+    "workerBefore": {
+      "privateRooms": 0,
+      "participants": 0,
+      "queued": 0,
+      "running": 0,
+      "sampledMs": 1796927617302,
+      "activeJobs": 0,
+      "registered": true
+    },
+    "workerVerified": {
+      "sampledMs": 1796927629302,
+      "activeJobs": 0,
+      "registered": true
+    },
+    "retainedBrainRows": 1205,
+    "legacyTables": 43,
+    "model": "deepseek-v4-flash",
+    "brainOffline": {
+      "sourceCommit": "38420e7fcaff9ed7301c3111fb9fd8533810808f",
+      "serverSha256": "23ed39b6431fb21360142072180dac26f578881b97bedfbc1b17735052da8f62",
+      "tests": {
+        "absoluteWeather": true,
+        "growthAllRows": true,
+        "officialSearchFetch": true
+      },
+      "weatherQuestions": 40,
+      "testedForecasts": 21,
+      "boundary": "Controlled weather and chat providers, real private HTTP and SQLite, synthetic personal rooms."
+    },
+    "workerTests": {
+      "passed": 695,
+      "failed": 0,
+      "ignored": 6
+    },
+    "rtcSentenceResumePreviousReleaseRegression": {
+      "crossRoom": {
+        "workerSha": "e7e0f39097cf71d34f96dd0fa83da0b5f57919e9c55ef50cd5915f15c333cdc3",
+        "roomsDistinct": true,
+        "workerIdentitiesDistinct": true,
+        "businessTurns": 1,
+        "roomA": {
+          "pause": 7548,
+          "resumes": 0,
+          "response": [
+            "unavailable",
+            "paused",
+            "paused",
+            "unavailable"
+          ]
+        },
+        "roomB": {
+          "msSinceStaleResume": 4216,
+          "frames": 576,
+          "toneFrames": 0,
+          "captions": 0,
+          "completions": 0,
+          "responses": [
+            {
+              "requestIdPrefix": "7",
+              "state": "unavailable"
+            }
+          ]
+        }
+      },
+      "sameRoomTestVariants": [
+        "legacy",
+        "tagged"
+      ],
+      "publicV29AfterBothDeployments": {
+        "pauseObserved": 1,
+        "resumeObserved": 1,
+        "pauseFrom": 1,
+        "resumeFrom": 1,
+        "whilePausedAudible": 0,
+        "whilePausedRaw": 0,
+        "postResumeAudio": 944,
+        "completedAfterResume": [
+          1,
+          2
+        ],
+        "pendingFirstSegment": 0
+      }
+    }
+  },
+  "officialWeb": {
+    "guide": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+    "search": "POST /v1/tools/search",
+    "fetch": "POST /v1/tools/fetch",
+    "publicWebRtc": {
+      "query": "帮我查一下 DeepSeek 官方网页抓取接口返回哪种格式的正文，优先看官方文档",
+      "urlQuestion": "读一下这个网页，Fetch 接口返回什么格式的正文？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+      "bothReturned": "Markdown",
+      "guideInWorkerAndRenderedCitations": true,
+      "method": "两个问题在公网临时网页通话中以文字发送。分别在请求时间窗内从私人 Brain 读取工具事件计数。",
+      "toolWindows": [
+        {
+          "label": "guide via query",
+          "startUtc": "2026-12-10T18:34:51.872Z",
+          "endUtc": "2026-12-10T18:34:53.305Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "guide via URL",
+          "startUtc": "2026-12-10T18:34:53.305Z",
+          "endUtc": "2026-12-10T18:34:54.471Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        }
+      ]
+    }
+  },
+  "progressCue": {
+    "publicVoice": {
+      "method": "公网临时房，Chromium 加载相应签名 APK 页面，合成麦克风输入，线上火山识别和讯飞合成，检测浏览器收到的非静音音频。",
+      "beforeV23": {
+        "userRecognized": true,
+        "cueCount": 0,
+        "cueAudioBeforeFormal": false,
+        "cueCaptionToFirstObservedPcmMs": null,
+        "cueFirstObservedPcmToFormalCaptionMs": null,
+        "formalHeard": true,
+        "sourceLinks": [
+          "https://deepseek.fr/deepseek-search-api/",
+          "https://api-docs.deepseek.com/guides/search/"
+        ],
+        "timing": {
+          "turn": 3,
+          "userEndAt": 19503.400000095367,
+          "bridgeCaptionAt": 0,
+          "bridgeAudioAt": 0,
+          "formalCaptionAt": 19835.900000095367,
+          "formalAudioAt": 19940.700000286102
+        }
+      },
+      "afterV23": {
+        "userRecognized": true,
+        "cueCount": 1,
+        "cue": "我来查一下。",
+        "cueAudioBeforeFormal": true,
+        "cueCaptionToFirstObservedPcmMs": 163,
+        "cueFirstObservedPcmToFormalCaptionMs": 1515,
+        "formalHeard": true,
+        "sourceLinks": [
+          "https://deepseek.fr/deepseek-search-api/",
+          "https://api-docs.deepseek.com/guides/search/"
+        ],
+        "timing": {
+          "turn": 3,
+          "userEndAt": 19180.099999904633,
+          "bridgeCaptionAt": 19461.400000095367,
+          "bridgeAudioAt": 19618.599999904633,
+          "formalCaptionAt": 21139.699999809265,
+          "formalAudioAt": 21152.099999904633
+        }
+      },
+      "afterV29": {
+        "userRecognized": true,
+        "cueCount": 1,
+        "cue": "让我查一查。",
+        "cueAudioBeforeFormal": true,
+        "cueCaptionToFirstObservedPcmMs": 169,
+        "cueFirstObservedPcmToFormalCaptionMs": 1353,
+        "formalHeard": true,
+        "sourceLinks": [
+          "https://deepseek.fr/deepseek-search-api/",
+          "https://api-docs.deepseek.com/guides/search/"
+        ],
+        "timing": {
+          "turn": 3,
+          "userEndAt": 18868.10000038147,
+          "bridgeCaptionAt": 19308.700000286102,
+          "bridgeAudioAt": 19466.900000095367,
+          "formalCaptionAt": 20830.700000286102,
+          "formalAudioAt": 20833.900000095367
+        }
+      },
+      "afterV29ButtonInterrupt": {
+        "receivedCancel": true,
+        "oldFormalAfter": 0,
+        "oldAnswerOnScreen": false,
+        "sourceCards": 0,
+        "nextAnswer": "再次问今天几号。收到新日期字幕以及字幕后的有声采样。"
+      }
+    },
+    "controlledRtc": {
+      "method": "正式签名 APK 页面在隔离 Chromium，真实 LiveKit SFU、私人 Worker 和 Brain。设备麦克风来自本地合成，不使用真人、S24 或在线供应商。本轮 ASR/TTS、模型与天气远端均用离线夹具。",
+      "cases": 16,
+      "comparison": {
+        "positive-prod": {
+          "providerMs": 2350,
+          "cueFromQueryMs": 2509,
+          "cueBeforeWeatherReturnedMs": -159,
+          "weatherAudioSamples": 88,
+          "clockAudioSamples": 0,
+          "bridgeFrameCount": 0,
+          "weatherAppearedInUi": true
+        },
+        "positive-exact": {
+          "providerMs": 2350,
+          "cueFromQueryMs": 367,
+          "cueBeforeWeatherReturnedMs": 1983,
+          "weatherAudioSamples": 115,
+          "clockAudioSamples": 0,
+          "bridgeFrameCount": 1
+        },
+        "interrupt-exact": {
+          "providerMs": 2352,
+          "cueFromQueryMs": 338,
+          "cueBeforeWeatherReturnedMs": 2014,
+          "weatherAudioSamples": 0,
+          "clockAudioSamples": 80,
+          "bridgeFrameCount": 1
+        },
+        "voice-exact": {
+          "providerMs": 2350,
+          "cueFromQueryMs": 340,
+          "cueBeforeWeatherReturnedMs": 2010,
+          "weatherAudioSamples": 0,
+          "clockAudioSamples": 80,
+          "bridgeFrameCount": 1
+        },
+        "voice-short-exact": {
+          "providerMs": 2351,
+          "cueFromQueryMs": 367,
+          "cueBeforeWeatherReturnedMs": 1984,
+          "weatherAudioSamples": 0,
+          "clockAudioSamples": 81,
+          "bridgeFrameCount": 1
+        }
+      },
+      "baselineApk": "签名 V1.0.28 在旧线上同版本服务的隔离复刻中运行",
+      "scope": "第 13 项的匹配取消事件先于新终稿时，正式 V23 的旧页面仍可能保留上轮字幕。V29 签名候选修正。手机外放和自然打断待测。"
+    }
+  },
+  "screenshotSelection": {
+    "method": "同一测试依次送入合成 A/B 图片，在签名页面记录预览与发出的消息。系统图库与传输由测试端模拟。",
+    "results": {
+      "v23": {
+        "cancelPicker": [
+          "A",
+          {
+            "image": "A",
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "clear": [
+          "B",
+          {
+            "image": "B",
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "first": {
+          "image": null,
+          "chunks": 0,
+          "ref": false
+        },
+        "next": [
+          "A",
+          {
+            "image": "A",
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "latest": [
+          "A",
+          {
+            "image": "A",
+            "chunks": 0,
+            "ref": false
+          }
+        ]
+      },
+      "v28": {
+        "cancelPicker": [
+          "A",
+          {
+            "image": "A",
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "clear": [
+          "B",
+          {
+            "image": "B",
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "first": {
+          "image": null,
+          "chunks": 0,
+          "ref": false
+        },
+        "next": [
+          "A",
+          {
+            "image": "A",
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "latest": [
+          "A",
+          {
+            "image": "A",
+            "chunks": 0,
+            "ref": false
+          }
+        ]
+      },
+      "v29": {
+        "cancelPicker": [
+          "A",
+          {
+            "image": "A",
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "clear": [
+          null,
+          {
+            "image": null,
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "first": {
+          "image": null,
+          "chunks": 0,
+          "ref": false
+        },
+        "next": [
+          null,
+          {
+            "image": null,
+            "chunks": 0,
+            "ref": false
+          }
+        ],
+        "latest": [
+          "B",
+          {
+            "image": "B",
+            "chunks": 0,
+            "ref": false
+          }
+        ]
+      }
+    }
+  },
+  "androidCandidate": {
+    "version": "1.0.29",
+    "source_commit": "0ec0b05c74ee93eedaccbce2ad68798d587493ce",
+    "sha256": "3977d4f305869fa6eb8e3f8b8ca33d2c3872e12fa7bc0c1ae0ed52cca313a029",
+    "apkChecksPassed": 88,
+    "publicOta": false,
+    "testSuites": [
+      "handset-scenarios",
+      "playback",
+      "ota-ui",
+      "dictionary-glyph"
+    ]
+  },
+  "physicalS24": {
+    "at": "2026-12-11T02:35:25+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "since0120": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  },
+  "archive": "checkpoint-voice-cue-7f725d1f",
+  "ownerTestedNewSoftware": false
+}
