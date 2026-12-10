@@ -13,6 +13,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const edgeDir=__dirname,webDir=resolve(edgeDir,'../../web/personal');
 const artifact=key=>{assert.ok(process.env[key],key+' is required');return resolve(process.env[key]);};
 const livekit=artifact('LIVEKIT_SERVER'),binary=artifact('PERSONAL_WORKER_BIN'),brainBundle=artifact('PERSONAL_BRAIN_BUNDLE'),sdk=artifact('LIVEKIT_UMD');
+const nightAudio = process.argv.includes('--night-audio');
+let speechProfile;
+if (nightAudio) {
+  const config=JSON.parse(readFileSync(artifact('PERSONAL_PROVIDERS_FILE'),'utf8'));
+  const profiles=['asr','tts'].map(kind=>config.profiles.find(p=>p.kind===kind && p.id===config.active[kind]));
+  assert.deepEqual(profiles.map(p=>p?.driver),['doubao_asr','xfyun_tts']);
+  const active={asr:profiles[0].id,tts:profiles[1].id,llm:null};
+  speechProfile=Buffer.from(JSON.stringify({version:1,revision:config.revision,active,profiles}));
+  delete process.env.PERSONAL_PROVIDERS_FILE;
+}
 const dir=mkdtempSync(join(tmpdir(),'xiaoke-rtc-handoff-')), children=[], servers=[];
 const testId='xiaoke-floor-'+randomBytes(5).toString('hex');
 const secret=()=>randomBytes(32).toString('hex');
@@ -20,9 +30,10 @@ const issuer=secret(),worker=secret(),brainKey=secret(),admin=secret();
 const deviceKeys=Object.fromEntries(['phone','web','tablet'].map(id=>[id,'pv1_'+secret()]));
 const sockets=new Set(),observed=[];
 let browser,db;
-function child(name,cmd,args,env={}){
+function child(name,cmd,args,env={},input){
   const fd=openSync(join(dir,name+'.log'),'w',0o600);
-  const proc=spawn(cmd,args,{env:{...process.env,...env},stdio:['ignore',fd,fd]});
+  const proc=spawn(cmd,args,{env:{...process.env,...env},stdio:[input?'pipe':'ignore',fd,fd]});
+  if(input)proc.stdin.end(input);
   closeSync(fd);children.push(proc);return proc;
 }
 async function bind(server,port=0){
@@ -106,19 +117,31 @@ with ticket.TicketServer(('127.0.0.1',int(sys.argv[3])),ticket.TicketHandler) as
   writeFileSync(join(dir,'admin.key'),admin,{mode:0o600});
   const brainHost=`import {Server} from 'node:net';import {pathToFileURL} from 'node:url';
 const listen=Server.prototype.listen;Server.prototype.listen=function(port,...args){return listen.call(this,8080,'127.0.0.1',...args.slice(1));};
-globalThis.fetch=async()=>{throw Error('external provider disabled in private test')};
+globalThis.fetch=async(input,init)=>{
+  if(process.env.TEST_QUIET_QUOTE==='1' && new URL(input).hostname==='fixture.invalid'){
+    const body=JSON.parse(init.body);
+    if(body.stream===true && body.messages.at(-1)?.content?.includes('小声说是什么意思')){
+      const chunk=JSON.stringify({model:'fixture',choices:[{delta:{content:'这句话是指降低说话的音量。'},finish_reason:'stop'}]});
+      return new Response('data: '+chunk+'\\n\\ndata: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
+    }
+  }
+  throw Error('external provider disabled in private test');
+};
 await import(pathToFileURL(process.argv[1]).href);`;
-  child('brain',process.execPath,['--input-type=module','-e',brainHost,brainBundle],{BRAIN_DATA_DIR:dir,BRAIN_WORKER_KEY:brainKey,BRAIN_OWNER_ID:'owner',
+  child('brain',process.execPath,['--input-type=module','-e',brainHost,brainBundle],{BRAIN_DATA_DIR:dir,BRAIN_WORKER_KEY:brainKey,BRAIN_OWNER_ID:'owner',TEST_QUIET_QUOTE:nightAudio?'1':'0',
     BRAIN_CONSOLE_KEY_FILE:join(dir,'admin.key'),BRAIN_UPSTREAM_BASE_URL:'https://fixture.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'fixture',PERSONAL_HANDOFF_ENABLED:'1'});
   await until(async()=>(await fetch('http://127.0.0.1:8080/health')).ok,'Brain startup');
   async function startWorker(){
-  child('worker','docker',['run','--rm','--name',testId,'--network','host','--add-host','personal-brain:127.0.0.1','--read-only','--tmpfs','/tmp',
+  const execWorker = nightAudio ? ['python3','-c',
+    "import os,sys;fd=os.memfd_create('selected-speech');f=os.fdopen(fd,'wb',closefd=False);f.write(sys.stdin.buffer.read());f.close();os.set_inheritable(fd,True);os.environ['PERSONAL_PROVIDERS_FILE']='/proc/self/fd/'+str(fd);os.execv('/worker',['/worker'])"] : ['/worker'];
+  child('worker','docker',['run',...(nightAudio?['-i']:[]),'--rm','--name',testId,'--network','host','--add-host','personal-brain:127.0.0.1','--read-only','--tmpfs','/tmp',
     '--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000','-v',binary+':/worker:ro',
     '-v',(process.env.FLOOR_VAD_MODEL || resolve(edgeDir,'../../rust-worker/assets/silero_vad.onnx'))+':/fixture-vad.onnx:ro','-e','VAD_MODEL_PATH=/fixture-vad.onnx',
     ...Object.keys({LIVEKIT_URL:0,LIVEKIT_API_KEY:0,LIVEKIT_API_SECRET:0,AGENT_NAME:0,PERSONAL_HANDOFF_ENABLED:0,PERSONAL_OWNER_ID:0,LLM_BASE_URL:0,LLM_API_KEY:0,LLM_MODEL:0,WORKER_MAX_JOBS:0}).flatMap(k=>['-e',k]),
-    process.env.FLOOR_TEST_IMAGE || 'docker.m.daocloud.io/library/python:3.12-slim','/worker'],{
+    ...(nightAudio?['-e','AGENT_GREETING_ENABLED=0']:[]),
+    process.env.FLOOR_TEST_IMAGE || 'docker.m.daocloud.io/library/python:3.12-slim',...execWorker],{
     LIVEKIT_URL:'ws://127.0.0.1:'+workerPort,LIVEKIT_API_KEY:'fixture-worker',LIVEKIT_API_SECRET:worker,AGENT_NAME:'personal-xiaoke',
-    PERSONAL_HANDOFF_ENABLED:'1',PERSONAL_OWNER_ID:'owner',LLM_BASE_URL:'http://personal-brain:8080/v1',LLM_API_KEY:brainKey,LLM_MODEL:'personal-brain',WORKER_MAX_JOBS:'2'});
+    PERSONAL_HANDOFF_ENABLED:'1',PERSONAL_OWNER_ID:'owner',LLM_BASE_URL:'http://personal-brain:8080/v1',LLM_API_KEY:brainKey,LLM_MODEL:'personal-brain',WORKER_MAX_JOBS:'2'},speechProfile);
   await until(async()=>/registered|已注册/.test(readFileSync(join(dir,'worker.log'),'utf8')),'Worker registration');
   }
   await startWorker();
@@ -130,6 +153,10 @@ await import(pathToFileURL(process.argv[1]).href);`;
     const p=await browser.newPage({ignoreHTTPSErrors:true});await p.goto(origin+'/talk/');await p.locator('#device').fill(deviceKeys[id]);return p;
   }));
   const [phone,...standby]=tabs;
+  if(nightAudio){
+    await require('./verify-night-call.cjs')(phone,artifact('NIGHT_RTC_AUDIO_DIR'));
+    return;
+  }
   let oldTicket;
   phone.on('response',async res=>{
     if(res.url()===origin+'/api/voice/ticket' && res.status()===200 && !oldTicket)oldTicket=await res.json();

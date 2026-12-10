@@ -34,6 +34,7 @@ pub struct TtsConfig {
     pub resource_id: String,
     pub speaker: String,
     pub speed_ratio: f32,
+    pub loudness_rate: Option<i8>,
     pub pool_enabled: bool,
 }
 
@@ -50,6 +51,7 @@ impl TtsConfig {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1.0),
+            loudness_rate: None,
             pool_enabled: std::env::var("TTS_POOL_ENABLED").map(|v| v == "1").unwrap_or(true),
         }
     }
@@ -130,10 +132,13 @@ impl TtsConn {
         let session_id = uuid::Uuid::new_v4().to_string();
         // speed_ratio 乘数 → speech_rate 整数百分比增量 [-50,100]
         let speech_rate = (((cfg.speed_ratio - 1.0) * 100.0).round() as i32).clamp(-50, 100);
-        let req_params = json!({
+        let mut req_params = json!({
             "speaker": cfg.speaker,
             "audio_params": {"format": "pcm", "sample_rate": TTS_SAMPLE_RATE, "speech_rate": speech_rate},
         });
+        if let Some(rate) = cfg.loudness_rate {
+            req_params["audio_params"]["loudness_rate"] = json!(rate);
+        }
         let base = json!({
             "user": {"uid": session_id},
             "namespace": "BidirectionalTTS",

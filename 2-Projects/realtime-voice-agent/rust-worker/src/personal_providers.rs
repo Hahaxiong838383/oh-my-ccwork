@@ -366,6 +366,7 @@ fn resolve_tts(profiles: &[Profile], pick: Pick, local_base: Option<&str>) -> Re
                 resource_id: required_config(&profile.config, "VOLC_TTS_RESOURCE_ID")?,
                 speaker: required_config(&profile.config, "VOLC_TTS_SPEAKER")?,
                 speed_ratio,
+                loudness_rate: None,
                 pool_enabled: false,
             })))
         }
@@ -398,6 +399,7 @@ fn resolve_tts(profiles: &[Profile], pick: Pick, local_base: Option<&str>) -> Re
                     api_secret: required_secret(&profile.secrets, "XFYUN_TTS_API_SECRET")?,
                     vcn: required_config(&profile.config, "XFYUN_TTS_VCN")?,
                     speed,
+                    volume: 50,
                     oral_level,
                 },
                 preconnect,
@@ -857,6 +859,59 @@ mod live_private_voice {
             );
         }
     }
+    #[tokio::test]
+    #[ignore = "renders synthetic night-mode test phrases into an explicitly selected temporary directory"]
+    async fn render_night_rtc_stimuli() {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let plan = selected_plan();
+        let dir = std::path::PathBuf::from(std::env::var_os("NIGHT_RTC_AUDIO_DIR").unwrap());
+        for (name, phrase) in [
+            ("enable", "这次小声说。"),
+            ("normal", "恢复正常音量。"),
+            ("question", "北京现在几点了？"),
+            ("mention", "小声说是什么意思？"),
+        ] {
+            let pcm = Box::pin(render(&plan.tts, phrase)).await;
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true)
+                .mode(0o600).open(dir.join(format!("{name}.pcm"))).unwrap();
+            file.write_all(&pcm).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the selected private Xfyun TTS; uses only a synthetic sentence"]
+    async fn selected_night_voice_reduces_pcm_and_restores_the_original_voice() {
+        let normal = selected_plan().tts;
+        let mut quiet = normal.clone();
+        quiet.set_private_night_volume();
+        assert_eq!(normal.voice(), quiet.voice());
+        async fn level(cfg: &TtsCfg) -> f64 {
+            let pcm = Box::pin(render(cfg, "窗边有一盆绿色的植物。")).await;
+            let samples: Vec<f64> = pcm.chunks_exact(2)
+                .map(|s| f64::from(i16::from_le_bytes([s[0], s[1]])))
+                .collect();
+            // Exclude leading/trailing digital silence using the same relative gate.
+            let peak = samples.iter().map(|s| s.abs()).fold(0.0_f64, f64::max);
+            assert!(peak > 200.0, "no speech signal");
+            let active = |v: &f64| v.abs() > peak / 64.0;
+            let first = samples.iter().position(active).unwrap();
+            let last = samples.iter().rposition(active).unwrap();
+            let speech = &samples[first..=last];
+            assert!(speech.len() > 24000 / 2);
+            let mean_square = speech.iter().map(|s| s * s).sum::<f64>() / speech.len() as f64;
+            10.0 * (mean_square / (32768.0 * 32768.0)).log10()
+        }
+        let mut readings = Vec::new();
+        for cfg in [&normal, &quiet, &quiet, &normal] {
+            readings.push(Box::pin(level(cfg)).await);
+        }
+        println!("PRIVATE_NIGHT_PCM_DBFS normal={:.2} night={:.2} night_repeat={:.2} restored={:.2}",
+            readings[0], readings[1], readings[2], readings[3]);
+        assert!(readings[0] - readings[1] > 1.0 && readings[3] - readings[2] > 1.0,
+            "paired cloud outputs did not both get quieter");
+    }
+
     #[tokio::test]
     #[ignore = "requires private Volcano ASR and Xfyun TTS; synthetic utterances only"]
     async fn selected_asr_reports_raw_words_from_synthetic_sentences() {

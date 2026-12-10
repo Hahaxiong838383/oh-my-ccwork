@@ -411,9 +411,10 @@
   function textPeers(s) { return [...s.room.remoteParticipants.values()].filter(isTextPeer); }
   function sendSessionConfig(s, peer) {
     if (!valid(s) || !s.connected || !peer) return;
+    const id = uid();
+    if (worker(peer)) s.configRequestId = id;
     send(s, peer, 'personal.v1.input', {
-      type: 'session_config',
-      id: uid(),
+      type: 'session_config', id,
       recipient: peer.identity,
       barge_mode: prefs.bargeMode,
       night_whisper: model.nightMode,
@@ -637,6 +638,9 @@
       if (f.version !== undefined) s.hotwordVersion = String(f.version);
       if (Number.isInteger(f.count)) s.hotwordCount = f.count;
     } else if (topic === 'personal.v1.output' && f.type === 'session_mode' && fromWorker) {
+      if ((s.peer || s.textPeer)?.sid !== p.sid) return;
+      if (f.id !== undefined && f.id !== s.configRequestId) return;
+      s.configRequestId = null;
       if (typeof f.night_whisper === 'boolean') setNightMode(f.night_whisper, false);
       if (typeof f.barge_mode === 'string' && (f.barge_mode === 'tap' || f.barge_mode === 'natural')) {
         setBargeMode(f.barge_mode, false);
@@ -1260,7 +1264,8 @@
     reader.readAsDataURL(file);
   }
   function pauseCallForAudioInterrupt(s, reason) {
-    if (!valid(s) || !s.connected) return;
+    if (!valid(s) || !s.connected || s.paused?.reason === reason) return;
+    window.NightTouchSound?.stop();
     const audio = s.output?.audio;
     if (audio) {
       audio.muted = true;
@@ -1344,8 +1349,13 @@
   function onNativeAudioEvent(ev) {
     if (!ev || typeof ev !== 'object') return;
     if (ev.type === 'route' && typeof ev.route === 'string') {
+      const lostHeadset = audioRoute.headsetConnected && ev.headsetConnected === false;
       audioRoute = { route: ev.route, headsetConnected: Boolean(ev.headsetConnected) };
-      if (session) applyOutputVolume(session);
+      if (session && lostHeadset && !session.paused) {
+        pauseCallForAudioInterrupt(session, 'headset_disconnected');
+      } else if (session) {
+        applyOutputVolume(session);
+      }
       window.dispatchEvent(new Event('night-config-change'));
       return;
     }
@@ -1432,7 +1442,11 @@
   window.Voice={
     start,
     startText: () => start({ textOnly: true }),
-    stop:()=>{if(session)finish(session);},
+    stop:()=>{
+      if (!session) return;
+      if (session.joined) window.PersonalHandoff.ended();
+      finish(session);
+    },
     mute,
     toggleMic,
     interrupt,

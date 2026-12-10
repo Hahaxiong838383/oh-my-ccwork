@@ -209,7 +209,13 @@ async fn run_job_inner(config:Config,job:proto::Job,url:String,token:String,
         }
     };
     let room = std::sync::Arc::new(room);
-    let personal_text = personal_device.clone().and_then(|device| crate::personal::spawn(room.clone(), device));
+    let (personal_night, personal_text) = if let Some(device) = &personal_device {
+        let night = crate::personal::NightMode::default();
+        let task = crate::personal::spawn(room.clone(), device.clone(), night.clone());
+        (Some(night), task)
+    } else {
+        (None, None)
+    };
     let connect_ms = t0.elapsed().as_millis() as u64;
     info!(
         room = %room_name,
@@ -584,6 +590,7 @@ async fn run_job_inner(config:Config,job:proto::Job,url:String,token:String,
             let ready = pipeline::ReadyCtx {
                 business: business.clone(),
                 personal_device: personal_device.clone(),
+                personal_night: personal_night.clone(),
                 onboarding: meta.voice_onboarding.clone(),
                 session_id: meta.session_id.clone(),
                 trace_id: meta.trace_id.clone(),

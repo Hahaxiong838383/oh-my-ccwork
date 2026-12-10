@@ -240,6 +240,7 @@ struct Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Action {
     Hello,
+    SessionConfig { night_whisper: bool },
     DocumentChunk {index:usize,total:usize,chunk:String},
     DocumentCommit,
     DocumentClear,
@@ -303,7 +304,38 @@ async fn answer(
     Ok(TextAnswer{text:outcome.full,metadata:outcome.personal,keep_history:true})
 }
 
-pub fn spawn(room: Arc<Room>, device: String) -> Option<OwnedTask<()>> {
+#[derive(Clone, Default)]
+pub struct NightMode(Arc<std::sync::atomic::AtomicBool>);
+
+impl NightMode {
+    pub fn set(&self, enabled: bool) {
+        self.0.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+pub fn spoken_night_mode(text: &str) -> Option<bool> {
+    let trim = |c: char| c.is_whitespace() || "，,。.!！".contains(c);
+    let mut command = text.trim_matches(trim);
+    for prefix in ["小可", "请", "你", "这一次", "这次", "这通", "接下来"] {
+        if let Some(rest) = command.strip_prefix(prefix) {
+            command = rest.trim_matches(trim);
+        }
+    }
+    let command = command.trim_end_matches(['吧', '。', '！', '!']);
+    match command {
+        "小声说" | "小声点" | "小声一点" | "说小声点" | "轻声说" | "声音小一点"
+        | "说话轻一点" | "开启夜间低语" | "打开夜间低语" => Some(true),
+        "正常音量" | "恢复正常音量" | "恢复原来的音量" | "恢复正常声音" | "正常声音说"
+        | "别小声说了" | "关闭夜间低语" | "退出夜间低语" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn spawn(room: Arc<Room>, device: String, night: NightMode) -> Option<OwnedTask<()>> {
     let config = match brain_config(&room.name()) {
         Ok(config) => config,
         Err(_) => {
@@ -313,7 +345,7 @@ pub fn spawn(room: Arc<Room>, device: String) -> Option<OwnedTask<()>> {
     };
     let events = room.subscribe();
     Some(OwnedTask::new(tokio::spawn(serve(
-        room, events, device, config,
+        room, events, device, config, night,
     ))))
 }
 
@@ -322,6 +354,7 @@ async fn serve(
     mut events: mpsc::UnboundedReceiver<RoomEvent>,
     device: String,
     config: LlmConfig,
+    night: NightMode,
 ) {
     let lp = room.local_participant();
     let recipient = lp.identity().to_string();
@@ -356,12 +389,24 @@ async fn serve(
                     if request.recipient != recipient || !hex_id(&request.id) { continue; }
                     let id = request.id;
                     match request.action {
+                        Action::SessionConfig { night_whisper } => {
+                            if recipient != RELAY {
+                                night.set(night_whisper);
+                                let _ = send(&lp, &device, json!({
+                                    "type":"session_mode","id":id,"night_whisper":night.enabled()
+                                })).await;
+                            }
+                        }
                         Action::Hello => {
                             if last_hello.is_some_and(|t| t.elapsed() < Duration::from_millis(450)) { continue; }
                             last_hello = Some(Instant::now());
                             let voice = lp.identity().as_str() != RELAY && audio_configured();
                             (vision_enabled,device_location)=crate::personal_image::capabilities(&client,&config).await;
-                            let _ = send(&lp, &device, json!({"type":"ready","id":id,"voice":voice,"vision_enabled":vision_enabled,"device_location":device_location})).await;
+                            let mut ready = json!({"type":"ready","id":id,"voice":voice,"vision_enabled":vision_enabled,"device_location":device_location});
+                            if recipient != RELAY {
+                                ready["night_whisper"] = json!(night.enabled());
+                            }
+                            let _ = send(&lp, &device, ready).await;
                         }
                         Action::DocumentChunk {index,total,chunk} => {
                             if !upload.append(&id,index,total,chunk) {
@@ -576,7 +621,7 @@ async fn relay_room(url: &str, token: &str, sid: &str) -> Result<()> {
             .cloned()
             .collect();
         if let [device] = devices.as_slice()
-            && let Some(mut text) = spawn(room.clone(), device.to_string())
+            && let Some(mut text) = spawn(room.clone(), device.to_string(), NightMode::default())
         {
             loop {
                 tokio::select! {
@@ -595,6 +640,27 @@ async fn relay_room(url: &str, token: &str, sid: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_voice_commands_only_apply_to_this_private_room() {
+        for text in ["这次小声说", "小可，请你轻声说。", "小声一点吧"] {
+            assert_eq!(spoken_night_mode(text), Some(true));
+        }
+        for text in ["恢复正常音量", "关闭夜间低语", "别小声说了"] {
+            assert_eq!(spoken_night_mode(text), Some(false));
+        }
+        for text in ["她这次小声说了什么", "小声说是什么意思", "以后都小声说",
+                     "不要小声说这个词", "这次说简短点", "把电视声音调小"] {
+            assert_eq!(spoken_night_mode(text), None, "{text}");
+        }
+        let first = NightMode::default();
+        let reader = first.clone();
+        first.set(true);
+        assert!(reader.enabled());
+        assert!(!NightMode::default().enabled());
+        first.set(false);
+        assert!(!reader.enabled());
+    }
 
     #[test]
     fn phone_stops_only_on_an_explicit_request() {

@@ -686,6 +686,7 @@ pub mod personal_cache {
                     api_secret: "secret-sec".into(),
                     vcn: vcn.into(),
                     speed,
+                    volume: 50,
                     oral_level: "mid".into(),
                 },
                 preconnect: true,
@@ -699,6 +700,7 @@ pub mod personal_cache {
                 resource_id: "seed-tts-2.0".into(),
                 speaker: speaker.into(),
                 speed_ratio: 1.0,
+                loudness_rate: None,
                 pool_enabled: false,
             })
         }

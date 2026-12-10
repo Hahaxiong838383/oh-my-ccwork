@@ -334,7 +334,11 @@ el('cancel').onclick = async () => {
     el('text-status').textContent = '已停止等待本次回复';
   }
 };
-el('end').onclick = () => active?.room.disconnect();
+el('end').onclick = () => {
+  if (!active) return;
+  window.PersonalHandoff.ended();
+  void active.room.disconnect();
+};
 el('mic').onclick = () => { if (active) toggleMic(active); };
 el('audio').onclick = () => active?.room.startAudio().catch(() => error('浏览器未允许播放声音。'));
 window.addEventListener('pagehide', () => active?.room.disconnect());

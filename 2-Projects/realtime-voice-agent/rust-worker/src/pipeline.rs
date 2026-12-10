@@ -365,6 +365,7 @@ enum TurnKind {
     BackgroundSay(String),
     PersonalBackground(String, crate::personal::Metadata),
     PersonalCalendar {device:String, question:String},
+    PersonalNight {device: String, enabled: bool},
     PersonalReminder {device:String, question:String, amend:Option<String>},
     BackgroundClip(String, Vec<u8>),
     Reply {
@@ -426,6 +427,7 @@ struct ExitSignalPending {
 }
 
 struct Orchestrator {
+    personal_night: Option<crate::personal::NightMode>,
     personal_device: Option<String>,
     personal_pause: Option<crate::personal_pause::Pause>,
     search: Option<crate::search_tasks::SearchSession>,
@@ -944,6 +946,7 @@ pub struct OrderedCtx {
 }
 
 pub struct ReadyCtx {
+    pub personal_night: Option<crate::personal::NightMode>,
     pub personal_device: Option<String>,
     pub onboarding: Option<serde_json::Value>,
     pub session_id: Option<String>,
@@ -1074,6 +1077,7 @@ pub async fn run_pipeline(
     let mut orch = Orchestrator {
         calendar_active: ready.personal_device.as_ref().map(|_|Arc::new(std::sync::atomic::AtomicBool::new(false))),
         personal_device: ready.personal_device.clone(),
+        personal_night: ready.personal_night.clone(),
         personal_pause: ready.personal_device.as_ref().map(|_| {
             let config = llm.try_lock().ok().map(|guard| guard.prewarm_parts().1);
             crate::personal_pause::Pause::new(config.as_ref())
@@ -3814,6 +3818,15 @@ impl Orchestrator {
                     return;
                 }
             }
+            if let (Some(device), Some(night)) = (&self.personal_device, &self.personal_night)
+                && let Some(enabled) = crate::personal::spoken_night_mode(&user_text)
+            {
+                night.set(enabled);
+                self.pending_amend = amend;
+                if let Some(old) = self.spec.take() { old.task.abort(); }
+                self.start_turn(TurnKind::PersonalNight {device: device.clone(), enabled});
+                return;
+            }
             if let (Some(device), Some(active))=(&self.personal_device,&self.calendar_active) {
                 if crate::personal_calendar::reminder_intent(&user_text) {
                     active.store(false,AtomicOrdering::Relaxed);
@@ -3935,7 +3948,7 @@ impl Orchestrator {
         if self.onboarding.as_ref().is_some_and(|o|o.active()) { return; }
         if self.session_close.active() { return; }
         self.search_turn = matches!(&kind, TurnKind::BackgroundSay(_) | TurnKind::BackgroundClip(..) | TurnKind::PersonalBackground(..));
-        let record_history = !self.search_turn && !matches!(&kind,TurnKind::PersonalCalendar{..}|TurnKind::PersonalReminder{..});
+        let record_history = !self.search_turn && !matches!(&kind,TurnKind::PersonalCalendar{..}|TurnKind::PersonalReminder{..}|TurnKind::PersonalNight{..});
         // 回声对撞:记录本 turn 的 filler 文案(Say/无 filler 轮清空)——synth_text 只有 TTS 正文,
         // filler 是预合成 pcm 直接入轨,不经它,得单独暂存才能参与对撞
         self.echo_cur_filler = match &kind {
@@ -4007,7 +4020,10 @@ impl Orchestrator {
             }
         });
 
-        let tts_cfg = self.tts_cfg.clone();
+        let mut tts_cfg = self.tts_cfg.clone();
+        if self.personal_night.as_ref().is_some_and(|night| night.enabled()) {
+            tts_cfg.set_private_night_volume();
+        }
         let llm = self.llm.clone();
         let search_history_handoff = self.search_history_handoff.clone();
         let room_name = self.room_name.clone();
@@ -4075,6 +4091,15 @@ impl Orchestrator {
                 }
             };
             let kind = match kind {
+                TurnKind::PersonalNight {device, enabled} => {
+                    if !ctl_tts.aborted() {
+                        let _ = crate::personal::send(&lp, &device, json!({
+                            "type": "session_mode", "night_whisper": enabled
+                        })).await;
+                    }
+                    let reply = if enabled { "好，这通我轻声说。" } else { "好，恢复正常音量了。" };
+                    TurnKind::Say(reply.into())
+                }
                 TurnKind::PersonalReminder { device, question, amend } => {
                     if let Some((reply,_))=crate::personal_calendar::request(&lp,&device,&question,id,"personal.reminder.voice.v1").await {
                         TurnKind::Say(reply)
@@ -4087,7 +4112,7 @@ impl Orchestrator {
                 other=>other,
             };
             match kind {
-                TurnKind::PersonalReminder {..} => unreachable!(),
+                TurnKind::PersonalNight {..} | TurnKind::PersonalReminder {..} => unreachable!(),
                 TurnKind::BackgroundClip(text, pcm) => {
                     track(&text,pcm.len());
                     let _ = pcm_tx.send(pcm).await;

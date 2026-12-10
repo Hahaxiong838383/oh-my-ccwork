@@ -102,6 +102,16 @@ impl TtsCfg {
         }
     }
 
+    /// Only private provider snapshots receive a synthesis-level change. The phone
+    /// also caps all audio (including cached cues) on the active output route.
+    pub fn set_private_night_volume(&mut self) {
+        match self {
+            Self::SnapshotXfyun { config, .. } => config.volume = 32,
+            Self::SnapshotVolc(config) => config.loudness_rate = Some(-22),
+            _ => {}
+        }
+    }
+
     /// Generate provider parameters for one private utterance from the selected voice's original pace.
     pub fn private_rate(&self, rate:&str)->Self {
         let mut adjusted=self.clone();
@@ -391,7 +401,7 @@ mod tests {
             std::future::pending::<Result<tts_xfyun::Warm>>().await
         })));
         let cfg=tts_xfyun::XfyunTtsConfig{app_id:String::new(),api_key:String::new(),api_secret:String::new(),
-            vcn:tts_xfyun::DEFAULT_VCN.into(),speed:50,oral_level:"mid".into()};
+            vcn:tts_xfyun::DEFAULT_VCN.into(),speed:50,volume:50,oral_level:"mid".into()};
         // Empty credentials guarantee even an unexpectedly late spare cannot
         // reach an external service. Exercise the real foreground owner method.
         let outer=tokio::spawn(async move {let _=warm.take_for_sentence(&cfg).await;});
@@ -600,6 +610,7 @@ mod tests {
             api_secret: String::new(),
             vcn: tts_xfyun::DEFAULT_VCN.into(),
             speed: 50,
+            volume: 50,
             oral_level: "mid".into(),
         };
         assert_eq!(bare.missing_keys().len(), 3);
@@ -627,6 +638,7 @@ mod tests {
             api_secret: "s".into(),
             vcn: tts_xfyun::DEFAULT_VCN.into(),
             speed: 50,
+            volume: 50,
             oral_level: "mid".into(),
         });
         let w = x.start_prewarm();
@@ -644,6 +656,7 @@ mod tests {
             api_secret: "bad".into(),
             vcn: tts_xfyun::DEFAULT_VCN.into(),
             speed: 50,
+            volume: 50,
             oral_level: "mid".into(),
         });
         let mut w = x.start_prewarm();
@@ -658,6 +671,7 @@ mod tests {
             api_secret: "s".into(),
             vcn: tts_xfyun::DEFAULT_VCN.into(),
             speed: 50,
+            volume: 50,
             oral_level: "mid".into(),
         });
         assert_eq!(x.provider_name(), "xfyun");

@@ -338,8 +338,14 @@ async function setupPage(browser, initOpts = {}) {
         ['SG_a6_0', '第一句已经播完。', true],
         ['SG_a6_1', '第二句正在播到一半。', false]
       ]);
+      Voice.onNativeAudioEvent({ type:'route', route:'wired', headsetConnected:true });
+      Voice.onNativeAudioEvent({ type:'route', route:'speaker', headsetConnected:false });
+      const playback=document.querySelector('audio');
+      window.__test.quietBeforeNoisy = playback.paused && playback.muted && playback.volume===0;
       Voice.onNativeAudioEvent({ type: 'interrupted', reason: 'headset_disconnected' });
     });
+    assert.equal(await page.evaluate(()=>window.__test.quietBeforeNoisy),true,'route loss pauses audio before the noisy broadcast arrives');
+    assert.equal(await page.evaluate(()=>window.__test.sent.filter(x=>x.frame.type==='playback_pause').length),1,'duplicate unplug events pause once');
     await page.locator('#pause-banner').waitFor({ state: 'visible' });
     const pausedAudio = await page.evaluate(() => {
       const a = document.querySelector('audio');
@@ -439,6 +445,16 @@ async function setupPage(browser, initOpts = {}) {
     const nightVol = await page.evaluate(() => document.querySelector('audio').volume);
     const dbDrop = -20 * Math.log10(nightVol / stdVol);
     assert.ok(dbDrop >= 6.0, `Scenario 34: night mode attenuates >= 6 dB (got ${dbDrop.toFixed(2)} dB)`);
+    const expectedConfig=await page.evaluate(()=>window.__test.sent.filter(x=>x.frame.type==='session_config').at(-1).frame);
+    assert.equal(expectedConfig.night_whisper,true);
+    await page.evaluate(()=>emitWorkerData('personal.v1.output',{type:'session_mode',id:'stale-config',night_whisper:false}));
+    assert.equal(await page.locator('#app').getAttribute('data-night'),'true','late acknowledgement must not revert the selected mode');
+    await page.evaluate(id=>emitWorkerData('personal.v1.output',{type:'session_mode',id,night_whisper:true}),expectedConfig.id);
+    assert.equal(await page.locator('#app').getAttribute('data-night'),'true');
+    await page.evaluate(()=>emitWorkerData('personal.v1.output',{type:'session_mode',night_whisper:false}));
+    assert.equal(await page.locator('#app').getAttribute('data-night'),'false','voice restore updates handset');
+    await page.evaluate(()=>emitWorkerData('personal.v1.output',{type:'session_mode',night_whisper:true}));
+    assert.equal(await page.locator('#app').getAttribute('data-night'),'true','spoken command updates handset');
     // Per-route headset cap
     await page.evaluate(() => {
       Voice.setVolumeCap('headset', 0.6);
@@ -657,6 +673,17 @@ async function setupPage(browser, initOpts = {}) {
     assert.deepEqual(pdfTest.errors,[]);
     await pdf.close();
     const takeover=await setupPage(browser,{callActive:true}),mobile=takeover.page;
+    const redial = await mobile.evaluate(async () => {
+      const requests = [];
+      PersonalHandoff.ended();
+      const reply = await PersonalHandoff.ticket(async (...args) => {
+        requests.push(args);
+        return requests.length === 1 ? {error:'call_active',generation:3} : {url:'wss://fixture.invalid',token:'test'};
+      }, () => true, () => {});
+      return {requests, token:reply.token};
+    });
+    assert.deepEqual(redial, {requests:[[],[]], token:'test'},'redial waits for release without requesting a takeover');
+    console.log('PASS fast redial retries ordinary tickets only; no takeover claim');
     await mobile.locator('#btn-text-start').click();
     await mobile.getByRole('dialog').waitFor();
     assert.equal(await mobile.evaluate(()=>window.__test.callStates.includes(true)),false);

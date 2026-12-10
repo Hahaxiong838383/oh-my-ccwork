@@ -182,7 +182,7 @@ export NIGHT_DB=/vol1/1000/docker/personal-night-ota/data/diagnostics.sqlite3
 python3 cli.py devices    --days 7   # 设备：去重事件数、首末时间、版本分布
 python3 cli.py calls      --days 7   # 通话：总数、接通率、收尾率、平均时长、传输错、接通但无音频
 python3 cli.py media      --days 7   # 媒体失败面：无 rx_audio / 无字幕 / 传输错 / 首音频延迟
-python3 cli.py interrupts --days 7   # 打断：每通次数、cancel_ack 覆盖率
+python3 cli.py interrupts --days 7   # 按通话统计自然插话，另列显式取消收到的回执数
 python3 cli.py pending    --days 7   # 待分析：未收尾 / 未接通 / 接通无音频 / 传输错后中断
 python3 cli.py sql "SELECT kind, COUNT(*) n FROM events GROUP BY kind ORDER BY n DESC"
 ```

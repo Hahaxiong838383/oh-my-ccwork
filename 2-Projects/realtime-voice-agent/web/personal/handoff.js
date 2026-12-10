@@ -1,5 +1,8 @@
 // Used by both private clients. A busy response never initiates a move on its own.
 window.PersonalHandoff = (() => {
+  let endedAt = -Infinity;
+  function ended() { endedAt = performance.now(); }
+
   function confirmMove(current) {
     const dialog = document.createElement('dialog');
     dialog.className = 'handoff-dialog';
@@ -29,7 +32,19 @@ window.PersonalHandoff = (() => {
   }
 
   async function ticket(request, current, progress) {
+    const previousEnd = endedAt;
+    endedAt = -Infinity;
     let reply = await request();
+    if (reply?.error === 'call_active' && performance.now() - previousEnd < 2500) {
+      progress('正在结束上一通…');
+      // Request a normal ticket while the old Worker completes its release.
+      // A genuine competing call still requires explicit confirmation below.
+      while (reply?.error === 'call_active' && performance.now() - previousEnd < 2500) {
+        await new Promise(done => setTimeout(done, 200));
+        if (!current()) throw Error('已取消连接');
+        reply = await request();
+      }
+    }
     if (reply?.error === 'call_active' && Number.isSafeInteger(reply.generation) && reply.generation > 0) {
       if (!current() || !(await confirmMove(current))) throw Error('通话留在原设备');
       const generation = reply.generation;
@@ -48,5 +63,5 @@ window.PersonalHandoff = (() => {
     if (!reply?.token || !reply?.url) throw Error('签票服务暂不可用');
     return reply;
   }
-  return {ticket};
+  return {ticket,ended};
 })();

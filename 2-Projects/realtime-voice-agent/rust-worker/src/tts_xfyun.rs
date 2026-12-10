@@ -72,6 +72,7 @@ pub struct XfyunTtsConfig {
     /// 讯飞语速刻度 0–100,50 为常速(与火山的 speed_ratio 乘数不是一套刻度)
     pub speed: i64,
     pub oral_level: String,
+    pub volume: u8,
 }
 
 impl XfyunTtsConfig {
@@ -85,6 +86,7 @@ impl XfyunTtsConfig {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(50),
+            volume: 50,
             oral_level: std::env::var("XFYUN_TTS_ORAL_LEVEL").unwrap_or_else(|_| "mid".into()),
         }
     }
@@ -146,7 +148,7 @@ fn build_request(cfg: &XfyunTtsConfig, text: &str) -> Value {
             "tts": {
                 "vcn": cfg.vcn,
                 "speed": cfg.speed,
-                "volume": 50,
+                "volume": cfg.volume,
                 "pitch": 50,
                 "audio": {
                     "encoding": "raw",           // raw = PCM16,对话链路免解码
@@ -693,6 +695,7 @@ mod tests {
             api_secret: "SECRET".into(),
             vcn: DEFAULT_VCN.into(),
             speed: 50,
+            volume: 50,
             oral_level: "mid".into(),
         }
     }
@@ -957,7 +960,7 @@ mod priority_transport_diagnostics {
         assert_eq!(normal.speed,50);
     }
     fn config() -> XfyunTtsConfig {
-        XfyunTtsConfig {app_id:"fixture".into(),api_key:"fixture".into(),api_secret:"fixture".into(),vcn:DEFAULT_VCN.into(),speed:50,oral_level:"mid".into()}
+        XfyunTtsConfig {app_id:"fixture".into(),api_key:"fixture".into(),api_secret:"fixture".into(),vcn:DEFAULT_VCN.into(),speed:50,volume:50,oral_level:"mid".into()}
     }
     #[tokio::test]
     async fn priority_real_ws_midstream_gap_is_not_channel_backpressure() {

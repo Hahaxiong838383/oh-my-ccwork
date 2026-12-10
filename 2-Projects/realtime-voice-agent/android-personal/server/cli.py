@@ -229,9 +229,8 @@ def cmd_interrupts(conn, days, as_json) -> None:
     out = []
     for dev, d in sorted(agg.items()):
         per = f"{d['int']/d['calls']:.2f}" if d["calls"] else "-"
-        ratio = f"{d['ack']*100/d['int']:.0f}%" if d["int"] else "-"
-        out.append([dev, d["calls"], d["int"], per, d["ack"], ratio, d["tx"]])
-    print(table(["设备", "通话", "打断", "每通", "cancel_ack", "ack 覆盖", "tx_caption"], out))
+        out.append([dev, d["calls"], d["int"], per, d["ack"], d["tx"]])
+    print(table(["设备", "通话", "自然插话", "每通自然插话", "显式取消回执", "上行字幕"], out))
 
 
 def cmd_pending(conn, days, as_json) -> None:
