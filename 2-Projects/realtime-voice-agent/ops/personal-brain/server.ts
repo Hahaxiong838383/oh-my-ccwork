@@ -318,6 +318,7 @@ const cancelSearch = /^(?:取消搜索|停止搜索|不用查了|别查了|取�
 const resumeSearch = /^(?:继续|接着)(?:播报|说)?(?:刚才的)?(?:搜索|查询)结果[。！？!?.\s]*$/u;
 const privateSearch = /(?:长(?:期|远)记忆|个人记忆|私有记忆|私密|聊天记录|对话记录|通讯录|联系人|收藏夹|备忘录|(?:我|你|咱们)(?:以前|之前|上次|刚才|昨天|曾经)?(?:说过|提过|告诉过|记过|记得|记下|存过|聊过|提到|留下|喜欢|不喜欢|偏好|住在)|(?:刚才|上次|之前)(?:那|的|聊|说)|怎么称呼我)/u;
 const active = new Map<string, AbortController>();
+const activeImages = new Map<string, AbortController>();
 const latestSearch = new Map<string, {id:string;tool:'weather'|'search'}>();
 // Keep only a typed weather slot or an explicitly public query for a short voice follow-up.
 const followups = new Map<string, {expires: number, weather?: NonNullable<ReturnType<typeof weatherIntent>>['target'], market?: true, retry?: string}>();
@@ -937,7 +938,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection, route:'model', style:appliedStyle, delivery, modelReceipt, privacy: buildPrivacy() };
 }
 
-const app = new Hono();
+const app = new Hono<{Variables:{visionSignal:AbortSignal}}>();
 app.route('/internal/console', admin.routes(op=>{
   const completed=extraction.then(op);
   extraction=completed.then(()=>{},()=>{});
@@ -978,6 +979,7 @@ app.post('/v1/handoff',bodyLimit({maxSize:512}),async c=>{
   handoff.save(room,handoffContext(room));
   if(handoff.startDrain(room)){
     active.get(room)?.abort();
+    activeImages.get(room)?.abort();
     background.disconnect(room);messageDrafts.cancel(room);memory.clearRoomPending(room);
     listsStore.clearRoomState(room);clearPendingStyle(owner.accountId,room);
     dialogue.clearRoom(room);documents.clear(room);takeWordCandidate(room);followups.delete(room);
@@ -1003,15 +1005,31 @@ app.get('/v1/vision',c=>{
   return c.json({enabled:visionConfigured() && !tempSessions.isExternalSearchBlocked(room),
     device_location:locationEnabled() && admin.tools().search && !tempSessions.isExternalSearchBlocked(room)});
 });
-app.post('/v1/vision',bodyLimit({maxSize:590_000}),async c=>{
+app.post('/v1/vision',async(c,next)=>{
   const room=c.req.header('x-personal-session')??'';
   if(!/^pv-[a-f0-9]{32}$/.test(room))return c.json({error:'invalid_room'},400);
   if(!visionConfigured()||tempSessions.isExternalSearchBlocked(room))return c.json({text:'本通未启用外部视觉服务，可以继续用文字提问。'});
+  if(!activeImages.has(room) && activeImages.size>=8)return c.json({error:'busy'},429);
+  activeImages.get(room)?.abort();
+  const controller=new AbortController();
+  activeImages.set(room,controller);
+  // Remember ownership before bodyLimit buffers a chunked upload. A new turn
+  // or a retired room can cancel this request while bytes are still arriving.
+  c.set('visionSignal',AbortSignal.any([controller.signal,c.req.raw.signal]));
+  try{await next();}finally{if(activeImages.get(room)===controller)activeImages.delete(room);}
+},bodyLimit({maxSize:590_000}),async c=>{
+  const room=c.req.header('x-personal-session')!;
+  const signal=c.get('visionSignal');
   const payload=await c.req.json().catch(()=>null),image=checkedImage(payload?.image);
   if(handoff.fenced(room))return c.json({error:'room_retired'},409);
+  if(signal.aborted)return c.json({error:'image_cancelled'},409);
   if(!image || typeof payload?.question!=='string' || !payload.question.trim() || payload.question.length>4096)
     return c.json({text:'这张图没有完整收到，请重新选择或用文字提问。'});
-  return c.json({text:await inspectImage(image,payload.question,c.req.raw.signal)});
+  if(tempSessions.isExternalSearchBlocked(room) || noWeb.test(payload.question) ||
+    /(?:不(?:要|用|准|许|能)|别|禁止)(?:再|把.{0,8})?(?:上传|外发|外传|外送|发给云端)|(?:仅|只)(?:在)?本地(?:识别|处理|查看)/u.test(payload.question))
+    return c.json({text:'这张图没有发送给外部视觉服务，可以继续用文字提问。'});
+  try{return c.json({text:await inspectImage(image,payload.question,signal)});}
+  catch(error){if(signal.aborted)return c.json({error:'image_cancelled'},409);throw error;}
 });
 app.post('/v1/background',bodyLimit({maxSize:1024}),async c=>{
   const room=c.req.header('x-personal-session')??'';
@@ -1091,6 +1109,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     active.get(room)!.abort();
     clearPendingStyle(owner.accountId, room);
   }
+  activeImages.get(room)?.abort();
   if(!handoff.enter(room))return c.json({error:'room_retired'},409);
   const controller = new AbortController();
   active.set(room, controller);

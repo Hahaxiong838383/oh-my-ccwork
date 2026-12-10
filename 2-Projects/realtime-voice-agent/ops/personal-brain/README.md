@@ -128,7 +128,14 @@ Brain 使用 HomeHub 自己的语音范围凭据。在私人部署配置中使�
 
 ## 单轮截图
 
-私人 Brain 支持单独配置 DashScope 兼容接口。设置 `BRAIN_PERSONAL_VISION_MODEL` 为主人选定的视觉模型，用 `BRAIN_PERSONAL_VISION_KEY_FILE` 挂载个人凭据。配置为空或本通禁止外部查询时，Brain 拒绝上传。Worker 仅把主动选择、预览并发送的单图交给该工具，成功后按本轮文字回执显示，不把图像或识图回答加入后续聊天历史。[图像理解接口](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions)
+截图识别默认关闭。主人同意把主动选择、预览并发送的单张截图交给指定云商识别后，管理员可在私人 Brain 的 `service.env` 选择服务。
+
+- `BRAIN_PERSONAL_VISION_PROVIDER=private-deepseek` 把本轮截图和问题直接发给 DeepSeek 官方接口。沿用私人后台已选的 DeepSeek 档案及其密钥；其模型须与已有 `BRAIN_STRICT_LLM_MODEL` 一致且为支持图片的 `deepseek-v4-flash` 或 `deepseek-flash`。旧请求名由官方 Flash 模型承接。档案、锁或能力不匹配时，识图关闭。[DeepSeek 图像理解](https://api-docs.deepseek.com/zh-cn/guides/vision/)
+- `BRAIN_PERSONAL_VISION_PROVIDER=dashscope` 使用阿里云百炼，模型由 `BRAIN_PERSONAL_VISION_MODEL` 指定，密钥从 `BRAIN_PERSONAL_VISION_KEY_FILE` 挂载。旧部署已显式配置模型和密钥时，可以继续省略供应商选项。`BRAIN_PERSONAL_VISION_PROVIDER=off` 可关闭两种服务。[百炼图像理解](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions)
+
+本通禁止外部查询、这轮要求本地处理或附件无效时，Brain 不向云商发送图片。取消会中止尚未完成的请求；已经传给云商的字节无法撤回。Worker 按本轮返回结果，不把截图或识图回答加入后续聊天历史。
+
+生产 V1.0.23 有迟到的选图回调绑定下一轮的已知问题。Worker 转给 Brain 的内容只有房间、图片和问题，缺少可信客户端版本与选图凭据。仍允许该版本连接时，请保持新服务关闭；在隔离测试环境确认客户端修复与授权边界后再决定开放范围。
 
 ## 附近地点
 
