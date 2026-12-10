@@ -536,16 +536,19 @@ body {
   }
 }
 
-.service-panel{position:absolute;z-index:12;top:max(72px,calc(env(safe-area-inset-top) + 64px));right:16px;left:16px;max-width:390px;margin-left:auto;max-height:75vh;overflow:auto;background:#121823;color:#f1f4fc;border:1px solid #394454;border-radius:20px;padding:20px;box-shadow:0 20px 60px #0009;font:15px/1.5 system-ui}
+.service-panel{position:absolute;z-index:12;top:max(72px,calc(env(safe-area-inset-top) + 64px),var(--topbar-bottom,0px));right:16px;left:16px;max-width:390px;margin-left:auto;max-height:75vh;overflow:auto;background:#121823;color:#f1f4fc;border:1px solid #394454;border-radius:20px;padding:20px;box-shadow:0 20px 60px #0009;font:15px/1.5 system-ui}
 .service-panel[hidden]{display:none}.service-heading{display:flex;align-items:center;justify-content:space-between}.service-heading strong{font-size:19px}.service-panel h2{font-size:14px;color:#a9bbdb;margin:16px 0 4px}.service-panel p{white-space:pre-line;margin:4px 0 10px}.service-panel small{display:block;color:#a3abb9;margin-top:8px}
 .service-panel button{border-radius:10px;border:1px solid #465266;color:#edf3ff;background:#1b2636;padding:8px 14px;min-height:44px;cursor:pointer;touch-action:manipulation}.service-panel button[hidden]{display:none}.service-panel button:disabled{opacity:.55;cursor:default}
 .service-panel button:focus-visible{outline:2px solid #9fc0ff;outline-offset:2px}
 
-.top-left { flex: 1 1 auto; min-width: 0; padding-right: 7px; }
-.top-actions { flex: 0 0 auto; }
+.topbar { flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; }
+.top-left { flex: 1 1 24px; min-width: 0; }
+.top-left:has(.ota-home:not([hidden])) { flex-basis: 64px; min-width: 64px; }
+.top-actions { display: contents; }
+.top-actions > button { flex: none; }
 .ota-home {
   position: relative; display: inline-flex; flex-direction: column; justify-content: center;
-  min-width: 0; max-width: 100%; min-height: 34px; overflow: hidden;
+  min-width: 48px; max-width: 100%; min-height: 48px; overflow: hidden;
   appearance: none; background: transparent; color: #b7c5dc; border: 1px solid transparent; border-radius: 999px;
   padding: 5px 8px; font: 500 12px/1.2 var(--font-sans); text-align: left; cursor: pointer; touch-action: manipulation;
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
@@ -713,8 +716,9 @@ body {
   .night-app[data-active="true"].service-open .subtitles { grid-row: 2; grid-column: 2; align-self: stretch; max-height: none; }
 }
 @media (max-width: 350px) {
-  .topbar { padding-left: 10px; padding-right: 10px; }
-  .top-actions { gap: 4px; }
+  .topbar { padding-left: 10px; padding-right: 10px; column-gap: 4px; }
+  .top-left, .top-pill { gap: 4px; }
+  .top-pill { min-width: 48px; padding-inline: 4px; justify-content: center; }
   .ota-home { font-size: 11px; padding: 4px 6px; }
   .ota-card { margin-left: 10px; margin-right: 10px; }
 }

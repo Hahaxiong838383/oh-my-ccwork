@@ -765,6 +765,14 @@
     });
   }
 
+  // Keep the tools and update panels below every row when enlarged system text wraps the header.
+  var topbarEl = appEl.querySelector('.topbar');
+  if (topbarEl && typeof global.ResizeObserver === 'function') {
+    new global.ResizeObserver(function () {
+      appEl.style.setProperty('--topbar-bottom', (topbarEl.offsetTop + topbarEl.offsetHeight + 4) + 'px');
+    }).observe(topbarEl);
+  }
+
   // Resize & visibility lifecycle
   function handleResize() {
     if (orb) orb.resize();

@@ -335,29 +335,28 @@ final class NightReminderManager {
         String title = item.optString("title", "小可提醒");
         if (System.currentTimeMillis() < item.optLong("triggerAtMs")) return; // obsolete delivery after a snooze or a weekly reschedule
         boolean silent = isDndActive(context);
-        if (hasNotificationPermission(context)) {
-            boolean posted = postNotification(context, id, title, "到点提醒" + (silent ? "（勿扰静默）" : ""), silent);
-            try {
-                item.put("status", posted ? "delivered" : "permission_denied");
-                if (posted) item.put("deliveredAt", System.currentTimeMillis());
-                if ("weekly".equals(item.optString("kind"))) {
-                    int weekday = item.optInt("weekday", 5);
-                    int[] hm = NightReminderLogic.parseHourMinute(item.optString("time", "20:00"));
-                    String tz = item.optString("timeZone", ZoneId.systemDefault().getId());
-                    long nextMs = NightReminderLogic.computeNextWeeklyTriggerMs(weekday, hm[0], hm[1], tz, System.currentTimeMillis() + 1000L);
-                    item.put("nextTriggerAtMs", nextMs);
-                    item.put("triggerAtMs", nextMs);
-                    scheduleAlarm(context, id, nextMs);
-                }
-                item.put("updatedAt", System.currentTimeMillis());
-                saveItem(context, id, item);
-            } catch (Throwable ignored) { }
-        }
+        boolean posted = hasNotificationPermission(context)
+                && postNotification(context, id, title, "到点提醒" + (silent ? "（勿扰静默）" : ""), silent);
+        try {
+            item.put("status", posted ? "delivered" : "permission_denied");
+            if (posted) item.put("deliveredAt", System.currentTimeMillis());
+            if ("weekly".equals(item.optString("kind"))) {
+                int weekday = item.optInt("weekday", 5);
+                int[] hm = NightReminderLogic.parseHourMinute(item.optString("time", "20:00"));
+                String tz = item.optString("timeZone", ZoneId.systemDefault().getId());
+                long nextMs = NightReminderLogic.computeNextWeeklyTriggerMs(weekday, hm[0], hm[1], tz, System.currentTimeMillis() + 1000L);
+                item.put("nextTriggerAtMs", nextMs);
+                item.put("triggerAtMs", nextMs);
+                scheduleAlarm(context, id, nextMs);
+            }
+            item.put("updatedAt", System.currentTimeMillis());
+            saveItem(context, id, item);
+        } catch (Throwable ignored) { }
     }
 
     /** 开机或覆盖安装后重排所有尚未触发的本地提醒。 */
     static synchronized void rescheduleAll(Context context) {
-        if (!hasNotificationPermission(context)) return;
+        boolean canNotify = hasNotificationPermission(context);
         JSONObject map = loadItems(context);
         long now = System.currentTimeMillis();
         Iterator<String> it = map.keys();
@@ -366,12 +365,16 @@ final class NightReminderManager {
             JSONObject item = map.optJSONObject(id);
             if (item == null) continue;
             String st = item.optString("status", "");
-            if ("scheduled_local".equals(st) || "snoozed".equals(st) || ("weekly".equals(item.optString("kind"))
-                    && ("delivered".equals(st) || "acknowledged".equals(st)))) {
+            boolean weekly = "weekly".equals(item.optString("kind"));
+            if (!canNotify && !weekly) continue;
+            // An initially denied reminder has no nextTriggerAtMs and was never armed.
+            boolean continuingWeekly = weekly && ("delivered".equals(st) || "acknowledged".equals(st)
+                    || ("permission_denied".equals(st) && item.has("nextTriggerAtMs")));
+            if ("scheduled_local".equals(st) || "snoozed".equals(st) || continuingWeekly) {
                 long triggerAt = item.optLong("triggerAtMs", 0L);
                 if (triggerAt > now) {
                     scheduleAlarm(context, id, triggerAt);
-                } else if ("weekly".equals(item.optString("kind"))) {
+                } else if (weekly) {
                     int weekday = item.optInt("weekday", 5);
                     int[] hm = NightReminderLogic.parseHourMinute(item.optString("time", "20:00"));
                     String tz = item.optString("timeZone", ZoneId.systemDefault().getId());
