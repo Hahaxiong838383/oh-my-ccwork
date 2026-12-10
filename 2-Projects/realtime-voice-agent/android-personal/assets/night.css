@@ -356,6 +356,11 @@ body {
   color: rgba(215, 223, 238, 0.68);
 }
 
+.sub-mine-text, .sub-reply-text, .translation-pair span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .sub-reply {
   margin: 0;
   max-width: 98%;

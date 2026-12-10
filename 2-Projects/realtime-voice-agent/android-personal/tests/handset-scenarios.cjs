@@ -311,6 +311,29 @@ async function imageSelectionRaces(browser) {
       next:[null,imageFrame(null)],
       latest:['B',imageFrame('B')]
     }, 'Scenario 26: the preview and the actual RTC image must belong to the current draft');
+    // Keep this user turn out of the following bridge-interruption scenario.
+    {
+      const {page: literals} = await setupPage(browser);
+      try {
+        await literals.locator('#btn-call').click();
+        await literals.waitForFunction(() => document.getElementById('app').dataset.active === 'true' && !document.getElementById('btn-text-send').disabled);
+        await literals.evaluate(() => {
+          emitUserTranscript([['SG_u_tech', '请检查 AX-17  B2', true]]);
+          emitWorkerData('personal.v1.output', {type:'voice_delivery',turn:1,profile:{speech_rate:'normal',motion:'normal',bilingual:{source:'检查 AX-17  B2',translated:'Check AX-17  B2.'}}});
+          emitAgentTranscript([['SG_a1_0', 'Check AX-17  B2.', true]]);
+        });
+        for (const [selector, expected] of [
+          ['#mine-text', '请检查 AX-17  B2'],
+          ['#reply-text', 'Check AX-17  B2.'],
+          ['#translation-source', '检查 AX-17  B2'],
+          ['#translation-target', 'Check AX-17  B2.'],
+        ]) {
+          const field = literals.locator(selector);
+          await field.waitFor({state:'visible'});
+          assert.equal(await field.innerText(), expected, 'Scenario 19: preserve visible literal spacing in '+selector);
+        }
+      } finally { await literals.close(); }
+    }
     // =========================================================================
     // TEST 1: Scenarios 06, 13, 14, 15 (voice->text->voice), 16, 26, 34
     // =========================================================================
