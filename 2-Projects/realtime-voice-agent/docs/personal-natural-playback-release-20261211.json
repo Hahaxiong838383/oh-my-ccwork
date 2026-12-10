@@ -1,0 +1,219 @@
+{
+  "sampled_at": "2026-12-11T06:28:12+08:00",
+  "scope": "私人 V1.0.23 已签名页面通过真实公网通话，输入音频为合成口令。",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "3752d26db5cfe523f1cd4aa7c0c9d298e1d0ac09",
+      "source_ref": "refs/tags/release/personal-voice/addressed-replay-20261211",
+      "sha256": "6d91bd1fb5b8690da959e186e99917e2618abefdf4639cfe66174c4cc5a0e895",
+      "image_id": "sha256:b2ebfe88ab9327d3a1ea0413183d4b39d1ef645c9a976ad0ec75bcbdaa38d43d",
+      "strictModel": "deepseek-v4-flash",
+      "health": "healthy"
+    }
+  },
+  "releases": [
+    {
+      "at": "20261210T222013Z",
+      "source": "d47b166e87c2d2063a0d76ff4ed2de53e47f9382",
+      "sha256": "a93831102dd606dd6712d36b33888eb93ed9f6861a87bf87949eeae00c23fcd0",
+      "image": "sha256:13ba98faba2db26a453d3500c0619832700512bfffd8305fe266d6706f3b890b",
+      "legacyRows": 1257,
+      "components": 13,
+      "changed": [
+        "personal-brain"
+      ]
+    },
+    {
+      "at": "20261210T222504Z",
+      "source": "3752d26db5cfe523f1cd4aa7c0c9d298e1d0ac09",
+      "sha256": "6d91bd1fb5b8690da959e186e99917e2618abefdf4639cfe66174c4cc5a0e895",
+      "image": "sha256:b2ebfe88ab9327d3a1ea0413183d4b39d1ef645c9a976ad0ec75bcbdaa38d43d",
+      "legacyRows": 1260,
+      "components": 13,
+      "changed": [
+        "personal-brain"
+      ]
+    }
+  ],
+  "firstPublicAttempt": [
+    {
+      "name": "normal",
+      "asr": "你按照正常语速朗读英文",
+      "actualRate": null,
+      "pcmSpanMs": 0,
+      "passed": false
+    },
+    {
+      "name": "slow",
+      "asr": "把刚才的英文译文读慢一点",
+      "actualRate": "slow",
+      "pcmSpanMs": 6975,
+      "passed": true
+    }
+  ],
+  "publicApp": [
+    {
+      "name": "normal",
+      "begin": "2026-12-10T22:25:35.630Z",
+      "end": "2026-12-10T22:25:47.779Z",
+      "asr": "你按照正常语速朗读英文",
+      "source": "请检查 AX-17 和 B2 的 3.5 毫米接口。",
+      "translated": "Please check the 3.5 mm interfaces of AX-17 and B2.",
+      "caption": "Please check the 3.5 mm interfaces of AX-17 and B2.",
+      "turn": 2,
+      "actualRate": "normal",
+      "pcmSpanMs": 6080,
+      "voicedMs": 4949,
+      "panelVisible": true,
+      "recognized": true,
+      "passed": true,
+      "observedToolFrame": false
+    },
+    {
+      "name": "slow",
+      "begin": "2026-12-10T22:25:47.779Z",
+      "end": "2026-12-10T22:26:01.812Z",
+      "asr": "把刚才的英文译文读慢一点",
+      "source": "请检查 AX-17 和 B2 的 3.5 毫米接口。",
+      "translated": "Please check the 3.5 mm interfaces of AX-17 and B2.",
+      "caption": "Please check the 3.5 mm interfaces of AX-17 and B2.",
+      "turn": 3,
+      "actualRate": "slow",
+      "pcmSpanMs": 7595,
+      "voicedMs": 6059,
+      "panelVisible": true,
+      "recognized": true,
+      "passed": true,
+      "observedToolFrame": false
+    }
+  ],
+  "pcm": {
+    "windows": [
+      {
+        "name": "normal",
+        "rate": 48000,
+        "thresholdRms": 0.01,
+        "frameMs": 20,
+        "spanMs": 6100,
+        "voicedMs": 5000,
+        "sha256": "479f74a162d69cc66546cffea78f1ed557df393288ca366ae802447981b710c9"
+      },
+      {
+        "name": "slow",
+        "rate": 48000,
+        "thresholdRms": 0.01,
+        "frameMs": 20,
+        "spanMs": 7620,
+        "voicedMs": 6120,
+        "sha256": "56205e193f0f6a63d6d2b89e193be64866e6f5523619be3719db90fc8afbf92b"
+      }
+    ],
+    "sameText": "Please check the 3.5 mm interfaces of AX-17 and B2.",
+    "slowToNormalSpanRatio": 1.2491803278688525,
+    "slowToNormalVoicedRatio": 1.224
+  },
+  "cleanup": {
+    "harnessExit": 0,
+    "temporaryIdentityRevoked": true,
+    "roomRetentionVerified": true
+  },
+  "inputMethod": "先键入含 AX-17、B2、3.5 毫米的原文；同一真实房间内依次通过合成麦克风要求正常语速与慢读。",
+  "isolatedModelCheck": "在上线同镜像使用隔离数据库和可计数模型端点，正常播放、慢读译文和慢读原文合计零新增模型请求；另要求换个译法后新增请求。公网通话不记录上游账单。",
+  "modelMisrecognition": "短口令“慢读英文”和直接口述型号仍按第19项历史失败记录。",
+  "officialSearchChecks": [
+    {
+      "question": "帮我查一下 DeepSeek 官方 Search 接口每次最多能返回多少条结果？只查 DeepSeek 官方文档。",
+      "answer": "DeepSeek官方Search接口的count参数控制返回条数，取值范围是1到50。所以每次最多能返回50条结果。",
+      "events": [
+        "deepseek_search_evidence"
+      ],
+      "passed": true
+    },
+    {
+      "question": "读一下这个网页，Fetch 返回的正文是什么格式？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+      "answer": "Fetch 抓取单个网页后，以 Markdown 文本返回页面内容。",
+      "events": [
+        "deepseek_fetch_content"
+      ],
+      "passed": true
+    },
+    {
+      "question": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+      "answer": "抓取网页用 Fetch 接口，HTTP 方法是 POST。",
+      "events": [
+        "deepseek_fetch_content"
+      ],
+      "passed": true
+    },
+    {
+      "question": "不要联网，读一下 https://api-docs.deepseek.com/zh-cn/guides/search/",
+      "answer": "这轮已关闭外部查询。",
+      "events": [],
+      "passed": true
+    }
+  ],
+  "mapNetwork": {
+    "scope": "飞牛宿主、运行中的私人 Brain 与两处外部公共 DNS 对照",
+    "observation": "系统解析和阿里公共 DNS 返回的地址与外部对照不同。保留原域名和证书校验、单次访问对照的 IPv4 地址也收到连接重置。没有取得开放街图地标，原因不能仅归结为 DNS。",
+    "mapsResult": "失败"
+  },
+  "ota": {
+    "version": "V1.0.23",
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "newRelease": false
+  },
+  "physicalS24": false,
+  "archive": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-natural-playback-20261211",
+  "archiveManifestSha256": "762c9034fb48eff42103b3ce34d784a3b7d6e14aa826a58e2a2b4587539bcea4",
+  "independentListenerZhEn": {
+    "hints": false,
+    "observations": [
+      {
+        "sample": "normal",
+        "rawSha256": "479f74a162d69cc66546cffea78f1ed557df393288ca366ae802447981b710c9",
+        "independentText": "NBTO"
+      },
+      {
+        "sample": "slow",
+        "rawSha256": "56205e193f0f6a63d6d2b89e193be64866e6f5523619be3719db90fc8afbf92b",
+        "independentText": "NBO"
+      }
+    ]
+  },
+  "independentEnglishListener": {
+    "model": "csukuangfj/sherpa-onnx-whisper-tiny.en",
+    "revision": "d026532c022fa99fd789d6b32446a1df7b6bfc43",
+    "files": [
+      {
+        "file": "tiny.en-encoder.int8.onnx",
+        "bytes": 12937772,
+        "sha256": "0ce578b827c94a961aacb8fa14b02f096504b337e5c94be37c36238cbe3e8bc6"
+      },
+      {
+        "file": "tiny.en-decoder.int8.onnx",
+        "bytes": 89853865,
+        "sha256": "06c0e6ff6348d427e51839219d1c886c18cfdf411e629e33f5e1679bff9c1527"
+      },
+      {
+        "file": "tiny.en-tokens.txt",
+        "bytes": 835554,
+        "sha256": "306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930"
+      }
+    ],
+    "hotwords": false,
+    "expectedTextSupplied": false,
+    "rows": [
+      {
+        "name": "normal",
+        "heard": "Please check the 3.5mm interfaces of AX17 and B2.",
+        "downlinkSha256": "479f74a162d69cc66546cffea78f1ed557df393288ca366ae802447981b710c9"
+      },
+      {
+        "name": "slow",
+        "heard": "Please check the 3.5mm interfaces of AX17 and B2.",
+        "downlinkSha256": "56205e193f0f6a63d6d2b89e193be64866e6f5523619be3719db90fc8afbf92b"
+      }
+    ],
+    "bothMatchCaptionIgnoringSpokenSpacingAndHyphen": true
+  }
+}
