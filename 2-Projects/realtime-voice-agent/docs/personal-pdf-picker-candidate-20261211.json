@@ -1,0 +1,86 @@
+{
+  "scope": "personal-voice",
+  "scenario": 27,
+  "sourceCommit": "108a67ab9d6f5c05134af7bee35ee4c9faaf3e0a",
+  "candidate": "V1.0.32",
+  "installedEmulatorApkSha256": "9b1a10761becce86cdb822e69b9d1ad304f1d5321beb72873a54444a3551f8c5",
+  "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+  "otaPublished": false,
+  "publicApk": "V1.0.23",
+  "physicalS24Tested": false,
+  "method": "在 Android 15 模拟器的普通签名 App 中打开系统文件选择器。使用临时测试身份、关闭麦克风，经北京与飞牛的私人服务传输合成 PDF 文字、接收回答，用系统触摸点引用。OCR 对准应用实际渲染的页面。",
+  "positive": {
+    "B": {
+      "expectedPage": 5,
+      "seconds": 8,
+      "nativeDialogOcr": [
+        "9:09 ",
+        "已是最新版本",
+        "日程",
+        "维护",
+        "重",
+        "原文·第5页",
+        "使用说明",
+        "B版·第5页",
+        "长按复位键8秒。",
+        "关闭"
+      ]
+    },
+    "A": {
+      "expectedPage": 2,
+      "seconds": 3,
+      "nativeDialogOcr": [
+        "9:10 ",
+        "已是最新版本",
+        "日程",
+        "维护",
+        "重配",
+        "原文·第2页",
+        "使用说明",
+        "A版·第2页",
+        "长按复位键3秒。",
+        "关闭"
+      ]
+    }
+  },
+  "negative": {
+    "missingVoltage": "可读正文中没有查到依据，零引用",
+    "clearThenAsk": "没有选中的文件，零引用",
+    "scan": "没有可读取的文字，提示可能是扫描件，零引用",
+    "latePicker": "签名 V23、V31 的页面回放可在新选择中显示旧回调。V32 丢弃已撤销的结果和错误；本回放三版都没有点击发送或上传。"
+  },
+  "changes": [
+    "Android 和页面对同一次系统选择核对请求编号，结束会话时作废。",
+    "已经静音且无语音活动的纯文字会话选 PDF 时保留字幕空间。有音频时保持暂停提醒。窄屏显示引用时缩小头像，便于点中页码。"
+  ],
+  "remaining": [
+    "在选择器中停留较久的两次测试提示服务端尚未确认，具体超时环节缺测。标准时序的独立新通话完成 B→A→取消→扫描件。",
+    "S24 的系统选取、真实手指点击和外放尚无该候选版本样本。"
+  ],
+  "signedAssetChecks": {
+    "assetCount": 90,
+    "changed": [
+      "night-documents.js",
+      "night.css",
+      "session.js"
+    ],
+    "packageChecks": 88,
+    "otherChecks": [
+      "回放及打断",
+      "OTA 界面",
+      "字形",
+      "11 个手机交互场景的浏览器检查，包括纯文字静音和正在发声两种选图前状态"
+    ]
+  },
+  "proof": {
+    "directory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-pdf-v32-20261211",
+    "manifestSha256": "af0048a8a2513d0f56be7c18a90fe7b7a0903ae66a6bdc8034688a499759d6c0",
+    "actualScreens": [
+      "B-native2.png",
+      "A-native2.png",
+      "B-answer2.png"
+    ],
+    "roomExited": true,
+    "temporaryIdentitiesRevoked": 2
+  }
+}
