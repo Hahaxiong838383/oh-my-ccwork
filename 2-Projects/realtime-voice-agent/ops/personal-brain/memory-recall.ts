@@ -17,6 +17,8 @@ const dietary = /口味|忌口|食材|食物|吃|喝|菜|零食|过敏/u;
 const personal = /我(?:的|最|平时|平常|通常|喜欢|爱吃|爱喝|不爱|不吃|不喝|讨厌|不喜欢|以前|之前|上次|曾经|说过|提过|交代过|平时|亲口|叫|吃饭|现在|目前|如今)|(?:叫|称呼|喊)我/u;
 const asks = /[？?]|吗|么|什么|啥|哪|多少|几(?:个|号|次|岁|月|点)|是否|有没有|是不是|会不会|还记(?:不记得|得)|是(?:(?:多少|谁)|否)|怎么样|如何|怎么|告诉我|说说|讲讲|是谁|呢/u;
 const recallCue = /(?:你|小可)(?:还|可|都|到底)?记(?:不记得|得|住)|你(?:还)?知道我|(?:我|咱们|我们)(?:曾经|以前|之前|上回|上次|刚才|刚刚|刚|亲口|明确|有没有|有没|都|跟你|和你|让你|说|告诉|提|交代|聊|约定|说好){1,6}(?:过|的|你|没|什么)|(?:记忆|印象)里|记得我的|你对我(?:的了解|了解多少|知道多少)|关于我.{0,5}(?:记得|记住)|你记下了什么/u;
+const memoryAvailable = /^(?:你还记得我吗[？?。！! ]*|(?:小可[，,、 ]*)?(?:你|小可)(?:现在|还|到底|现在还)?(?:有(?:没有)?|保留着?|保存着?|留着)(?:之前的|以前的|原来的)?(?:小可的|我们(?:之间)?的|咱们的|我的|长期|聊天)?记忆(?:了|吗|么|没有|呢|啊|呀|嘛|[？?。！! ])*)$/u;
+const overviewQuestion = /^(?:小可[，, ]*)?(?:你(?:现在|到底|都|还)?(?:记了我?|记得我?|了解我)(?:些什么|哪些事|什么|啥)|你对我(?:有)?什么印象|你(?:的)?(?:脑子|记忆)里(?:都)?存了什么)[呢呀啊吗？?。！! ]*$/u;
 const genericOverview = /(?:记得|记住|知道|了解)(?:了)?(?:我|关于我|我的)?(?:些什么|些什么事|哪些事|哪些|什么|多少)(?:啊|呢|吗|了)?[。？?！!]*$|关于我.{0,4}(?:记得|知道)(?:些|了)?什么|我的(?:记忆|个人资料)(?:里)?有(?:哪些|什么)/u;
 const normalize = (s: string) => s.normalize('NFKC').replace(/[\p{P}\p{Z}\s]/gu,'').toLowerCase();
 const clauses = (s: string) => s.split(/[。！？!?，,；;\n]/u).map(x=>x.trim()).filter(Boolean);
@@ -25,6 +27,7 @@ const affirmative = (s:string) => !asks.test(s) && !/[“”「」"]|假设|如�
 const fold = (s: string) => normalize(s).replace(/不(?:太)?(?:爱|喜欢)(?:吃|喝)?|讨厌(?:吃|喝)?/gu, '不喜欢').replace(/(?:喜欢|爱)(?:吃|喝)/gu,'喜欢');
 
 export function asksForMemory(text: string): boolean {
+  if (memoryAvailable.test(text) || overviewQuestion.test(text)) return true;
   if (!asks.test(text)) return false;
   // “你知道我该怎么坐地铁吗” asks for advice, while “你记得我上次怎么去的吗” asks for history.
   if (/(?:你知道|告诉我)我(?:现在|接下来)?(?:该|应该|能|可以|要)?(?:怎么|如何|怎样)/u.test(text) && !/上次|以前|曾经|说过|告诉过/u.test(text)) return false;
@@ -99,10 +102,12 @@ export class PersonalRecall {
     if (profile?.interests) {
       const source = this.db.prepare("SELECT text FROM conv.conversation WHERE id=? AND account_id=? AND role='user' AND memory_excluded=0");
       for (const i of JSON.parse(profile.interests) as {state?:string;value:string;evidence?:string;source_msg_id?:string}[]) {
-        if (i.state==='retracted' || !i.source_msg_id || !i.evidence || !cleanEvidence(i.value) || result.some(e=>e.topic===i.value)) continue;
+        if (i.state!=='verified' || !i.source_msg_id || !i.evidence || !cleanEvidence(i.value) || result.some(e=>e.topic===i.value)) continue;
         const original = source.get(i.source_msg_id,owner)?.text;
-        if (typeof original==='string' && original.includes(i.evidence) && fold(i.evidence).includes('喜欢'+fold(i.value))
-          && !fold(i.evidence).includes('不喜欢') && affirmative(i.evidence)) result.push({kind:'preference',topic:i.value,value:'喜欢',quote:i.evidence,sourceMsgId:i.source_msg_id});
+        if (typeof original==='string' && clauses(original).some(clause =>
+          clause.includes(i.evidence!) && affirmative(clause) &&
+          /^(?:请记住|记住)?我(?:最|很|特别|一直|平时|比较|真的)*(?:喜欢|爱吃|爱喝)/u.test(clause) &&
+          fold(clause).includes('喜欢'+fold(i.value)) && !fold(clause).includes('不喜欢'))) result.push({kind:'preference',topic:i.value,value:'喜欢',quote:i.evidence,sourceMsgId:i.source_msg_id});
       }
     }
     return result;
@@ -137,6 +142,12 @@ export class PersonalRecall {
     if (!asksForMemory(text)) return;
     if (!store) return '这次是临时对话，我没有读取你的长期记忆。';
     const facts = this.evidence(owner);
+    if (memoryAvailable.test(text)) {
+      if (!facts.length) return '我可以保存私人版的记忆，目前没有可核实的个人记忆。';
+      const item = facts[0];
+      used?.set(evidenceId(item),item);
+      return '有，这里能查到私人版保存的记忆。' + say(item);
+    }
     const questions = text.split(/[，,。？！?!；;]|(?:以及|还有)(?=我)/u)
       .map(s=>s.trim()).filter(s=>s && asksForMemory(s + '？') &&
         (nickname.test(s) || /什么|啥|哪|多少|是谁|怎么叫|怎么称呼|几岁|几号|避开/u.test(s)));
@@ -163,7 +174,7 @@ export class PersonalRecall {
     } else if (!name && /(?:我(?:现在|目前|如今|都|最)?喜欢(?:吃|喝)?什么|我的(?:兴趣|爱好)(?:是|有)?什么)[？?。！!呢吗]*$/u.test(text)) {
       const liked=facts.filter(e=>e.kind==='preference' && e.value==='喜欢');
       if (liked.length) parts.push('你说过喜欢' + liked.slice(0,4).map(use).map(e=>e.topic).join('、') + '。');
-    } else if (!name && genericOverview.test(text)) {
+    } else if (!name && (genericOverview.test(text) || overviewQuestion.test(text))) {
       parts.push(...facts.slice(0,3).map(use).map(say));
     }
     if (!parts.length) {

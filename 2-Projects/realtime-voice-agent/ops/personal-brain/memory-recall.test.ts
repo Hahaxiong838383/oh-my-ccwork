@@ -49,10 +49,22 @@ test('recall checks the owner, role, quote and polarity of the original source f
       ('wrong-quote','owner','user','我的鞋子是蓝色的。',0,3),('diet','owner','user','我不喜欢香菜。',0,4),
       ('other-owner','other','user','我喜欢草莓。',0,5),('other-speaker','owner','assistant','我喜欢山楂。',0,6),
       ('incorrect-polarity','owner','user','我不喜欢芒果。',0,7),('question','owner','user','我喜欢西瓜吗？',0,8);`);
+  // An unverified interest or someone else's taste must not become an owner fact.
+  db.prepare('UPDATE family_member SET interests=? WHERE account_id=?').run(JSON.stringify([
+    {state:'unverified',value:'攀岩',source_msg_id:'weak',evidence:'我喜欢攀岩'},
+    {state:'verified',value:'围棋',source_msg_id:'third',evidence:'喜欢围棋'}
+  ]),'other');
+  conv.exec("INSERT INTO conversation VALUES ('weak','other','user','我喜欢攀岩。',0,10),('third','other','user','我同事喜欢围棋。',0,11)");
   const recall = new PersonalRecall(data);
   try {
     const answer = (text: string) => recall.answer('owner', text, true);
     assert.match(answer('我的暗号是什么？'), /星灯/);
+    const used = new Map();
+    assert.match(recall.answer('owner','你还有小可的记忆吗',true,used)!, /星灯/);
+    assert.equal([...used.values()][0].sourceMsgId,'code');
+    assert.match(recall.answer('other','你还记得我吗',true)!, /没有可核实/);
+    assert.match(recall.answer('owner','你还有小可的记忆吗',false)!, /临时/);
+    assert.equal(recall.answer('owner','电脑还有多少记忆容量',true), undefined);
     const both = answer('我让你以后怎么称呼我？我明确说过不喜欢哪种食材？');
     assert.match(both, /青梧/);
     assert.match(both, /不喜欢香菜/);
