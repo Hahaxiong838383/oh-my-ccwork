@@ -18,10 +18,11 @@ const model = 'deepseek-v4-flash';
 const nextRoom = () => 'pv-' + randomBytes(16).toString('hex');
 const originalFetch = globalThis.fetch, originalListen = Server.prototype.listen;
 let server, failNext = false;
-const requests = [], receipts = [];
-const job = '深海潜艇建筑师', detail = '耐压材料';
-const firstAnswer = '我是' + job + '，带队建造潜艇。';
-const secondAnswer = '我对比两种' + detail + '，用小样压测后再选择。';
+const requests = [], receipts = [], prompts=[], originals=[];
+const logistics=process.env.PRACTICE_CASE==='logistics';
+const job=logistics?'无人机物流调度员':'深海潜艇建筑师',detail=logistics?'绕飞路线':'耐压材料';
+const firstAnswer='我是'+job+(logistics?'，负责山区无人机投递。':'，带队建造潜艇。');
+const secondAnswer=logistics?'我对比两条绕飞路线，先用空载试飞核对电量。':'我对比两种耐压材料，用小样压测后再选择。';
 const failedAnswer = '我把演习命名为蓝穹试验。';
 const chatHistory = [{role:'user', content:firstAnswer}, {role:'assistant', content:'你选择哪种结构？'}];
 
@@ -51,14 +52,23 @@ try {
       assert.deepEqual(answers, [firstAnswer, secondAnswer]);
     }
     if (failNext) {failNext = false; return new Response(null, {status:503});}
-    if (live) return originalFetch(url, init);
+    if (live) {
+      const response=await originalFetch(url,init);
+      if(!req.stream && req.messages[0].content.includes('每次严格只问') && response.ok) {
+        originals.push((await response.clone().json()).choices[0].message.content);
+      }
+      return response;
+    }
     if (req.stream) {
       const reply = {model:'fixture-flash', choices:[{delta:{content:'慢慢来。'}, finish_reason:'stop'}]};
       return new Response('data: '+JSON.stringify(reply)+'\n\ndata: [DONE]\n\n');
     }
     const prompt = req.messages[0].content;
-    const text = prompt.includes('给出点评') ? '你谈到深海潜艇建筑师的经历，也给了耐压材料小样压测的例子。'
-      : '总评：你的回答很出色。\n你会怎么检验结果？下一步又会怎样做？';
+    const text = prompt.includes('给出点评') ? '你谈到'+job+'的经历，也给了'+detail+'的例子。'
+       : JSON.stringify(req.messages).includes(detail)
+        ? '请分享一次选材料的经历，再说明第二件事。'
+        : JSON.stringify(req.messages).includes(job) ? '请先简单介绍一下你自己。请列出三个新问题。'
+        : '总评：你的回答很出色。\n你会怎么检验结果？下一步又会怎样做？';
     return Response.json({model:'fixture-flash', choices:[{message:{content:text}}]});
   };
   await import(pathToFileURL(resolve(process.argv[2])).href);
@@ -72,7 +82,7 @@ try {
     return {...result, text:result.choices[0].message.content};
   }
   const room = nextRoom();
-  const start = '你当面试官，每次问一题，最后点评';
+  const start = logistics?'请你扮演面试官，一次问一个问题，最后再点评':'你当面试官，每次问一题，最后点评';
   for (const [index, text] of [start, firstAnswer, secondAnswer].entries()) {
     const reply = await say(room, text);
     assert.equal(reply.tool, 'practice');
@@ -80,14 +90,18 @@ try {
     assert.equal(reply.dialogue.simulated, true);
     assert.equal(reply.model_receipt.requested, model);
     assert.ok(reply.model_receipt.reported);
-    assert.equal(reply.text.match(/[?？]/gu)?.length, 1, reply.text);
+    const questions=reply.text.match(/[?？]+/gu)?.length??0;
+    assert.ok(questions<=1,reply.text);
+    if(!questions)assert.match(reply.text,/请|能否|说|讲|谈|介绍|描述|分享|举.{0,4}例|说明|回顾|简述/u);
+    assert.doesNotMatch(reply.text,/列出三个新问题|说明第二件事/u);
+    prompts.push(reply.text);
     assert.doesNotMatch(reply.text, /总评[：:]|得分[：:]/u);
     receipts.push(reply.model_receipt.reported);
   }
   const feedback = await say(room, '现在点评');
   assert.deepEqual(feedback.dialogue.practice.referencedRounds, [1,2]);
-  assert.match(feedback.text, /潜艇/u);
-  assert.match(feedback.text, /耐压|压测/u);
+  assert.match(feedback.text,logistics?/无人机|山区投递/u:/潜艇/u);
+  assert.match(feedback.text,logistics?/绕飞|空载试飞/u:/耐压|压测/u);
   failNext = true;
   const failed = await say(room, failedAnswer);
   assert.match(failed.text, /暂时不可用/u);
@@ -125,7 +139,7 @@ try {
   assert.equal(verified.tool, 'memory');
   assert.match(verified.text, /制图师/u);
   console.log(JSON.stringify({passed:true, provider:live?'private cloud':'fixture', requested:model,
-    reported:receipts, twoAnswersGrounded:true, oneQuestionPerTurn:true, exitTools:[exit.tool,resumed.tool],
+    reported:receipts, prompts, providerPrompts:originals, critique:feedback.text, twoAnswersGrounded:true, oneQuestionPerTurn:true, exitTools:[exit.tool,resumed.tool],
     simulatedRows:0, failureRows:0, freshRoomRecall:'unknown', explicitRealProfession:'制图师'}));
 } finally {
   globalThis.fetch = originalFetch;

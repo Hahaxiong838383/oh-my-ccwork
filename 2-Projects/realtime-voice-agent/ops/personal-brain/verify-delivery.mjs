@@ -6,6 +6,9 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {Server} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
+const live=process.env.TRANSLATION_LIVE==='1';
+if(live && !process.env.PERSONAL_PROVIDERS_FILE)throw Error('selected private model profile required');
+const observations=[];
 const dir=mkdtempSync(join(tmpdir(),'xiaoke-delivery-'));
 const key=randomBytes(32).toString('hex'),room='pv-'+randomBytes(16).toString('hex');
 Object.assign(process.env,{BRAIN_DATA_DIR:dir,BRAIN_OWNER_ID:'delivery-fixture',BRAIN_WORKER_KEY:key,
@@ -15,8 +18,16 @@ let server,translations=0,turn=0;
 Server.prototype.listen=function(_port,...args){server=this;return listen.call(this,0,'127.0.0.1',...args.slice(1));};
 const english='Check AX-17 and B2 at 3.5 mm.', chinese='请检查 AX-17、B2 和 3.5 毫米接口';
 globalThis.fetch=async(input,init)=>{
- assert.equal(new URL(input).hostname,'text-fixture.invalid');
+ assert.equal(new URL(input).hostname,live?'api.deepseek.com':'text-fixture.invalid');
  const request=JSON.parse(init.body);
+ if(live){
+   assert.equal(request.model,'deepseek-v4-flash');
+   const isTranslation=request.stream===false && request.messages[0].content.includes('翻译');
+   if(isTranslation)translations++;
+   const upstream=await original(input,init);
+   if(isTranslation && upstream.ok)observations.push((await upstream.clone().json()).model);
+   return upstream;
+ }
  if(request.stream===false){
    if(request.messages[0].content.includes('翻译'))translations++;
    return Response.json({model:'observed-fixture',choices:[{message:{content:english}}]});
@@ -33,17 +44,34 @@ try{
    const events=raw.split('\n').filter(s=>s.startsWith('data: {')).map(s=>JSON.parse(s.slice(5)));
    return {events,content:events.map(v=>v.choices?.[0]?.delta?.content||'').join('')};
  }
- const once=await say('这次只说一两句，慢一点，表情收一点，为什么地球会有四季？');
- const meta=once.events.findIndex(x=>x.personal_delivery?.speech_rate==='slow' && x.personal_delivery?.motion==='subtle');
- assert.ok(meta>=0 && meta<once.events.findIndex(x=>x.choices[0].delta.content?.includes('地轴')));
- const next=await say('介绍一个和宇宙有关的小知识');assert.ok(!next.events.some(x=>x.personal_delivery?.motion==='subtle'));
- const first=await say('把这句翻成英文：'+chinese);
- const before=translations;assert.ok(before>=1);
- assert.equal(first.events.find(x=>x.personal_delivery?.bilingual)?.personal_delivery.bilingual.source,chinese);
- const slow=await say('慢读英文');
- const profile=slow.events.findIndex(x=>x.personal_delivery?.bilingual?.translated===english && x.personal_delivery.speech_rate==='slow');
- assert.ok(profile>=0 && profile<slow.events.findIndex(x=>x.choices[0].delta.content?.includes('AX-17')));
- assert.equal(translations,before);assert.ok(slow.content.includes(english));assert.ok(!slow.content.includes('按慢速朗读'));
- await say('换个译法');assert.ok(translations>before);
- console.log('PASS one-off slow/subtle before spoken text then reset; voice translation carries both AX-17/B2/3.5 mm captions before playback, slow reads the translated string without a model call; retranslation invokes the model');
+ if(!live){
+   const once=await say('这次只说一两句，慢一点，表情收一点，为什么地球会有四季？');
+   const meta=once.events.findIndex(x=>x.personal_delivery?.speech_rate==='slow' && x.personal_delivery?.motion==='subtle');
+   assert.ok(meta>=0 && meta<once.events.findIndex(x=>x.choices[0].delta.content?.includes('地轴')));
+   const next=await say('介绍一个和宇宙有关的小知识');assert.ok(!next.events.some(x=>x.personal_delivery?.motion==='subtle'));
+ }
+ const examples=live ? [[chinese,'AX-17','B2','3.5'],['请核对 ZX-42 和 C7 的 2.5 毫米插头','ZX-42','C7','2.5']] : [[chinese,'AX-17','B2','3.5']];
+ const pairs=[];
+ for(const [source,model,part,diameter] of examples){
+   const before=translations,first=await say('把这句翻成英文：'+source);
+   assert.equal(translations,before+1);
+   const translation=first.events.find(x=>x.personal_delivery?.bilingual)?.personal_delivery.bilingual;
+   assert.equal(translation?.source,source);
+   const output=translation.translated;
+   assert.ok(output.includes(model)&&output.includes(part),output);
+   assert.match(output,new RegExp(diameter.replace('.','\\.')+'\\s*(?:mm|millimet(?:er|re)s?)','i'));
+   const replay=await say('慢读英文');
+   const profile=replay.events.findIndex(x=>x.personal_delivery?.bilingual?.translated===output && x.personal_delivery.speech_rate==='slow');
+   assert.ok(profile>=0 && profile<replay.events.findIndex(x=>x.choices[0].delta.content?.includes(model)));
+   assert.equal(translations,before+1);
+   assert.ok(replay.content.includes(output));assert.ok(!replay.content.includes('按慢速朗读'));
+   await say('换个译法');assert.equal(translations,before+2);
+   pairs.push({source,translated:output,providerRequests:2,slowReplayRequests:0});
+ }
+ process.env.BRAIN_TRANSLATION_ENABLED='0';
+ const count=translations,off=await say('换个译法');
+ assert.equal(translations,count);assert.match(off.content,/不可用|未开启|已关闭/);
+ assert.ok(!off.events.some(e=>e.personal_delivery?.bilingual));assert.ok(!off.content.includes(pairs.at(-1).translated));
+ if(live)console.log(JSON.stringify({passed:true,requested:'deepseek-v4-flash',reported:observations,pairs,disabled:'unavailable'}));
+ if(!live)console.log('PASS one-off slow/subtle before spoken text then reset; voice translation carries both AX-17/B2/3.5 mm captions before playback, slow reads the translated string without a model call; retranslation invokes the model');
 }finally{globalThis.fetch=original;Server.prototype.listen=listen;if(server?.listening){server.closeAllConnections();await new Promise(r=>server.close(r));}rmSync(dir,{recursive:true,force:true});}

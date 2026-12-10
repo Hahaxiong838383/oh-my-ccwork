@@ -168,6 +168,7 @@ function buildQuestionSystemPrompt(ctx: Omit<PracticeQuestionContext, 'systemPro
     `你正在私人练习模式中扮演「${ctx.role}」${ctx.topic ? `（主题：${ctx.topic}）` : ''}。`,
     `每次严格只问 ${ctx.questionsPerTurn} 个问题（当前第 ${ctx.questionIndex} 题）。`,
     timingRule,
+    '“请介绍一次经历”之类的邀请也算一题。同一题只给一个作答任务，不追加第二个追问。',
     '练习对话属于模拟素材，不代表用户真实档案。只输出口语回复。',
   ].join('\n');
 }
@@ -223,15 +224,22 @@ export const defaultPracticeResponder: PracticeResponder = {
 const PREMATURE_CRITIQUE_LINE = /(?:总评|整体点评|总体评价|综合评价|得分|打分)[：:]/u;
 
 function practiceQuestion(reply: string, ctx: Pick<PracticeQuestionContext, 'questionsPerTurn' | 'feedbackTiming' | 'questionIndex'>): string {
-  const lines = reply.split(/\n+/u).map(line => line.trim()).filter(Boolean);
-  const text = lines.filter(line => ctx.feedbackTiming !== 'end' || !PREMATURE_CRITIQUE_LINE.test(line)).join(' ');
-  // The provider sometimes returns several questions on the same line despite the prompt.
-  const ends = [...text.matchAll(/[？?]+/gu)];
-  if (ends.length >= ctx.questionsPerTurn) {
-    const last = ends[ctx.questionsPerTurn - 1];
-    return text.slice(0, last.index + last[0].length);
+  const text = reply.split(/\n+/u).map(line=>line.trim())
+    .filter(line=>line && (ctx.feedbackTiming!=='end' || !PREMATURE_CRITIQUE_LINE.test(line))).join(' ');
+  // A spoken request can end in a period. Also separate a new instruction attached
+  // with a comma, while keeping the setup and examples belonging to the same task.
+  const sentences=text.replace(/[,，]\s*(?=(?:(?:然后|接着|随后|另外|同时|再|并且|以及|并|也|又)\s*(?:请|你会|你是|你如何|你怎么|你为什么|说说|讲讲|谈谈|介绍|描述|说明|解释|分享|举|如何|为什么|怎么)))/gu,'。')
+    .match(/[^。！？!?；;]+[。！？!?；;]*/gu) ?? [];
+  const prompt=/(?:[？?]|(?:^|[：:，,])\s*(?:(?:然后|接着|随后|另外|同时|并且|并|也|再|先|请你|你可以|请)\s*)*(?:简单|具体|简要|详细)?(?:自我介绍|介绍|描述|说明|解释|分享|举.{0,4}例|说说|聊聊|谈谈|讲讲)|(?:你|您)(?:会|是)?(?:怎么|如何|为什么|选哪))/u;
+  const invitation=/(?:请(?:你|您)?|能否|能不能|不妨|我想听(?:听)?|你可以|您可以|先来|先做).{0,14}(?:介绍|讲|谈|说|举|分享|描述|说明|解释|回顾|简述|回忆|聊|回答|列出|给出)|(?:说一说|讲一讲|谈一谈|聊一聊|举个例子)/u;
+  const spoken:string[]=[];
+  let count=0;
+  for(const sentence of sentences){
+    spoken.push(sentence);
+    if((prompt.test(sentence)||invitation.test(sentence)) && ++count>=ctx.questionsPerTurn)break;
   }
-  return text || (ctx.questionIndex === 1 ? '可以先举一个你想练习的具体例子吗？' : '你会怎样检验刚才提到的做法是否有效？');
+  if(count)return spoken.join('').trim();
+  return ctx.questionIndex===1 ? '可以先举一个你想练习的具体例子吗？' : '你会怎样检验刚才提到的做法是否有效？';
 }
 
 function unpackPracticeReply(reply: PracticeReply): { text: string; modelReceipt?: PracticeModelReceipt } {
