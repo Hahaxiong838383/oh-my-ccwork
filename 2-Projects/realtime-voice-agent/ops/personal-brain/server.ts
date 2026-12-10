@@ -16,6 +16,7 @@ import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnaps
 import { reportSource, ReportFollowups } from './report-evidence.js';
 import { PersonalBackground, backgroundAction } from './personal-background.js';
 import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './personal-document.js';
+import { checkedImage, inspectImage, visionConfigured } from './personal-vision.js';
 import { PersonalMessages } from './personal-messages.js';
 import { PersonalRoutines } from './personal-routines.js';
 import { PersonalHome } from './personal-home.js';
@@ -565,6 +566,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     await onText(text);
     return { text, sources, tool, excluded: true, style:appliedStyle, delivery, privacy: buildPrivacy() };
   };
+  if(/(?:(?:这一轮|现在|当前|我(?:的|现在的|眼前的)|这张)(?:屏幕上?|截图|图片里?)|这张图|^屏幕上).{0,22}(?:显示|开关|按钮|错误码|字符|写的|什么字|哪边|什么位置|有什么)/u.test(raw))
+    return direct('这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。','vision');
   const reportReply=reports.answer(raw,priorReports);
   if(reportReply) return direct(reportReply.text,'search',reportReply.sources);
   const bg=backgroundAction(raw);
@@ -816,6 +819,20 @@ app.use('/v1/*', async (c, next) => {
     return c.json({ error: { message: 'unauthorized', type: 'invalid_request_error' } }, 401);
   }
   await next();
+});
+app.get('/v1/vision',c=>{
+  const room=c.req.header('x-personal-session')??'';
+  if(!/^pv-[a-f0-9]{32}$/.test(room))return c.json({error:'invalid_room'},400);
+  return c.json({enabled:visionConfigured() && !tempSessions.isExternalSearchBlocked(room)});
+});
+app.post('/v1/vision',bodyLimit({maxSize:590_000}),async c=>{
+  const room=c.req.header('x-personal-session')??'';
+  if(!/^pv-[a-f0-9]{32}$/.test(room))return c.json({error:'invalid_room'},400);
+  if(!visionConfigured()||tempSessions.isExternalSearchBlocked(room))return c.json({text:'本通未启用外部视觉服务，可以继续用文字提问。'});
+  const payload=await c.req.json().catch(()=>null),image=checkedImage(payload?.image);
+  if(!image || typeof payload?.question!=='string' || !payload.question.trim() || payload.question.length>4096)
+    return c.json({text:'这张图没有完整收到，请重新选择或用文字提问。'});
+  return c.json({text:await inspectImage(image,payload.question,c.req.raw.signal)});
 });
 app.post('/v1/background',bodyLimit({maxSize:1024}),async c=>{
   const room=c.req.header('x-personal-session')??'';

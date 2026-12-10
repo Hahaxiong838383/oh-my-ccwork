@@ -211,7 +211,8 @@ enum Action {
     DocumentChunk {index:usize,total:usize,chunk:String},
     DocumentCommit,
     DocumentClear,
-    Text { text: String, store: bool },
+    ImageChunk {attachment_id:String,mime:String,index:usize,total:usize,chunk:String},
+    Text { text: String, store: bool,attachment:Option<Value>,attachment_ref:Option<Value> },
     Cancel,
 }
 
@@ -246,17 +247,21 @@ fn brain_config(room: &str) -> Result<LlmConfig> {
     Ok(config)
 }
 
+struct TextAnswer {text:String,metadata:Option<Metadata>,keep_history:bool}
+
 async fn answer(
     client: reqwest::Client,
     config: LlmConfig,
     messages: Vec<Value>,
     store: bool,
     request_id: String,
-) -> Result<llm::ChatOutcome> {
+) -> Result<TextAnswer> {
     let (tx, mut rx) = mpsc::channel(32);
     let call = llm::stream_personal_text(&client, &config, messages, tx, store, &request_id);
     let (reply, ()) = tokio::join!(call, async { while rx.recv().await.is_some() {} });
-    reply
+    let outcome=reply?;
+    ensure!(outcome.done,"incomplete personal response");
+    Ok(TextAnswer{text:outcome.full,metadata:outcome.personal,keep_history:true})
 }
 
 pub fn spawn(room: Arc<Room>, device: String) -> Option<OwnedTask<()>> {
@@ -289,13 +294,15 @@ async fn serve(
         .build()
         .expect("personal brain HTTP client");
     let mut seen = HashSet::new();
-    let mut current: Option<(String, ParticipantSid, OwnedTask<Result<llm::ChatOutcome>>)> = None;
+    let mut current: Option<(String, ParticipantSid, OwnedTask<Result<TextAnswer>>)> = None;
     let mut history: Vec<Value> = Vec::new();
     let mut history_mode = None;
     let mut user_msg = Value::Null;
     let mut last_text: Option<Instant> = None;
     let mut last_hello: Option<Instant> = None;
     let mut upload=crate::personal_pdf::PdfUpload::default();
+    let mut images=crate::personal_image::ImageUpload::default();
+    let mut vision_enabled=false;
     let mut selected_pdf:Option<String>=None;
     loop {
         tokio::select! {
@@ -314,7 +321,8 @@ async fn serve(
                             if last_hello.is_some_and(|t| t.elapsed() < Duration::from_millis(450)) { continue; }
                             last_hello = Some(Instant::now());
                             let voice = lp.identity().as_str() != RELAY && audio_configured();
-                            let _ = send(&lp, &device, json!({"type":"ready", "id":id, "voice":voice})).await;
+                            vision_enabled=crate::personal_image::enabled(&client,&config).await;
+                            let _ = send(&lp, &device, json!({"type":"ready","id":id,"voice":voice,"vision_enabled":vision_enabled})).await;
                         }
                         Action::DocumentChunk {index,total,chunk} => {
                             if !upload.append(&id,index,total,chunk) {
@@ -331,12 +339,18 @@ async fn serve(
                             let _=send(&lp,&device,json!({"type":"document_result","id":id,"ok":receipt.is_some(),"document":receipt})).await;
                         }
                         Action::Cancel => {
+                            images=Default::default();
                             if current.as_ref().is_some_and(|(running, sid, _)| running == &id && *sid == p.sid()) {
                                 current.take();
                                 let _ = send(&lp, &device, json!({"type":"cancelled", "id":id})).await;
                             }
                         }
-                        Action::Text { text, store } => {
+                        Action::ImageChunk{attachment_id,mime,index,total,chunk}=>{
+                            if vision_enabled && !seen.contains(&id){
+                                images.append(&id,p.sid().as_str(),&attachment_id,&mime,index,total,chunk);
+                            }
+                        }
+                        Action::Text { text, store,attachment,attachment_ref } => {
                             let text = text.trim();
                             if text.is_empty() || text.len() > MAX_TEXT || seen.contains(&id) { continue; }
                             if seen.len() == MAX_TURNS || current.is_some()
@@ -353,7 +367,18 @@ async fn serve(
                             user_msg = json!({"role":"user", "content":text});
                             let mut messages = history.clone();
                             messages.push(user_msg.clone());
-                            let task = tokio::spawn(answer(client.clone(), config.clone(), messages, store, id.clone()));
+                            let task = if attachment.is_some() || attachment_ref.is_some(){
+                                let image=images.take(&id,p.sid().as_str(),attachment,attachment_ref);
+                                let cfg=config.clone();let http=client.clone();let prompt=text.to_string();
+                                tokio::spawn(async move{
+                                    let result=match image {
+                                        _ if !vision_enabled=>"本通没有启用视觉工具，可以继续用文字提问。".into(),
+                                        None=>"没有收到完整截图，请重新选择。".into(),
+                                        Some(img)=>crate::personal_image::inspect(&http,&cfg,img,&prompt).await,
+                                    };
+                                    Ok(TextAnswer{text:result,metadata:None,keep_history:false})
+                                })
+                            }else{tokio::spawn(answer(client.clone(), config.clone(), messages, store, id.clone()))};
                             current = Some((id, p.sid(), OwnedTask::new(task)));
                         }
                     }
@@ -362,6 +387,7 @@ async fn serve(
                     if p.identity().as_str() == device {
                         history.clear();
                         upload=Default::default();
+                        images=Default::default();
                         if let Some(version)=selected_pdf.take(){
                             let _=crate::personal_pdf::select(&client,&config,None,Some(&version)).await;
                         }
@@ -375,15 +401,17 @@ async fn serve(
                 let (id, sid, _) = current.take().unwrap();
                 if !in_room(&room, &device, &sid) { continue; }
                 let frame = match result {
-                    Ok(Ok(outcome)) if !outcome.full.trim().is_empty() && outcome.done => {
-                        let mut text: String = outcome.full.chars().take(1800).collect();
+                    Ok(Ok(outcome)) if !outcome.text.trim().is_empty() => {
+                        let mut text: String = outcome.text.chars().take(1800).collect();
                         while serde_json::to_vec(&text).is_ok_and(|payload| payload.len() > 7000) {
                             text.pop();
                         }
-                        if history.len() == 8 { history.drain(..2); }
-                        history.push(std::mem::take(&mut user_msg));
-                        history.push(json!({"role":"assistant", "content":text}));
-                        json!({"type":"text_result", "id":id, "text":text, "metadata":outcome.personal})
+                        if outcome.keep_history {
+                            if history.len() == 8 { history.drain(..2); }
+                            history.push(std::mem::take(&mut user_msg));
+                            history.push(json!({"role":"assistant","content":text}));
+                        }
+                        json!({"type":"text_result", "id":id, "text":text, "metadata":outcome.metadata})
                     }
                     _ => json!({"type":"error", "id":id}),
                 };

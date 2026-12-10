@@ -5,8 +5,8 @@
   const signalUrl = 'wss://pa.hahaxiong.cc:8666';
   const relayIdentity = 'personal-text-relay';
   const NIGHT_GAIN = 0.38; // ~ -8.4 dB relative to standard 1.0 (target >= 6 dB quieter)
-  const MAX_INLINE_IMAGE_B64 = 42000;
-  const IMAGE_CHUNK_SIZE = 32000;
+  const MAX_INLINE_IMAGE_B64 = 7000;
+  const IMAGE_CHUNK_SIZE = 7000;
   const STORAGE_KEYS = {
     bargeMode: 'xiaoke.night.bargeMode.v1',
     lockCall: 'xiaoke.night.lockCall.v1',
@@ -992,6 +992,10 @@
       show({ pendingImage: null });
     }
     let attachImg = pendingImg;
+    if (attachImg && (!['image/png','image/jpeg'].includes(attachImg.mime) || attachImg.base64.length > 560000)) {
+      show({ actionFeedback: { ok: false, text: '请选择较小的 PNG 或 JPEG 截图' } });
+      return false;
+    }
     if (attachImg && !model.visionEnabled) {
       attachImg = null;
       show({ actionFeedback: { ok: false, text: '未配置视觉能力，已拦截图片上传（发送附件数为 0）' } });

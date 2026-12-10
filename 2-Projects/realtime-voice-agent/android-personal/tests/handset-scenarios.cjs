@@ -391,6 +391,31 @@ async function setupPage(browser, initOpts = {}) {
     assert.equal(imgTurn2.frame.attachment, undefined, 'Scenario 26: next turn sees zero previous image');
     await page.evaluate(id => emitWorkerData('personal.v1.output', { type: 'text_result', id, text: '当前没有附带新画面。' }), imgTurn2.frame.id);
 
+    // A realistic image exceeds a single reliable LiveKit packet.
+    const png64=await page.evaluate(()=>{
+      const c=document.createElement('canvas');c.width=220;c.height=130;
+      const ctx=c.getContext('2d'),px=ctx.createImageData(c.width,c.height);
+      let noise=1;
+      for(let i=0;i<px.data.length;i+=4){
+        noise=(Math.imul(1664525,noise)+1013904223)>>>0;
+        px.data.set([noise>>>24,(noise>>>16)&255,(noise>>>8)&255,255],i);
+      }
+      ctx.putImageData(px,0,0);return c.toDataURL('image/png').split(',')[1];
+    });
+    await page.locator('#image-file-input').setInputFiles({name:'large.png',mimeType:'image/png',buffer:Buffer.from(png64,'base64')});
+    await page.locator('#image-preview').waitFor({state:'visible'});
+    await page.locator('#text-input').fill('读这张截图');await page.locator('#btn-text-send').click();
+    await page.waitForFunction(()=>window.__test.sent.some(x=>x.frame.attachment_ref));
+    const packets=await page.evaluate(()=>{
+      const ref=window.__test.sent.filter(x=>x.frame.attachment_ref).at(-1).frame;
+      return {ref,chunks:window.__test.sent.map(x=>x.frame).filter(f=>f.type==='image_chunk' && f.id===ref.id)};
+    });
+    assert.ok(packets.chunks.length>2);
+    assert.equal(packets.ref.attachment_ref.total_chunks,packets.chunks.length);
+    assert.ok(packets.chunks.every((f,i)=>f.index===i && f.attachment_id===packets.ref.attachment_ref.id && Buffer.byteLength(JSON.stringify(f))<14000));
+    assert.equal(packets.chunks.map(f=>f.chunk).join(''),png64);
+    await page.evaluate(id=>emitWorkerData('personal.v1.output',{type:'text_result',id,text:'已收到本轮图'}),packets.ref.id);
+
     // --- Scenario 34: Night Whisper (>= 6 dB attenuation), per-route cap, confirmation chime vs failure ---
     const stdVol = await page.evaluate(() => document.querySelector('audio').volume);
     assert.equal(stdVol, 1, 'Scenario 34: standard volume is 1.0');

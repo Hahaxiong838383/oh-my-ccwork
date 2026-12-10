@@ -121,3 +121,7 @@ Brain 使用 HomeHub 自己的语音范围凭据。在私人部署配置中使�
 “拟一句我会晚到十分钟”先创建草稿。“发给小陈”只选择收件人，同名时须用完整标签选择。“改成二十分钟”产生新版，按小可读回的版本说“确认发送第 N 版”。“查发送回执”用已保存的消息编号查询原消息。回执未知时，明确说“用原编号重试发送第 N 版”，仅在首次尝试后的 55 分钟内沿用原 UUID。[飞书消息去重约定](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/create?lang=en-US)
 
 私人发送可单独启用。配置 `BRAIN_PERSONAL_MESSAGE_APP_ID`、只读凭据文件 `BRAIN_PERSONAL_MESSAGE_SECRET_FILE` 和私人收件人清单 `BRAIN_PERSONAL_MESSAGE_CONTACTS_FILE`。清单为 JSON 数组，每项的 `id` 是该私人应用下的用户 Open ID，`name` 是称呼，`label` 是消歧用的名字。密钥和真实联系人文件只挂载进私人 Brain。未配置时可以拟稿。
+
+## 单轮截图
+
+私人 Brain 支持单独配置 DashScope 兼容接口。设置 `BRAIN_PERSONAL_VISION_MODEL` 为主人选定的视觉模型，用 `BRAIN_PERSONAL_VISION_KEY_FILE` 挂载个人凭据。配置为空或本通禁止外部查询时，Brain 拒绝上传。Worker 仅把主动选择、预览并发送的单图交给该工具，成功后按本轮文字回执显示，不把图像或识图回答加入后续聊天历史。[图像理解接口](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions)
