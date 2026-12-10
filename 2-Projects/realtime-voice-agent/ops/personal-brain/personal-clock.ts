@@ -4,16 +4,77 @@ const interruption = /^\s*(?:小可[\s，,、]*)?(?:先停一下|停一下|先�
 const speechPrefix = /^(?:(?:小可|嗯+|啊+|呃+|那个|对了|顺便问(?:一下|下)?|顺便|话说|其实|另外|我忘了|我想确认(?:一下|下)?|你知道|先问一下|那(?=你|帮我|请|查|记住|今天)|请问|麻烦|请|你+帮我|帮我|你+给我|你+|给我|我想知道|告诉我|查一下|查查|查一查|查询一下|看一下|看看|问一下|说一下)[\s，,、]*)+/u;
 const dayQuestion = /(?:今天|今日|现在)(?:是|的)?(?:几月几[日号]|几[日号]|什么日期|星期几|礼拜几|周几|日期)[啊呢呀吗吧？?。，!！\s]*$/u;
 const timeQuestion = /(?:现在|此刻|时间)(?:是)?几点(?:钟|了)?[啊呢呀吗吧？?。，!！\s]*$/u;
+const cityBareTimeQuestion = /(?:北京|上海|广州|深圳|杭州|成都|重庆|武汉|南京|西安|天津|苏州|郑州|长沙|香港|澳门|台北|纽约|洛杉矶|芝加哥|丹佛|旧金山|伦敦|巴黎|柏林|东京|日本|首尔|韩国|新加坡|悉尼|墨尔本|迪拜|莫斯科|多伦多|温哥华|曼谷|印度|新德里|奥克兰|夏威夷|檀香山)几点(?:钟|了)?[啊呢呀吗吧？?。，!！\s]*$/u;
 
 export function spokenClock(text:string) {
   const interrupted = text.replace(interruption, '') || text;
-  if (!dayQuestion.test(interrupted) && !timeQuestion.test(interrupted)) return {text:interrupted,remember:false};
+  if (!dayQuestion.test(interrupted) && !timeQuestion.test(interrupted) && !cityBareTimeQuestion.test(interrupted)) {
+    return {text:interrupted,remember:false};
+  }
   const question = interrupted.trim().replace(speechPrefix,'');
   const remember = /^(?:记住|记下|记一下|记着)[\s，,、]*/u;
   const hasRemember = remember.test(question) && dayQuestion.test(question);
   const core = (hasRemember ? question.replace(remember,'') : question)
     .replace(/(今天|今日)(?:[\s，,、]*\1)+/gu,'$1');
   return {text:core,remember:hasRemember};
+}
+
+export const CITY_TIMEZONES: Readonly<Record<string, string>> = Object.freeze({
+  北京: 'Asia/Shanghai', 上海: 'Asia/Shanghai', 中国: 'Asia/Shanghai', 广州: 'Asia/Shanghai',
+  深圳: 'Asia/Shanghai', 杭州: 'Asia/Shanghai', 成都: 'Asia/Shanghai', 重庆: 'Asia/Shanghai',
+  武汉: 'Asia/Shanghai', 南京: 'Asia/Shanghai', 西安: 'Asia/Shanghai', 天津: 'Asia/Shanghai',
+  苏州: 'Asia/Shanghai', 郑州: 'Asia/Shanghai', 长沙: 'Asia/Shanghai',
+  香港: 'Asia/Hong_Kong', 澳门: 'Asia/Macau', 台北: 'Asia/Taipei',
+  纽约: 'America/New_York', 洛杉矶: 'America/Los_Angeles', 芝加哥: 'America/Chicago',
+  丹佛: 'America/Denver', 旧金山: 'America/Los_Angeles', 伦敦: 'Europe/London',
+  巴黎: 'Europe/Paris', 柏林: 'Europe/Berlin', 东京: 'Asia/Tokyo', 日本: 'Asia/Tokyo',
+  首尔: 'Asia/Seoul', 韩国: 'Asia/Seoul', 新加坡: 'Asia/Singapore',
+  悉尼: 'Australia/Sydney', 墨尔本: 'Australia/Melbourne', 迪拜: 'Asia/Dubai',
+  莫斯科: 'Europe/Moscow', 多伦多: 'America/Toronto', 温哥华: 'America/Vancouver',
+  曼谷: 'Asia/Bangkok', 印度: 'Asia/Kolkata', 新德里: 'Asia/Kolkata',
+  奥克兰: 'Pacific/Auckland', 夏威夷: 'Pacific/Honolulu', 檀香山: 'Pacific/Honolulu',
+});
+
+export function resolveCityTimezone(place: string): string | undefined {
+  const cleaned = place.trim().replace(/市$/u, '');
+  return CITY_TIMEZONES[cleaned];
+}
+
+export type ZonedCalendarDate = {
+  iana: string;
+  year: number;
+  month: number;
+  day: number;
+  isoDate: string;
+  weekday: string;
+  zhDate: string;
+};
+
+/**
+ * Resolve an absolute calendar date in the target city's IANA timezone,
+ * shifting by whole calendar days (immune to DST 23h/25h transitions).
+ */
+export function resolveDateInTimeZone(iana: string, dayOffset = 0, now = Date.now()): ZonedCalendarDate {
+  if (!Number.isFinite(now) || !Number.isInteger(dayOffset)) {
+    throw new Error('invalid_date_resolution_args');
+  }
+  const baseParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: iana, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(now);
+  const y = Number(baseParts.find((p) => p.type === 'year')?.value);
+  const m = Number(baseParts.find((p) => p.type === 'month')?.value);
+  const d = Number(baseParts.find((p) => p.type === 'day')?.value);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    throw new Error('invalid_timezone');
+  }
+  const shifted = new Date(Date.UTC(y, m - 1, d + dayOffset, 12, 0, 0));
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth() + 1;
+  const dayNum = shifted.getUTCDate();
+  const weekday = '星期' + '日一二三四五六'[shifted.getUTCDay()];
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const isoDate = `${year}-${pad(month)}-${pad(dayNum)}`;
+  return { iana, year, month, day: dayNum, isoDate, weekday, zhDate: `${year}年${month}月${dayNum}日` };
 }
 
 const day = '(?:哪天|哪一天|哪一日|几月几[日号]|几号|什么时候)';
