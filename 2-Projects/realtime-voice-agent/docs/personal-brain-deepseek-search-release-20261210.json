@@ -497,5 +497,48 @@
       },
       "physicalS24Tested": false
     }
-  ]
+  ],
+  "livePublicKnowledgeAndSource_20261211_0607": {
+    "scope": "私人版线上 Brain，独立临时会话，文字输入",
+    "started": "2026-12-10T22:07:54.115Z",
+    "rows": [
+      {
+        "name": "普通公开查询",
+        "question": "帮我搜一下，PNG 图片格式的英文全称是什么？",
+        "start": "2026-12-10T22:07:54.176Z",
+        "end": "2026-12-10T22:07:55.145Z",
+        "text": "PNG 的英文全称是 Portable Network Graphics。",
+        "urls": [
+          "https://www.w3.org/TR/2003/REC-PNG-20031110/index-noobject.html"
+        ],
+        "passed": true,
+        "observedServiceEvents": [
+          "deepseek_search_evidence"
+        ]
+      },
+      {
+        "name": "追读实际来源",
+        "question": "读一下第一条来源，原文里 PNG 的英文全称是什么？",
+        "start": "2026-12-10T22:07:55.145Z",
+        "end": "2026-12-10T22:07:55.874Z",
+        "text": "第一条来源原文里，PNG 的英文全称是 Portable Network Graphics。",
+        "urls": [
+          "https://www.w3.org/TR/2003/REC-PNG-20031110/index-noobject.html"
+        ],
+        "passed": true,
+        "observedServiceEvents": [
+          "deepseek_fetch_content"
+        ]
+      }
+    ],
+    "retired": "retired",
+    "retained": {
+      "conversation": 0,
+      "personal_turn_trace": 0,
+      "tasks": 0,
+      "personal_tool_result": 0
+    },
+    "attribution": "按两个连续请求的时间窗统计私人 Brain 服务事件，结合每轮回答和原文地址核对。",
+    "serverSource": "92a8aef848045e79d82ec44b41b0d1ee4c792494"
+  }
 }
