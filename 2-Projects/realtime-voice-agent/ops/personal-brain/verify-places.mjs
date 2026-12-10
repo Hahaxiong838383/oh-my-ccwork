@@ -117,7 +117,13 @@ try{
     const directPhoton=await ask('用 Photon 查广州南站附近的咖啡店');
     assert.match(val(directPhoton),/关门的店.*直线约/);
     assert.equal(photonRequests.length,countPhoton,'repeat public landmark should use the cache');
-    await ask(retryQuestion);await ask('这轮不要联网，换用备用地图');assert.equal(photonRequests.length,countPhoton);
+    await ask(retryQuestion);
+    const offlineSwitch=await ask('这轮不要联网，换用备用地图');
+    assert.match(val(offlineSwitch),/这轮已关闭外部查询，没有查询地图/);
+    assert.equal(offlineSwitch.tool,'search');
+    assert.equal(offlineSwitch.sources?.length??0,0);
+    assert.equal(photonRequests.length,countPhoton);
+    console.log('PASS same-turn network refusal answers the map confirmation directly');
     primaryOffline=false;
     process.env.BRAIN_PLACES_PROVIDER='nominatim';process.env.BRAIN_PLACES_ALLOW_LOCATION='1';
     process.env.BRAIN_PLACES_NOMINATIM='https://photon.komoot.io';

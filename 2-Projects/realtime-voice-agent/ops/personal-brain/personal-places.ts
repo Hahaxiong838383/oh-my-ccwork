@@ -135,8 +135,10 @@ function requestFor(text:string,prior?:NearbyRequest):NearbyRequest|undefined {
 export async function nearby(text:string, signal:AbortSignal, network:boolean, now:number, location?:Point, prior?:NearbyRequest) {
   const result=(message:string, sources:Source[]=[], followup?:NearbyRequest)=>({text:message,sources,followup});
   const req=requestFor(text,prior);
+  // A network refusal can share one utterance with a reply to the pending map question.
+  const offlineFollowup=!network && prior && text.split(/[，,。；;]/u).some(clause=>requestFor(clause.trim(),prior));
+  if(!network && (req || offlineFollowup))return result('这轮已关闭外部查询，没有查询地图。');
   if(!req)return;
-  if(!network)return result('本通已关闭外部查询，没有查询地图。');
   if(mapDeclined.test(text))return result('好的，这次没有查询开放街图。');
   const offer=(failed:boolean):ReturnType<typeof result>=>{
     const locationText=req.landmark?'公共地标“'+req.landmark+'”':'你指定的公共地标';
