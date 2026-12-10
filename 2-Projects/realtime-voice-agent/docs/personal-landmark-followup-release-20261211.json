@@ -1,0 +1,228 @@
+{
+  "sampled_at": "2026-12-11T06:06:43+08:00",
+  "scope": "私人小可线上服务与正式 V23 页面，浏览器接入真实公网 RTC，键盘输入。",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "92a8aef848045e79d82ec44b41b0d1ee4c792494",
+      "source_ref": "refs/tags/release/personal-voice/landmark-followup-20261211",
+      "sha256": "5c541a0f2a4b1f778c49aba557a63d76bfae8ca09474f5b37006abd8340f89a3",
+      "image_id": "sha256:150b56c43958ef7ce40289dac76806ee11713c3fa3df6b5d3f60e2803449c0a4",
+      "previous_image_id": "sha256:46e935e1eadad2ecc6ae4fcd44ec2a2029a5e102ac8116d515e9a32062e4bee4",
+      "health": "healthy",
+      "strictModel": "deepseek-v4-flash"
+    }
+  },
+  "comparison": {
+    "components": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "otaVersion": "V1.0.23",
+    "otaSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "otaPublished": false
+  },
+  "priorFailure": "旧线上构建在问起点后把下一句送入普通聊天，隔离模型返回“这是另外一轮对话。”，未取得地图来源。",
+  "fixture": {
+    "result": [
+      "LANDMARK_FOLLOWUP {\"text\":\"本次地图结果中，B营业店距起点直线约22米。地图标注 24/7，按北京时间12/10 15:00推算营业。\",\"tool\":\"search\",\"requests\":[\"北京西站\",\"[cafe]\",\"北京南站\",\"[cafe]\"],\"sources\":1}",
+      "PASS two-turn public landmark, explicit map choice, private address, new call, intervening clock and network refusal",
+      "PASS A near closed/B open/C unknown, straight line and dated hours, cache, all unknown, blocked/disabled/house address zero outflow, coordinates and results absent from disposable SQLite"
+    ],
+    "rollbackRehearsal": [
+      "upgrade",
+      "rollback",
+      "reupgrade"
+    ]
+  },
+  "officialSearchAndFetch": {
+    "scope": "私人版线上 Brain，独立临时会话，文字输入",
+    "started": "2026-12-10T22:04:05.993Z",
+    "rows": [
+      {
+        "name": "关键词查询",
+        "question": "帮我查一下 DeepSeek 官方 Search 接口每次最多能返回多少条结果？只查 DeepSeek 官方文档。",
+        "start": "2026-12-10T22:04:06.131Z",
+        "end": "2026-12-10T22:04:07.303Z",
+        "text": "DeepSeek官方Search接口的count参数默认返回10条，可设1到50条，所以每次最多返回50条。",
+        "urls": [
+          "https://api-docs.deepseek.com/guides/search/?trk=article-ssr-frontend-pulse_little-text-block"
+        ],
+        "passed": true,
+        "observedServiceEvents": [
+          "deepseek_search_evidence"
+        ]
+      },
+      {
+        "name": "读取给定链接",
+        "question": "读一下这个网页，Fetch 返回的正文是什么格式？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "start": "2026-12-10T22:04:07.303Z",
+        "end": "2026-12-10T22:04:08.155Z",
+        "text": "Fetch 抓取单个网页后，正文以 Markdown 文本返回。",
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "passed": true,
+        "observedServiceEvents": [
+          "deepseek_fetch_content"
+        ]
+      },
+      {
+        "name": "按序号追读",
+        "question": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+        "start": "2026-12-10T22:04:08.155Z",
+        "end": "2026-12-10T22:04:09.037Z",
+        "text": "抓取网页用 Fetch 接口，方法是 POST。",
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "passed": true,
+        "observedServiceEvents": [
+          "deepseek_fetch_content"
+        ]
+      },
+      {
+        "name": "禁止联网",
+        "question": "不要联网，读一下 https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "start": "2026-12-10T22:04:09.037Z",
+        "end": "2026-12-10T22:04:09.047Z",
+        "text": "这轮已关闭外部查询。",
+        "urls": [],
+        "passed": true,
+        "observedServiceEvents": []
+      }
+    ],
+    "retired": "retired",
+    "retained": {
+      "conversation": 0,
+      "personal_turn_trace": 0,
+      "tasks": 0,
+      "personal_tool_result": 0
+    },
+    "attribution": "按四个连续请求的时间窗统计私人 Brain 服务事件，结合每轮回答和原文地址核对。",
+    "serverSource": "92a8aef848045e79d82ec44b41b0d1ee4c792494"
+  },
+  "publicRtc": {
+    "turns": [
+      {
+        "name": "缺地标",
+        "query": "用开放街图查附近还开门的咖啡店",
+        "begin": "2026-12-10T22:04:17.103Z",
+        "end": "2026-12-10T22:04:17.198Z",
+        "reply": "从哪个公共地标出发？直接告诉我名字就行。",
+        "links": [],
+        "passed": true
+      },
+      {
+        "name": "补地标",
+        "query": "就从北京西站出发",
+        "begin": "2026-12-10T22:04:17.198Z",
+        "end": "2026-12-10T22:04:25.297Z",
+        "reply": "地图查询暂未取得结果，无法确认距离或营业情况。",
+        "links": [],
+        "passed": false
+      },
+      {
+        "name": "缺地图选择",
+        "query": "北京西站附近的咖啡馆",
+        "begin": "2026-12-10T22:04:25.297Z",
+        "end": "2026-12-10T22:04:25.368Z",
+        "reply": "要用开放街图查这个地标附近的咖啡馆吗？可以说“用开放街图”。",
+        "links": [],
+        "passed": true
+      },
+      {
+        "name": "补地图选择",
+        "query": "就用开放街图",
+        "begin": "2026-12-10T22:04:25.369Z",
+        "end": "2026-12-10T22:04:33.436Z",
+        "reply": "地图查询暂未取得结果，无法确认距离或营业情况。",
+        "links": [],
+        "passed": false
+      },
+      {
+        "name": "拒绝地图",
+        "query": "不要用开放街图查南京南站附近的药店",
+        "begin": "2026-12-10T22:04:33.436Z",
+        "end": "2026-12-10T22:04:33.502Z",
+        "reply": "好的，这次没有查询开放街图。",
+        "links": [],
+        "passed": true
+      },
+      {
+        "name": "关键词",
+        "query": "帮我查一下 DeepSeek 官方 Search 接口每次最多能返回多少条结果？只查 DeepSeek 官方文档。",
+        "begin": "2026-12-10T22:04:33.502Z",
+        "end": "2026-12-10T22:04:34.698Z",
+        "reply": "DeepSeek官方Search接口的count参数控制返回条数，取值范围是1到50。所以每次最多能返回50条结果。",
+        "links": [
+          "https://api-docs.deepseek.com/guides/search/?trk=article-ssr-frontend-pulse_little-text-block"
+        ],
+        "passed": true
+      },
+      {
+        "name": "网址",
+        "query": "读一下这个网页，Fetch 返回的正文是什么格式？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "begin": "2026-12-10T22:04:34.698Z",
+        "end": "2026-12-10T22:04:35.404Z",
+        "reply": "Fetch 接口抓取单个网页，以 Markdown 文本返回页面内容。",
+        "links": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "passed": true
+      },
+      {
+        "name": "追读来源",
+        "query": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+        "begin": "2026-12-10T22:04:35.404Z",
+        "end": "2026-12-10T22:04:36.302Z",
+        "reply": "抓取网页用 Fetch 接口，HTTP 方法是 POST。",
+        "links": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "passed": true
+      },
+      {
+        "name": "拒绝联网",
+        "query": "不要联网，读一下 https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "begin": "2026-12-10T22:04:36.302Z",
+        "end": "2026-12-10T22:04:36.368Z",
+        "reply": "这轮已关闭外部查询。",
+        "links": [],
+        "passed": true
+      }
+    ],
+    "roomReclaimed": true,
+    "qaCredentialRevoked": true,
+    "S24Tested": false
+  },
+  "mapTransport": {
+    "from": "线上私人 Brain 容器",
+    "fetch": {
+      "resolvedFamilies": [
+        4,
+        6
+      ],
+      "proxyFlags": [],
+      "elapsedMs": 10529,
+      "result": {
+        "error": "TypeError",
+        "cause": "UND_ERR_CONNECT_TIMEOUT"
+      }
+    },
+    "addressFamilies": [
+      {
+        "family": 4,
+        "elapsedMs": 12007,
+        "code": "ABORT_ERR"
+      },
+      {
+        "family": 6,
+        "elapsedMs": 7,
+        "code": "ENETUNREACH"
+      }
+    ],
+    "verdict": "两种补充都进入地图流程，线上两次未取得地点或来源卡，附近地点判为失败。"
+  },
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-nearby-dialogue-20261211",
+  "manifestSha256": "53934f7736978d839f8120e46b37b0fa039741664f4bd1e0af5bf18c9294e387"
+}
