@@ -19,10 +19,11 @@ Server.prototype.listen=function(_port,...args){server=this;return listen.call(t
 const row=(id,name,lat,type,hours)=>({osm_type:'node',osm_id:id,name,lat:String(lat),lon:'116.315',type,extratags:{opening_hours:hours}});
 globalThis.fetch=async(input,init)=>{
   const u=new URL(input);
+  if(u.hostname==='llm.invalid')return new Response('data: '+JSON.stringify({choices:[{delta:{content:'这是另外一轮对话。'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
   assert.ok(['nominatim.openstreetmap.org','private-map.invalid'].includes(u.hostname),u.hostname);
   requests.push(u);
   if(live){assert.equal(u.hostname,'nominatim.openstreetmap.org');const res=await original(input,init);console.log('public HTTP',res.status,u.searchParams.get('q'));return res;}
-  if(!u.searchParams.has('viewbox'))return Response.json([row(1,u.searchParams.get('q'),39.893,'station','')]);
+  if(!u.searchParams.has('viewbox'))return Response.json([row(1,u.searchParams.get('q'),u.searchParams.get('q')==='北京西站'?39.893:39.8938,'station','')]);
   return Response.json([row(2,'A近店',39.8931,'cafe',unknown?'':'00:00-00:01'),row(3,'B营业店',39.894,'cafe',unknown?'':'24/7'),row(4,'C无资料',39.8932,'cafe','')]);
 };
 try{
@@ -45,6 +46,41 @@ try{
     assert.match(val(sample),/B营业店.+直线约\d+米.+24\/7/);
     assert.ok(!val(sample).includes('A近店'));assert.equal(requests.length,2);
     await ask('用开放街图查北京西站附近还开门的咖啡店');assert.equal(requests.length,2);
+    const openQuestion='用开放街图查附近还开门的咖啡店';
+    const questionIn=async (r,content)=>{const res=await original(url+'/chat/completions',{method:'POST',headers:{...headers,'x-personal-session':r},body:JSON.stringify({messages:[{role:'user',content}],store:false})});assert.equal(res.status,200);return res.json();};
+    const secondRoom='pv-'+randomBytes(16).toString('hex');
+    const seen=()=>requests.map(u=>u.searchParams.get('q'));
+    assert.match(val(await ask(openQuestion)),/公共地标/);
+    const follow=await ask('就从北京南站出发。');
+    console.log('LANDMARK_FOLLOWUP',JSON.stringify({text:val(follow),tool:follow.tool,requests:seen(),sources:follow.sources?.length??0}));
+    assert.match(val(follow),/B营业店.*直线约/);
+    assert.deepEqual(seen().slice(-2),['北京南站','[cafe]']);
+    assert.equal(follow.sources[0].url,'https://www.openstreetmap.org/node/3');
+    let n=requests.length;
+    assert.match(val(await ask('上海虹桥站附近还开门的咖啡店')),/开放街图/);
+    assert.equal(requests.length,n);
+    const consent=await ask('就用开放街图');
+    assert.match(val(consent),/B营业店/);
+    assert.deepEqual(seen().slice(n),['上海虹桥站']); // Both fixture stations have the same cached search area.
+    n=requests.length;
+    assert.match(val(await ask('别用开放街图查南京南站附近的药店')),/没有查询|未查询/);
+    assert.equal(requests.length,n);
+    await ask(openQuestion);
+    assert.match(val(await ask('我家在安宁小区')),/公共地标/);
+    assert.equal(requests.length,n);
+    await ask(openQuestion);
+    assert.match(val(await ask('我朋友住在翠园小区')),/公共地标/);
+    assert.equal(requests.length,n);
+    await ask(openQuestion);
+    assert.doesNotMatch(val(await questionIn(secondRoom,'广州南站')),/B营业店/);
+    assert.equal(requests.length,n);
+    await ask('现在几点');
+    assert.doesNotMatch(val(await ask('成都东站')),/B营业店/);
+    assert.equal(requests.length,n);
+    await ask(openQuestion);
+    await ask('这轮不要联网，北京西站');
+    assert.equal(requests.length,n);
+    console.log('PASS two-turn public landmark, explicit map choice, private address, new call, intervening clock and network refusal');
     process.env.BRAIN_PLACES_PROVIDER='nominatim';process.env.BRAIN_PLACES_NOMINATIM='https://private-map.invalid';process.env.BRAIN_PLACES_ALLOW_LOCATION='1';
     unknown=true;
     assert.match((await post('/places',point)).text,/无法确认/);
@@ -52,7 +88,7 @@ try{
     await ask('关闭外部搜索');assert.match((await post('/places',point)).text,/关闭/);assert.equal(requests.length,count);
     let files=0;
     for(const f of readdirSync(dir).filter(f=>f.includes('sqlite'))){const bytes=readFileSync(join(dir,f));files++;
-      for(const marker of ['39.894329','我家附近','B营业店'])assert.ok(!bytes.includes(Buffer.from(marker)),f+' persisted '+marker);}
+      for(const marker of ['39.894329','我家附近','安宁小区','翠园小区','B营业店'])assert.ok(!bytes.includes(Buffer.from(marker)),f+' persisted '+marker);}
     assert.ok(files>0);console.log('PASS A near closed/B open/C unknown, straight line and dated hours, cache, all unknown, blocked/disabled/house address zero outflow, coordinates and results absent from disposable SQLite');
   }
 }finally{

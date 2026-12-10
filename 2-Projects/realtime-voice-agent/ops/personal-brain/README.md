@@ -143,6 +143,8 @@ Brain 的去重仅保留近期房间的请求编号，退房即清。请求已�
 
 说“用开放街图查北京西站附近的咖啡店”，私人 Brain 按公开地标查国内地点。来源卡可点开地图原记录。距离按直线估算，营业按返回的常规营业时间和北京时间推算，遇到节假日等复杂规则或缺资料时回报未知。
 
+同一通话中，问“用开放街图查附近还开门的咖啡店”，下一句可以只答“就从北京西站出发”。先问“北京西站附近的咖啡馆”时，也可以在小可询问后只答“就用开放街图”。小可最多保留这项查询 90 秒，换话题、换房间或明确拒绝地图即结束这项待确认的查询。
+
 公共 Nominatim 仅用于主动发起的单次地标搜索，查询共用限频队列，间隔至少 1.1 秒，公开地标结果在内存缓存 15 分钟。仅接受公共地标，手机坐标不会发给公共端点。公开地图数据归属 © OpenStreetMap contributors。[Nominatim 使用政策](https://operations.osmfoundation.org/policies/nominatim/) · [搜索接口](https://nominatim.org/release-docs/latest/api/Search/)
 
 主人选定自己管理的 Nominatim 实例后可设置 `BRAIN_PLACES_PROVIDER=nominatim`、`BRAIN_PLACES_NOMINATIM` 为该实例的 HTTPS 根地址、`BRAIN_PLACES_ALLOW_LOCATION=1`。接通后点“仅这次用大致位置查询”才会申请系统的大致定位权限。定位未获准时仍可口述公共地标。坐标经独立请求处理，跳过记忆和对话存储；手机断线后丢弃本次位置。
