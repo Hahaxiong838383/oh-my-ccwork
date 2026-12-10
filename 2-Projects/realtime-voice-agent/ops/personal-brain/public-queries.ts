@@ -1,3 +1,4 @@
+import { resolveCityTimezone, weatherCalendarDate, weatherCalendarOffset } from './personal-clock.js';
 import {inspectWeatherPlace} from './p003/tools/weather-places.js';
 import type {PlaceWeatherRequest} from './p003/tools/baidu-weather.js';
 import type {SearchResult} from './p003/tools/search-tasks.js';
@@ -61,25 +62,48 @@ export function automaticLookupText(text: string): string | undefined {
     if (!weatherSignal.test(part)) continue;
     // A descriptive “给我描述一下下雨” has no forecast date, metric or question.
     if (!/天气|气温|空气质量|多少度|今天|明天|后天|现在|目前|实时|会不会|下不下雨|雨什么时候停|(?:下雨|带伞|雨停了)(?:吗|么)|要不要|需不需要|用不用/u.test(part)) continue;
-    const place = spokenPlace(part, weatherLead, weatherTail);
+    const dated = weatherCalendarDate(clause.normalize('NFKC'));
+    const place = spokenPlace(dated ? dated.withoutDate : part, weatherLead, weatherTail);
     if (!place || inspectWeatherPlace(place).candidates.length) return clause.trim();
   }
 }
 
-export function weatherIntent(text: string) {
-  const q = compact(automaticLookupText(text) ?? '');
+export function weatherIntent(text: string, now = Date.now(), active?: {place?:string; metric:PlaceWeatherRequest['metric']}) {
+  const original = automaticLookupText(text)?.normalize('NFKC');
+  if (!original) return;
+  const dated = weatherCalendarDate(original);
+  let q = compact(dated ? dated.withoutDate : original);
+  // A bare calendar date is meaningful only as the next question on an active weather topic.
+  const dateOnly = Boolean(dated && active && /^(?:那|换成|换)?(?:的)?(?:呢|吧|吗|啊|呀)?$/u.test(q));
+  if (dated?.multiple && (weatherSignal.test(q) || (active && /^(?:从|那)?(?:到|至|和|、)(?:呢|吗)?$/u.test(q)))) {
+    return {calendarError:'请每次指定一个预报日期。'};
+  }
+  if (dateOnly) q = '天气';
+  else if (dated && active && followupPlace(q)) q += '天气';
   if (!weatherSignal.test(q) || /为什么|原理|是什么(?!天气)|形成|故事|作文|如果|别查|不要查/u.test(q)) return;
-  if (/昨天|前天|下周|下个月|第\d|[0-9一二三四五六七八九十]+[月日号]|周[一二三四五六日末]/u.test(q)) return {unsupported: true};
-  const day_offset = /后天/u.test(q) ? 2 : /明天/u.test(q) ? 1 : 0;
-  const metric = /空气质量/u.test(q) ? 'aqi' : /现在|目前|实时/u.test(q) && day_offset === 0 ? 'current' : 'forecast';
-  if (metric === 'aqi' && day_offset) return {unsupported: true};
-  const target = {day_offset, metric} as Pick<PlaceWeatherRequest, 'day_offset'|'metric'>;
-  const place = spokenPlace(q, weatherLead, weatherTail);
+  if (dated && !dated.valid) return {calendarError:'请给一个有效的公历日期。'};
+  if (/昨天|前天|上周|下周|下个月|第\d|[0-9一二三四五六七八九十]+[月日号]|周[一二三四五六日末]/u.test(q) ||
+      (dated && /今天|明天|后天/u.test(q))) return {unsupported:true};
+  const explicitPlace = spokenPlace(q, weatherLead, weatherTail);
+  const place = explicitPlace || (dated && active?.place) || '';
   const result = inspectWeatherPlace(place);
-  if (result.status === 'unique') return {request: {...target, place}, target};
-  if (result.status === 'ambiguous') return {target, ambiguous: true};
-  if (/^[\u4e00-\u9fff]{2,25}(?:经开区|高新区|经济技术开发区)$/u.test(place)) return {request: {...target,place},target};
-  return {target};
+  const district = /^[\u4e00-\u9fff]{2,25}(?:经开区|高新区|经济技术开发区)$/u.test(place);
+  const available = result.status === 'unique' || district;
+  if (dated && place && result.status !== 'ambiguous' && !available) return {calendarError:'没有找到这个地点可核实的天气预报。'};
+  let day_offset: 0|1|2 = /后天/u.test(q) ? 2 : /明天/u.test(q) ? 1 : 0;
+  if (dated && available) {
+    const offset = weatherCalendarOffset(dated.date, resolveCityTimezone(place) ?? 'Asia/Shanghai', now);
+    if (offset === undefined) return {calendarError:'这个日期超出了当地今天、明天和后天的预报范围。'};
+    day_offset = offset;
+  }
+  const asksAqi = (dateOnly && active?.metric === 'aqi') || /空气质量/u.test(q);
+  const metric = asksAqi ? 'aqi' : /现在|目前|实时/u.test(q) && day_offset === 0 ? 'current' : 'forecast';
+  if (metric === 'aqi' && day_offset) return {unsupported:true};
+  const target = {day_offset, metric} as Pick<PlaceWeatherRequest, 'day_offset'|'metric'>;
+  const calendarDate=dated?.date;
+  if (result.status === 'ambiguous') return {target,ambiguous:true,calendarDate};
+  if (available) return {request:{...target,place},target,calendarDate};
+  return {target,calendarDate};
 }
 
 export function followupPlace(text: string) {

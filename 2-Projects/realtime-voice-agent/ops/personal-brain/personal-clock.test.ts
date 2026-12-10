@@ -76,3 +76,20 @@ test('目标城市时区绝对日期解析与跨日验证（含 2026-12-10 01:00
   assert.match(answerClock(clock,fixed),/上午九点整/);
   assert.equal(resolveClock(spokenClock('纽约今天几点开门').text),null);
 });
+
+test('公历预报按目标城市的当地日期匹配窗口，支持跨年和闰日', async () => {
+  const {weatherCalendarDate, weatherCalendarOffset} = await import('./personal-clock.ts');
+  const now = Date.parse('2026-12-31T02:00:00Z');
+  const parse = (text: string) => {
+    const found = weatherCalendarDate(text);
+    assert.ok(found?.valid, text);
+    return found.date;
+  };
+  const jan2 = parse('二〇二七年一月二日');
+  assert.equal(weatherCalendarOffset(jan2, 'Asia/Shanghai', now), 2);
+  assert.equal(weatherCalendarOffset(jan2, 'America/New_York', now), undefined);
+  assert.equal(weatherCalendarOffset(parse('12/31'), 'America/New_York', now), 1);
+  assert.equal(weatherCalendarOffset(parse('2月29号'), 'Asia/Shanghai', Date.parse('2028-02-27T17:01Z')), 1);
+  assert.equal(weatherCalendarDate('2027-02-29')?.valid, false);
+  assert.equal(weatherCalendarDate('12月1日到12月2日')?.valid, false);
+});

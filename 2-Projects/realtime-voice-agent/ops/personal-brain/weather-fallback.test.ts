@@ -13,9 +13,10 @@ const p003 = join(here, '../../../P003GameDemo20260513/apps/server/src/tools');
 // of the module under test so `./p003/tools/weather-places.js` resolves while running.
 const stage = mkdtempSync(join(tmpdir(), 'pa-weather-'));
 mkdirSync(join(stage, 'p003/tools'), {recursive: true});
-for (const name of ['weather-fallback.ts','public-queries.ts']) copyFileSync(join(here, name), join(stage, name));
+for (const name of ['weather-fallback.ts','public-queries.ts','personal-clock.ts']) copyFileSync(join(here, name), join(stage, name));
 copyFileSync(join(p003, 'weather-places.ts'), join(stage, 'p003/tools/weather-places.ts'));
 copyFileSync(join(p003, 'weather-places.json'), join(stage, 'p003/tools/weather-places.json'));
+writeFileSync(join(stage, 'personal-clock.js'), "export * from './personal-clock.ts';\n");
 writeFileSync(join(stage, 'p003/tools/weather-places.js'), "export * from './weather-places.ts';\n");
 after(() => rmSync(stage, {recursive: true, force: true}));
 

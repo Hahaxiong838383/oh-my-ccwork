@@ -63,6 +63,39 @@ export function parseReplyFeedback(text: string): ParsedReplyFeedback | undefine
   return { deliveryApproval, contentStance };
 }
 
+// The owner must evaluate the assistant, their interaction, or an identifiable reply.
+const directFeeling = /^我(?:现在|一直|真的?|越来越|非常|很|挺|特别|更|也|已经)*(不再|不太|不)?(信任|信赖|相信|喜欢|感谢|感激|欣赏|讨厌)(?:你|小可|[跟和](?:你|小可)(?:聊天|相处|说话))(?:了|啦|的)?$/u;
+const gratitude = /^(?:谢谢|感谢)(?:你|小可)(?:一直)?(?:的陪伴|陪着我|陪我|安慰我|帮了我)?$/u;
+const towardAssistant = /^我对(?:你|小可)(?:现在|真的|很|非常|越来越|特别)*(放心|信任|有信心|感激|失望|不放心|不信任)(?:了)?$/u;
+const interactionFeeling = /^(?:(?:有(?:你|小可)陪(?:着)?我|[和跟](?:你|小可)(?:聊天?|相处|说话))(?:让我|使我|我|就)?|(?:你|小可)(?:让我|使我))(?:觉得|感觉)?(?:真的?|很|非常|挺|更|特别)*([不没]?安心|[不没]?开心|[不没]?舒服|[不没]?踏实|有安全感|难过|失望|不安)(?:了)?$/u;
+const answerFeeling = /^(?:(?:你|小可)(?:刚才|刚刚)?的?|(?:刚才|刚刚|这个|这段|这条|这次)的?)(?:回答|解释|建议|安慰|说的(?:这段)?话|说的这些)(?:真的|确实|很|特别)?(?:让我|使我|对我)?(?:感到|觉得|很|非常|更|有点)?(有帮助|没帮助|有用|没用|帮到我了?|帮了我|安心|放心|踏实|开心|感动|失望|难过|不安|不舒服)(?:了)?$/u;
+
+function relationshipClause(clause: string, hasReply: boolean): 1 | -1 | undefined {
+  const own = directFeeling.exec(clause);
+  if (own) {
+    if (own[1] && own[2] === '讨厌') return; // A double negative is ambiguous.
+    return own[1] || own[2] === '讨厌' ? -1 : 1;
+  }
+  if (gratitude.test(clause)) return 1;
+  const feeling = towardAssistant.exec(clause)?.[1] ?? interactionFeeling.exec(clause)?.[1]
+    ?? (hasReply ? answerFeeling.exec(clause)?.[1] : undefined);
+  if (feeling) return /^(?:不|没|难过|失望)/u.test(feeling) ? -1 : 1;
+}
+
+export function relationshipFeedback(text: string, hasReply: boolean): 1 | -1 | undefined {
+  const raw = text.normalize('NFKC').trim();
+  if (/[?？“”‘’「」『』"'《》]/u.test(raw) || /(?:如果|假如|假设|要是|才怪|反话|转述|听说|原话|告诉我|说过|这么说|[他她]说|[人友事师]说|我说|没说)/u.test(raw)
+    || /(?:吗|么|是不是|对不对)[。!\s]*$/u.test(raw)) return;
+  let direction: 1 | -1 | undefined;
+  for (const clause of raw.split(/[，,。;；!！\n]+/u)) {
+    const sample = relationshipClause(clause.trim().replace(/^(?:小可[、:：]|小可(?=我)|其实|真的|但是|不过)\s*/u,''), hasReply);
+    if (!sample) continue;
+    if (direction && direction !== sample) return;
+    direction = sample;
+  }
+  return direction;
+}
+
 export function explicitReplyApproval(text: string): 'story' | 'style' | undefined {
   return parseReplyFeedback(text)?.deliveryApproval;
 }

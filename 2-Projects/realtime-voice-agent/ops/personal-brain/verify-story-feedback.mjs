@@ -84,6 +84,13 @@ try {
   const rated = '我喜欢你刚才讲的故事。';
   // Historical examples with no evidence must remain stored and absent from prompts.
   db.prepare("INSERT INTO style_pool(id,account_id,vector,child_said,xiaoke_did,mass,created_at,last_used_at) VALUES('old',?,'[0.9,0.95,1,1]','old request','old answer',2,1,1)").run(owner);
+  const samples = () => Number(db.prepare('SELECT valence_sample_count FROM relation_state WHERE account_id=?').get(owner)?.valence_sample_count ?? 0);
+  async function waitForSamples(n) {
+    for (let attempt=0;attempt<100 && samples()!==n;attempt++) await new Promise(done=>setTimeout(done,10));
+    assert.equal(samples(), n);
+  }
+  await say(rooms[1],'我很信任你。');
+  await waitForSamples(1);
   await say(rooms[0],long);
   await say(rooms[1],'哈哈，太好了！我今天中奖啦。');
   await say(rooms[1],rated);
@@ -108,7 +115,9 @@ try {
   assert(!prompts.some(p=>p.includes('old answer')));
   assert(!db.prepare("SELECT 1 FROM growth_event WHERE rule IN ('reinforce_story_pos','reinforce_story_neg')").get());
   assert(extractionPrompts.length>0);
-  assert(Number(db.prepare('SELECT valence_sample_count FROM relation_state WHERE account_id=?').get(owner).valence_sample_count)>0);
+  assert.equal(samples(), 1);
+  await say(rooms[7],'有你陪我很安心。');
+  await waitForSamples(2);
 
   // Simulate a partial write failure. Both the example and the trait must roll back.
   db.exec("CREATE TRIGGER fixture_failure BEFORE INSERT ON growth_event WHEN NEW.rule='explicit_story_feedback' BEGIN SELECT RAISE(ABORT,'fixture failure'); END");

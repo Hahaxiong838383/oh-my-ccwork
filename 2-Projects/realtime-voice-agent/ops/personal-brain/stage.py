@@ -44,19 +44,39 @@ text = text.replace(', type GameEvent', '').replace('儿童陪伴 AI', '个人�
 # preceding assistant message supplied at turn commit, including the room boundary.
 for old, new in [
     ("import { stylePoolStore, shouldCrystallize } from './style-pool-store.js';", ""),
-    ("opts?: { reason?: string }", "opts?: { reason?: string; previousReplyId?: string }"),
+    ("opts?: { reason?: string }", "opts?: { reason?: string; previousReplyId?: string; relationValence?: 1 | -1 }"),
     ("ts: number; valence?: number; story: boolean; hook: boolean", "ts: number; valence?: number; replyId?: string; hook: boolean"),
+    ("sampleKey,\n          valence: turnSignal?.valence,\n          engagement: turnSignal?.engagement,",
+     "sampleKey,\n          valence: opts?.relationValence,\n          engagement: opts?.relationValence === undefined ? undefined : turnSignal?.engagement,"),
+    ("childText: lastUser.content,\n          valence: turnSignal?.valence,\n          engagement: turnSignal?.engagement,",
+     "childText: lastUser.content,\n          valence: opts?.relationValence,\n          engagement: opts?.relationValence === undefined ? undefined : turnSignal?.engagement,"),
+    ("prevTurn,\n        });", "prevTurn,\n        }).filter(d => d.rule !== 'mirror_playful' || opts?.relationValence !== undefined);"),
     ("const prev = _prevTurnMap.get(acctId);", "const roomKey = JSON.stringify([acctId, sessionId]);\n        const prev = _prevTurnMap.get(roomKey);"),
     ("prev && sampleTs - prev.ts", "prev && opts?.previousReplyId && prev.replyId === opts.previousReplyId && sampleTs - prev.ts"),
     ("assistantHadStory: prev.story, ", ""),
     ("_prevTurnMap.set(acctId, { ts: sampleTs, valence: turnSignal?.valence, story: feat.story, hook: feat.hook });",
-     "_prevTurnMap.set(roomKey, { ts: sampleTs, valence: turnSignal?.valence, replyId: lastAssistantMsg?.id, hook: feat.hook });"),
+     "_prevTurnMap.set(roomKey, { ts: sampleTs, valence: opts?.relationValence, replyId: lastAssistantMsg?.id, hook: feat.hook });"),
 ]:
     if text.count(old) != 1:
         raise SystemExit('Personal reply attribution hook moved: ' + old)
     text = text.replace(old, new)
 text = remove(r'^    // M4 风格晶化[\s\S]*?(?=^    // 撤回不喜欢)', text)
 # The extraction schema keeps "child" as an internal enum.
+path.write_text(text)
+
+# The shared store normally reserves the first turn for establishing first contact.
+# If the first utterance itself carries explicit feedback, apply that sample too.
+path = target / 'relation-state-store.ts'
+text = path.read_text()
+for old, new in [
+    ("const row = this.getState(accountId);\n    if (!row) {", "let row = this.getState(accountId);\n    if (!row) {"),
+    ("sample.sampleKey, sample.ts, Date.now());\n      return 'first';",
+     "sample.valence === undefined ? sample.sampleKey : '', sample.valence === undefined ? sample.ts : sample.ts - 1, Date.now());\n"
+     "      if (sample.valence === undefined) return 'first';\n      row = this.getState(accountId)!;"),
+]:
+    if text.count(old) != 1:
+        raise SystemExit('Personal initial relationship sample hook moved: ' + old)
+    text = text.replace(old, new)
 path.write_text(text)
 
 path = target / 'prompt-orchestrator.ts'

@@ -954,3 +954,34 @@ test('边界扩展: 翻译丢型号自动纠错重试、练习中显式真实事
   assert.equal(swCalc.metadata?.calc?.value, 212);
   assert.equal(oldWrites, 0);
 });
+
+test('场景05: 明示日期替换城市或日期，算术、无效日期及过期年份不触发天气', async () => {
+  const now = Date.parse('2026-12-30T17:01:00Z');
+  const dialogue = new PrivateDialogue({now: () => now});
+  const calls: Array<[string, number]> = [];
+  const callbacks = {
+    async runWeather(req: {place: string; day_offset: number}) {
+      calls.push([req.place, req.day_offset]);
+      return {text: req.place + '合成预报', sources: [{title:'测试', url:'https://example.test/weather'}]};
+    },
+  };
+  const turn = (userText: string) => dialogue.handleTurn({
+    room:'calendar-weather', userText, now, signal:new AbortController().signal, callbacks,
+  });
+  for (const [query, date] of [
+    ['北京二〇二七年一月二日天气','2027-01-02'],
+    ['上海呢','2027-01-02'], ['1月1号呢','2027-01-01'],
+    ['2026/12/31呢','2026-12-31'], ['2027-01-02呢','2027-01-02'],
+  ]) {
+    const reply = await turn(query);
+    assert.equal(reply?.metadata?.resolvedDate?.isoDate, date);
+  }
+  assert.deepEqual(calls, [['北京',2],['上海',2],['上海',1],['上海',0],['上海',2]]);
+  for (const text of ['2026-01-01呢','2月30日呢','1月1日到1月2日呢']) {
+    const reply = await turn(text);
+    assert.equal(reply?.route, 'weather_clarify', text);
+    assert.deepEqual(reply?.sources, []);
+  }
+  assert.match((await turn('计算2026-12-01'))!.text, /2013/);
+  assert.equal(calls.length, 5);
+});

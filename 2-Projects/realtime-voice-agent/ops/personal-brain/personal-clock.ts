@@ -125,3 +125,42 @@ export function resolveDateInTimeZone(iana: string, dayOffset = 0, now = Date.no
   const isoDate = `${year}-${pad(month)}-${pad(dayNum)}`;
   return { iana, year, month, day: dayNum, isoDate, weekday, zhDate: `${year}年${month}月${dayNum}日` };
 }
+
+export type WeatherCalendarDate = {year?: number; month: number; day: number};
+const chinese = '零〇一二两三四五六七八九十';
+const monthDay = `(?:[0-9]{1,2}|[${chinese}]{1,3})`;
+const year = '(?:[0-9]{4}|[零〇一二三四五六七八九]{4})';
+const dateToken = new RegExp(
+  `(?<![0-9${chinese}/.-])(?:(?:(${year})年)?(${monthDay})月(${monthDay})(?:日|号)?|([0-9]{4})([-/.])([0-9]{1,2})\\5([0-9]{1,2})|([0-9]{1,2})[-/]([0-9]{1,2}))(?![0-9${chinese}/-])`, 'gu',
+);
+
+function numberOf(s: string): number {
+  if (/^\d+$/u.test(s)) return Number(s);
+  const d = (c: string) => '零一二三四五六七八九'.indexOf(c.replace('〇','零').replace('两','二'));
+  const ten = s.indexOf('十');
+  if (ten < 0) return Number([...s].map(d).join(''));
+  if (s.length > 3 || ten > 1 || s.length - ten > 2 || s.lastIndexOf('十') !== ten) return NaN;
+  return (ten === 0 ? 1 : d(s[0])) * 10 + (ten === s.length - 1 ? 0 : d(s[ten+1]));
+}
+
+// Match the date as a single unit before punctuation cleanup. Multiple dates require clarification.
+export function weatherCalendarDate(text: string) {
+  const matches = [...text.matchAll(dateToken)];
+  if (!matches.length) return;
+  const [m] = matches;
+  const y = m[1] || m[4];
+  const date: WeatherCalendarDate = {month:numberOf(m[2] || m[6] || m[8]), day:numberOf(m[3] || m[7] || m[9])};
+  if (y) date.year = numberOf(y);
+  // Without an explicit year, February 29 can be valid. Window matching below determines availability.
+  const leapYear = date.year ?? 2000;
+  const value = new Date(Date.UTC(leapYear, date.month - 1, date.day));
+  const valid = matches.length === 1 && value.getUTCFullYear() === leapYear && value.getUTCMonth()+1 === date.month && value.getUTCDate() === date.day;
+  return {date, valid, multiple: matches.length > 1, withoutDate: text.replace(dateToken, '')};
+}
+
+export function weatherCalendarOffset(date: WeatherCalendarDate, iana: string, now: number): 0|1|2|undefined {
+  for (const offset of [0,1,2] as const) {
+    const local = resolveDateInTimeZone(iana,offset,now);
+    if ((date.year === undefined || date.year === local.year) && date.month === local.month && date.day === local.day) return offset;
+  }
+}

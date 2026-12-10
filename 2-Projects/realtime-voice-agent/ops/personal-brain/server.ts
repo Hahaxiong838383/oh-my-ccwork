@@ -55,7 +55,7 @@ Object.assign(process.env, {
   MEMORY_REUNION_RECALL: '0',
 });
 const { conversationStore } = await import('./p003/conversation-store.js');
-const { PersonalStoryFeedback, isReplyFeedback, replyFeedbackAcknowledgement } = await import('./story-feedback.js');
+const { PersonalStoryFeedback, isReplyFeedback, replyFeedbackAcknowledgement, relationshipFeedback } = await import('./story-feedback.js');
 const { relationStateStore } = await import('./p003/relation-state-store.js');
 const { profileStore } = await import('./p003/profile-store.js');
 const { extractAndPersist } = await import('./p003/memory-extractor.js');
@@ -369,8 +369,12 @@ function persist(session: string, user: string, reply: Reply, voiceTurn:number|n
     if (snapshotRevision !== memory.revision) return;
     const remaining=memory.filterSnapshot(snapshot.slice(-decision.windowMessages));
     if (!remaining.some(row=>row.id===feedback.id)) return;
+    const previousReplyId = adjacent && remaining.some(row=>row.id===priorReply.id) ? priorReply.id : undefined;
     await extractAndPersist(
-      owner.accountId, remaining, session, { reason: decision.reason, previousReplyId: adjacent && remaining.some(row=>row.id===priorReply.id) ? priorReply.id : undefined },
+      owner.accountId, remaining, session, {
+        reason: decision.reason, previousReplyId,
+        relationValence: relationshipFeedback(user, !!previousReplyId && conversationStore.canRateReply(previousReplyId)),
+      },
     );
     // Defense-in-depth: never allow a late or replayed extraction to resurrect tombstoned/masked facts.
     memory.purgeTombstonedAfterExtraction();

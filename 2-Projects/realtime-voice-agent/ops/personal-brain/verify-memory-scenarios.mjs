@@ -266,12 +266,22 @@ try {
   const r10b = 'pv-' + '0'.repeat(31) + 'b';
   const r10c = 'pv-' + '0'.repeat(31) + 'c';
   const r10d = 'pv-' + '0'.repeat(31) + 'd';
-  const growthCount = async () => (await consoleApi('/growth?limit=100')).items.filter(g => g.module !== 'relation').length;
-  const growthBefore = await growthCount();
+  const growthCount = () => Number(profileDb.prepare('SELECT count(*) AS n FROM growth_event WHERE account_id=?').get(owner).n);
+  const relationCount = () => Number(profileDb.prepare("SELECT count(*) AS n FROM growth_event WHERE account_id=? AND dimension='valence_ema'").get(owner).n);
+  await waitExtractions();
+  assert.equal((await consoleApi('/extractions')).service.pending, 0);
+  const growthBefore = growthCount();
   await say('请给我讲个故事', {room: r10a});
   await say('太开心了，我今天升职啦！', {room: r10b});
   await waitExtractions();
-  assert.equal(await growthCount(), growthBefore);
+  assert.equal((await consoleApi('/extractions')).service.pending, 0);
+  assert.equal(growthCount(), growthBefore);
+  for (const quote of ['哈哈，我中了奖！', '我朋友说：“我很信任你。”', '你刚才的回答让我安心吗？', '我信任你，才怪。']) {
+    await say(quote, {room: r10b});
+  }
+  await waitExtractions();
+  assert.equal((await consoleApi('/extractions')).service.pending, 0);
+  assert.equal(growthCount(), growthBefore);
   const wb10b = await consoleApi('/whitebox/' + r10b);
   assert.deepEqual(wb10b.turns[0].growth, []);
   assert.deepEqual(wb10b.turns[0].attributedGrowth, []);
@@ -281,6 +291,9 @@ try {
   const growthList = (await consoleApi('/growth')).items;
   const styleEv = growthList.find(g => g.rule === 'explicit_style_feedback');
   const contentEv = growthList.find(g => g.rule === 'explicit_content_disagreement');
+  assert.equal(growthCount()-growthBefore, 2);
+  assert.equal(growthList.filter(g => g.rule === 'explicit_style_feedback').length, 1);
+  assert.equal(growthList.filter(g => g.rule === 'explicit_content_disagreement').length, 1);
   assert.ok(styleEv?.revertible);
   assert.ok(contentEv?.revertible);
   assert.equal(growthList.filter(g => g.rule === 'explicit_story_feedback').length, 0);
@@ -294,6 +307,27 @@ try {
   assert.equal(afterRevoke.find(g => g.id === contentEv.id).revertible, true);
   await say('再随便聊点什么', {room: r10d});
   assert.doesNotMatch(chatPrompts.at(-1), /过去有效的相处方式/);
+
+  const relationBase = relationCount();
+  await say('我很信任你。', {room: r10d});
+  await waitExtractions();
+  assert.equal(relationCount(), relationBase+1);
+  await say('我对你很失望。', {room: r10d});
+  await waitExtractions();
+  assert.equal(relationCount(), relationBase+2);
+  const sample = quote => profileDb.prepare("SELECT from_val,to_val FROM growth_event WHERE account_id=? AND dimension='valence_ema' AND trigger_quote=?").get(owner,quote);
+  assert.ok(Number(sample('我很信任你。').to_val) > Number(sample('我很信任你。').from_val));
+  assert.ok(Number(sample('我对你很失望。').to_val) < Number(sample('我对你很失望。').from_val));
+  const aboutAnswer = '你刚才的回答让我安心。';
+  const freshRoom = 'pv-'+'a'.repeat(31)+'0';
+  await say(aboutAnswer, {room:freshRoom});
+  await waitExtractions(); assert.equal(relationCount(), relationBase+2);
+  await say('聊聊海边的植物。', {room:freshRoom});
+  await say(aboutAnswer, {room:freshRoom});
+  await waitExtractions(); assert.equal(relationCount(), relationBase+3);
+  await say('小可，你让我觉得很踏实。', {room:r10d});
+  await waitExtractions(); assert.equal(relationCount(), relationBase+4);
+  console.log('PASS 10 unfiltered growth ledger, story/joy in different rooms, direct relation +/- and same-room answer evidence, style revocation leaves content disagreement');
 
   // ==================== Scenario 11: Query first, then remember (idempotent + failure boundaries) ====================
   const r11a = 'pv-' + '1'.repeat(31) + 'a';

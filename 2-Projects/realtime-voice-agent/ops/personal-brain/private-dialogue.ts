@@ -25,7 +25,7 @@ import type { PlaceWeatherRequest } from './p003/tools/baidu-weather.js';
 import { answerClock, resolveClock, type ClockRequest } from './p003/tools/clock-query.js';
 import type { SearchResult } from './p003/tools/search-tasks.js';
 import { inspectWeatherPlace } from './p003/tools/weather-places.js';
-import { resolveCityTimezone, resolveDateInTimeZone, spokenClock } from './personal-clock.js';
+import { resolveCityTimezone, resolveDateInTimeZone, spokenClock, weatherCalendarDate, weatherCalendarOffset, type WeatherCalendarDate } from './personal-clock.js';
 import { automaticLookupText, followupPlace, weatherIntent } from './public-queries.js';
 import {
   HanziDictionary,
@@ -56,6 +56,7 @@ export type DialogueTopic = 'hanzi' | 'weather' | 'clock' | 'calc' | 'translatio
 
 export type WeatherSlot = {
   place?: string;
+  calendarDate?: WeatherCalendarDate;
   dayOffset: 0 | 1 | 2;
   metric: 'forecast' | 'current' | 'aqi';
   updatedAt: number;
@@ -613,7 +614,7 @@ export class PrivateDialogue {
       if (WEATHER_NON_QUERY_GUARD.test(text.normalize('NFKC').trim())) return undefined;
       const lookup = automaticLookupText(text);
       if (lookup === undefined) return undefined;
-      return weatherIntent(lookup);
+      return weatherIntent(lookup,now);
     };
 
     const direct = parseWeather(prevUser);
@@ -621,6 +622,7 @@ export class PrivateDialogue {
       return {
         slot: {
           place: direct.request.place,
+          calendarDate: direct.calendarDate,
           dayOffset: direct.request.day_offset as 0 | 1 | 2,
           metric: direct.request.metric,
           updatedAt: now,
@@ -632,6 +634,7 @@ export class PrivateDialogue {
       return {
         slot: {
           dayOffset: direct.target.day_offset as 0 | 1 | 2,
+          calendarDate: direct.calendarDate,
           metric: direct.target.metric,
           updatedAt: now,
         },
@@ -1046,7 +1049,10 @@ export class PrivateDialogue {
     // -----------------------------------------------------------------------
     // 8. Scenario 18: Deterministic Arithmetic & Unit Conversion + Oral Revision
     // -----------------------------------------------------------------------
-    const calc = resolveCalculation(effectiveText, state.calcSlot, now);
+    // In a weather follow-up, a written calendar date such as 2026-12-01 is not subtraction.
+    const calendarQuestion = state.currentTopic === 'weather' && weatherCalendarDate(effectiveText.normalize('NFKC')) &&
+      weatherIntent(effectiveText, now, state.weatherSlot);
+    const calc = calendarQuestion ? undefined : resolveCalculation(effectiveText, state.calcSlot, now);
     if (calc) {
       state.currentTopic = 'calc';
       state.calcSlot = calc.nextState;
@@ -1410,6 +1416,11 @@ export class PrivateDialogue {
         return p && inspectWeatherPlace(p).status === 'unique' ? p : undefined;
       })() : undefined;
       const placeCandidate = fromFollowup ?? fromNormalized;
+      if (placeCandidate && slot.calendarDate) {
+        const next = weatherCalendarOffset(slot.calendarDate,resolveCityTimezone(placeCandidate) ?? 'Asia/Shanghai',now);
+        if (next === undefined || (slot.metric === 'aqi' && next > 0)) return this.calendarUnavailable(extraMeta);
+        return this.executeWeather(state,{place:placeCandidate,day_offset:next,metric:slot.metric},text,signal,now,tools,callbacks,extraMeta,slot.calendarDate);
+      }
       if (placeCandidate && (fromFollowup || /^(?:那|换|换成|看看|查查)?[\u4e00-\u9fff]{2,12}(?:市)?(?:那边|那儿|那里)?(?:的)?(?:呢|吧|呗|吗|啊|呀)?$/u.test(compact))) {
         return this.executeWeather(
           state,
@@ -1493,7 +1504,7 @@ export class PrivateDialogue {
     if (lookupText === undefined) {
       return undefined;
     }
-    const weatherReq = weatherIntent(lookupText);
+    const weatherReq = weatherIntent(lookupText,now,state.currentTopic === 'weather' ? state.weatherSlot : undefined);
     if (!weatherReq) return undefined;
 
     if (!tools.weather) {
@@ -1507,6 +1518,7 @@ export class PrivateDialogue {
         metadata: { ...extraMeta, topic: 'weather', toolExecuted: false },
       };
     }
+    if (weatherReq.calendarError) return this.calendarUnavailable(extraMeta,weatherReq.calendarError);
     if (weatherReq.unsupported) {
       return {
         handled: true,
@@ -1530,10 +1542,10 @@ export class PrivateDialogue {
       };
     }
     if (weatherReq.request) {
-      return this.executeWeather(state, weatherReq.request, text, signal, now, tools, callbacks, extraMeta);
+      return this.executeWeather(state, weatherReq.request, text, signal, now, tools, callbacks, extraMeta,weatherReq.calendarDate);
     }
     if (weatherReq.target) {
-      if (state.weatherSlot?.place) {
+      if (state.weatherSlot?.place && !weatherReq.calendarDate) {
         return this.executeWeather(
           state,
           { place: state.weatherSlot.place, day_offset: weatherReq.target.day_offset, metric: weatherReq.target.metric },
@@ -1548,6 +1560,7 @@ export class PrivateDialogue {
       state.currentTopic = 'weather';
       state.weatherSlot = {
         dayOffset: weatherReq.target.day_offset as 0 | 1 | 2,
+        calendarDate: weatherReq.calendarDate,
         metric: weatherReq.target.metric,
         updatedAt: now,
       };
@@ -1565,6 +1578,11 @@ export class PrivateDialogue {
     return undefined;
   }
 
+  private calendarUnavailable(meta: Partial<DialogueTurnMetadata>, text = '这个日期没有可核实的预报。'): DialogueTurnResult {
+    return {handled:true,text,route:'weather_clarify',tool:'weather',sources:[],excluded:true,
+      metadata:{...meta,topic:'weather',toolExecuted:false}};
+  }
+
   private async executeWeather(
     state: RoomDialogueState,
     request: PlaceWeatherRequest,
@@ -1574,6 +1592,7 @@ export class PrivateDialogue {
     tools: DialogueToolFlags,
     callbacks: DialogueCallbacks,
     extraMeta: Partial<DialogueTurnMetadata>,
+    calendarDate?: WeatherCalendarDate,
   ): Promise<DialogueTurnResult> {
     if (!tools.weather) {
       return {
@@ -1592,6 +1611,7 @@ export class PrivateDialogue {
     state.currentTopic = 'weather';
     state.weatherSlot = {
       place: request.place,
+      calendarDate,
       dayOffset: request.day_offset as 0 | 1 | 2,
       metric: request.metric,
       updatedAt: now,
