@@ -1,0 +1,232 @@
+{
+  "scope": "personal-voice",
+  "source_commit": "78d4517de83ee7f59ca55fd62f243c7c42ed3c2a",
+  "sampled_at": "2026-12-10T15:39:29+00:00",
+  "deployed_at": "2026-12-10T15:38:41+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "78d4517de83ee7f59ca55fd62f243c7c42ed3c2a",
+      "source_ref": "refs/tags/release/personal-voice/brain-evidence-checks-20261210",
+      "sha256": "f1d12a6169b8ecba0d8c157b6cdadbfa19edcba593663dada59934916c621c73",
+      "files": {
+        "/app/server.mjs": "f1d12a6169b8ecba0d8c157b6cdadbfa19edcba593663dada59934916c621c73"
+      },
+      "image_id": "sha256:d17a68ea7df20a4a9b9b192a5679b75aea35624417257680932e9bc1118c9644",
+      "previous_image_id": "sha256:67f1ecff02c531dfed58a9ee50a4df1bf0999986f221cc8f7ee5f225118b6f0d",
+      "health": "healthy"
+    }
+  },
+  "comparison": {
+    "baseline": "2026-12-10T15:33:47+00:00",
+    "components": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "androidVersion": "1.0.23",
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "preDeployIdle": {
+    "privateRooms": 0,
+    "participants": 0,
+    "jobs": 0
+  },
+  "postDeployPeer": {
+    "clockTool": "clock",
+    "conversions": [
+      176.7,
+      190.6
+    ],
+    "locked": "deepseek-v4-flash",
+    "requested": "deepseek-v4-flash",
+    "reported": "deepseek-flash",
+    "replyReceived": true,
+    "store": false,
+    "handoffOpened": true,
+    "handoffRetired": true
+  },
+  "rollbackRehearsal": {
+    "databases": 3,
+    "tables": 42,
+    "baselineRows": 1183,
+    "imageOld": "sha256:67f1ecff02c531dfed58a9ee50a4df1bf0999986f221cc8f7ee5f225118b6f0d",
+    "imageCandidate": "sha256:d17a68ea7df20a4a9b9b192a5679b75aea35624417257680932e9bc1118c9644",
+    "phases": [
+      {
+        "phase": "upgrade",
+        "legacyRowsPreserved": 1183,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      },
+      {
+        "phase": "rollback",
+        "legacyRowsPreserved": 1183,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": false
+      },
+      {
+        "phase": "reupgrade",
+        "legacyRowsPreserved": 1183,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      }
+    ],
+    "productionStartTimeUnchanged": true,
+    "network": "none",
+    "disk": "tmpfs",
+    "sameOwnerAsProduction": true
+  },
+  "regressionBeforeFix": {
+    "18": "The previous release evaluated 3*15 when asked to replace the standalone 3 in 3*13 with 5.",
+    "27": "The previous release answered the main unit input-voltage question with a different device output-voltage citation.",
+    "32": "With version 4 already sent, confirming version 3 returned verified=true."
+  },
+  "currentEvidence": {
+    "18": {
+      "privateHttp": {
+        "passed": true,
+        "dictionary": "fixture",
+        "add": "添加的添（氵＋忝），左右结构，左边是三点水，右边是「忝」。",
+        "fill": "填空的填（土＋真），左右结构，左边是提土旁，右边是「真」。",
+        "readings": "「行」字：在「银行」里读 háng；在「行走」里读 xíng。",
+        "lookupPaths": [
+          "/hans/添",
+          "/hans/添",
+          "/hans/填",
+          "/hans/行",
+          "/uni/行",
+          "/hans/银行",
+          "/hans/行走"
+        ],
+        "math": [
+          "350 华氏度等于约 176.7°C（约 176.7 摄氏度）。",
+          "375 华氏度等于约 190.6°C（约 190.6 摄氏度）。",
+          "5*13 等于65。",
+          "上一个算式里没有 3 这个操作数。请再说一次要把哪个数改成多少。",
+          "算式里有 2 个 3，要把第几个改成 5？",
+          "3-5 等于-2。"
+        ],
+        "blockedEgress": 0,
+        "chatCalls": 0
+      },
+      "publicRtc": [
+        "PASS RTC compound and repeated number corrections: 65, clarification, minus two"
+      ]
+    },
+    "27": {
+      "liveBrainHttp": {
+        "absentMain": {
+          "abstained": true,
+          "noCitation": true
+        },
+        "absentPair": {
+          "abstained": true,
+          "noCitation": true
+        },
+        "presentMain": {
+          "page": 4,
+          "quote": "主机输入电压是 12 V。",
+          "answer": "第4页原文是：“主机输入电压是 12 V。”"
+        },
+        "presentPair": {
+          "page": 5,
+          "quote": "按住配网键 8 秒。",
+          "answer": "第5页原文是：“按住配网键 8 秒。”"
+        },
+        "revocation": true
+      },
+      "signedApkPageThroughRtc": {
+        "version": "1.0.23",
+        "B": {
+          "citedPage": 5,
+          "expectedSeconds": 8,
+          "voiceReplyWithAudio": true
+        },
+        "A": {
+          "citedPage": 2,
+          "expectedSeconds": 3
+        },
+        "missingVoltageHasNoCitation": true,
+        "wrongButtonHasNoCitation": true,
+        "clearSelectionAndImageOnlyChecked": true,
+        "fixtureCredentialRevoked": true,
+        "roomRetention": {
+          "temporary": 1,
+          "roomPhase": "retired",
+          "conversationRows": 0,
+          "turnTraces": 0,
+          "searchLedgerRows": 0,
+          "toolResults": 0
+        }
+      },
+      "fileSelectionAndPageOpen": "Chromium native-bridge stand-in, actual PDF bytes/text, production RTC. Physical S24 selector and rendered page pending.",
+      "realPdfHTTP": [
+        "PASS real PDF B SHA256 0e02d37ded7359e5a19c74a23da75f738ce811ad82c1ac3968bd57f5b9741273, cited p5 at 8 seconds and rejected missing part and voltage",
+        "PASS real PDF A SHA256 d3e228e740649eb01018c30ad96c01aab07f21e277f1ececed88062a1de1df85, cited p2 at 3 seconds and rejected missing part and voltage"
+      ],
+      "testSetup": "Initial probes stopped before the document test. The final probe entered an admitted room on a fresh fixture, enabled temporary mode and verified it before injecting speech. No existing call was taken over."
+    },
+    "32": {
+      "httpUsingIsolatedRecipients": [
+        "PASS two same-name recipients, draft-only start, revised text, stale and unversioned confirmation rejected, exactly one correct recipient, duplicate/cancel and independent message readback",
+        "PASS lost receipt never automatically resends, explicit retry reuses provider UUID, denied permission and no private channel leave draft only; real recipients contacted=0"
+      ],
+      "afterDeliveryWrongVersions": [
+        "3",
+        "99",
+        "unspecified"
+      ],
+      "afterDeliveryMismatches": {
+        "verified": false,
+        "transaction": null
+      },
+      "sameVersionRetryReusesReceipt": true,
+      "realRecipientContacted": false
+    }
+  },
+  "workbench": {
+    "scope": "Private administrator frontend in Chromium and bundled Brain reading disposable SQLite with synthetic conversations. Administrative session setup isolated.",
+    "07": "PASS real private memory list → source quote → highlighted original speaker turn",
+    "12": "PASS real workbench opens historical reply, shows missing model evidence without copying selected model; issued round displays its stored upstream alias",
+    "screenshots": {
+      "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-source-links-20261210/07-source.png": "4f78477b28739a010301ab610eead7d9e4f84dff892ab2c7d8caa844bd29765a",
+      "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-source-links-20261210/12-historical.png": "947d429bd820223b14af62588325d3a61880902ead3e47d33c5ac213eae69891"
+    }
+  },
+  "publicRtc": {
+    "client": "Production /talk/ in Chromium, with virtual microphone for the spoken date fixture; math and URL questions from same RTC text control",
+    "checks": [
+      "fresh QA room, temporary mode acknowledged and read back",
+      "live microphone ASR, dated caption and remote audio",
+      "RTC compound and repeated number corrections: 65, clarification, minus two",
+      "guide via query Markdown and original guide in both citations",
+      "guide via URL Markdown and original guide in both citations",
+      "explicit page, 2025-10-07 and exact source https://www.python.org/downloads/release/python-3140/",
+      "general search, 2024-10-07 and official source https://mail.python.org/archives/list/python-announce-list@python.org/message/H6XNON547KWKIC3R2FHWIIBG6VJFANB7/",
+      "ordinal follow-up, release date checked against the selected first source",
+      "cited government article event June 30, verified publication 2024-06-30, same visible source",
+      "unsolicited background answer, date, official citation and remote audio",
+      "blocked URL, general search and background job, each without citations"
+    ],
+    "retention": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    },
+    "temporaryQaCredentialRevoked": true
+  },
+  "pairedHandset": {
+    "at": "2026-12-10T23:40:23+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "sampledVersionConnections": 1,
+    "lastVersionConnection": "2026-12-10T21:20:23+08:00",
+    "afterDeploy": {}
+  },
+  "physicalS24TestedThisRelease": false
+}
