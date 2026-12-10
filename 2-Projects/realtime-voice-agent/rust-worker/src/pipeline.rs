@@ -365,6 +365,7 @@ enum TurnKind {
     BackgroundSay(String),
     PersonalBackground(String, crate::personal::Metadata),
     PersonalCalendar {device:String, question:String},
+    PersonalReminder {device:String, question:String, amend:Option<String>},
     BackgroundClip(String, Vec<u8>),
     Reply {
         user_text: String,
@@ -3798,6 +3799,12 @@ impl Orchestrator {
                 }
             }
             if let (Some(device), Some(active))=(&self.personal_device,&self.calendar_active) {
+                if crate::personal_calendar::reminder_intent(&user_text) {
+                    active.store(false,AtomicOrdering::Relaxed);
+                    if let Some(old)=self.spec.take(){old.task.abort();}
+                    self.start_turn(TurnKind::PersonalReminder{device:device.clone(),question:user_text,amend});
+                    return;
+                }
                 if crate::personal_calendar::intent(&user_text,active.load(AtomicOrdering::Relaxed)){
                     self.start_turn(TurnKind::PersonalCalendar{device:device.clone(),question:user_text});
                     return;
@@ -3912,7 +3919,7 @@ impl Orchestrator {
         if self.onboarding.as_ref().is_some_and(|o|o.active()) { return; }
         if self.session_close.active() { return; }
         self.search_turn = matches!(&kind, TurnKind::BackgroundSay(_) | TurnKind::BackgroundClip(..) | TurnKind::PersonalBackground(..));
-        let record_history = !self.search_turn && !matches!(&kind,TurnKind::PersonalCalendar{..});
+        let record_history = !self.search_turn && !matches!(&kind,TurnKind::PersonalCalendar{..}|TurnKind::PersonalReminder{..});
         // 回声对撞:记录本 turn 的 filler 文案(Say/无 filler 轮清空)——synth_text 只有 TTS 正文,
         // filler 是预合成 pcm 直接入轨,不经它,得单独暂存才能参与对撞
         self.echo_cur_filler = match &kind {
@@ -4049,7 +4056,20 @@ impl Orchestrator {
                     p.push((chars_cum, samples_cum));
                 }
             };
+            let kind = match kind {
+                TurnKind::PersonalReminder { device, question, amend } => {
+                    if let Some((reply,_))=crate::personal_calendar::request(&lp,&device,&question,id,"personal.reminder.voice.v1").await {
+                        TurnKind::Say(reply)
+                    } else if question.trim().trim_end_matches(['。','！','？','!','?'])=="知道了" {
+                        TurnKind::Reply {user_text:question, pending_amend:amend, filler:None, spec:None}
+                    } else {
+                        TurnKind::Say("没有取得手机的提醒回执，请在日程里核对。".into())
+                    }
+                }
+                other=>other,
+            };
             match kind {
+                TurnKind::PersonalReminder {..} => unreachable!(),
                 TurnKind::BackgroundClip(text, pcm) => {
                     track(&text,pcm.len());
                     let _ = pcm_tx.send(pcm).await;

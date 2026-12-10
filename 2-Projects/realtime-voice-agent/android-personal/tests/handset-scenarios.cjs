@@ -474,6 +474,23 @@ async function setupPage(browser, initOpts = {}) {
     assert.equal(obsolete,true);
 
 
+    const reminderRpc = await page.evaluate(async()=>{
+      const test=window.__test;
+      const rpc=window.__room.rpcMethods.get('personal.reminder.voice.v1');
+      const call=async(text,n)=>JSON.parse(await rpc({callerIdentity:window.__peer.identity,payload:JSON.stringify({text,turn:n,id:String(n).padStart(32,'0')})}));
+      const start=test.reminders.length;
+      const first=await call('两分钟后提醒我喝水',913);
+      await call('两分钟后提醒我喝水',913);
+      const created=test.reminders.at(-1);
+      const delayed=await call('延后提醒喝水',914);
+      const cancelled=await call('取消提醒喝水',915);
+      return {first,delta:test.reminders.length-start,created,delayed,cancelled};
+    });
+    assert.match(reminderRpc.first.text,/已排入本机/);
+    assert.equal(reminderRpc.delta,1);
+    assert.match(reminderRpc.delayed.text,/已延后五分钟/);
+    assert.match(reminderRpc.cancelled.text,/已取消/);
+
     // --- Scenario 16: Lock-screen toggle propagates to native ---
     await page.locator('#btn-lock-call').click();
     assert.equal(await page.evaluate(() => window.__test.lockCallStates.at(-1)), true, 'Scenario 16: lock-screen call flag synced to native');

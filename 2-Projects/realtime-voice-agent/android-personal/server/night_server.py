@@ -579,7 +579,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "bad_length")
         if length <= 0:
             return self._error(400, "empty_body")
-        if length > (2048 if path == "/sync" else MAX_BODY_BYTES):
+        if length > (8192 if path == "/sync" else MAX_BODY_BYTES):
             return self._error(413, "body_too_large")
         raw = self.rfile.read(length)
         try:
@@ -588,7 +588,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "bad_json")
         if path == "/sync":
             try:
-                return self._send_json(200, self.link.sync(device, payload))
+                return self._send_json(200, self.link.sync(device, payload, self.publication))
             except ValueError:
                 return self._error(400, "invalid_snapshot")
         ok, reason, events = self._validate(payload)

@@ -1,5 +1,7 @@
 """Owner/device round trips against the HTTP and Unix listeners using two paired test devices."""
+import hashlib
 import http.client
+from pathlib import Path
 import json
 import os
 import socket
@@ -19,6 +21,54 @@ class UnixHTTP(http.client.HTTPConnection):
 
 
 class DeviceRoundTrip(unittest.TestCase):
+    def test_reminder_receipts_and_release_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            socket = os.path.join(tmp, 'owner.sock')
+            srv = Server(tmp, NIGHT_OWNER_SOCKET=socket)
+            self.addCleanup(srv.close)
+            body = dict(versionCode=1000021, phase='idle', muted=False, accent='#123456', appliedRevision=0, ack='')
+            def sync(items=None, watch=False, token=CRED):
+                payload = body if items is None else dict(body, reminderSync={'items':items,'watchRelease':watch})
+                status, raw, _ = srv.request('POST','/mobile/night/sync',json.dumps(payload).encode(),{'Authorization':'Bearer '+token})
+                return status, json.loads(raw)
+            def read_owner():
+                c = UnixHTTP(socket)
+                c.request('GET','/devices')
+                r = c.getresponse()
+                self.assertEqual(r.status,200)
+                result = {dev['device']:dev['reminders'] for dev in json.loads(r.read())['devices']}
+                c.close()
+                return result
+            self.assertEqual(sync()[1]['reminderSyncVersion'],1)
+            item = dict(id='rem_timer',title='两分钟喝水',updatedAt=10,triggerAtMs=200,status='scheduled_local')
+            self.assertEqual(sync([item])[0],200)
+            self.assertEqual(sync([dict(item,updatedAt=11,status='delivered')])[0],200)
+            self.assertEqual(sync([item])[0],200)
+            self.assertEqual(read_owner()['phone-01'][0]['status'],'delivered')
+            self.assertEqual(read_owner()['phone-02'],[])
+            self.assertEqual(sync([dict(item,status='acknowledged',updatedAt=12)])[0],200)
+            self.assertEqual(read_owner()['phone-01'],[dict(item,status='acknowledged',updatedAt=12)])
+            self.assertEqual(sync([dict(item,device='phone-02')])[0],400)
+            self.assertNotIn('releaseObservation',sync([],True)[1])
+            source = Path(srv.publish)
+            (source/'xiaoke-night-101.apk').write_bytes(b'test-artifact-A')
+            def observation(): return sync([],True)[1]['releaseObservation']
+            readings = [observation(),observation()]
+            (source/'xiaoke-night-102.apk').write_bytes(b'test-artifact-B')
+            readings += [observation(),observation()]
+            self.assertEqual([r['versionCode'] for r in readings],[101,101,102,102])
+            self.assertEqual(readings[2]['sha256'],hashlib.sha256(b'test-artifact-B').hexdigest())
+            self.assertNotIn('releaseObservation',sync([],False,CRED2)[1])
+            self.assertNotIn('releaseObservation',sync([],False)[1])
+            apk = os.environ.get('NIGHT_TEST_REAL_APK')
+            if apk:
+                import shutil
+                dest = source/'xiaoke-night-1000021.apk'
+                shutil.copyfile(apk,dest)
+                expected = hashlib.sha256(Path(apk).read_bytes()).hexdigest()
+                self.assertEqual(observation(),{'versionCode':1000021,'sha256':expected})
+                print('PASS isolated release observer read the test-signed Android package',expected)
+
     def test_device_sync_and_owner_controls(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=os.path.join(tmp,'owner.sock')

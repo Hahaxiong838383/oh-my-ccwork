@@ -73,6 +73,7 @@ final class NightSync {
         }
     }
 
+    private Context reminderContext;
     private final long versionCode;
     private final CredentialProvider credentials;
     private final NightSyncStore store;
@@ -128,6 +129,7 @@ final class NightSync {
                 new MainHandlerScheduler(),
                 createExecutor()
         );
+        reminderContext = context.getApplicationContext();
     }
 
     NightSync(long versionCode,
@@ -485,7 +487,14 @@ final class NightSync {
                     pendingAck
             );
 
-            final NightSyncClient.SyncResult rawResult = transport.send(bearer, request);
+            if (reminderContext != null) request.reminderSync = NightReminderManager.syncBatch(reminderContext, credHash);
+            NightSyncClient.SyncResult firstResult = transport.send(bearer, request);
+            // An older server after rollback still accepts the original snapshot.
+            if (request.reminderSync != null && firstResult != null && firstResult.httpStatus == 400) {
+                request.reminderSync = null;
+                firstResult = transport.send(bearer, request);
+            }
+            final NightSyncClient.SyncResult rawResult = firstResult;
             bearer = null;
 
             if (destroyed || pairingGen.get() != snapPairingGen || pageGen.get() != snapPageGen) {
@@ -607,6 +616,7 @@ final class NightSync {
             return;
         }
 
+        if (reminderContext != null) NightReminderManager.syncAccepted(reminderContext, credHash, request.reminderSync, resp);
         long prevAppliedRev = store.getAppliedRevision();
         boolean revChanged = resp.revision != prevAppliedRev;
         boolean accentPushed = false;

@@ -49,6 +49,7 @@ test('night devices bridge proxies fixed operations over Unix socket and normali
         revision: 3,
         appliedRevision: 2,
         lastSeen: 1795650000,
+        reminders:[{title:"喝水",status:"delivered",triggerAtMs:1795650100000}],
         events: [
           {kind: 'call_started', ts: 1795649950},
           {kind: 'accent_applied', ts: 1795649990},
@@ -105,6 +106,8 @@ test('night devices bridge proxies fixed operations over Unix socket and normali
   try {
     const listed = await getNightDevices(socketPath);
     assert.equal(listed.devices.length, 2);
+    assert.deepEqual(listed.devices[0].reminders,[{title:"喝水",status:"delivered",triggerAtMs:1795650100000}]);
+    assert.deepEqual(listed.devices[1].reminders,[]);
     assert.equal(listed.devices[0].device, 's24-ultra');
     assert.equal(listed.devices[0].accent, '#3B82F6');
     assert.equal(listed.devices[0].muted, false);

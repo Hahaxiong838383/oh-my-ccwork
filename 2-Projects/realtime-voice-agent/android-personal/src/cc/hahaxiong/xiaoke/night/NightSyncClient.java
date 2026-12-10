@@ -81,6 +81,7 @@ final class NightSyncClient {
         final String accent;
         final long appliedRevision;
         final String ack;
+        JSONObject reminderSync;
 
         SyncRequest(long versionCode, String phase, boolean muted, String accent,
                     long appliedRevision, String ack) {
@@ -112,6 +113,8 @@ final class NightSyncClient {
         final String accent; // null or "#RRGGBB"
         final SyncCommand command; // null or whitelisted command
         final boolean ignoredUnsupportedCommand;
+        boolean acceptsReminders;
+        String releaseState;
 
         SyncResponse(String device, long revision, String accent,
                      SyncCommand command, boolean ignoredUnsupportedCommand) {
@@ -327,6 +330,7 @@ final class NightSyncClient {
         obj.put("accent", req.accent);
         obj.put("appliedRevision", req.appliedRevision);
         obj.put("ack", req.ack);
+        if (req.reminderSync != null) obj.put("reminderSync", req.reminderSync);
         return obj.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -393,7 +397,14 @@ final class NightSyncClient {
                 }
             }
 
-            return new SyncResponse(device, revision, accent, command, ignoredUnsupported);
+            SyncResponse response = new SyncResponse(device, revision, accent, command, ignoredUnsupported);
+            response.acceptsReminders = json.optInt("reminderSyncVersion") == 1;
+            JSONObject obs = json.optJSONObject("releaseObservation");
+            if (response.acceptsReminders && obs != null && obs.optLong("versionCode") > 0
+                    && obs.optString("sha256").matches("[a-f0-9]{64}")) {
+                response.releaseState = obs.optLong("versionCode") + "/" + obs.optString("sha256");
+            }
+            return response;
         } catch (Throwable ignored) {
             return null;
         }

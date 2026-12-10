@@ -45,6 +45,7 @@ final class NightReminderManager {
         boolean exactAlarm = canScheduleExact(context);
         try {
             obj.put("granted", granted);
+            obj.put("watchRelease", prefs(context).getBoolean("watch_release", false));
             obj.put("dndActive", dnd);
             obj.put("exactAlarm", exactAlarm);
         } catch (Throwable ignored) { }
@@ -62,7 +63,11 @@ final class NightReminderManager {
         while (it.hasNext()) {
             String key = it.next();
             JSONObject item = map.optJSONObject(key);
-            if (item != null) arr.put(item);
+            if (item != null) {
+                item.remove("syncOwner");
+                item.remove("uploadedAt");
+                arr.put(item);
+            }
         }
         return arr.toString();
     }
@@ -72,6 +77,14 @@ final class NightReminderManager {
         try {
             JSONObject spec = new JSONObject(jsonStr == null ? "{}" : jsonStr);
             String id = spec.optString("id", "").trim();
+            if (id.matches("voice_[a-f0-9]{32}")) {
+                JSONObject existing = loadItems(context).optJSONObject(id);
+                if (existing != null) {
+                    String status = existing.optString("status");
+                    return res.put("ok", !"saved".equals(status) && !"permission_denied".equals(status))
+                            .put("id", id).put("status", status).put("triggerAtMs", existing.optLong("triggerAtMs"));
+                }
+            }
             if (id.isEmpty()) id = "rem_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
             String title = spec.optString("title", "小可提醒").trim();
             if (title.isEmpty()) title = "小可提醒";
@@ -95,7 +108,9 @@ final class NightReminderManager {
 
             JSONObject item = new JSONObject();
             item.put("id", id);
-            item.put("title", title);
+            item.put("title", title.substring(0, Math.min(80, title.length())));
+            String key = new SecureStore(context).loadKey();
+            if (SecureStore.isAcceptableKey(key)) item.put("syncOwner", NightSyncStore.sha256Hex(key.trim()));
             item.put("kind", kind);
             item.put("minutes", minutes);
             item.put("weekday", weekday);
@@ -162,14 +177,14 @@ final class NightReminderManager {
             }
             long nextTrigger = NightReminderLogic.computeCountdownTriggerMs(Math.max(1, minutes), System.currentTimeMillis());
             item.put("triggerAtMs", nextTrigger);
-            item.put("status", "snoozed");
+            boolean scheduled = scheduleAlarm(context, id, nextTrigger);
+            item.put("status", scheduled ? "snoozed" : "saved");
             item.put("updatedAt", System.currentTimeMillis());
             saveItem(context, id, item);
-            scheduleAlarm(context, id, nextTrigger);
-
-            res.put("ok", true);
+            res.put("ok", scheduled);
+            if (!scheduled) res.put("message", "已保存延后时间，本机未确认排程。");
             res.put("id", id);
-            res.put("status", "snoozed");
+            res.put("status", item.getString("status"));
             res.put("triggerAtMs", nextTrigger);
         } catch (Throwable t) {
             try { res.put("ok", false); res.put("status", "error"); } catch (Throwable ignored) { }
@@ -184,11 +199,9 @@ final class NightReminderManager {
             cancelNotification(context, id);
             JSONObject map = loadItems(context);
             JSONObject item = map.optJSONObject(id);
-            if (item != null) {
-                item.put("status", "cancelled");
-                item.put("updatedAt", System.currentTimeMillis());
-                saveItem(context, id, item);
-            }
+            if (item == null) return res.put("ok", false).put("status", "not_found");
+            item.put("status", "cancelled");
+            saveItem(context, id, item);
             res.put("ok", true);
             res.put("id", id);
             res.put("status", "cancelled");
@@ -202,14 +215,23 @@ final class NightReminderManager {
         JSONObject res = new JSONObject();
         try {
             cancelNotification(context, id);
+            if (id.startsWith("sub_")) {
+                JSONObject subs = loadSubs(context);
+                JSONObject sub = subs.optJSONObject(id.substring(4));
+                if (sub == null || !sub.has("notificationState")) return res.put("ok", false).put("status", "not_found");
+                sub.put("acknowledgedState", sub.getString("notificationState"));
+                sub.put("status", "acknowledged");
+                prefs(context).edit().putString(KEY_SUBS, subs.toString()).apply();
+                JSONObject entry = loadItems(context).optJSONObject(id);
+                if (entry != null) { entry.put("status", "acknowledged"); saveItem(context, id, entry); }
+                return res.put("ok", true).put("id", id).put("status", "acknowledged");
+            }
             JSONObject map = loadItems(context);
             JSONObject item = map.optJSONObject(id);
-            if (item != null) {
-                item.put("status", "acknowledged");
-                item.put("acknowledgedAt", System.currentTimeMillis());
-                item.put("updatedAt", System.currentTimeMillis());
-                saveItem(context, id, item);
-            }
+            if (item == null) return res.put("ok", false).put("status", "not_found");
+            item.put("status", "acknowledged");
+            item.put("acknowledgedAt", System.currentTimeMillis());
+            saveItem(context, id, item);
             res.put("ok", true);
             res.put("id", id);
             res.put("status", "acknowledged");
@@ -232,6 +254,8 @@ final class NightReminderManager {
             String targetDevice = ev.optString("target_device", "").trim();
             String thisDevice = localDeviceId(context);
 
+            if (subId.isEmpty() || targetDevice.isEmpty() || !targetDevice.equals(thisDevice))
+                return res.put("ok", false).put("status", "ignored_other_device");
             JSONObject subs = loadSubs(context);
             JSONObject record = subs.optJSONObject(subId);
             if (record == null) record = new JSONObject();
@@ -241,6 +265,9 @@ final class NightReminderManager {
             NightReminderLogic.SubscriptionAction decision = NightReminderLogic.evaluateSubscription(
                     prevState, state, subscribed, targetDevice, thisDevice, dnd);
 
+            if (decision == NightReminderLogic.SubscriptionAction.IGNORED_WRONG_DEVICE) {
+                res.put("ok", false); res.put("status", "ignored_other_device"); return res;
+            }
             if (!state.isEmpty() && subscribed) {
                 record.put("lastTrustedState", state);
             }
@@ -253,21 +280,31 @@ final class NightReminderManager {
                 if (!hasNotificationPermission(context)) {
                     status = "permission_denied";
                 } else {
-                    postNotification(context, "sub_" + subId, title, message, false);
-                    status = "delivered";
-                    notified = true;
+                    record.put("notificationState", state);
+                    notified = postNotification(context, "sub_" + subId, title, message, false);
+                    status = notified ? "delivered" : "permission_denied";
                 }
             } else if (decision == NightReminderLogic.SubscriptionAction.DEFERRED_DND) {
                 if (hasNotificationPermission(context)) {
-                    postNotification(context, "sub_" + subId, title, message + "（勿扰静默通知）", true);
+                    record.put("notificationState", state);
+                    notified = postNotification(context, "sub_" + subId, title, message + "（勿扰静默通知）", true);
                 }
-                status = "deferred_dnd";
+                status = notified ? "deferred_dnd" : "permission_denied";
             } else if (decision == NightReminderLogic.SubscriptionAction.IGNORED_UNSUBSCRIBED) {
+                record.remove("lastTrustedState");
                 status = "unsubscribed";
             } else if (decision == NightReminderLogic.SubscriptionAction.IGNORED_WRONG_DEVICE) {
                 status = "ignored_other_device";
             } else {
                 status = "unchanged";
+            }
+            if ("delivered".equals(status) || "deferred_dnd".equals(status) && hasNotificationPermission(context)) {
+                JSONObject item = new JSONObject();
+                String id = "sub_" + subId;
+                item.put("id", id).put("title", title).put("kind", "subscription").put("status", status)
+                        .put("triggerAtMs", System.currentTimeMillis()).put("deliveredAt", System.currentTimeMillis())
+                        .put("syncOwner", prefs(context).getString("sync_owner", ""));
+                saveItem(context, id, item);
             }
             record.put("status", status);
             subs.put(subId, record);
@@ -291,16 +328,18 @@ final class NightReminderManager {
         JSONObject item = map.optJSONObject(id);
         if (item == null) return;
         String currentStatus = item.optString("status", "");
-        if ("cancelled".equals(currentStatus) || "acknowledged".equals(currentStatus)) {
+        if ("cancelled".equals(currentStatus) || (!"weekly".equals(item.optString("kind"))
+                && ("delivered".equals(currentStatus) || "acknowledged".equals(currentStatus)))) {
             return;
         }
         String title = item.optString("title", "小可提醒");
+        if (System.currentTimeMillis() < item.optLong("triggerAtMs")) return; // obsolete delivery after a snooze or a weekly reschedule
         boolean silent = isDndActive(context);
         if (hasNotificationPermission(context)) {
-            postNotification(context, id, title, "到点提醒" + (silent ? "（勿扰静默）" : ""), silent);
+            boolean posted = postNotification(context, id, title, "到点提醒" + (silent ? "（勿扰静默）" : ""), silent);
             try {
-                item.put("status", "delivered");
-                item.put("deliveredAt", System.currentTimeMillis());
+                item.put("status", posted ? "delivered" : "permission_denied");
+                if (posted) item.put("deliveredAt", System.currentTimeMillis());
                 if ("weekly".equals(item.optString("kind"))) {
                     int weekday = item.optInt("weekday", 5);
                     int[] hm = NightReminderLogic.parseHourMinute(item.optString("time", "20:00"));
@@ -327,7 +366,8 @@ final class NightReminderManager {
             JSONObject item = map.optJSONObject(id);
             if (item == null) continue;
             String st = item.optString("status", "");
-            if ("scheduled_local".equals(st) || "snoozed".equals(st)) {
+            if ("scheduled_local".equals(st) || "snoozed".equals(st) || ("weekly".equals(item.optString("kind"))
+                    && ("delivered".equals(st) || "acknowledged".equals(st)))) {
                 long triggerAt = item.optLong("triggerAtMs", 0L);
                 if (triggerAt > now) {
                     scheduleAlarm(context, id, triggerAt);
@@ -344,6 +384,60 @@ final class NightReminderManager {
                 }
             }
         }
+    }
+
+    static synchronized void watchRelease(Context context, boolean enabled) {
+        SharedPreferences p = prefs(context);
+        if (p.getBoolean("watch_release", false) == enabled) return;
+        JSONObject subs = loadSubs(context);
+        subs.remove("private-release");
+        cancelNotification(context, "sub_private-release");
+        if (!enabled) cancel(context, "sub_private-release");
+        p.edit().putBoolean("watch_release", enabled).putString(KEY_SUBS, subs.toString()).apply();
+    }
+
+    // Only records created under the authenticated pairing are eligible. Older local reminders stay local.
+    static synchronized JSONObject syncBatch(Context context, String owner) {
+        SharedPreferences p = prefs(context);
+        if (!owner.equals(p.getString("sync_owner", "")) || !p.getBoolean("sync_supported", false)) return null;
+        JSONObject map = loadItems(context);
+        JSONArray items = new JSONArray();
+        try {
+            Iterator<String> ids = map.keys();
+            while (ids.hasNext() && items.length() < 4) {
+                JSONObject item = map.optJSONObject(ids.next());
+                if (item == null || !owner.equals(item.optString("syncOwner"))
+                        || item.optLong("uploadedAt", -1) == item.optLong("updatedAt")) continue;
+                items.put(new JSONObject(item, new String[]{"id","updatedAt","title","status","triggerAtMs"}));
+            }
+            return new JSONObject().put("items", items).put("watchRelease", p.getBoolean("watch_release", false));
+        } catch (Exception ignored) { return null; }
+    }
+
+    static synchronized void syncAccepted(Context context, String owner, JSONObject sent, NightSyncClient.SyncResponse response) {
+        SharedPreferences p = prefs(context);
+        String previousOwner = p.getString("sync_owner", "");
+        if (!previousOwner.isEmpty() && !owner.equals(previousOwner)) watchRelease(context, false);
+        p.edit().putString("sync_owner", owner).putString(KEY_DEVICE_ID, response.device)
+                .putBoolean("sync_supported", response.acceptsReminders).apply();
+        if (!response.acceptsReminders || sent == null) return;
+        try {
+            JSONObject map = loadItems(context);
+            JSONArray items = sent.getJSONArray("items");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject entry = items.getJSONObject(i);
+                JSONObject original = map.optJSONObject(entry.getString("id"));
+                if (original != null && owner.equals(original.optString("syncOwner")))
+                    original.put("uploadedAt", entry.getLong("updatedAt"));
+            }
+            if (items.length() > 0) p.edit().putString(KEY_ITEMS, map.toString()).apply();
+            if (sent.optBoolean("watchRelease") && p.getBoolean("watch_release", false) && response.releaseState != null) {
+                String state = response.releaseState;
+                handleSubscriptionEvent(context, new JSONObject().put("id", "private-release").put("state", state)
+                        .put("target_device", response.device).put("title", "小可私人版更新")
+                        .put("message", "发布目录出现版本 " + state.split("/")[0]).toString());
+            }
+        } catch (Exception ignored) { /* Keep unsent records pending. */ }
     }
 
     private static boolean hasNotificationPermission(Context context) {
@@ -410,6 +504,7 @@ final class NightReminderManager {
 
     private static PendingIntent alarmPendingIntent(Context context, String id) {
         Intent intent = new Intent(context, NightReminderReceiver.class)
+                .setData(android.net.Uri.fromParts("night-reminder", id, null))
                 .setAction(NightReminderReceiver.ACTION_FIRE)
                 .putExtra(NightReminderReceiver.EXTRA_ID, id);
         return PendingIntent.getBroadcast(
@@ -419,9 +514,9 @@ final class NightReminderManager {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private static void postNotification(Context context, String id, String title, String body, boolean silent) {
+    private static boolean postNotification(Context context, String id, String title, String body, boolean silent) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm == null) return;
+        if (nm == null) return false;
         String channelId = silent ? CHANNEL_SILENT : CHANNEL_ALERT;
         if (nm.getNotificationChannel(channelId) == null) {
             NotificationChannel ch = new NotificationChannel(
@@ -431,6 +526,7 @@ final class NightReminderManager {
             if (silent) ch.setSound(null, null);
             nm.createNotificationChannel(ch);
         }
+        if (nm.getNotificationChannel(channelId).getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
         int notifId = notificationIdFor(id);
         Intent openIntent = new Intent(context, NightHostActivity.class)
                 .setAction(Intent.ACTION_MAIN)
@@ -438,12 +534,14 @@ final class NightReminderManager {
         PendingIntent contentPi = PendingIntent.getActivity(context, notifId, openIntent, PendingIntent.FLAG_IMMUTABLE);
 
         Intent ackIntent = new Intent(context, NightReminderReceiver.class)
+                .setData(android.net.Uri.fromParts("night-reminder", id, null))
                 .setAction(NightReminderReceiver.ACTION_ACK)
                 .putExtra(NightReminderReceiver.EXTRA_ID, id);
         PendingIntent ackPi = PendingIntent.getBroadcast(
                 context, notifId + 1, ackIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         Intent snoozeIntent = new Intent(context, NightReminderReceiver.class)
+                .setData(android.net.Uri.fromParts("night-reminder", id, null))
                 .setAction(NightReminderReceiver.ACTION_SNOOZE)
                 .putExtra(NightReminderReceiver.EXTRA_ID, id);
         PendingIntent snoozePi = PendingIntent.getBroadcast(
@@ -457,12 +555,13 @@ final class NightReminderManager {
                 .setContentIntent(contentPi)
                 .addAction(new Notification.Action.Builder(null, "知道了", ackPi).build())
                 .addAction(new Notification.Action.Builder(null, "延后 5 分钟", snoozePi).build());
-        nm.notify(notifId, builder.build());
+        nm.notify(id, notifId, builder.build());
+        return true;
     }
 
     private static void cancelNotification(Context context, String id) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null) nm.cancel(notificationIdFor(id));
+        if (nm != null) { nm.cancel(id, notificationIdFor(id)); nm.cancel(notificationIdFor(id)); }
     }
 
     private static int notificationIdFor(String id) {
@@ -476,11 +575,7 @@ final class NightReminderManager {
     private static String localDeviceId(Context context) {
         SharedPreferences p = prefs(context);
         String id = p.getString(KEY_DEVICE_ID, "");
-        if (id == null || id.isEmpty()) {
-            id = "s24-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-            p.edit().putString(KEY_DEVICE_ID, id).apply();
-        }
-        return id;
+        return id == null ? "" : id;
     }
 
     private static JSONObject loadItems(Context context) {
@@ -502,6 +597,10 @@ final class NightReminderManager {
     private static void saveItem(Context context, String id, JSONObject item) {
         JSONObject map = loadItems(context);
         try {
+            JSONObject prior = map.optJSONObject(id);
+            long version = System.currentTimeMillis();
+            if (prior != null) version = Math.max(version, prior.optLong("updatedAt") + 1);
+            item.put("updatedAt", version);
             map.put(id, item);
             prefs(context).edit().putString(KEY_ITEMS, map.toString()).apply();
         } catch (Throwable ignored) { }

@@ -40,6 +40,7 @@ export interface DeviceSnapshot {
   revision: number | null;
   appliedRevision: number | null;
   lastSeen: number;
+  reminders: {title: string; status: string; triggerAtMs: number}[];
   events: DeviceEvent[];
   command: DeviceCommand | null;
 }
@@ -165,6 +166,9 @@ function normalizeDevice(raw: unknown): DeviceSnapshot | null {
     revision: asNonNegInt(item.revision),
     appliedRevision: asNonNegInt(item.appliedRevision),
     lastSeen,
+    reminders: Array.isArray(item.reminders) ? item.reminders.slice(0, 32).flatMap((r) =>
+      r && typeof r.title === 'string' && typeof r.status === 'string' && Number.isSafeInteger(r.triggerAtMs)
+        ? [{title:r.title.slice(0, 80), status:r.status.slice(0, 32), triggerAtMs:r.triggerAtMs}] : []) : [],
     events: normalizeEvents(item.events),
     command: normalizeCommand(item.command),
   };

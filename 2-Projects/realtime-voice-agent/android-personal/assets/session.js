@@ -830,6 +830,23 @@
       return JSON.stringify(calendarVoice?.handle(req.text,req.id)||{handled:true,text:'手机日历入口暂不可用。',active:false});
     });
     s.calendarVoice=calendarVoice;
+    room.registerRpcMethod('personal.reminder.voice.v1',async ({callerIdentity,payload})=>{
+      const peer=s.peer||s.textPeer;
+      if(!valid(s)||!s.ready||s.reconnecting||!worker(peer)||callerIdentity!==peer.identity ||
+        room.remoteParticipants.get(callerIdentity)?.sid!==peer.sid || typeof payload!=='string' || payload.length>1500)
+        throw Error('无效私人提醒会话');
+      const req=JSON.parse(payload);
+      if(typeof req.text!=='string'||req.text.length>400||!/^[a-f0-9]{32}$/.test(req.id) ||
+        !Number.isSafeInteger(req.turn)||req.turn<=0)throw Error('无效提醒请求');
+      if(s.reminderPeer===peer.sid && req.turn<=s.reminderTurn){
+        if(req.turn===s.reminderTurn && req.id===s.reminderId)return s.reminderReply;
+        throw Error('这条提醒操作属于已经结束的轮次');
+      }
+      const response=window.NightReminderVoice.handle(req.text,req.id,window.NightTools,audioRoute.headsetConnected);
+      s.reminderPeer=peer.sid;s.reminderTurn=req.turn;s.reminderId=req.id;s.reminderReply=JSON.stringify(response);
+      if(response.handled)window.dispatchEvent(new Event('night-reminders-change'));
+      return s.reminderReply;
+    });
     room.registerRpcMethod('personal.calendar.v1', async ({callerIdentity,payload}) => {
       const peer = s.peer || s.textPeer;
       if (!valid(s) || !s.ready || s.reconnecting || !worker(peer) || callerIdentity !== peer.identity ||
@@ -1001,6 +1018,16 @@
     const peer = s?.textPeer || s?.peer;
     if (!s || !peer || s.textPending || s.reconnecting) return false;
     const text = String(rawText || '').trim();
+    if(!s.pendingImage && window.NightReminderVoice && window.NightTools) {
+      const response=window.NightReminderVoice.handle(text,opts.requestId||uid(),window.NightTools,false);
+      if(response.handled){
+        s.calendarVoice?.clear();
+        show({mine:text,reply:response.text,sources:null,textPending:false});
+        const input=document.getElementById('text-input');if(input)input.value='';
+        window.dispatchEvent(new Event('night-reminders-change'));
+        return true;
+      }
+    }
     if(!s.pendingImage && s.calendarVoice){
       const calendar=s.calendarVoice.handle(text,opts.requestId||uid());
       if(calendar.handled){

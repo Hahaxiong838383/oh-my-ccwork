@@ -253,6 +253,11 @@ public final class NightBridge {
     }
 
     @JavascriptInterface
+    public void watchPrivateRelease(final boolean enabled) {
+        if (host.pageTrusted()) NightReminderManager.watchRelease(host, enabled);
+    }
+
+    @JavascriptInterface
     public void setDndQuiet(final boolean quiet) {
         if (!host.pageTrusted()) return;
         NightReminderManager.setDndQuiet(host, quiet);

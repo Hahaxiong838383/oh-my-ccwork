@@ -222,6 +222,7 @@
       if (permEl) {
         if (h && typeof h.notificationPermissionStatus === 'function') {
           const st = safeJsonParse(h.notificationPermissionStatus(), {});
+          if (get('watch-private-release')) get('watch-private-release').checked = !!st.watchRelease;
           permEl.textContent = st.granted
             ? (st.dndActive ? '通知已开启（当前系统勿扰模式）' : '系统通知已开启，支持锁屏/离线触发')
             : '系统通知权限未开启，排入本机前请先允许通知';
@@ -376,6 +377,7 @@
     });
     panel.addEventListener('click', ev => ev.stopPropagation());
 
+    get('watch-private-release')?.addEventListener('change', e => global.NightHost?.watchPrivateRelease?.(e.target.checked));
     get('opt-barge-tap')?.addEventListener('change', e => global.Voice?.setBargeMode?.(e.target.checked ? 'tap' : 'natural'));
     get('opt-night-whisper')?.addEventListener('change', e => global.Voice?.setNightMode?.(e.target.checked));
     get('opt-lock-call')?.addEventListener('change', e => global.Voice?.setLockScreenCall?.(e.target.checked));

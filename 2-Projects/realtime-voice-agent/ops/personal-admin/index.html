@@ -410,6 +410,11 @@ function renderDeviceDetail(d,forceColor){
   el('devFacts').replaceChildren();
   addFact(el('devFacts'),'设备标识',d.device);
   addFact(el('devFacts'),'App 版本',d.versionCode!==null&&d.versionCode!==''?'versionCode '+d.versionCode:'未知（旧诊断记录）');
+  const reminderLabels={saved:'已保存',scheduled_local:'本机已排程',permission_denied:'缺通知权限',delivered:'已投递',snoozed:'已延后',cancelled:'已取消',acknowledged:'已确认',deferred_dnd:'勿扰静默'};
+  for(const item of d.reminders||[]){
+    const due=item.triggerAtMs ? ' · '+fmtEpoch(Math.floor(item.triggerAtMs/1000)) : '';
+    addFact(el('devFacts'),'提醒 · '+item.title,(reminderLabels[item.status]||'状态待确认')+due);
+  }
   addFact(el('devFacts'),'最近在线 / 最后上报',hasRealtime?fmtEpoch(d.lastSeen)+'（'+fmtRel(d.lastSeen)+'）':'尚无实时状态（可能未安装新版本）');
   if(releaseComparison(d))addFact(el('devFacts'),'发布通道版本',releaseComparison(d));
   addFact(el('devFacts'),'最新通话阶段',fmtPhase(d.phase,hasRealtime));
