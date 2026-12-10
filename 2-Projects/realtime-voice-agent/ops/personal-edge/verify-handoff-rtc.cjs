@@ -1,11 +1,11 @@
 // Three HTTPS browser clients, the private ticket service, a real LiveKit SFU, the Rust room Worker
 // and the bundled Brain. All traffic and credentials belong to this disposable loopback run.
 const assert=require('node:assert/strict');
-const {randomBytes}=require('node:crypto');
+const {randomBytes,createHash,X509Certificate}=require('node:crypto');
 const {mkdtempSync,writeFileSync,readFileSync,rmSync,openSync,closeSync}=require('node:fs');
 const {spawn,execFileSync}=require('node:child_process');
 const http=require('node:http'),https=require('node:https'),net=require('node:net');
-const {join,resolve}=require('node:path');
+const {join,resolve,sep,extname}=require('node:path');
 const {tmpdir}=require('node:os');
 const {DatabaseSync}=require('node:sqlite');
 const {setTimeout:delay}=require('node:timers/promises');
@@ -14,8 +14,10 @@ const edgeDir=__dirname,webDir=resolve(edgeDir,'../../web/personal');
 const artifact=key=>{assert.ok(process.env[key],key+' is required');return resolve(process.env[key]);};
 const livekit=artifact('LIVEKIT_SERVER'),binary=artifact('PERSONAL_WORKER_BIN'),brainBundle=artifact('PERSONAL_BRAIN_BUNDLE'),sdk=artifact('LIVEKIT_UMD');
 const nightAudio = process.argv.includes('--night-audio');
+const apkHandoff = process.argv.includes('--apk-handoff');
+const withSpeech = nightAudio || apkHandoff;
 let speechProfile;
-if (nightAudio) {
+if (withSpeech) {
   const config=JSON.parse(readFileSync(artifact('PERSONAL_PROVIDERS_FILE'),'utf8'));
   const profiles=['asr','tts'].map(kind=>config.profiles.find(p=>p.kind===kind && p.id===config.active[kind]));
   assert.deepEqual(profiles.map(p=>p?.driver),['doubao_asr','xfyun_tts']);
@@ -52,14 +54,23 @@ async function main(){
   // The production Brain route is fixed. Leave a pre-existing service alone.
   const probe=net.createServer();await bind(probe,8080);await new Promise(done=>probe.close(done));
   const rtcPort=await port(),media=await port(),ticketPort=await port();
-  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(dir,'tls.key'),'-out',join(dir,'tls.crt'),'-days','1','-subj','/CN=localhost'],{stdio:'ignore'});
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(dir,'tls.key'),'-out',join(dir,'tls.crt'),'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,DNS:pa.hahaxiong.cc,IP:127.0.0.1'],{stdio:'ignore'});
   const paths={'/talk/':'index.html','/talk/voice.js':'voice.js','/talk/handoff.js':'handoff.js','/talk/style.css':'style.css'};
+  const apkAssets=apkHandoff?{previous:artifact('APK_PREVIOUS_ASSETS'),candidate:artifact('APK_CANDIDATE_ASSETS')}:{};
+  const mime={'.js':'application/javascript','.css':'text/css','.html':'text/html; charset=utf-8','.png':'image/png','.json':'application/json'};
   function route(req,res){
     const path=new URL(req.url,'http://localhost').pathname;
+    const apk=apkHandoff && path.match(/^\/night-app\/(previous|candidate)\/(.+)$/);
+    if(apk){
+      const directory=apkAssets[apk[1]],file=resolve(directory,decodeURIComponent(apk[2]));
+      if(!file.startsWith(directory+sep)){res.writeHead(404);res.end();return;}
+      let content;try{content=readFileSync(file);}catch{res.writeHead(404);res.end();return;}
+      res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','X-Fixture-Id':testId});res.end(content);return;
+    }
     if(paths[path]||path==='/talk/livekit.js'){
       const file=paths[path]?join(webDir,paths[path]):sdk;
       res.setHeader('Content-Type',path.endsWith('.js')?'application/javascript':path.endsWith('.css')?'text/css':'text/html; charset=utf-8');
-      res.end(readFileSync(file));return;
+      res.setHeader('X-Fixture-Id',testId);res.end(readFileSync(file));return;
     }
     const isEdge=path.startsWith('/api/voice');
     const forward=http.request({host:'127.0.0.1',port:isEdge?ticketPort:rtcPort,path:req.url,method:req.method,headers:req.headers},up=>{
@@ -80,7 +91,7 @@ async function main(){
   }
   const internal=http.createServer(route),site=https.createServer({key:readFileSync(join(dir,'tls.key')),cert:readFileSync(join(dir,'tls.crt'))},route);
   servers.push(internal,site);for(const s of servers)s.on('upgrade',upgrade);
-  const workerPort=await bind(internal),webPort=await bind(site),origin='https://127.0.0.1:'+webPort;
+  const workerPort=await bind(internal),webPort=await bind(site,apkHandoff?8666:0),origin=apkHandoff?'https://pa.hahaxiong.cc:8666':'https://127.0.0.1:'+webPort;
   writeFileSync(join(dir,'lk.keys'),'fixture-issuer: '+issuer+'\nfixture-worker: '+worker+'\n',{mode:0o600});
   writeFileSync(join(dir,'rtc.yml'),`port: ${rtcPort}
 bind_addresses: ["127.0.0.1"]
@@ -132,13 +143,13 @@ await import(pathToFileURL(process.argv[1]).href);`;
     BRAIN_CONSOLE_KEY_FILE:join(dir,'admin.key'),BRAIN_UPSTREAM_BASE_URL:'https://fixture.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'fixture',PERSONAL_HANDOFF_ENABLED:'1'});
   await until(async()=>(await fetch('http://127.0.0.1:8080/health')).ok,'Brain startup');
   async function startWorker(){
-  const execWorker = nightAudio ? ['python3','-c',
+  const execWorker = withSpeech ? ['python3','-c',
     "import os,sys;fd=os.memfd_create('selected-speech');f=os.fdopen(fd,'wb',closefd=False);f.write(sys.stdin.buffer.read());f.close();os.set_inheritable(fd,True);os.environ['PERSONAL_PROVIDERS_FILE']='/proc/self/fd/'+str(fd);os.execv('/worker',['/worker'])"] : ['/worker'];
-  child('worker','docker',['run',...(nightAudio?['-i']:[]),'--rm','--name',testId,'--network','host','--add-host','personal-brain:127.0.0.1','--read-only','--tmpfs','/tmp',
+  child('worker','docker',['run',...(withSpeech?['-i']:[]),'--rm','--name',testId,'--network','host','--add-host','personal-brain:127.0.0.1','--read-only','--tmpfs','/tmp',
     '--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000','-v',binary+':/worker:ro',
     '-v',(process.env.FLOOR_VAD_MODEL || resolve(edgeDir,'../../rust-worker/assets/silero_vad.onnx'))+':/fixture-vad.onnx:ro','-e','VAD_MODEL_PATH=/fixture-vad.onnx',
     ...Object.keys({LIVEKIT_URL:0,LIVEKIT_API_KEY:0,LIVEKIT_API_SECRET:0,AGENT_NAME:0,PERSONAL_HANDOFF_ENABLED:0,PERSONAL_OWNER_ID:0,LLM_BASE_URL:0,LLM_API_KEY:0,LLM_MODEL:0,WORKER_MAX_JOBS:0}).flatMap(k=>['-e',k]),
-    ...(nightAudio?['-e','AGENT_GREETING_ENABLED=0']:[]),
+    ...(withSpeech?['-e','AGENT_GREETING_ENABLED=0']:[]),
     process.env.FLOOR_TEST_IMAGE || 'docker.m.daocloud.io/library/python:3.12-slim',...execWorker],{
     LIVEKIT_URL:'ws://127.0.0.1:'+workerPort,LIVEKIT_API_KEY:'fixture-worker',LIVEKIT_API_SECRET:worker,AGENT_NAME:'personal-xiaoke',
     PERSONAL_HANDOFF_ENABLED:'1',PERSONAL_OWNER_ID:'owner',LLM_BASE_URL:'http://personal-brain:8080/v1',LLM_API_KEY:brainKey,LLM_MODEL:'personal-brain',WORKER_MAX_JOBS:'2'},speechProfile);
@@ -148,10 +159,18 @@ await import(pathToFileURL(process.argv[1]).href);`;
   db=new DatabaseSync(join(dir,'profile.sqlite'));
   async function lists(body){const res=await fetch('http://127.0.0.1:8080/internal/console/lists',{method:body?'POST':'GET',headers:{authorization:'Bearer '+admin,'content-type':'application/json'},body:body&&JSON.stringify(body)});assert.ok(res.ok);return res.json();}
   const list1=(await lists({name:'测试单'})).list.id,list2=(await lists({name:'测试单'})).list.id;
-  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage','--autoplay-policy=no-user-gesture-required']});
+  const publicKey=new X509Certificate(readFileSync(join(dir,'tls.crt'))).publicKey.export({type:'spki',format:'der'});
+  const fixturePin=createHash('sha256').update(publicKey).digest('base64');
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage','--autoplay-policy=no-user-gesture-required',
+    ...(apkHandoff?['--no-proxy-server','--host-resolver-rules=MAP pa.hahaxiong.cc 127.0.0.1','--ignore-certificate-errors-spki-list='+fixturePin]:[])]});
   const tabs=await Promise.all(Object.keys(deviceKeys).map(async id=>{
-    const p=await browser.newPage({ignoreHTTPSErrors:true});await p.goto(origin+'/talk/');await p.locator('#device').fill(deviceKeys[id]);return p;
+    const p=await browser.newPage({ignoreHTTPSErrors:true});const pageResponse=await p.goto(origin+'/talk/');assert.equal(await pageResponse.headerValue('x-fixture-id'),testId);await p.locator('#device').fill(deviceKeys[id]);return p;
   }));
+  if(apkHandoff){
+    await require('./verify-apk-handoff.cjs')({browser,origin,ticketPort,deviceKeys,web:tabs[1],standby:tabs[2],lists,
+      testId,audioDir:artifact('APK_HANDOFF_AUDIO_DIR')});
+    return;
+  }
   const [phone,...standby]=tabs;
   if(nightAudio){
     await require('./verify-night-call.cjs')(phone,artifact('NIGHT_RTC_AUDIO_DIR'));

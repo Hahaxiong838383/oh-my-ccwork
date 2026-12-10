@@ -1,0 +1,100 @@
+{
+  "scope": "personal-voice",
+  "published_at": "2026-12-10T12:06:10+00:00",
+  "sampled_at": "2026-12-10T12:06:40+00:00",
+  "deployments": {
+    "s24-night-apk": {
+      "source_commit": "29ad10349d8aa2e6ee70b3a86792c0b051c7f702",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.22",
+      "sha256": "414b388309409b22763a108eb7e1aa2f27ab1d643fac45cf5623ad09976daab4",
+      "files": {
+        "xiaoke-night-1000022.apk": "414b388309409b22763a108eb7e1aa2f27ab1d643fac45cf5623ad09976daab4"
+      },
+      "versionCode": 1000022,
+      "versionName": "V1.0.22",
+      "packageName": "cc.hahaxiong.xiaoke.night",
+      "publicDownloadBytes": 1166981,
+      "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+      "previousPublicSha256": "7d5baa3572f914bd8e82fbe069a7259960107e1cdbf7e4d23a72e1ab42aee2e1"
+    }
+  },
+  "acceptance": {
+    "packageManagerUpgrade": {
+      "api": 34,
+      "installer": "adb install -r on dedicated emulator",
+      "versions": [
+        1000021,
+        1000022
+      ],
+      "sha256": "414b388309409b22763a108eb7e1aa2f27ab1d643fac45cf5623ad09976daab4",
+      "sameFirstInstallAndUid": true,
+      "retainedPermissions": [
+        "POST_NOTIFICATIONS",
+        "RECORD_AUDIO"
+      ]
+    },
+    "previousAndNewCertificateMatch": true,
+    "apkAssetCountsCheckedByteForByte": {
+      "1000021": 85,
+      "1000022": 90
+    },
+    "rtcHandoff": {
+      "environment": "Isolated SFU, ticket, production Rust Worker and Brain bundle, real selected cloud ASR/TTS. Chromium runs extracted APK assets. Native bridge and microphone simulated.",
+      "passed": [
+        "PASS V1.0.21 voice and remote PCM with handoff enabled; cancel leaves the call running; occupied legacy retry leaves the web conversation intact",
+        "PASS V1.0.22 APK accepts an explicit web handoff, creates a list by voice, plays its reply, releases to the web and appends once to the same list ID; the two inactive clients have no playing remote track"
+      ],
+      "concurrentRegression": [
+        "PASS private RTC note save: draft and failed write have no receipt; only the committed note ID reaches the client; read produces no new receipt",
+        "PASS real LiveKit, compiled Rust Worker, three Chromium pages: explicit consent, race, old RTC disconnect, single new Worker, selected list readback and empty standby history",
+        "PASS former device rejoined the SFU using its original unexpired ticket; old dispatch denied, zero serving participants",
+        "PASS killed the active Worker; explicit takeover closed the original SFU room, fenced its Brain and resumed the same list through a replacement Worker"
+      ]
+    },
+    "legacyMetadataBackedUp": true,
+    "runtimeComponentsResampled": 13,
+    "changedComponents": [
+      "s24-night-apk"
+    ],
+    "handsetEvents": {
+      "asOf": "2026-12-10T12:08:11+00:00",
+      "cutover": "2026-12-10T12:06:10+00:00",
+      "paired": 1,
+      "snapshotVersions": [
+        {
+          "version": 1000021,
+          "count": 1,
+          "lastSeen": "2026-12-10T11:58:10+00:00"
+        }
+      ],
+      "v21PreviousSevenDays": {
+        "events": 187,
+        "byKind": {
+          "call_end": 7,
+          "call_start": 7,
+          "connected": 7,
+          "mic_on": 7,
+          "rx_audio": 7,
+          "rx_caption": 110,
+          "spoken_interrupt": 10,
+          "tx_caption": 32
+        },
+        "latestOccurrence": "2026-12-10T11:58:10+00:00",
+        "latestReceipt": "2026-12-10T11:58:12+00:00"
+      },
+      "v22SinceRelease": {
+        "events": 0,
+        "byKind": {},
+        "latestOccurrence": null,
+        "latestReceipt": null
+      }
+    },
+    "liveHandoffEnabled": false
+  },
+  "pending": [
+    "S24 natural use of 1000022, system installer and notification display, actual speaker and headphone feedback",
+    "Enable coordinated handoff after the paired phone reports the new client, then verify the public two-device path",
+    "Private visual and map providers, authorized real home targets and a personal test recipient"
+  ],
+  "evidence_index": "artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-apk-release/index.json"
+}
