@@ -57,6 +57,7 @@ pub struct SttConfig {
     /// 且大模型热词=prompt 注入无权重概念,词多即稀释(2026-08-18 剂量实验:3 词能翻
     /// 声母、20 词不能)——一遍链路只配核心短词;二遍(nonstream)链路升 5000 词。
     pub hotwords: Vec<String>,
+    pub spelling_context: Option<String>,
     /// 火山控制台热词词表 ID。⚠️ 2026-08-18 A/B 实证:bigmodel 与 bigmodel_async
     /// 两端点、一遍与二遍两模式下均零生效(直传阳性对照可翻/词表不可),疑火山侧
     /// 账号/端点缺陷,待工单。字段保留:None=不传,修复后填 env 即启用。
@@ -119,6 +120,7 @@ impl SttConfig {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
+            spelling_context: None,
             nonstream: false,
             url: ASR_URL.to_string(),
             personal_route: PersonalAsrRoute::Inherit,
@@ -144,8 +146,12 @@ fn build_init_payload(cfg: &SttConfig, request_id: &str) -> serde_json::Value {
             // corpus.context 是 JSON 字符串(非嵌套对象),形状经 2026-08-12 直连实验验证
             let words: Vec<serde_json::Value> =
                 cfg.hotwords.iter().map(|w| json!({"word": w})).collect();
-            corpus["context"] =
-                json!(serde_json::to_string(&json!({"hotwords": words})).unwrap_or_default());
+            let mut context = json!({"hotwords": words});
+            if let Some(text) = &cfg.spelling_context {
+                context["context_type"] = json!("dialog_ctx");
+                context["context_data"] = json!([{"text":text}]);
+            }
+            corpus["context"] = json!(context.to_string());
         }
         // 控制台词表(253 词全量底座):与直传并存,直传优先级更高(火山语义)
         if let Some(id) = &cfg.boosting_table_id {
@@ -832,6 +838,7 @@ mod tests {
             enable_ddc: true,
             canon: true,
             hotwords,
+            spelling_context: None,
             boosting_table_id: None,
             nonstream: false,
             url: ASR_URL.to_string(),
@@ -904,6 +911,33 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(ctx).expect("context 内容是合法 JSON");
         assert_eq!(parsed["hotwords"][0]["word"], "停");
         assert_eq!(parsed["hotwords"][1]["word"], "好");
+        assert!(parsed.get("context_data").is_none());
+    }
+
+    #[test]
+    fn spelling_context_uses_only_published_asr_words_on_private_two_pass_connections() {
+        let snapshot: crate::personal_words::WordSnapshot = serde_json::from_value(json!({
+            "revision":3, "words":{"asr":["较早词","LiveKit"],"device_asr":["客厅灯"],"exit":["再见"]}
+        })).unwrap();
+        for (route, two_pass, expected) in [
+            (PersonalAsrRoute::Online, true, true),
+            (PersonalAsrRoute::Online, false, false),
+            (PersonalAsrRoute::Inherit, true, false),
+        ] {
+            let mut config = cfg(vec![]);
+            config.personal_route = route;
+            config.nonstream = two_pass;
+            snapshot.configure_asr(&mut config, "pv-test", None);
+            let payload = build_init_payload(&config, "req");
+            let context: serde_json::Value = serde_json::from_str(payload["request"]["corpus"]["context"].as_str().unwrap()).unwrap();
+            assert_eq!(context["hotwords"], json!([{"word":"较早词"},{"word":"LiveKit"},{"word":"客厅灯"}]));
+            if expected {
+                assert_eq!(context["context_type"], "dialog_ctx");
+                assert_eq!(context["context_data"], json!([{"text":"私人语音助手。用户确认的常用专名写法：LiveKit、较早词。"}]));
+            } else {
+                assert!(context.get("context_data").is_none());
+            }
+        }
     }
 
     #[test]

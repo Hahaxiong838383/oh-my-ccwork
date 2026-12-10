@@ -336,6 +336,7 @@ fn resolve_asr(profiles: &[Profile], pick: Pick, local_base: Option<&str>) -> Re
         enable_ddc,
         canon: true,
         hotwords: Vec::new(),
+        spelling_context: None,
         boosting_table_id: None,
         nonstream: url.trim_end_matches('/').ends_with("/api/v3/sauc/bigmodel_async"),
         url,
@@ -431,6 +432,7 @@ fn local_stt(local_base: Option<&str>) -> Result<SttConfig, ProvidersError> {
         enable_ddc: true,
         canon: true,
         hotwords: Vec::new(),
+        spelling_context: None,
         boosting_table_id: None,
         nonstream: false,
         url: String::new(),
@@ -934,6 +936,8 @@ mod live_private_voice {
             "我想测一下 LiveKit 的语音连接。",
             "这一次我们用 LiveKit 加入通话。",
             "茶已经泡好了，请立刻过来。",
+            "升级 LiveKit 之前先检查网络。",
+            "别着急，不用立刻退出。",
         ];
         // Render each utterance once. Each revision receives identical audio bytes.
         let mut recordings = Vec::new();
@@ -956,10 +960,10 @@ mod live_private_voice {
             recordings.push((samples, format!("{:x}", hash.finalize())));
         }
         let mut published_target = Vec::new();
-        let mut control = String::new();
+        let mut controls = Vec::new();
         for (revision, published, index) in [
             (2, false, 0), (2, false, 1), (3, true, 0), (3, true, 1),
-            (3, true, 2), (4, false, 1),
+            (3, true, 2), (3, true, 3), (3, true, 4), (4, false, 1),
         ] {
             let phrase = phrases[index];
             let (samples, audio_hash) = &recordings[index];
@@ -1013,8 +1017,8 @@ mod live_private_voice {
                 json!({"revision":revision,"published":published,"spoken":phrase,"rawFinal":transcript,"pcm16sha256":audio_hash})
             );
             if published {
-                if index == 2 {
-                    control = transcript;
+                if index == 2 || index == 4 {
+                    controls.push(transcript);
                 } else {
                     published_target.push(transcript);
                 }
@@ -1022,10 +1026,10 @@ mod live_private_voice {
         }
         let compact = |s: &str| s.to_lowercase().replace([' ', '-'], "");
         assert!(
-            control.contains("立刻") && !compact(&control).contains("livekit"),
+            controls.len() == 2 && controls.iter().all(|text| text.contains("立刻") && !compact(text).contains("livekit")),
             "ordinary word changed"
         );
-        assert_eq!(published_target.len(), 2);
+        assert_eq!(published_target.len(), 3);
         assert!(published_target.iter().all(|s| compact(s).contains("livekit")),
             "published term missed in at least one synthetic recording");
     }

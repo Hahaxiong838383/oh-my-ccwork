@@ -45,9 +45,27 @@ impl WordSnapshot {
             .collect()
     }
 
+    fn spelling_context(&self) -> Option<String> {
+        let mut names = String::new();
+        // Voice-confirmed additions are appended to the published list.
+        for word in self.words.get("asr")?.iter().rev() {
+            let word = word.trim();
+            let separator = if names.is_empty() { "" } else { "、" };
+            if word.is_empty() || names.len() + separator.len() + word.len() > 384 {
+                continue;
+            }
+            names.push_str(separator);
+            names.push_str(word);
+        }
+        (!names.is_empty()).then(|| format!("私人语音助手。用户确认的常用专名写法：{names}。"))
+    }
+
     pub fn configure_asr(&self, cfg: &mut crate::stt_volc::SttConfig, room: &str, status: Option<&Path>) {
         cfg.hotwords.extend(self.recognition());
         if matches!(cfg.personal_route, crate::stt_volc::PersonalAsrRoute::Online) {
+            if cfg.nonstream {
+                cfg.spelling_context = self.spelling_context();
+            }
             cfg.word_receipt = status.map(|path| InitReceipt {
                 file: path.with_file_name("asr-words-receipt.json"),
                 revision: self.revision,
