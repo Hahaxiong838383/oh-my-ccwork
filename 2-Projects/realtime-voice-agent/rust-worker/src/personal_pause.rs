@@ -1,5 +1,5 @@
 //! A definitive ASR segment can end before the speaker finishes a sentence.
-use crate::{llm::LlmConfig, owned_task::OwnedTask, personal, turn::TurnGate};
+use crate::{llm::LlmConfig, owned_task::OwnedTask, personal, turn::TurnGate, vad::VadEvent};
 use reqwest::{Client, RequestBuilder};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
@@ -47,6 +47,8 @@ pub struct Pause {
     settings: Option<RequestBuilder>,
     loading: Option<(OwnedTask<()>, oneshot::Receiver<u64>)>,
     holding: bool,
+    last_vad_end: Option<Instant>,
+    heard_continuation: bool,
     window_ms: u64,
 }
 
@@ -74,7 +76,22 @@ impl Pause {
             settings,
             loading: None,
             holding: false,
+            last_vad_end: None,
+            heard_continuation: false,
             window_ms: NORMAL_MS,
+        }
+    }
+
+    pub fn on_vad(&mut self, event: VadEvent, now: Instant) {
+        match event {
+            VadEvent::SpeechEnd => self.last_vad_end = Some(now),
+            VadEvent::SpeechStart => {
+                // The prefix final can arrive after the next speech onset.
+                self.heard_continuation = self.last_vad_end.take().is_some_and(|end| {
+                    now.saturating_duration_since(end) <= Duration::from_millis(EXTENDED_MS)
+                });
+            }
+            VadEvent::None => {}
         }
     }
 
@@ -136,7 +153,7 @@ impl Pause {
             }
         }
         let delay = if self.holding {
-            Duration::from_millis(if self.loading.is_some() {
+            Duration::from_millis(if self.heard_continuation || self.loading.is_some() {
                 EXTENDED_MS
             } else {
                 self.window_ms
@@ -147,6 +164,8 @@ impl Pause {
         let commit = gate.poll_commit_after(now, delay);
         if commit.is_some() {
             self.holding = false;
+            self.last_vad_end = None;
+            self.heard_continuation = false;
             self.loading = None;
         }
         commit
@@ -225,6 +244,72 @@ mod tests {
                 (baseline.text, baseline.eou_delay)
             );
         }
+    }
+
+    #[test]
+    fn resumed_speech_holds_a_late_prefix_until_its_own_final_or_a_bounded_timeout() {
+        for has_tail in [true, false] {
+            let mut g = gate();
+            let mut p = Pause::new(None);
+            let t = Instant::now();
+            let at = |ms| t + Duration::from_millis(ms);
+            let silence = Duration::from_millis(320);
+            // Times from the fixed 650 ms pause recording. The prefix final falls
+            // inside the second speech segment and its nominal deadline is 3300 ms.
+            for (ms, event) in [
+                (480, VadEvent::SpeechStart),
+                (1440, VadEvent::SpeechEnd),
+                (1888, VadEvent::SpeechStart),
+            ] {
+                p.on_vad(event, at(ms));
+                match event {
+                    VadEvent::SpeechStart => g.on_speech_start(),
+                    VadEvent::SpeechEnd => g.on_speech_end(at(ms), silence),
+                    _ => unreachable!(),
+                }
+            }
+            p.on_final(&mut g, "我接到的是", false, at(2080));
+            p.on_vad(VadEvent::SpeechEnd, at(2720));
+            g.on_speech_end(at(2720), silence);
+            assert!(p.poll(&mut g, at(3300)).is_none());
+            if has_tail {
+                p.on_final(&mut g, "一封信", false, at(3360));
+                assert_eq!(p.poll(&mut g, at(3400)).unwrap().text, "我接到的是一封信");
+                assert!(p.poll(&mut g, at(4600)).is_none());
+            } else {
+                // A VAD-only noise burst produced no continuation transcript.
+                assert!(p.poll(&mut g, at(4599)).is_none());
+                assert_eq!(p.poll(&mut g, at(4600)).unwrap().text, "我接到的是");
+            }
+            // A completed follow-up in the same call keeps the ordinary deadline.
+            p.on_vad(VadEvent::SpeechStart, at(4800));
+            g.on_speech_start();
+            p.on_final(&mut g, "北京呢", false, at(5000));
+            p.on_vad(VadEvent::SpeechEnd, at(5200));
+            g.on_speech_end(at(5200), Duration::ZERO);
+            assert!(p.poll(&mut g, at(5519)).is_none());
+            assert_eq!(p.poll(&mut g, at(5520)).unwrap().text, "北京呢");
+        }
+    }
+
+    #[test]
+    fn a_single_unfinished_segment_keeps_the_configured_pause() {
+        let mut g = gate();
+        let mut p = Pause::new(None);
+        let t = Instant::now();
+        p.on_vad(VadEvent::SpeechStart, t);
+        g.on_speech_start();
+        p.on_final(&mut g, "我收到的是", false, t);
+        let end = t + Duration::from_millis(400);
+        p.on_vad(VadEvent::SpeechEnd, end);
+        g.on_speech_end(end, Duration::ZERO);
+        assert!(p.poll(&mut g, end + Duration::from_millis(899)).is_none());
+        assert_eq!(
+            p.poll(&mut g, end + Duration::from_millis(900))
+                .unwrap()
+                .text,
+            "我收到的是"
+        );
     }
 
     #[tokio::test]

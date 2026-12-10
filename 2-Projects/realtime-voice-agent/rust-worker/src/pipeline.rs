@@ -2037,6 +2037,9 @@ impl Orchestrator {
     ) {
         self.search_user_speaking = gate.speaking() || active_frame;
         let now = Instant::now();
+        if let Some(pause) = &mut self.personal_pause {
+            pause.on_vad(ev, now);
+        }
         match ev {
             VadEvent::SpeechStart => {
                 self.first_speech_onset_at.get_or_insert(now);
