@@ -169,6 +169,13 @@ await import(pathToFileURL(process.argv[1]).href);`;
   if(apkHandoff){
     await require('./verify-apk-handoff.cjs')({browser,origin,ticketPort,deviceKeys,web:tabs[1],standby:tabs[2],lists,
       testId,audioDir:artifact('APK_HANDOFF_AUDIO_DIR')});
+    const log=readFileSync(join(dir,'worker.log'),'utf8');
+    assert.ok(/registered worker/.test(log),'missing private diagnostic: registration');
+    assert.ok(/room=pv-[a-f0-9]{32}/.test(log),'missing private diagnostic: room identifier');
+    assert.ok(/voice_rust_worker::stt_volc:/.test(log),'missing private diagnostic: ASR source');
+    assert.ok(/first_pcm_ms=\d+/.test(log),'missing private diagnostic: first PCM timing');
+    for(const term of ['几号','旅行清单','重连验收清单','另加苹果'])assert.ok(!log.includes(term),'private Worker wrote the synthetic conversation to its diagnostic log');
+    console.log('PASS private Docker diagnostics: room, speech recognition and first PCM timing present; known synthetic speech and text absent');
     return;
   }
   const [phone,...standby]=tabs;

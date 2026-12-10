@@ -36,6 +36,7 @@ mod llm;
 mod ordered_pcm;
 mod pipeline;
 mod personal;
+mod personal_log;
 mod personal_floor;
 mod personal_pdf;
 mod personal_pause;
@@ -79,15 +80,18 @@ async fn main() -> anyhow::Result<()> {
     // 自带 BoringSSL 符号,链 openssl 会在 Linux 撞 duplicate symbol(dev198 实证);
     // reqwest rustls-no-provider 要求建 Client 前显式安装默认 provider。
     let _ = rustls::crypto::ring::default_provider().install_default();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .init();
+    let logging = tracing_subscriber::fmt().with_env_filter(
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+    );
+    let relay = std::env::args().nth(1).as_deref() == Some("--personal-text-relay");
+    if relay || std::env::var("AGENT_NAME").as_deref() == Ok(personal::AGENT) {
+        logging.event_format(personal_log::Diagnostic).init();
+    } else {
+        logging.with_target(false).init();
+    }
 
     let cfg = config::Config::from_env()?;
-    if std::env::args().nth(1).as_deref() == Some("--personal-text-relay") {
+    if relay {
         return personal::relay(cfg).await;
     }
     search_canary::validate_startup(&cfg.agent_name,cfg.max_jobs)?;
