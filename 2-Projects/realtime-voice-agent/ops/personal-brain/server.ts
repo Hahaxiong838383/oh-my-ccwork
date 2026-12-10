@@ -1177,8 +1177,11 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
           ...(bilingual?{bilingual:{source:bilingual.source.slice(0,700),translated:bilingual.translated.slice(0,700)}}:{})}});
       };
       const write = (text: string) => chunk({ content: text }, null);
+      // Workers advertising this protocol play progress immediately, separately from answer text.
+      const writeCue = c.req.header('x-personal-cue') === '1'
+        ? (text: string) => chunk({}, null, {xiaoke_cue:{text}}) : undefined;
       const reply = isVoiceCompletion(tagged, !!c.req.header('x-personal-session'))
-        ? await withVoiceProgress(room, run, write, signal,{text:user.content,onCue:cue=>{sentCue=cue;}})
+        ? await withVoiceProgress(room, run, write, signal,{text:user.content,writeCue,onCue:cue=>{sentCue=cue;}})
         : await run(write);
       if (savedReplyId && sentCue) {
         try {memory.recordCue(room,savedReplyId,sentCue);} catch {report('cue_receipt_failed');}

@@ -48,7 +48,7 @@ export async function withVoiceProgress<T>(
   run: (body: Write, searchStarted: () => void, suppressCue: () => void) => Promise<T>,
   write: Write,
   signal: AbortSignal,
-  options: {chatWaitMs?:number;searchWaitMs?:number;text?:string;onCue?:(receipt:CueReceipt)=>void} = {},
+  options: {chatWaitMs?:number;searchWaitMs?:number;text?:string;writeCue?:Write;onCue?:(receipt:CueReceipt)=>void} = {},
 ): Promise<T> {
   const snapshot=library;
   let {scene,keyword}=matchScene(snapshot.scenes,options.text??'');
@@ -56,11 +56,11 @@ export async function withVoiceProgress<T>(
   let buffer = '';
   let queue = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  function send(text: string, onSent?:()=>void) {
+  function send(text: string, output = write, onSent?:()=>void) {
     if (!text) return queue;
     queue = queue.then(async () => {
       signal.throwIfAborted();
-      await write(text);
+      await output(text);
       onSent?.();
     });
     // A timer write may reject before the model completes. The primary stream
@@ -78,7 +78,7 @@ export async function withVoiceProgress<T>(
   function deadline() {
     if (!first || signal.aborted) return;
     const phrase = scene.enabled ? pick(scene.id,room,scene.phrases) : undefined;
-    if (phrase) void send(phrase,()=>options.onCue?.({sceneId:scene.id,sceneName:scene.name,keyword,
+    if (phrase) void send(phrase,options.writeCue ?? write,()=>options.onCue?.({sceneId:scene.id,sceneName:scene.name,keyword,
       trigger:scene.id==='search'?'lookup':keyword?'keyword':'default',phrase,revision:snapshot.revision,at:Date.now()}));
     void flush();
   }

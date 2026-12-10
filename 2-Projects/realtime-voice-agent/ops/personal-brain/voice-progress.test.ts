@@ -144,3 +144,39 @@ test('keyword chooses a custom scene; real search overrides it; cancelling and f
     }
   }finally{applyVoiceCues(defaultVoiceCues);}
 });
+
+test('a capable voice worker receives the cue before a pending lookup and only the answer on its text stream', async () => {
+  const frames: string[] = [];
+  let release!: () => void;
+  const lookupPending = new Promise<void>(resolve => { release = resolve; });
+  const writeCue = async (text: string) => {
+    assert.ok(text.trim());
+    frames.push('cue');
+    release();
+  };
+  const reply = await withVoiceProgress(testRoom, async (say, lookup) => {
+    lookup();
+    await lookupPending;
+    assert.deepEqual(frames, ['cue']);
+    await say('明天白天晴。');
+    return '明天白天晴。';
+  }, async text => { frames.push(text); }, signal(), {...windows, writeCue});
+  assert.deepEqual(frames, ['cue', reply]);
+});
+
+test('cancellation after a distinct cue blocks a provider result that still arrives', async () => {
+  const controller = new AbortController();
+  const frames: string[] = [];
+  let release!: () => void;
+  const lookupPending = new Promise<void>(resolve => { release = resolve; });
+  const reply = withVoiceProgress(testRoom, async (say, lookup) => {
+    lookup();
+    await lookupPending;
+    await say('旧的天气预报。');
+  }, async text => { frames.push(text); }, controller.signal, {
+    ...windows,
+    writeCue: async () => { frames.push('cue'); controller.abort(); release(); },
+  });
+  await assert.rejects(reply, {name: 'AbortError'});
+  assert.deepEqual(frames, ['cue']);
+});
