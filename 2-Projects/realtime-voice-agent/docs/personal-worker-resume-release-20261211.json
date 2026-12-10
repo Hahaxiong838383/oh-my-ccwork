@@ -1,0 +1,129 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T18:20:27+00:00",
+  "deployments": {
+    "personal-worker": {
+      "source_commit": "6d773c86a30af4633d1c7fe4919a60ce1ccfd6ad",
+      "source_ref": "refs/tags/release/personal-voice/playback-resume-20261211",
+      "sha256": "c1dad4250ff2d6f72eea5a7253a9a52dfd5cb49bba28624db765a08dff13eaf3",
+      "image_id": "sha256:5dcdfa048ba1e10246f64f6d842440e08fcec08b04f2bfa75d8de6809e97bc8a",
+      "previous_image_id": "sha256:002fab10db06bb516cc84a3ce72f2f98397e75c3a680a086723cba6abe252e52",
+      "files": {
+        "/usr/local/bin/voice-rust-worker": "c1dad4250ff2d6f72eea5a7253a9a52dfd5cb49bba28624db765a08dff13eaf3"
+      }
+    }
+  },
+  "comparison": {
+    "before": "2026-12-10T18:15:58+00:00",
+    "components": 13,
+    "changed": [
+      "personal-worker"
+    ],
+    "publicApk": "V1.0.23",
+    "publicApkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "build": {
+    "sourceTree": "e1fc30b082dc8ff376a4ce7c7bb4ca4a6504445b",
+    "verifiedBlobs": 111,
+    "rtcTestedBinary": "c1dad4250ff2d6f72eea5a7253a9a52dfd5cb49bba28624db765a08dff13eaf3"
+  },
+  "release": {
+    "idleBefore": {
+      "privateRooms": 0,
+      "participants": 0,
+      "queued": 0,
+      "running": 0,
+      "sampledMs": 1796926787858,
+      "activeJobs": 0,
+      "registered": true
+    },
+    "registeredAfter": {
+      "sampledMs": 1796926797302,
+      "activeJobs": 0,
+      "registered": true
+    },
+    "verifiedImage": "sha256:5dcdfa048ba1e10246f64f6d842440e08fcec08b04f2bfa75d8de6809e97bc8a",
+    "configuration": "all image Config fields, allowing only OCI revision",
+    "independentRollbackPrepared": true
+  },
+  "publicRtc": {
+    "method": "Public private service, real Volcengine ASR and iFlytek TTS, signed APK web assets running in Chromium, synthetic Mandarin input and simulated incoming call. Counts are 20ms meter ticks above threshold; measuring the digital track.",
+    "scope": "Temporary QA rooms with zero persisted conversations, traces, search ledger rows or tool results; dedicated QA credentials revoked",
+    "checks": {
+      "beforeV23": {
+        "pauseObserved": 0,
+        "resumeObserved": 0,
+        "whilePausedAudible": 0,
+        "whilePausedRaw": 113,
+        "postResumeAudio": 15,
+        "completedAfterResume": [],
+        "pendingFirstSegment": 0
+      },
+      "afterV23": {
+        "pauseObserved": 1,
+        "resumeObserved": 1,
+        "pauseFrom": 1,
+        "resumeFrom": 1,
+        "whilePausedAudible": 0,
+        "whilePausedRaw": 0,
+        "postResumeAudio": 512,
+        "completedAfterResume": [
+          1,
+          2
+        ],
+        "pendingFirstSegment": 0
+      },
+      "afterV28": {
+        "pauseObserved": 1,
+        "resumeObserved": 1,
+        "pauseFrom": 1,
+        "resumeFrom": 1,
+        "whilePausedAudible": 0,
+        "whilePausedRaw": 0,
+        "postResumeAudio": 1003,
+        "completedAfterResume": [
+          1,
+          2
+        ],
+        "pendingFirstSegment": 0
+      }
+    },
+    "setupAttempts": "First preflight room did not finish enrolling. The next ordinary ticket was rejected with 409. Its owner reservation expired naturally; positive/negative evidence uses fresh temporary rooms."
+  },
+  "isolatedRtc": {
+    "legacy": {
+      "first": 0,
+      "secondStart": 95,
+      "secondEnd": 95,
+      "third": 143
+    },
+    "tagged": {
+      "first": 0,
+      "secondStart": 95,
+      "secondEnd": 95,
+      "third": 143
+    },
+    "crossRoom": {
+      "msSinceStaleResume": 4224,
+      "frames": 579,
+      "toneFrames": 0,
+      "captions": 0,
+      "completions": 0,
+      "responses": [
+        {
+          "requestIdPrefix": "7",
+          "state": "unavailable"
+        }
+      ]
+    }
+  },
+  "lastHandsetAtSampling": {
+    "at": "2026-12-11T02:11:50+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "since0120": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  },
+  "s24PhysicalTested": false
+}
