@@ -471,5 +471,18 @@
     }
   },
   "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-worker-literals-20261211",
-  "manifestSha256": "057b7a01bb2a548e512c35f739e2cd3e08e4595ca9e672fd6ee43eb518a72def"
+  "manifestSha256": "057b7a01bb2a548e512c35f739e2cd3e08e4595ca9e672fd6ee43eb518a72def",
+  "continuousCloudComparison_20261211_0608": {
+    "evidence": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-asr-tech19-20261211/receipt.json",
+    "receiptSha256": "90cae78d8b79275f9497123631391ed606b72799a1c1e2b4cd569ef8b568f432",
+    "syntheticSpeechSeconds": 475.38,
+    "completedCloudConnections": 12,
+    "S24Tested": false,
+    "observations": [
+      "现网 300 毫秒下“慢读英文”终稿两次成了“百度英文”。800 毫秒和通用技术上下文各两次正确。",
+      "三档参数均未完整识别 AX-17、GV-95 和新型号 KR-46，各 0/2。同一录音内 B2 和 3.5 毫米均完整识别。",
+      "两种语境下真正说“百度英文”的六次终稿均正确。逐字符补说 AX 在 800 毫秒下曾误识为导航。"
+    ],
+    "productionAsrChanged": false
+  }
 }
