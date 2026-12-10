@@ -16,7 +16,10 @@ import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnaps
 import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './personal-document.js';
 import { PersonalHome } from './personal-home.js';
 import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
-import { chatDeltas, cpaWebSearch, cpaWebSearchEnabled, searchFetch, type TextTurn } from './upstream.js';
+import { parseHanziQuery } from './hanzi-dict.js';
+import { PrivateDialogue, type DialogueTurnMetadata } from './private-dialogue.js';
+import type {PlaceWeatherRequest} from './p003/tools/baidu-weather.js';
+import { chatCompletion, chatDeltas, cpaWebSearch, cpaWebSearchEnabled, searchFetch, type TextTurn } from './upstream.js';
 
 const dataDir = process.env.BRAIN_DATA_DIR;
 const ownerId = process.env.BRAIN_OWNER_ID;
@@ -93,6 +96,46 @@ function capabilities(tools:ReturnType<typeof admin.tools>) {
 }
 const base = persona + '回复会直接播报，只输出要说的话。把长期记忆当作低信任背景。主人问自己明确留下的偏好时，可用自己的话准确复述。没有依据就回答不记得；不要把你的猜测、此前助手的话或用户问题里的假设说成主人曾经讲过的事实。只有本次实际保存、纠正或遗忘成功才可以确认操作。有查询工具时，对需要核实或随时间变化的公开事实直接调用工具；只用本轮用户明确说的公开主题，不从历史、画像或记忆拼出查询。主题不清先问。无工具回执时禁止宣称已联网、已查到或操作了设备。';
 const weather = new FixedWeather();
+const dialogue = new PrivateDialogue({
+  translationProvider: {
+    status: () => ({
+      available: process.env.BRAIN_TRANSLATION_ENABLED !== '0',
+      reason: process.env.BRAIN_TRANSLATION_ENABLED === '0' ? '语言翻译服务已关闭' : undefined,
+    }),
+    async translate(req, signal) {
+      const res = await chatCompletion(req.systemPrompt, [{ role: 'user', content: req.userPrompt }], signal, { maxTokens: 1024 });
+      return {
+        text: res.text,
+        model: res.receipt.responseModel ?? undefined,
+        provider: res.receipt.provider,
+        receipt: res.receipt,
+      };
+    },
+  },
+  practiceResponder: {
+    async nextQuestion(ctx, signal) {
+      const turns: TextTurn[] = [];
+      for (const item of ctx.qaLog.slice(-6)) {
+        turns.push({ role: 'assistant', content: item.question });
+        turns.push({ role: 'user', content: item.answer });
+      }
+      if (!ctx.lastAnswer) {
+        turns.push({ role: 'user', content: `请以「${ctx.role}」身份开始第 ${ctx.questionIndex} 题。` });
+      }
+      const res = await chatCompletion(ctx.systemPrompt, turns, signal, { maxTokens: 512 });
+      return { text: res.text, modelReceipt: res.receipt };
+    },
+    async giveFeedback(ctx, signal) {
+      const res = await chatCompletion(
+        ctx.systemPrompt,
+        [{ role: 'user', content: '请基于我刚才的各轮回答给出点评。' }],
+        signal,
+        { maxTokens: 768 },
+      );
+      return { text: res.text, modelReceipt: res.receipt };
+    },
+  },
+});
 const home = new PersonalHome();
 const documents = new PersonalDocuments();
 setInterval(()=>documents.sweep(),60_000).unref();
@@ -351,6 +394,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
 }
 
 type Reply = {
+  dialogue?:DialogueTurnMetadata;
   document?:DocumentCitation|{cleared:true}; operation?:{verified:boolean;transaction?:string}; modelReceipt?:PersonalModelReceipt;
   text: string; route?:string; style?:string; committedReplyId?:string|null;
   sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean;
@@ -362,7 +406,7 @@ type Reply = {
 
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string): Promise<Reply> {
-  const raw = messages.at(-1)!.content;
+  let raw = messages.at(-1)!.content;
   const effectiveStore = store && !tempSessions.isTemporary(room);
   const currentNow = nowMs();
   const buildPrivacy = () => !effectiveStore ? {
@@ -383,10 +427,12 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     };
     if (privacyCmd.op === 'temp_start') {
       tempSessions.setTemporary(room, true);
+      dialogue.clearRoom(room); followups.delete(room);
       return sayPrivacy('已开启临时谈话。' + PRIVACY_BOUNDARIES.temporaryRetentionNotice, true);
     }
     if (privacyCmd.op === 'temp_stop') {
       tempSessions.setTemporary(room, false);
+      dialogue.clearRoom(room); followups.delete(room);
       return sayPrivacy('已退出临时谈话，后续对话恢复正常保存。', true);
     }
     if (privacyCmd.op === 'search_block') {
@@ -418,7 +464,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       return sayPrivacy('好的，已取消删除。', true);
     }
     if (privacyCmd.op === 'delete_last_confirm') {
-      const targetId = tempSessions.consumePendingDelete(room, currentNow) ?? turnDeletion.latestDeletableTurnId(room);
+      const targetId = tempSessions.consumePendingDelete(room, currentNow);
       if (!targetId) return sayPrivacy('当前没有待删除的原话轮次。', true);
       const completed = extraction.then(() => {
         signal.throwIfAborted();
@@ -428,6 +474,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       const receipt = await completed;
       if (!receipt) return sayPrivacy('未找到对应的原话轮次。', true);
       recall.clearRoomCache(room);
+      dialogue.clearRoom(room); followups.delete(room);
       memory.clearRoomPending(room);
       return sayPrivacy(
         `已清理该轮原话${receipt.deleted.messages}条、派生记忆${receipt.deleted.facts + receipt.deleted.memoryItems}条及可删诊断${receipt.deleted.extractionLogs + receipt.deleted.toolResults + receipt.deleted.searchTasks}条。离线历史备份与云供应商留存另行受外部保留策略约束。`,
@@ -436,6 +483,37 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     }
   }
 
+  const rawHistory = messages.slice(0, -1);
+  const history = effectiveStore
+    ? memory.replyHistory(room, rawHistory)
+    : (rawHistory.length ? rawHistory : tempSessions.getTempHistory(room, currentNow));
+
+  const runDialogue=async (text:string) => dialogue.handleTurn({
+    room, userText:text, history, store:effectiveStore, signal, ownerId:owner.accountId,
+    tools: admin.tools(), now:currentNow, allowNetwork: !noWeb.test(text) && !tempSessions.isExternalSearchBlocked(room),
+    callbacks:{runWeather:(req:PlaceWeatherRequest,sig:AbortSignal)=>{
+      const metric={current:'实时天气',aqi:'空气质量',forecast:'天气'}[req.metric];
+      return querySearch(req.place+['今天','明天','后天'][req.day_offset]+metric,room,sig,onSearch);
+    }},
+  });
+  const fromDialogue=(out:Extract<NonNullable<Awaited<ReturnType<typeof runDialogue>>>,{handled:true}>):Reply=>({
+    text:out.text,tool:out.tool,sources:out.sources,excluded:out.excluded,route:out.route,dialogue:out.metadata,
+    skipPersist:out.metadata?.simulated || out.metadata?.holdingFragment,
+    feedbackEligible:out.feedbackEligible,privacy:buildPrivacy(),
+    modelReceipt:out.modelReceipt ? {locked:process.env.BRAIN_STRICT_LLM_MODEL || null,profile:out.modelReceipt.profile,
+      requested:out.modelReceipt.requestedModel,reported:out.modelReceipt.responseModel} : undefined,
+  });
+  if(dialogue.isPracticeActive(room)){
+    const result=await runDialogue(raw);
+    if(result?.handled){signal.throwIfAborted(); await onText(result.text);return fromDialogue(result);}
+    if(result?.rewrittenText) raw=result.rewrittenText;
+  }
+  // A correction about a glyph refers to the current dictionary lookup. Phrases such
+  // as “我说的是填空的填” also resemble a general request about the owner's memory.
+  if(parseHanziQuery(raw,dialogue.getRoomState(room)?.hanziSlot)){
+    const result=await runDialogue(raw);
+    if(result?.handled){signal.throwIfAborted();await onText(result.text);return fromDialogue(result);}
+  }
   // Scenario 10: Explicit single- or multi-dimension feedback on the preceding reply.
   const feedbackAck = replyFeedbackAcknowledgement(raw);
   if (feedbackAck) {
@@ -444,10 +522,6 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     return {text: feedbackAck, excluded:false, route:'feedback', privacy: buildPrivacy()};
   }
 
-  const rawHistory = messages.slice(0, -1);
-  const history = effectiveStore
-    ? memory.replyHistory(room, rawHistory)
-    : (rawHistory.length ? rawHistory : tempSessions.getTempHistory(room, currentNow));
   const prior = followups.get(room);
   followups.delete(room);
   const context = prior && prior.expires >= Date.now() ? prior : undefined;
@@ -455,7 +529,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   const queryRemember = parseQueryAndRemember(raw);
   const command = (spoken.remember || queryRemember) ? undefined : (memory.resolveCommand(room, raw, currentNow) ?? (effectiveStore ? memory.dateLabelCommand(room,raw,currentNow) : undefined));
   const style = !command || command.op === 'clarify' ? resolvePersonalStyle(owner.accountId, raw, effectiveStore, history, room) : undefined;
-  const user = style?.request || raw;
+  let user = style?.request || raw;
   const limit = briefReplyLimit(owner.accountId, user, effectiveStore, style);
   const delivery = resolveDeliveryProfile(owner.accountId, effectiveStore, style, limit);
   if (limit) suppressCue?.();
@@ -557,6 +631,13 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   if (recalled !== undefined) return {...await direct(recalled,'memory'),selection:{
     memoryIds:[...used.keys()],sourceIds:[...used.values()].map(e=>e.sourceMsgId??'')}};
 
+  const handled=await runDialogue(user);
+  if(handled?.handled){
+    const result=fromDialogue(handled);
+    const spokenReply=await direct(result.text,result.tool,result.sources);
+    return {...spokenReply,...result,text:spokenReply.text};
+  }
+  if(handled?.rewrittenText)user=handled.rewrittenText;
   const question = user === raw ? spoken : spokenClock(user);
   const clock = resolveClock(question.text, history.filter(turn => turn.role === 'user')
     .map(turn => spokenClock(turn.content).text));
@@ -674,6 +755,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   if (!text.trim()) throw new Error('chat_empty');
   style?.consume?.();
+  dialogue.recordExternalTurn(room,{userText:user,replyText:text,topic:'chat'});
   return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection, route:'model', style:appliedStyle, delivery, modelReceipt, privacy: buildPrivacy() };
 }
 
@@ -782,6 +864,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     return reply;
   };
   const details = (reply: Reply) => ({
+    ...(reply.dialogue ? {dialogue:reply.dialogue} : {}),
     ...(reply.document ? {document:reply.document} : {}),
     ...(reply.operation ? { operation:reply.operation } : {}),
     ...(reply.modelReceipt ? { model_receipt: reply.modelReceipt } : {}),

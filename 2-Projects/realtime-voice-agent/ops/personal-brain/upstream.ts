@@ -43,6 +43,17 @@ function requestChat(payload: object, signal: AbortSignal, receipt?: PersonalMod
   return postJson(planned.url, planned.apiKey, planned.body, signal);
 }
 
+export async function chatCompletion(system:string,messages:TextTurn[],signal:AbortSignal,opts:{maxTokens:number}) {
+  const receipt:PersonalModelReceipt={locked:process.env.BRAIN_STRICT_LLM_MODEL || null,profile:null,requested:null,reported:null};
+  const response=await requestChat({stream:false,max_tokens:opts.maxTokens,messages:[{role:'system',content:system},...messages]},signal,receipt);
+  if(!response.ok){await response.body?.cancel();throw new PersonalModelUnavailable(receipt);}
+  const data=await response.json() as {model?:unknown; choices?:{message?:{content?:string}}[]};
+  if(typeof data.model==='string' && /^[a-zA-Z0-9._:/-]{1,128}$/.test(data.model)) receipt.reported=data.model;
+  const text=data.choices?.[0]?.message?.content?.trim();
+  if(!text) throw new PersonalModelUnavailable(receipt);
+  return {text,receipt:{provider:receipt.profile?'deepseek':'cpa',profile:receipt.profile,requestedModel:receipt.requested!,responseModel:receipt.reported}};
+}
+
 function requestResponses(payload: object, signal: AbortSignal) {
   const planned = planResponses(payload as Record<string, unknown>, {
     url: `${upstreamBase}/responses`, apiKey: providerKey, model,

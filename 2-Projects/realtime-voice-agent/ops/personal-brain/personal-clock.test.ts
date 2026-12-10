@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {spokenClock,asksFirstContact,firstContactAnswer,parseQueryAndRemember,extractResolvedDate} from './personal-clock.ts';
+import {spokenClock,asksFirstContact,firstContactAnswer,parseQueryAndRemember,extractResolvedDate,resolveCityTimezone,resolveDateInTimeZone} from './personal-clock.ts';
 import {resolveClock,answerClock} from '../../../P003GameDemo20260513/apps/server/src/tools/clock-query.ts';
 
 test('口语日期保留地点和记忆指令，跨日按实际时区',()=>{
@@ -56,4 +56,23 @@ test('scenario 11: 先查询再记下解析与跨日时区日期抽取',()=>{
     '纽约今天几号，不要记作出差第一天',
     '帮我记一下今天几号',
   ]) assert.equal(parseQueryAndRemember(neg), undefined, neg);
+});
+
+test('目标城市时区绝对日期解析与跨日验证（含 2026-12-10 01:00 UTC）',()=>{
+  const fixed=Date.parse('2026-12-10T01:00:00Z');
+  const bjToday=resolveDateInTimeZone(resolveCityTimezone('北京')!,0,fixed);
+  const nyToday=resolveDateInTimeZone(resolveCityTimezone('纽约')!,0,fixed);
+  assert.equal(bjToday.isoDate,'2026-12-10');
+  assert.equal(bjToday.day,10);
+  assert.equal(nyToday.isoDate,'2026-12-09');
+  assert.equal(nyToday.day,9);
+  const nyTomorrow=resolveDateInTimeZone(resolveCityTimezone('纽约')!,1,fixed);
+  assert.equal(nyTomorrow.isoDate,'2026-12-10');
+  const bjAfterTomorrow=resolveDateInTimeZone(resolveCityTimezone('北京市')!,2,fixed);
+  assert.equal(bjAfterTomorrow.isoDate,'2026-12-12');
+  const parsed=spokenClock('顺便问一下北京几点');
+  const clock=resolveClock(parsed.text);
+  assert.ok(clock);
+  assert.match(answerClock(clock,fixed),/上午九点整/);
+  assert.equal(resolveClock(spokenClock('纽约今天几点开门').text),null);
 });
