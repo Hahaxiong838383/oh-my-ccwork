@@ -574,7 +574,7 @@ export class PersonalMemoryActions {
   purgeTombstonedAfterExtraction(): number {
     const tombstones = this.db.prepare('SELECT kind,topic,value_text,revoked_at FROM personal_fact_tombstone WHERE account_id=?')
       .all(this.owner) as {kind:string; topic:string; value_text:string; revoked_at:number}[];
-    if (!tombstones.length) return 0;
+    if (!tombstones.length && !this.db.prepare('SELECT 1 FROM personal_whitebox_retired WHERE account_id=? LIMIT 1').get(this.owner)) return 0;
     let purged = 0;
     this.db.exec('BEGIN IMMEDIATE');
     try {

@@ -97,11 +97,18 @@ test('scenario 17: temporary session continuity, voice privacy commands, and exa
       CREATE TABLE personal_tool_result(id INTEGER PRIMARY KEY, account_id TEXT, at INT, tool TEXT, outcome TEXT, source_count INT, turn_ms INT, session_id TEXT, reply_id TEXT, sources_json TEXT);
       CREATE TABLE tasks(id TEXT PRIMARY KEY, dedupe TEXT, subject TEXT, session TEXT, created INT, body TEXT);
       INSERT INTO personal_tool_result VALUES(1,'owner',1010,'search','with_sources',1,50,'room-1','rA','[]'),(2,'owner',20010,'search','with_sources',1,50,'room-1','rC','[]');
-      INSERT INTO tasks VALUES('tA','dA','owner','room-1',1005,'{}'),('tC','dC','owner','room-1',20005,'{}');
+      INSERT INTO tasks VALUES('tA','dA','owner','room-1',1005,'{}'),('tC','dC','owner','room-1',1005,'{}'),('unlinked','dU','owner','room-1',1005,'{}');
     `);
 
     const svc = new TurnDeletionService(dir, 'owner');
     try {
+      svc.linkSearchTasks('room-1','rA',['tA']);
+      svc.linkSearchTasks('room-1','rC',['tC']);
+      conv.exec("INSERT INTO conversation VALUES('uOrphan','owner','room-1','user','旧轮无配对',999,0,0)");
+      const old=svc.preview('uOrphan')!;
+      assert.equal(old.turn.pairVerified,false);
+      assert.deepEqual(old.turn.messageIds,['uOrphan']);
+      assert.equal(svc.deleteTurn('uOrphan')?.deleted.messages,1);
       const preview = svc.preview('uA')!;
       assert.ok(preview);
       assert.deepEqual(preview.turn.messageIds.sort(), ['rA', 'uA']);
@@ -136,7 +143,7 @@ test('scenario 17: temporary session continuity, voice privacy commands, and exa
       assert.equal(profile.prepare('SELECT COUNT(*) AS n FROM style_pool').get()!.n, 0);
       assert.deepEqual(profile.prepare('SELECT id FROM extraction_log').all().map(r => r.id), ['exC']);
       assert.deepEqual(search.prepare('SELECT reply_id FROM personal_tool_result').all().map(r => r.reply_id), ['rC']);
-      assert.deepEqual(search.prepare('SELECT id FROM tasks').all().map(r => r.id), ['tC']);
+      assert.deepEqual(search.prepare('SELECT id FROM tasks').all().map(r => r.id), ['tC','unlinked']);
     } finally {
       svc.close();
     }

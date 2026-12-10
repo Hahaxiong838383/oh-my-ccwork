@@ -64,7 +64,7 @@ const { isDiagnosticRoom, resolvePersonalStyle, styleHistory, briefReplyLimit, c
 import type { DeliveryProfile } from './personal-style.js';
 const { PersonalMemoryActions } = await import('./memory-actions.js');
 const { PersonalRecall,evidenceId } = await import('./memory-recall.js');
-const { PRIVACY_BOUNDARIES, TemporarySessionStore, TurnDeletionService, parsePrivacyCommand } = await import('./privacy-controls.js');
+const { deletionFingerprint, PRIVACY_BOUNDARIES, TemporarySessionStore, TurnDeletionService, parsePrivacyCommand } = await import('./privacy-controls.js');
 const { PersonalListsStore, PersonalNotesStore } = await import('./notes-lists.js');
 const { answerClock, resolveClock, stripClockTurns } = await import('./p003/tools/clock-query.js');
 const { SearchExecutor } = await import('./p003/tools/search-executor.js');
@@ -360,15 +360,17 @@ function persist(session: string, user: string, reply: Reply, voiceTurn:number|n
     const request = row.role === 'user' ? row : recent[index + 1];
     return !row.memory_excluded && request?.role === 'user' && !isReplyFeedback(request.text);
   }).reverse()
-    .map((row) => ({ role: row.role, content: row.text, id: row.id }));
+    .map((row) => ({ role: row.role, content: row.text, id: row.id, ts:row.ts }));
   const decision = scheduler.onTurn(owner.accountId, owner.role, user, snapshot.filter((t) => t.role === 'user').length);
   if (!decision.run) return assistant.id;
   const snapshotRevision = memory.revision;
   extractionPending++;
   extraction = extraction.then(async () => {
     if (snapshotRevision !== memory.revision) return;
+    const remaining=memory.filterSnapshot(snapshot.slice(-decision.windowMessages));
+    if (!remaining.some(row=>row.id===feedback.id)) return;
     await extractAndPersist(
-      owner.accountId, snapshot.slice(-decision.windowMessages), session, { reason: decision.reason, previousReplyId: adjacent ? priorReply.id : undefined },
+      owner.accountId, remaining, session, { reason: decision.reason, previousReplyId: adjacent && remaining.some(row=>row.id===priorReply.id) ? priorReply.id : undefined },
     );
     // Defense-in-depth: never allow a late or replayed extraction to resurrect tombstoned/masked facts.
     memory.purgeTombstonedAfterExtraction();
@@ -380,7 +382,7 @@ function report(event: string) {
   process.stderr.write(JSON.stringify({ service: 'personal-brain', event }) + '\n');
 }
 
-async function querySearch(query: string, room: string, signal: AbortSignal, onSearch?: () => void, store = true, rememberResult = true): Promise<SearchResult> {
+async function querySearch(query: string, room: string, signal: AbortSignal, onSearch?: () => void, store = true, rememberResult = true, onTask?: (id:string)=>void): Promise<SearchResult> {
   const empty = (text: string) => ({ text, sources: [] });
   if (!query || /^(?:一下|一下子|个|这个|那|那个|天气|深|北|上)[。！？?\s]*$/u.test(query)) {
     return empty(query === '天气' ? '你想查哪个城市的天气？' : '你想查什么？');
@@ -421,6 +423,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   try {
     signal.throwIfAborted();
     task = tasks.submit(taskOwner, { turn: delivery, query, protocol: 1, phase: 'committed' });
+    onTask?.(task.id);
     if (task.status === 'queued' || task.status === 'running') onSearch?.();
     while (task.status === 'queued' || task.status === 'running') {
       await delay(100, undefined, { signal });
@@ -460,7 +463,7 @@ type Reply = {
 };
 
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
-  onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string, onDelivery?:(profile:DeliveryProfile, translation?:{source:string;translated:string})=>Promise<void>): Promise<Reply> {
+  onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string, onDelivery?:(profile:DeliveryProfile, translation?:{source:string;translated:string})=>Promise<void>, onTask?:(id:string)=>void): Promise<Reply> {
   let raw = messages.at(-1)!.content;
   const {sources:priorReports,text:priorPublicAnswer}=reports.take(room);
   const previousWord=takeWordCandidate(room);
@@ -496,7 +499,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       background.cancelRoom(room);
       dialogue.clearRoom(room); followups.delete(room);
       const visibility = privacyCmd.explainRetention ? '后台仍可看到此前已保存的记录和不含谈话正文的运行指标。' : '';
-      return sayPrivacy('已开启临时谈话。' + PRIVACY_BOUNDARIES.temporaryRetentionNotice + visibility, true);
+      return sayPrivacy('已开启临时谈话。' + PRIVACY_BOUNDARIES.temporaryRetentionNotice + visibility + PRIVACY_BOUNDARIES.cloudSpeechBoundary + '云服务是否留存无法由本机核验。', true);
     }
     if (privacyCmd.op === 'temp_stop') {
       tempSessions.setTemporary(room, false);
@@ -513,7 +516,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     if (privacyCmd.op === 'search_allow') {
       tempSessions.setExternalSearchBlocked(room, false);
       handoff.save(room,handoffContext(room));
-      return sayPrivacy('已恢复本通话的外部搜索。', true);
+      return sayPrivacy(admin.tools().search ? '已恢复本通话的外部搜索。' : '已解除本通话的搜索限制。私人后台仍关闭外部搜索。', true);
     }
     if (privacyCmd.op === 'status') {
       const searchOn = admin.tools().search && !tempSessions.isExternalSearchBlocked(room);
@@ -525,9 +528,10 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       if (!targetId) return sayPrivacy('当前通话没有已保存的可删原话轮次。', true);
       const preview = turnDeletion.preview(targetId);
       if (!preview) return sayPrivacy('未找到可删除的原话轮次。', true);
-      tempSessions.setPendingDelete(room, targetId, currentNow);
+      tempSessions.setPendingDelete(room, targetId, deletionFingerprint(preview), currentNow);
+      const coverage=(preview.turn.pairVerified?'':'问答配对无法核实，只清理可识别的这条消息。')+'未关联的搜索任务会保留。';
       return sayPrivacy(
-        `将删除原话${preview.turn.messageIds.length}条、派生记忆${preview.derived.facts.length + preview.derived.memoryItems.length}条、诊断${preview.diagnostics.extractionLogs + preview.diagnostics.toolResults + preview.diagnostics.searchTasks}条。说“确认删除”即可清理，或说“取消删除”放弃。注意：离线备份与第三方云服务留存无法由本机核验删除。`,
+        `将删除原话${preview.turn.messageIds.length}条、派生记忆${preview.derived.facts.length + preview.derived.memoryItems.length + preview.derived.interests.length + preview.derived.growthEvents.length + preview.derived.styleExamples.length}条、诊断${preview.derived.traceReceipts + preview.derived.recallReceipts + preview.diagnostics.extractionLogs + preview.diagnostics.toolResults + preview.diagnostics.searchTasks}条。${coverage}说“确认删除”即可清理，或说“取消删除”放弃。这次只清理私人大脑运行库。既有备份不会随之更新，云供应商留存无法由本机核验。`,
         true,
       );
     }
@@ -536,20 +540,26 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       return sayPrivacy('好的，已取消删除。', true);
     }
     if (privacyCmd.op === 'delete_last_confirm') {
-      const targetId = tempSessions.consumePendingDelete(room, currentNow);
-      if (!targetId) return sayPrivacy('当前没有待删除的原话轮次。', true);
+      const pending = tempSessions.consumePendingDelete(room, currentNow);
+      if (!pending) return sayPrivacy('当前没有待删除的原话轮次。', true);
       const completed = extraction.then(() => {
         signal.throwIfAborted();
-        return turnDeletion.deleteTurn(targetId);
+        return turnDeletion.deleteTurn(pending.turnId,current=>{
+          if(deletionFingerprint(current)!==pending.fingerprint)throw Error('turn_preview_changed');
+        });
       });
       extraction = completed.then(() => {}, () => {});
-      const receipt = await completed;
+      let receipt;
+      try {receipt=await completed;} catch(error){
+        if(error instanceof Error && error.message==='turn_preview_changed')return sayPrivacy('删除范围已变化，请重新预览后再确认。');
+        throw error;
+      }
       if (!receipt) return sayPrivacy('未找到对应的原话轮次。', true);
       recall.clearRoomCache(room);
       dialogue.clearRoom(room); followups.delete(room);
       memory.clearRoomPending(room);
       return sayPrivacy(
-        `已清理该轮原话${receipt.deleted.messages}条、派生记忆${receipt.deleted.facts + receipt.deleted.memoryItems}条及可删诊断${receipt.deleted.extractionLogs + receipt.deleted.toolResults + receipt.deleted.searchTasks}条。离线历史备份与云供应商留存另行受外部保留策略约束。`,
+        `已清理该轮原话${receipt.deleted.messages}条、派生记忆${receipt.deleted.facts + receipt.deleted.memoryItems + receipt.deleted.interests + receipt.deleted.growthEvents + receipt.deleted.styleExamples}条及可删诊断${receipt.deleted.traceReceipts + receipt.deleted.recallReceipts + receipt.deleted.extractionLogs + receipt.deleted.toolResults + receipt.deleted.searchTasks}条。这次只清理私人大脑运行库。既有备份不会随之更新，云供应商留存无法由本机核验。`,
         true,
       );
     }
@@ -565,7 +575,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     tools: admin.tools(), now:currentNow, allowNetwork: !noWeb.test(text) && !tempSessions.isExternalSearchBlocked(room),
     callbacks:{runWeather:(req:PlaceWeatherRequest,sig:AbortSignal)=>{
       const metric={current:'实时天气',aqi:'空气质量',forecast:'天气'}[req.metric];
-      return querySearch(req.place+['今天','明天','后天'][req.day_offset]+metric,room,sig,onSearch,effectiveStore);
+      return querySearch(req.place+['今天','明天','后天'][req.day_offset]+metric,room,sig,onSearch,effectiveStore,true,onTask);
     }},
   });
   const fromDialogue=(out:Extract<NonNullable<Awaited<ReturnType<typeof runDialogue>>>,{handled:true}>):Reply=>({
@@ -860,7 +870,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   const automatic = currentFacts.some((pattern) => pattern.test(query)) && !/(?:故事|作文|虚构|编一个|写一首|翻译|模拟|假设|是什么意思|是什么原理)/u.test(query);
   if (allowNetwork && (search || retry || marketReply || market || weatherRequest || comparisonIndex(query) || marketNewsIntent(query) || domesticBulletin(query) || cctvNews.supports(query) || automatic)) {
     if (!effectiveTools[weatherRequest?'weather':'search']) return direct(weatherRequest?'私人后台已关闭天气查询。':'私人后台已关闭联网搜索。');
-    const result = await querySearch(query, room, signal, onSearch, effectiveStore);
+    const result = await querySearch(query, room, signal, onSearch, effectiveStore,true,onTask);
     if (weatherRequest?.target && !weatherRequest.request) remember(room, {weather: weatherRequest.target});
     else if (!result.sources.length && !privateSearch.test(query)) {
       try { remember(room, {retry: validateQuery(query)}); } catch { /* Private or invalid text is never retained for retry. */ }
@@ -904,7 +914,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   for await (const delta of chatDeltas(policy ? `${prompt}\n\n${policy}` : prompt,
     [...stripClockTurns(styleHistory(history)), { role: 'user', content: user }], signal, allowLookup, quickConversation, modelReceipt)) {
     if ('search' in delta) {
-      const result = await querySearch(user, room, signal, undefined, effectiveStore);
+      const result = await querySearch(user, room, signal, undefined, effectiveStore,true,onTask);
       const remaining = limit && brief ? Math.max(1, limit - brief.count) as 1|2 : undefined;
       await forward(remaining ? briefToolSpeech(result.text, 'search', remaining) : result.text);
       return { text, sources: result.sources, tool: 'search', excluded: true, selection, style:appliedStyle, delivery, modelReceipt, privacy: buildPrivacy() };
@@ -1093,9 +1103,10 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     const started=performance.now();
     const revision = memory.revision;
     let reply: Reply;
+    const taskIds:string[]=[];
     try {
       reply = await answer(room, messages, store, signal, onText, onSearch,
-        isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn,requestId,emitDelivery);
+        isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn,requestId,emitDelivery,id=>taskIds.push(id));
     } catch (error) {
       if (!(error instanceof PersonalModelUnavailable)) throw error;
       signal.throwIfAborted();
@@ -1113,6 +1124,10 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     const replyId=effectiveStore && reply.tool!=='memory_action' && memory.revision===revision ?
       persist(room,user.content,reply,voiceTurn) : reply.committedReplyId;
     savedReplyId=replyId??undefined;
+    if (effectiveStore && replyId && taskIds.length) {
+      try {turnDeletion.linkSearchTasks(room,replyId,taskIds);}
+      catch {report('search_task_link_failed');}
+    }
     if (effectiveStore && reply.tool) {
       try {admin.recordTool(reply.tool,reply.sources,performance.now()-started,room,replyId??null,reply.operation);}
       catch {report('tool_result_record_failed');}

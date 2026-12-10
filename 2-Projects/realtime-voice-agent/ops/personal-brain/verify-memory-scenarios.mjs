@@ -41,6 +41,10 @@ Server.prototype.listen = function (_port, ...args) {
 const chatPrompts = [];
 const chatHistories = [];
 let externalSearchHits = 0;
+const pendingText='我今天第一次用胶片拍下了山上的晨雾。';
+let startPending,finishPending;
+const pendingStarted=new Promise(resolve=>{startPending=resolve;});
+const pendingResume=new Promise(resolve=>{finishPending=resolve;});
 
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url);
@@ -88,6 +92,7 @@ globalThis.fetch = async (input, init) => {
   chatPrompts.push(body.messages[0].content);
   chatHistories.push(body.messages.slice(1));
   const lastUser = body.messages.at(-1)?.content ?? '';
+  if(lastUser===pendingText){startPending();await pendingResume;}
   let text = '好的，我们继续聊。';
   if (lastUser.includes('讲个故事')) {
     text = '从前有一只小狐狸，在雪夜里点亮了一盏蓝色的灯笼。';
@@ -386,9 +391,24 @@ try {
   assert.equal(previewA.derived.facts.length, 1);
   assert.equal(previewA.derived.memoryItems.length, 1);
   assert.ok(previewA.boundaries.cloudSpeechBoundary.includes('ASR/TTS'));
-  const delReceipt = await consoleApi('/turns/' + turnA.id, 'DELETE', {confirm: true});
+  const deletion = {confirm:true, revision:previewA.revision, expiresAt:previewA.expiresAt};
+  await consoleApi('/turns/'+turnA.id,'DELETE',{confirm:true},400);
+  await consoleApi('/turns/'+turnA.id,'DELETE',{...deletion,expiresAt:Date.now()-1},409);
+  const parallelRoom='pv-'+randomBytes(16).toString('hex');
+  const parallelTurn=say(pendingText,{room:parallelRoom});
+  await Promise.race([pendingStarted,delay(3000).then(()=>{throw Error('parallel reply did not start');})]);
+  let delReceipt;
+  try{delReceipt=await consoleApi('/turns/' + turnA.id, 'DELETE', deletion);}
+  finally{finishPending();}
+  await parallelTurn;
+  await waitExtractions();
+  const parallelInput=convDb.prepare('SELECT id FROM conversation WHERE session_id=? AND text=?').get(parallelRoom,pendingText);
+  assert.ok(parallelInput,'deleting A must preserve another room’s in-flight turn');
+  assert.ok(profileDb.prepare('SELECT 1 FROM extraction_log WHERE source_msg_id=?').get(parallelInput.id),'the parallel turn still completes extraction');
+  console.log('PASS unrelated in-flight answer saved and extracted after precise deletion');
   assert.equal(delReceipt.deleted.messages, 2);
   assert.equal(delReceipt.deleted.facts, 1);
+  assert.equal(profileDb.prepare("SELECT COUNT(*) n FROM personal_fact_tombstone WHERE topic LIKE '%翡翠A17%' OR value_text LIKE '%翡翠A17%'").get().n,0);
   assert.equal(convDb.prepare("SELECT COUNT(*) AS n FROM conversation WHERE session_id=? AND text LIKE '%翡翠A17%'").get(r17).n, 0);
   assert.equal(profileDb.prepare("SELECT COUNT(*) AS n FROM personal_memory_fact WHERE value LIKE '%翡翠A17%'").get().n, 0);
   assert.equal(profileDb.prepare("SELECT COUNT(*) AS n FROM memory_item WHERE content LIKE '%翡翠A17%'").get().n, 0);
@@ -411,6 +431,11 @@ try {
   const allowed = await say('查一下 Python 3.14 最新版本', {room: r17Check});
   assert.ok(externalSearchHits > hitsBefore, 'restored external search must reach tool exit');
   assert.equal(allowed.tool, 'search');
+  const linked=searchDb.prepare('SELECT reply_id,task_id FROM personal_turn_search_task WHERE session_id=?').all(r17Check);
+  assert.ok(linked.length);
+  assert.ok(linked.every(link=>convDb.prepare('SELECT 1 FROM conversation WHERE role=? AND session_id=? AND id=?').get('assistant',r17Check,link.reply_id)));
+  const searchPreview=await consoleApi('/turns/'+linked[0].reply_id+'/delete-preview');
+  assert.ok(searchPreview.diagnostics.searchTasks>0);
 
   // ==================== Scenario 21: Dictated notes separated from preferences ====================
   const r21a = 'pv-' + '2'.repeat(31) + 'a';

@@ -210,10 +210,10 @@ const checkDeviceOrigin = (c: {req: {url: string; header: (name: string) => stri
   isSameOriginRequest(c.req.url, c.req.header('Origin'), c.req.header('Sec-Fetch-Site'), process.env.TALK_SITE_ORIGIN);
 // Only the owner console session is allowed to exercise these private brain routes.
 const consoleRoutes: Record<string,RegExp> = {
-  GET: /^(?:whitebox\/[A-Za-z0-9_-]{1,128}|overview|activity|memories|memories\/[a-f0-9]{64}|turns\/[A-Za-z0-9_-]{1,128}\/memories|extractions|growth\/snapshots|growth|search|tools\/history|voice-cues|cue-scenes|conversations\/[A-Za-z0-9_-]{1,128})$/,
+  GET: /^(?:privacy-boundaries|whitebox\/[A-Za-z0-9_-]{1,128}|overview|activity|memories|memories\/[a-f0-9]{64}|turns\/[A-Za-z0-9_-]{1,128}\/(?:memories|delete-preview)|extractions|growth\/snapshots|growth|search|tools\/history|voice-cues|cue-scenes|conversations\/[A-Za-z0-9_-]{1,128})$/,
   POST: /^(?:memory-preview|memories|memories\/[a-f0-9]{64}\/review|growth\/[A-Za-z0-9_-]{1,128}\/revoke)$/,
   PUT: /^(?:tools|style|voice-cues|cue-scenes|memories\/[A-Za-z0-9:._-]{1,180})$/,
-  DELETE: /^memories\/[A-Za-z0-9:._-]{1,180}$/,
+  DELETE: /^(?:memories\/[A-Za-z0-9:._-]{1,180}|turns\/[A-Za-z0-9_-]{1,128})$/,
 };
 app.use('/api/word-publications',async(c,next)=>{if(!checkDeviceOrigin(c))return c.json({error:'请求来源无效'},403);await next();});
 app.route('/api/word-publications',wordPublications());

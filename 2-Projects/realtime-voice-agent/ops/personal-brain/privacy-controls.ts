@@ -1,14 +1,14 @@
-import {randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 
 export const PRIVACY_BOUNDARIES = {
-  cloudSpeechBoundary: '现用云端 ASR/TTS 与上游对话模型链路会在外部服务侧处理语音或文本；关闭外部搜索仅阻断私人 Brain 的外部资料检索出口，不会关闭云端 ASR/TTS。',
+  cloudSpeechBoundary: '如使用云端语音识别或合成（ASR/TTS），相应服务会处理音频或文本。调用上游对话模型时也会发送文本。关闭外部搜索只阻止资料检索。',
   unverifiedRetention: [
-    '已生成的离线或 NAS 历史备份快照（需按备份策略单独清理）',
-    '第三方云端语音（ASR/TTS）与上游模型供应商的服务端留存或日志',
+    '既有离线或 NAS 备份不会随本次删除更新，未核验其中的正文。',
+    '云端语音（ASR/TTS）及上游对话模型供应商的留存或日志无法由本机核验。',
   ],
-  temporaryRetentionNotice: '当前为临时谈话：对话仅保留在本次会话内存以便当通接话，不写入原话存储、长期记忆、成长账本或正文诊断。',
+  temporaryRetentionNotice: '当前为临时谈话。私人大脑只在本次会话内存中保留上下文，不写入原话存储、长期记忆、成长账本或正文诊断。',
 } as const;
 
 export type PrivacyCommand =
@@ -27,7 +27,7 @@ export class TemporarySessionStore {
   private readonly tempRooms = new Set<string>();
   private readonly searchBlockedRooms = new Set<string>();
   private readonly tempTurns = new Map<string, {turns:TempTurn[]; updatedAt:number}>();
-  private readonly pendingDelete = new Map<string, {turnId:string; expiresAt:number}>();
+  private readonly pendingDelete = new Map<string, {turnId:string; fingerprint:string; expiresAt:number}>();
 
   isTemporary(room:string): boolean {
     return this.tempRooms.has(room);
@@ -68,15 +68,15 @@ export class TemporarySessionStore {
     return entry.turns.map(({role, content}) => ({role, content}));
   }
 
-  setPendingDelete(room:string, turnId:string, now=Date.now()): void {
-    this.pendingDelete.set(room, {turnId, expiresAt: now + 5 * 60_000});
+  setPendingDelete(room:string, turnId:string, fingerprint:string, now=Date.now()): void {
+    this.pendingDelete.set(room, {turnId, fingerprint, expiresAt: now + 5 * 60_000});
   }
 
-  consumePendingDelete(room:string, now=Date.now()): string | undefined {
+  consumePendingDelete(room:string, now=Date.now()) {
     const entry = this.pendingDelete.get(room);
     this.pendingDelete.delete(room);
     if (!entry || entry.expiresAt < now) return undefined;
-    return entry.turnId;
+    return entry;
   }
 
   hasPendingDelete(room:string, now=Date.now()): boolean {
@@ -142,6 +142,9 @@ export function parsePrivacyCommand(input:string, hasPendingDelete=false): Priva
   return undefined;
 }
 
+export const deletionFingerprint = (preview:TurnDeletePreview):string=>
+  createHash('sha256').update(JSON.stringify(preview)).digest('hex');
+
 export type TurnMessage = {id:string; role:string; text:string; at:number; session:string};
 export type TurnDeletePreview = {
   turn: {
@@ -149,6 +152,7 @@ export type TurnDeletePreview = {
     user: TurnMessage | null;
     reply: TurnMessage | null;
     messageIds: string[];
+    pairVerified: boolean;
   };
   derived: {
     facts: {kind:string; topic:string; value:string; sourceMsgId:string}[];
@@ -164,6 +168,7 @@ export type TurnDeletePreview = {
     toolResults: number;
     searchTasks: number;
   };
+  linkedRecords: string;
   boundaries: typeof PRIVACY_BOUNDARIES;
 };
 
@@ -189,7 +194,6 @@ type Interest = {value:string; source_msg_id?:string; [key:string]:unknown};
 
 export class TurnDeletionService {
   private readonly db: DatabaseSync;
-  private readonly searchDb: DatabaseSync;
   private readonly owner: string;
 
   constructor(dataDir: string, owner: string) {
@@ -197,13 +201,14 @@ export class TurnDeletionService {
     this.db = new DatabaseSync(join(dataDir, 'profile.sqlite'));
     this.db.exec('PRAGMA busy_timeout=3000');
     this.db.prepare('ATTACH DATABASE ? AS dialogs').run(join(dataDir, 'conversations.sqlite'));
-    this.searchDb = new DatabaseSync(join(dataDir, 'search.sqlite'));
-    this.searchDb.exec('PRAGMA busy_timeout=3000');
+    this.db.prepare('ATTACH DATABASE ? AS searches').run(join(dataDir, 'search.sqlite'));
+    this.db.exec(`CREATE TABLE IF NOT EXISTS searches.personal_turn_search_task(
+      account_id TEXT NOT NULL, session_id TEXT NOT NULL, reply_id TEXT NOT NULL, task_id TEXT NOT NULL,
+      PRIMARY KEY(account_id,session_id,reply_id,task_id))`);
   }
 
   close(): void {
     this.db.close();
-    this.searchDb.close();
   }
 
   private tableExists(db: DatabaseSync, name: string, schema?: string): boolean {
@@ -219,57 +224,48 @@ export class TurnDeletionService {
   }
 
   private resolveTurn(turnId: string): TurnDeletePreview['turn'] | null {
-    const target = this.db.prepare(`SELECT id,session_id,role,text,ts,rowid AS seq
-      FROM dialogs.conversation WHERE account_id=? AND id=?`).get(this.owner, turnId) as
-      {id:string; session_id:string; role:string; text:string; ts:number; seq:number} | undefined;
+    const readMessage = (id: string) => this.db.prepare(`SELECT id,session_id AS session,role,text,ts AS at
+      FROM dialogs.conversation WHERE account_id=? AND id=? AND role IN ('user','assistant')`)
+      .get(this.owner, id) as TurnMessage | undefined;
+    const target = readMessage(turnId);
     if (!target) return null;
-
-    let userRow: {id:string; session_id:string; role:string; text:string; ts:number} | undefined;
-    let replyRow: {id:string; session_id:string; role:string; text:string; ts:number} | undefined;
-
+    let user = target.role === 'user' ? target : null;
+    let reply = target.role === 'assistant' ? target : null;
     if (this.tableExists(this.db, 'personal_turn_trace')) {
-      const trace = this.db.prepare(`SELECT user_id,reply_id FROM personal_turn_trace
-        WHERE account_id=? AND session_id=? AND (user_id=? OR reply_id=?) LIMIT 1`)
-        .get(this.owner, target.session_id, turnId, turnId) as {user_id:string; reply_id:string} | undefined;
-      if (trace) {
-        userRow = this.db.prepare('SELECT id,session_id,role,text,ts FROM dialogs.conversation WHERE account_id=? AND id=?')
-          .get(this.owner, trace.user_id) as typeof userRow;
-        replyRow = this.db.prepare('SELECT id,session_id,role,text,ts FROM dialogs.conversation WHERE account_id=? AND id=?')
-          .get(this.owner, trace.reply_id) as typeof replyRow;
+      const pairs = this.db.prepare(`SELECT DISTINCT user_id,reply_id FROM personal_turn_trace
+        WHERE account_id=? AND session_id=? AND (user_id=? OR reply_id=?) LIMIT 2`)
+        .all(this.owner, target.session, turnId, turnId) as {user_id:string;reply_id:string}[];
+      if (pairs.length === 1) {
+        const {user_id,reply_id}=pairs[0];
+        const shared=this.db.prepare(`SELECT 1 FROM personal_turn_trace WHERE account_id=? AND session_id=?
+          AND (user_id=? OR reply_id=?) AND (user_id<>? OR reply_id<>?) LIMIT 1`)
+          .get(this.owner,target.session,user_id,reply_id,user_id,reply_id);
+        const u = readMessage(user_id), r = readMessage(reply_id);
+        if (!shared && u?.role === 'user' && r?.role === 'assistant' && u.session === target.session && r.session === target.session) {
+          user = u; reply = r;
+        }
       }
     }
+    const messageIds = [user?.id,reply?.id].filter((id):id is string=>!!id);
+    return {session:target.session,user,reply,messageIds,pairVerified:!!user && !!reply};
+  }
 
-    if (!userRow && !replyRow) {
-      if (target.role === 'user') {
-        userRow = target;
-        replyRow = this.db.prepare(`SELECT id,session_id,role,text,ts FROM dialogs.conversation
-          WHERE account_id=? AND session_id=? AND role='assistant' AND rowid>? ORDER BY rowid ASC LIMIT 1`)
-          .get(this.owner, target.session_id, target.seq) as typeof replyRow;
-      } else {
-        replyRow = target;
-        userRow = this.db.prepare(`SELECT id,session_id,role,text,ts FROM dialogs.conversation
-          WHERE account_id=? AND session_id=? AND role='user' AND rowid<? ORDER BY rowid DESC LIMIT 1`)
-          .get(this.owner, target.session_id, target.seq) as typeof userRow;
-      }
-    }
-
-    const toMsg = (r?: typeof userRow): TurnMessage | null =>
-      r ? {id:r.id, role:r.role, text:r.text, at:Number(r.ts), session:r.session_id} : null;
-    const user = toMsg(userRow);
-    const reply = toMsg(replyRow);
-    const messageIds = [...new Set([user?.id, reply?.id].filter((x): x is string => !!x))];
-    return {session: target.session_id, user, reply, messageIds};
+  linkSearchTasks(session:string, replyId:string, ids:readonly string[]):void {
+    if (!ids.length) return;
+    const save=this.db.prepare(`INSERT OR IGNORE INTO searches.personal_turn_search_task(account_id,session_id,reply_id,task_id)
+      SELECT subject,session,?,id FROM searches.tasks WHERE subject=? AND session=? AND id=?`);
+    for (const id of ids) save.run(replyId,this.owner,session,id);
   }
 
   private matchingTaskIds(turn: TurnDeletePreview['turn']): string[] {
-    if (!this.tableExists(this.searchDb, 'tasks')) return [];
-    const times = [turn.user?.at, turn.reply?.at].filter((x): x is number => typeof x === 'number');
-    if (!times.length) return [];
-    const minTs = Math.min(...times) - 2_000;
-    const maxTs = Math.max(...times) + 2_000;
-    const rows = this.searchDb.prepare(`SELECT id FROM tasks WHERE subject=? AND session=? AND created BETWEEN ? AND ?`)
-      .all(this.owner, turn.session, minTs, maxTs) as {id:string}[];
-    return rows.map(r => r.id);
+    if (!turn.reply || !this.tableExists(this.db,'tasks','searches')) return [];
+    const rows=this.db.prepare(`SELECT t.id FROM searches.tasks t JOIN searches.personal_turn_search_task l
+      ON t.subject=l.account_id AND t.session=l.session_id AND t.id=l.task_id
+      WHERE l.account_id=? AND l.session_id=? AND l.reply_id=? AND NOT EXISTS (
+        SELECT 1 FROM searches.personal_turn_search_task other WHERE other.account_id=l.account_id
+        AND other.session_id=l.session_id AND other.task_id=l.task_id AND other.reply_id<>l.reply_id)`)
+      .all(this.owner,turn.session,turn.reply.id) as {id:string}[];
+    return rows.map(row=>row.id);
   }
 
   preview(turnId: string, redact: (v:unknown, max?:number) => string = (v) => String(v ?? '')): TurnDeletePreview | null {
@@ -313,65 +309,69 @@ export class TurnDeletionService {
         .map(s => ({id:s.id, childSaid:redact(s.child_said, 80), xiaokeDid:redact(s.xiaoke_did, 80)}))
       : [];
 
-    const recallReceipts = this.tableExists(this.db, 'personal_turn_recall')
-      ? Number(this.db.prepare(`SELECT COUNT(*) AS n FROM personal_turn_recall WHERE account_id=? AND reply_msg_id IN (${ph})`)
-        .get(this.owner, ...turn.messageIds)?.n ?? 0)
-      : 0;
-
-    const traceReceipts = this.tableExists(this.db, 'personal_turn_trace')
-      ? Number(this.db.prepare(`SELECT COUNT(*) AS n FROM personal_turn_trace WHERE account_id=? AND (reply_id IN (${ph}) OR user_id IN (${ph}))`)
-        .get(this.owner, ...turn.messageIds, ...turn.messageIds)?.n ?? 0)
-      : 0;
-
-    const extractionLogs = this.tableExists(this.db, 'extraction_log')
-      ? Number(this.db.prepare(`SELECT COUNT(*) AS n FROM extraction_log WHERE account_id=? AND source_msg_id IN (${ph})`)
-        .get(this.owner, ...turn.messageIds)?.n ?? 0)
-      : 0;
-
-    const toolResults = this.tableExists(this.searchDb, 'personal_tool_result')
-      ? Number(this.searchDb.prepare(`SELECT COUNT(*) AS n FROM personal_tool_result WHERE account_id=? AND reply_id IN (${ph})`)
-        .get(this.owner, ...turn.messageIds)?.n ?? 0)
-      : 0;
-
-    const searchTasks = this.matchingTaskIds(turn).length;
-
+    const records = (schema:'main'|'searches',table:string,where:string,args:string[]) =>
+      this.tableExists(this.db,table,schema) ? this.db.prepare(
+        `SELECT rowid AS id FROM ${schema}.${table} WHERE account_id=? AND (${where}) ORDER BY rowid`)
+        .all(this.owner,...args).map(row=>Number(row.id)) : [];
+    const recall=records('main','personal_turn_recall',`reply_msg_id IN (${ph})`,turn.messageIds);
+    const traces=records('main','personal_turn_trace',`reply_id IN (${ph}) OR user_id IN (${ph})`,[...turn.messageIds,...turn.messageIds]);
+    const logs=records('main','extraction_log',`source_msg_id IN (${ph})`,turn.messageIds);
+    const tools=records('searches','personal_tool_result',`reply_id IN (${ph})`,turn.messageIds);
+    const tasks=this.matchingTaskIds(turn).sort();
+    const linkedRecords=createHash('sha256').update(JSON.stringify([recall,traces,logs,tools,tasks])).digest('hex');
+    const recallReceipts=recall.length,traceReceipts=traces.length;
+    const extractionLogs=logs.length,toolResults=tools.length,searchTasks=tasks.length;
     return {
       turn: {
         session: turn.session,
         user: turn.user ? {...turn.user, text: redact(turn.user.text, 500)} : null,
         reply: turn.reply ? {...turn.reply, text: redact(turn.reply.text, 500)} : null,
         messageIds: turn.messageIds,
+        pairVerified: turn.pairVerified,
       },
+      linkedRecords,
       derived: {facts, memoryItems, interests, growthEvents, styleExamples, recallReceipts, traceReceipts},
       diagnostics: {extractionLogs, toolResults, searchTasks},
       boundaries: PRIVACY_BOUNDARIES,
     };
   }
 
-  deleteTurn(turnId: string): TurnDeleteReceipt | null {
-    const turn = this.resolveTurn(turnId);
-    if (!turn || !turn.messageIds.length) return null;
-    const ph = turn.messageIds.map(() => '?').join(',');
-    const msgSet = new Set(turn.messageIds);
-    const now = Date.now();
-    const deleted = {
-      messages: 0,
-      facts: 0,
-      memoryItems: 0,
-      interests: 0,
-      growthEvents: 0,
-      styleExamples: 0,
-      recallReceipts: 0,
-      traceReceipts: 0,
-      extractionLogs: 0,
-      toolResults: 0,
-      searchTasks: 0,
-    };
+  publicPreview(id:string, redact:(v:unknown,max?:number)=>string) {
+    this.db.exec('BEGIN');
+    try {
+      const raw=this.preview(id);
+      const visible=raw ? this.preview(id,redact) : null;
+      this.db.exec('COMMIT');
+      return raw && visible ? {raw,visible} : null;
+    } catch (error) {
+      this.db.exec('ROLLBACK');throw error;
+    }
+  }
 
-    const taskIds = this.matchingTaskIds(turn);
-
+  deleteTurn(turnId: string, checkPreview?: (current:TurnDeletePreview)=>void): TurnDeleteReceipt | null {
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      const turn = this.resolveTurn(turnId);
+      if (!turn) { this.db.exec('ROLLBACK'); return null; }
+      if (checkPreview) checkPreview(this.preview(turnId)!);
+      const ph = turn.messageIds.map(() => '?').join(',');
+      const msgSet = new Set(turn.messageIds);
+      const now = Date.now();
+      const deleted = {
+        messages: 0,
+        facts: 0,
+        memoryItems: 0,
+        interests: 0,
+        growthEvents: 0,
+        styleExamples: 0,
+        recallReceipts: 0,
+        traceReceipts: 0,
+        extractionLogs: 0,
+        toolResults: 0,
+        searchTasks: 0,
+      };
+
+      const taskIds = this.matchingTaskIds(turn);
       const deletedFacts = this.tableExists(this.db, 'personal_memory_fact')
         ? (this.db.prepare(`SELECT kind,topic,value FROM personal_memory_fact WHERE account_id=? AND source_msg_id IN (${ph})`)
           .all(this.owner, ...turn.messageIds) as {kind:string; topic:string; value:string}[])
@@ -381,10 +381,7 @@ export class TurnDeletionService {
         if (this.tableExists(this.db, 'personal_memory_fact_meta')) {
           this.db.prepare('DELETE FROM personal_memory_fact_meta WHERE account_id=? AND kind=? AND topic=?').run(this.owner, f.kind, f.topic);
         }
-        if (this.tableExists(this.db, 'personal_fact_tombstone')) {
-          this.db.prepare('INSERT INTO personal_fact_tombstone(id,account_id,kind,topic,value_text,revoked_at,reason) VALUES(?,?,?,?,?,?,?)')
-            .run(randomUUID(), this.owner, f.kind, f.topic, f.value, now, 'turn_delete');
-        }
+
         if (f.kind === 'name' && this.tableExists(this.db, 'family_member')) {
           this.db.prepare("UPDATE family_member SET nickname='',preferred_address='',updated_at=? WHERE account_id=? AND (nickname=? OR preferred_address=?)")
             .run(now, this.owner, f.value, f.value);
@@ -397,10 +394,7 @@ export class TurnDeletionService {
           .all(this.owner, ...turn.messageIds) as {id:string; type:string; content:string}[];
         for (const it of items) {
           this.db.prepare('DELETE FROM memory_item WHERE id=? AND account_id=?').run(it.id, this.owner);
-          if (this.tableExists(this.db, 'personal_fact_tombstone')) {
-            this.db.prepare('INSERT INTO personal_fact_tombstone(id,account_id,kind,topic,value_text,revoked_at,reason) VALUES(?,?,?,?,?,?,?)')
-              .run(randomUUID(), this.owner, it.type, it.content, it.content, now, 'turn_delete');
-          }
+
           deleted.memoryItems++;
         }
       }
@@ -474,54 +468,33 @@ export class TurnDeletionService {
         deleted.extractionLogs = Number(r.changes);
       }
 
-      if (this.tableExists(this.db, 'relation_state')) {
-        const terms = [turn.user?.text, ...deletedFacts.map(f => f.value)].filter((s): s is string => !!s && s.length > 1);
-        for (const term of terms) {
-          this.db.prepare("UPDATE relation_state SET self_narrative='' WHERE account_id=? AND instr(self_narrative,?)>0").run(this.owner, term);
-        }
-      }
-
       if (this.tableExists(this.db, 'personal_history_mask')) {
         for (const id of turn.messageIds) this.db.prepare('INSERT OR IGNORE INTO personal_history_mask VALUES(?,?)').run(this.owner, id);
       }
       if (this.tableExists(this.db, 'personal_whitebox_retired')) {
         for (const id of turn.messageIds) this.db.prepare('INSERT OR IGNORE INTO personal_whitebox_retired VALUES(?,?)').run(this.owner, id);
       }
-      if (this.tableExists(this.db, 'personal_memory_boundary')) {
-        const prevCut = Number(this.db.prepare('SELECT cut FROM personal_memory_boundary WHERE account_id=?').get(this.owner)?.cut ?? 0);
-        const cut = Math.max(now, prevCut + 1);
-        this.db.prepare(`INSERT INTO personal_memory_boundary(account_id,cut) VALUES(?,?)
-          ON CONFLICT(account_id) DO UPDATE SET cut=excluded.cut`).run(this.owner, cut);
-      }
-
       // Delete original turn messages from conversations.sqlite in the same atomic transaction.
       const msgRes = this.db.prepare(`DELETE FROM dialogs.conversation WHERE account_id=? AND id IN (${ph})`).run(this.owner, ...turn.messageIds);
       deleted.messages = Number(msgRes.changes);
 
+      if (this.tableExists(this.db, 'personal_tool_result', 'searches')) {
+        const r = this.db.prepare(`DELETE FROM searches.personal_tool_result WHERE account_id=? AND reply_id IN (${ph})`)
+          .run(this.owner, ...turn.messageIds);
+        deleted.toolResults = Number(r.changes);
+      }
+      if (taskIds.length && this.tableExists(this.db, 'tasks', 'searches')) {
+        const tph = taskIds.map(() => '?').join(',');
+        const r = this.db.prepare(`DELETE FROM searches.tasks WHERE subject=? AND id IN (${tph})`).run(this.owner, ...taskIds);
+        deleted.searchTasks = Number(r.changes);
+      }
+      if (turn.reply) this.db.prepare('DELETE FROM searches.personal_turn_search_task WHERE account_id=? AND session_id=? AND reply_id=?')
+        .run(this.owner,turn.session,turn.reply.id);
       this.db.exec('COMMIT');
+      return {deleted,turn,boundaries:PRIVACY_BOUNDARIES};
     } catch (e) {
       this.db.exec('ROLLBACK');
       throw e;
     }
-
-    this.searchDb.exec('BEGIN IMMEDIATE');
-    try {
-      if (this.tableExists(this.searchDb, 'personal_tool_result')) {
-        const r = this.searchDb.prepare(`DELETE FROM personal_tool_result WHERE account_id=? AND reply_id IN (${ph})`)
-          .run(this.owner, ...turn.messageIds);
-        deleted.toolResults = Number(r.changes);
-      }
-      if (taskIds.length && this.tableExists(this.searchDb, 'tasks')) {
-        const tph = taskIds.map(() => '?').join(',');
-        const r = this.searchDb.prepare(`DELETE FROM tasks WHERE subject=? AND id IN (${tph})`).run(this.owner, ...taskIds);
-        deleted.searchTasks = Number(r.changes);
-      }
-      this.searchDb.exec('COMMIT');
-    } catch (e) {
-      this.searchDb.exec('ROLLBACK');
-      throw e;
-    }
-
-    return {deleted, turn, boundaries: PRIVACY_BOUNDARIES};
   }
 }

@@ -74,14 +74,14 @@ button.light,a.action{color:#294c42}.workspace{grid-template-columns:188px minma
   <h3>个人大脑</h3><p class="subtle">以下为大脑读取的供应商配置；具体通话的采集和合成由 Worker 执行。</p><div id="opsBrain" class="fact-list"></div>
   <h3>本地语音服务</h3><div id="opsSpeech" class="fact-list"></div>
   <h3>手机更新通道</h3><div id="opsOta" class="fact-list"></div>
-  <h3>备份验证</h3><div id="opsBackup" class="fact-list"></div>
+  <h3>备份验证</h3><p class="subtle">按轮删除只清理私人大脑运行库，已生成的备份不会随之更新。</p><div id="opsBackup" class="fact-list"></div>
 </section>
 <section class="inside" id="activity" hidden>
   <div class="spread"><h2>通话与记忆提取</h2><button class="light" data-reload>刷新活动</button></div>
   <div id="extractionFacts" class="fact-list"></div>
   <h3>近七天活动</h3><div id="activityDays" class="table-scroll"></div>
   <h3>通话记录</h3><div id="activityRows" class="records"></div><div id="activityPager" class="pager"></div>
-  <section id="transcript" class="control-block" hidden><div class="spread"><h3>通话文字记录</h3><button type="button" class="light" id="hideTranscript">收起原文</button></div><div id="turnRows" class="records"></div><div id="turnPager" class="pager"></div></section>
+  <section id="transcript" class="control-block" hidden><div class="spread"><h3>通话文字记录</h3><button type="button" class="light" id="hideTranscript">收起原文</button></div><p id="turnDeletionStatus" role="status"></p><div id="turnRows" class="records"></div><div id="turnPager" class="pager"></div></section>
 </section>
 
 <div class="inside" id="voice" hidden><h2>通话音色</h2><p class="subtle" id="voiceCloud">正在确认通话音色来源</p><div id="actual" class="active" role="status">正在读取合成服务</div><label for="voiceChoice">备选音色</label><select id="voiceChoice" disabled></select><p class="subtle" id="voiceDesc"></p><audio id="sample" controls hidden></audio><div class="actions"><button id="preview" class="light" disabled>试听样音</button><button id="apply" disabled>应用到通话</button><button class="light" id="reloadVoice">重读音色</button></div><p class="subtle" id="voiceHint"></p></div>
@@ -1269,11 +1269,82 @@ el('cueForm').onsubmit=handle(async()=>{
     el('cueState').textContent=cueStale?'另一处已保存新版本。你的输入仍在，可先复制，再重读场景核对。':error.message;
   }finally{if(request===cueRequest){cueBusy=false;setCueControls();}}
 });
-function closeTranscript(){++transcriptSeq;el('transcript').hidden=true;el('turnRows').replaceChildren();el('turnPager').replaceChildren();}
+let deletePreviewSeq=0;
+function addTurnDeletion(article,message,session,start,seq){
+  if(!['user','assistant'].includes(message.role))return;
+  if(typeof message.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(message.id)){
+    article.append(node('small','历史记录缺少可核验的消息标识，无法按轮删除。'));return;
+  }
+  const path='brain/turns/'+encodeURIComponent(message.id);
+  article.append(actionButton('预览删除范围',async()=>{
+    const request=++deletePreviewSeq;
+    const current=()=>request===deletePreviewSeq && seq===transcriptSeq && currentView==='activity' && !el('panel').hidden;
+    const dismiss=()=>el('turnRows').querySelector('[data-delete-preview]')?.remove();
+    dismiss();el('turnDeletionStatus').textContent='';
+    const preview=await api(path+'/delete-preview');
+    if(!current())return;
+    const {turn,derived,diagnostics,boundaries,revision,expiresAt}=preview;
+    const ids=turn?.messageIds;
+    if(turn?.session!==session||!Array.isArray(ids)||!ids.includes(message.id)||
+       !/^[a-f0-9]{64}$/.test(revision)||!Number.isSafeInteger(expiresAt)||
+       typeof boundaries?.cloudSpeechBoundary!=='string'||!Array.isArray(boundaries.unverifiedRetention)||
+       !boundaries.unverifiedRetention.length)throw Error('删除预览不完整，请重新读取。');
+    const counts=[
+      ['原话与回复',ids.length],['事实',derived.facts.length],['长期记忆',derived.memoryItems.length],
+      ['兴趣',derived.interests.length],['成长记录',derived.growthEvents.length],['风格样例',derived.styleExamples.length],
+      ['记忆使用回执',derived.recallReceipts],['轮次诊断',derived.traceReceipts],['提取日志',diagnostics.extractionLogs],
+      ['工具回执',diagnostics.toolResults],['已关联搜索任务',diagnostics.searchTasks]
+    ];
+    if(counts.some(([,n])=>!Number.isSafeInteger(n)||n<0))throw Error('删除范围未能核实，请重新读取。');
+    const list=node('section',null,'control-block');list.setAttribute('data-delete-preview','');
+    list.append(node('h4','确认要清理的会话内容'));
+    for(const item of [turn.user,turn.reply].filter(Boolean)){
+      list.append(node('p',(item.role==='user'?'我':'小可')+' · '+dateLabel(item.at)),node('blockquote',item.text));
+    }
+    if(!turn.pairVerified)list.append(node('p','旧记录没有可核验的问答配对，仅清理所选消息和有明确关联的项目。'));
+    list.append(node('p',counts.map(([label,n])=>label+' '+n+' 条').join('，')),
+      node('p','缺少轮次关联的搜索任务和综合画像会保留。引用本轮的后续回复会退出记忆取用，后续原话保留。'),node('p',boundaries.cloudSpeechBoundary));
+    for(const note of boundaries.unverifiedRetention)list.append(node('p',note));
+    const cancel=actionButton('取消',()=>{++deletePreviewSeq;dismiss();});
+    const confirm=actionButton('确认删除所列内容',async()=>{
+      if(!current())return;
+      cancel.disabled=true;confirm.disabled=true;
+      let deleted;
+      try{
+        deleted=await api(path,'DELETE',{confirm:true,revision,expiresAt});
+        if(!current())return;
+        if(deleted.turn?.session!==session || !Array.isArray(deleted.turn.messageIds) ||
+           deleted.turn.messageIds.length!==ids.length || !ids.every(id=>deleted.turn.messageIds.includes(id)) ||
+           deleted.deleted?.messages!==ids.length)throw Error('删除回执不完整，需重新核对。');
+      }catch(err){
+        dismiss();if(current())el('turnDeletionStatus').textContent=err.status===409?'预览已过期或内容已变更，请重新预览。':err.message;
+        return;
+      }
+      dismiss();
+      try{
+        for(const id of ids){
+          try{await api('brain/turns/'+encodeURIComponent(id)+'/delete-preview');}
+          catch(err){if(err.status===404 && err.message==='未找到这条记录')continue;throw err;}
+          throw Error('仍能读到所选消息');
+        }
+        if(!current())return;
+        const d=deleted.deleted;
+        const derived=d.facts+d.memoryItems+d.interests+d.growthEvents+d.styleExamples;
+        const diagnostics=d.recallReceipts+d.traceReceipts+d.extractionLogs+d.toolResults+d.searchTasks;
+        const status='已清理 '+d.messages+' 条消息、'+derived+' 项派生记录及 '+diagnostics+' 条诊断。所选消息重新查询均已不存在。既有备份未随之更新，云供应商留存未核验。';
+        await readTranscript(session,start,null,status);
+      }catch(err){
+        if(current())el('turnDeletionStatus').textContent='已收到删除回执，重新核对未完成：'+err.message;
+      }
+    },true);
+    list.append(cancel,confirm);article.append(list);
+  }));
+}
+function closeTranscript(){++transcriptSeq;el('transcript').hidden=true;el('turnDeletionStatus').textContent='';el('turnRows').replaceChildren();el('turnPager').replaceChildren();}
 el('hideTranscript').onclick=closeTranscript;
-async function readTranscript(session,start=0,anchor=null){
+async function readTranscript(session,start=0,anchor=null,deletionStatus=''){
   const seq=++transcriptSeq;
-  const box=el('transcript');box.hidden=false;el('turnPager').replaceChildren();empty('turnRows','读取文字记录…');
+  const box=el('transcript');box.hidden=false;el('turnDeletionStatus').textContent=deletionStatus;el('turnPager').replaceChildren();empty('turnRows','读取文字记录…');
   try{
     const data=await api('brain/conversations/'+encodeURIComponent(session)+'?offset='+start+'&limit=30'+(anchor?'&anchor='+encodeURIComponent(anchor):''));
     if(seq!==transcriptSeq||currentView!=='activity'||el('panel').hidden)return;
@@ -1281,6 +1352,7 @@ async function readTranscript(session,start=0,anchor=null){
     el('turnRows').replaceChildren(...data.items.map(m=>{
       const article=node('article',null,'record'),who={user:'我',assistant:'小可'};
       article.append(node('span',labelFor(who,m.role)+' · '+dateLabel(m.at),'turn-role'),node('p',m.text,'turn-text'));
+      addTurnDeletion(article,m,session,data.offset??start,seq);
       if(m.role==='assistant')replyTrace(m,article,seq);if(m.id===anchor)article.classList.add('mem-highlight');return article;
     }));
     if(!data.items.length)empty('turnRows','没有可展示的通话文字。');
@@ -1291,7 +1363,7 @@ async function readTranscript(session,start=0,anchor=null){
       el('turnPager').append(node('span','共 '+data.total+' 条'),prev,next);
     }
     if(anchor){(box.querySelector('.mem-highlight')||box).scrollIntoView({block:'center'});}else if(start===0)box.scrollIntoView({block:'nearest'});
-  }catch(error){if(seq===transcriptSeq)empty('turnRows',error.message);}
+  }catch(error){if(seq===transcriptSeq)empty('turnRows',deletionStatus && error.status===404 && error.message==='未找到该通话记录'?'本通已没有保存的消息。':error.message);}
 }
 async function readActivity(seq,start=0){
   closeTranscript();el('activityPager').replaceChildren();empty('activityRows','读取通话记录…');

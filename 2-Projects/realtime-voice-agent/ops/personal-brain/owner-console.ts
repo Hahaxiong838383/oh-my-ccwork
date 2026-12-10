@@ -1,4 +1,4 @@
-import {createHash, randomUUID, timingSafeEqual} from 'node:crypto';
+import {createHmac, randomBytes, createHash, randomUUID, timingSafeEqual} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -50,6 +50,7 @@ type GrowthRow = {id:string;at:number;module:string;dimension:string;from:string
 export class OwnerConsole {
   private readonly db: DatabaseSync;
   private readonly searchlog: DatabaseSync;
+  private readonly previewKey = randomBytes(32);
   private readonly turnDeletion: TurnDeletionService;
   private readonly notes: PersonalNotesStore;
   private readonly lists: PersonalListsStore;
@@ -398,19 +399,27 @@ export class OwnerConsole {
       return c.json({ok:true});
     });
     routes.get('/privacy-boundaries',c=>c.json({externalSearchEnabled:this.tools().search,...PRIVACY_BOUNDARIES}));
+    const turnId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+    const signature = (id:string, expiresAt:number, preview:unknown) => createHmac('sha256',this.previewKey)
+      .update(JSON.stringify([id,expiresAt,preview])).digest('hex');
     routes.get('/turns/:id/delete-preview',c=>{
-      const id=validate(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),c.req.param('id'));
-      const preview=this.turnDeletion.preview(id,(v,max=180)=>safe(v,max));
+      const id=validate(turnId,c.req.param('id'));
+      const preview=this.turnDeletion.publicPreview(id,(v,max=180)=>safe(v,max));
       if(!preview) throw missing();
-      return c.json(preview);
+      const expiresAt=Date.now()+5*60_000;
+      const revision=signature(id,expiresAt,preview.raw);
+      return c.json({...preview.visible,expiresAt,revision});
     });
     routes.delete('/turns/:id',async c=>{
-      const id=validate(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),c.req.param('id'));
-      const body=await c.req.json().catch(()=>null);
-      validate(z.object({confirm:z.literal(true)}).strict(),body);
-      const receipt=await serialize(()=>this.turnDeletion.deleteTurn(id));
+      const id=validate(turnId,c.req.param('id'));
+      const {expiresAt,revision}=validate(z.object({confirm:z.literal(true),expiresAt:z.number().int().positive(),
+        revision:z.string().regex(/^[a-f0-9]{64}$/)}).strict(),await c.req.json().catch(()=>null));
+      const receipt=await serialize(()=>this.turnDeletion.deleteTurn(id,current=>{
+        if (Date.now()>=expiresAt || signature(id,expiresAt,current)!==revision) throw conflict();
+      }));
       if(!receipt) throw missing();
-      return c.json(receipt);
+      return c.json({deleted:receipt.deleted,turn:{session:receipt.turn.session,messageIds:receipt.turn.messageIds},
+        boundaries:receipt.boundaries});
     });
     // Scenario 21: Dictated drafts & saved notes (stored separately from preferences)
     routes.get('/notes',c=>{
