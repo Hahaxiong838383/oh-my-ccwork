@@ -231,7 +231,11 @@ async function executeSearchCore(query: string, signal: AbortSignal, createdAt: 
   if (marketNews === 'today' || marketNews === 'recent') return domesticMarketNews(marketNews, signal, createdAt);
   if (cnMarket(query) === 'cn') {
     try { return await marketSnapshot(signal); }
-    catch { signal.throwIfAborted(); report('market_snapshot_unavailable'); }
+    catch {
+      signal.throwIfAborted();
+      report('market_snapshot_unavailable');
+      return {text:'暂时没有取得可核实的最新 A 股指数行情。',sources:[]};
+    }
   }
   const searchKey = officialSearchKey();
   const bulletin = domesticBulletin(query);

@@ -36,6 +36,7 @@ dns.lookup=async host=>{assert.equal(host,'birds.example.org');return [{address:
 Server.prototype.listen=function(port,...args){service=this;return listen.call(this,0,'127.0.0.1',...args.slice(1));};
 globalThis.fetch=async(url,init)=>{
   const target=new URL(url);calls.push(target.pathname);
+  if(target.hostname==='qt.gtimg.cn')return new Response('',{status:503});
   assert.equal(target.origin,'https://api.deepseek.com');
   assert.equal(new Headers(init.headers).get('authorization'),'Bearer '+providerKey);
   const payload=JSON.parse(init.body);
@@ -169,6 +170,15 @@ try{
   const mixed=await ask('帮我查一下 Python 发布日 site:www.python.org https://birds.example.org/tern');
   assert.match(mixed.choices[0].message.content,/分开查询/);
   assert.equal(calls.length,mixedBefore,'separate raw URL must not switch a site query to Fetch');
+  const beforeQuote=calls.length;
+  const marketChoice=await ask('啊搜搜最新的股市');
+  assert.match(marketChoice.choices[0].message.content,/哪个市场/);
+  assert.equal(calls.length,beforeQuote);
+  const unavailable=await ask('A股');
+  assert.match(unavailable.choices[0].message.content,/没有取得可核实的最新 A 股/);
+  assert.equal(unavailable.sources?.length??0,0);
+  assert.deepEqual(calls.slice(beforeQuote),['/q=sh000001,sz399001,sz399006']);
+  console.log('PASS spoken market confirmation and quote outage produce zero web fallback calls');
   console.log('PASS private profile, cited Search, selected URL and cited Fetch, background receipt, private/offline links, empty evidence');
 }finally{
   globalThis.fetch=realFetch;dns.lookup=lookup;Server.prototype.listen=listen;
