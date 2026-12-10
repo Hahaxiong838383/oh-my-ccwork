@@ -16,6 +16,7 @@ import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnaps
 import { reportSource, ReportFollowups } from './report-evidence.js';
 import { PersonalBackground, backgroundAction } from './personal-background.js';
 import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './personal-document.js';
+import { PersonalMessages } from './personal-messages.js';
 import { PersonalRoutines } from './personal-routines.js';
 import { PersonalHome } from './personal-home.js';
 import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
@@ -140,6 +141,7 @@ const dialogue = new PrivateDialogue({
   },
 });
 const home = new PersonalHome();
+const messageDrafts=new PersonalMessages(dataDir,ownerId);
 const routines = new PersonalRoutines(dataDir,ownerId,home,listsStore);
 const documents = new PersonalDocuments();
 const reports = new ReportFollowups();
@@ -419,6 +421,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   let raw = messages.at(-1)!.content;
   const priorReports=reports.take(room);
   if(startsNewTopic(raw)){
+    messageDrafts.cancel(room);
     memory.clearRoomPending(room);
     listsStore.clearRoomState(room);
     tempSessions.consumePendingDelete(room,nowMs());
@@ -580,6 +583,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   const doc=documents.answer(room,raw);
   if(doc) return {...await direct(doc.text,'document'),document:doc.citation ?? (doc.cleared ? {cleared:true} : undefined)};
+  const message=await messageDrafts.handle(room,raw,effectiveStore,signal,requestId);
+  if(message) return {...await direct(message.text,'message_draft'),operation:{verified:message.verified,transaction:message.transaction}};
   const routine=await routines.handle(room,raw,effectiveStore,signal,requestId);
   if(routine) return {...await direct(routine.text,'routine'),operation:{verified:routine.verified,transaction:routine.transaction,steps:routine.steps}};
   const homeReply=await home.handle(room,raw,signal,requestId);

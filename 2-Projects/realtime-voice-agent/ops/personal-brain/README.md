@@ -113,3 +113,11 @@ NAS 配置文件在 `/vol1/1000/docker/personal-voice-runtime/private/brain.env`
 Brain 使用 HomeHub 自己的语音范围凭据。在私人部署配置中使用 `HOMEHUB_VOICE_TOKEN` 或可读的 `HOMEHUB_VOICE_TOKEN_FILE`，通过 `BRAIN_HOMEHUB_DEVICES` 指定 JSON 数组，也可用 `BRAIN_HOMEHUB_DEVICES_FILE` 指向只读配置文件。每项填写 HomeHub 的 `id`、`name`、`area`、`aliases` 字符串数组和布尔 `write`。默认列表为空。基址默认 `http://home-hub:8095`，可通过 `HOMEHUB_BASE_URL` 配置。密钥和真实设备清单保存在私人运行环境。
 
 “书房灯开着吗”要求本次实时读取；“关灯”有多个授权目标时先问房间。写回执核对设备 ID、目标值、观测值以及 HomeHub 的云端回读或操作前已满足证明。白盒工具回执中的 `operation.verified` 记录状态是否核实，`transaction` 仅在有写入事务回执时提供。
+
+## 私人短口令和消息草稿
+
+在已授权设备和已有清单上，可说“绑定口令出门了，关闭书房灯、关闭走廊灯、读待办清单”。需要依赖时说“成功后才关闭书房灯”。“重试出门了”复核未确认设备的现状，“解绑口令出门了”解除绑定。每次运行的回执带步骤序号、依赖和执行状态。
+
+“拟一句我会晚到十分钟”先创建草稿。“发给小陈”只选择收件人，同名时须用完整标签选择。“改成二十分钟”产生新版，按小可读回的版本说“确认发送第 N 版”。“查发送回执”用已保存的消息编号查询原消息。回执未知时，明确说“用原编号重试发送第 N 版”，仅在首次尝试后的 55 分钟内沿用原 UUID。[飞书消息去重约定](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/create?lang=en-US)
+
+私人发送可单独启用。配置 `BRAIN_PERSONAL_MESSAGE_APP_ID`、只读凭据文件 `BRAIN_PERSONAL_MESSAGE_SECRET_FILE` 和私人收件人清单 `BRAIN_PERSONAL_MESSAGE_CONTACTS_FILE`。清单为 JSON 数组，每项的 `id` 是该私人应用下的用户 Open ID，`name` 是称呼，`label` 是消歧用的名字。密钥和真实联系人文件只挂载进私人 Brain。未配置时可以拟稿。
