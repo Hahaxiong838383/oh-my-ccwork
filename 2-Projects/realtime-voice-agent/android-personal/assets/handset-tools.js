@@ -328,6 +328,11 @@
         statusEl.textContent = '系统暂无可用日历账户';
         return;
       }
+      if (Number(res.selectedCalendarId)<0) {
+        const placeholder=document.createElement('option');
+        placeholder.value='';placeholder.textContent='请选择私人日历';placeholder.selected=true;
+        sel.appendChild(placeholder);
+      }
       for (const c of cals) {
         const opt = document.createElement('option');
         opt.value = String(c.id);

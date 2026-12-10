@@ -814,13 +814,29 @@
       const result = await window.NightView?.avatarRequest?.(request);
       return JSON.stringify(result || {ok:false,avatar:null});
     });
+    const calendarVoice=window.NightCalendarVoice?.create((op,req)=>window.NightTools?.calendarOp(op,req));
+    room.registerRpcMethod('personal.calendar.voice.v1',async ({callerIdentity,payload})=>{
+      const peer=s.peer||s.textPeer;
+      if(!valid(s)||!s.ready||s.reconnecting||!worker(peer)||callerIdentity!==peer.identity ||
+        room.remoteParticipants.get(callerIdentity)?.sid!==peer.sid || typeof payload!=='string' || payload.length>1500)
+        throw Error('无效私人日历会话');
+      const req=JSON.parse(payload);
+      if(typeof req.text!=='string'||req.text.length>400||typeof req.id!=='string'||req.id.length>128)throw Error('无效日历请求');
+      if(!Number.isSafeInteger(req.turn)||req.turn<=0)throw Error('无效日程轮次');
+      if(s.lastCalendarPeer===peer.sid && req.turn<s.lastCalendarTurn)
+        throw Error('这条日程操作属于已经结束的轮次');
+      if(s.lastCalendarPeer && (s.lastCalendarPeer!==peer.sid || req.turn>s.lastCalendarTurn+1))calendarVoice?.clear();
+      s.lastCalendarPeer=peer.sid;s.lastCalendarTurn=req.turn;
+      return JSON.stringify(calendarVoice?.handle(req.text,req.id)||{handled:true,text:'手机日历入口暂不可用。',active:false});
+    });
+    s.calendarVoice=calendarVoice;
     room.registerRpcMethod('personal.calendar.v1', async ({callerIdentity,payload}) => {
       const peer = s.peer || s.textPeer;
       if (!valid(s) || !s.ready || s.reconnecting || !worker(peer) || callerIdentity !== peer.identity ||
           room.remoteParticipants.get(callerIdentity)?.sid !== peer.sid) throw Error('未知语音会话');
       if (typeof payload !== 'string' || payload.length > 4096) throw Error('无效日历请求');
       const request = JSON.parse(payload);
-      if (!request || !['list','select','query','create','update','delete'].includes(request.op)) throw Error('无效日历操作');
+      if (!request || !['list','query','create','update','delete'].includes(request.op)) throw Error('无效日历操作');
       const result = window.NightTools?.calendarOp?.(request.op, request) || {ok:false,code:'unavailable'};
       return JSON.stringify(result);
     });
@@ -985,6 +1001,15 @@
     const peer = s?.textPeer || s?.peer;
     if (!s || !peer || s.textPending || s.reconnecting) return false;
     const text = String(rawText || '').trim();
+    if(!s.pendingImage && s.calendarVoice){
+      const calendar=s.calendarVoice.handle(text,opts.requestId||uid());
+      if(calendar.handled){
+        show({mine:text,reply:calendar.text,sources:null,textPending:false});
+        const input=document.getElementById('text-input');if(input)input.value='';
+        return true;
+      }
+      s.calendarVoice.clear();
+    }
     const pendingImg = s.pendingImage;
     // Immediately clear single-turn image so the NEXT turn can NEVER see it (Scenario 26).
     if (pendingImg) {

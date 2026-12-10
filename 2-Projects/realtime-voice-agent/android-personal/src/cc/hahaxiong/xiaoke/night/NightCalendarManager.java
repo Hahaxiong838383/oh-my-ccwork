@@ -27,7 +27,8 @@ import java.util.List;
 final class NightCalendarManager {
 
     private static final String PREFS = "night_calendar_v1";
-    private static final String KEY_SELECTED_CALENDAR = "selected_calendar_id";
+    // Older builds auto-selected the first writable calendar. Only a manual selection sets this key.
+    private static final String KEY_SELECTED_CALENDAR = "owner_selected_calendar_id";
 
     private NightCalendarManager() {}
 
@@ -82,17 +83,10 @@ final class NightCalendarManager {
                         item.put("timeZone", tz == null || tz.isEmpty() ? ZoneId.systemDefault().getId() : tz);
                         list.put(item);
                         if (id == savedId) selectedId = id;
-                        else if (selectedId < 0 && writable) selectedId = id;
                     }
                 } finally {
                     c.close();
                 }
-            }
-            if (selectedId < 0 && list.length() > 0) {
-                selectedId = list.getJSONObject(0).optLong("id", -1L);
-            }
-            if (selectedId >= 0) {
-                prefs(context).edit().putLong(KEY_SELECTED_CALENDAR, selectedId).apply();
             }
             out.put("ok", true);
             out.put("code", "ok");
@@ -113,6 +107,14 @@ final class NightCalendarManager {
         JSONObject out = new JSONObject();
         try {
             long id = Long.parseLong(rawId == null ? "" : rawId.trim());
+            JSONObject available = listCalendars(context);
+            if (!available.optBoolean("ok")) return available;
+            boolean found = false;
+            JSONArray calendarList = available.getJSONArray("calendars");
+            for (int i = 0; i < calendarList.length(); i++) {
+                if (calendarList.getJSONObject(i).optLong("id", -1L) == id) found = true;
+            }
+            if (!found || id < 0) return errorJson("invalid_calendar_id", "找不到这个日历");
             prefs(context).edit().putLong(KEY_SELECTED_CALENDAR, id).apply();
             out.put("ok", true);
             out.put("selectedCalendarId", id);
@@ -136,6 +138,7 @@ final class NightCalendarManager {
             }
             JSONObject req = new JSONObject(jsonStr == null ? "{}" : jsonStr);
             long calId = resolveCalendarId(context, req);
+            if (calId < 0) return errorJson("no_calendar", "请先选择要用的私人日历");
             long startMs = req.optLong("startMs", System.currentTimeMillis());
             long endMs = req.optLong("endMs", startMs + 24L * 3600_000L);
             String tz = req.optString("timeZone", ZoneId.systemDefault().getId());
@@ -183,9 +186,11 @@ final class NightCalendarManager {
                 return errorJson("read_only", "当前日历为只读权限，无法删除日程");
             }
             JSONObject req = new JSONObject(jsonStr == null ? "{}" : jsonStr);
+            long calId = resolveCalendarId(context, req);
+            if (calId < 0 || !isCalendarWritable(context, calId)) return errorJson("no_calendar", "请先选择可写的私人日历");
             long eventId = Long.parseLong(req.optString("eventId", "").trim());
             Uri uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId);
-            int rows = context.getContentResolver().delete(uri, null, null);
+            int rows = context.getContentResolver().delete(uri, CalendarContract.Events.CALENDAR_ID + "=?", new String[]{String.valueOf(calId)});
             out.put("ok", rows > 0);
             out.put("code", rows > 0 ? "deleted" : "not_found");
             out.put("eventId", String.valueOf(eventId));
@@ -257,7 +262,7 @@ final class NightCalendarManager {
             if (isUpdate) {
                 long eid = Long.parseLong(eventIdStr);
                 Uri uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eid);
-                int updated = cr.update(uri, values, null, null);
+                int updated = cr.update(uri, values, CalendarContract.Events.CALENDAR_ID + "=?", new String[]{String.valueOf(calId)});
                 if (updated <= 0) {
                     return errorJson("write_failed", "未能更新指定日程事件");
                 }
@@ -347,11 +352,8 @@ final class NightCalendarManager {
 
     private static long resolveCalendarId(Context context, JSONObject req) {
         long fromReq = req.optLong("calendarId", -1L);
-        if (fromReq >= 0) return fromReq;
         long saved = prefs(context).getLong(KEY_SELECTED_CALENDAR, -1L);
-        if (saved >= 0) return saved;
-        JSONObject listed = listCalendars(context);
-        return listed.optLong("selectedCalendarId", -1L);
+        return saved >= 0 && (fromReq < 0 || fromReq == saved) ? saved : -1L;
     }
 
     private static JSONArray slotsToJson(List<NightCalendarLogic.TimeSlot> slots, String tz) throws Exception {

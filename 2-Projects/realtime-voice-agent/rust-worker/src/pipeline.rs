@@ -364,6 +364,7 @@ enum TurnKind {
     // Web evidence must not enter the ordinary chat history / downstream memory extractor.
     BackgroundSay(String),
     PersonalBackground(String, crate::personal::Metadata),
+    PersonalCalendar {device:String, question:String},
     BackgroundClip(String, Vec<u8>),
     Reply {
         user_text: String,
@@ -427,6 +428,7 @@ struct Orchestrator {
     personal_device: Option<String>,
     search: Option<crate::search_tasks::SearchSession>,
     personal_background: Option<crate::personal_background::Session>,
+    calendar_active: Option<Arc<std::sync::atomic::AtomicBool>>,
     search_turn: bool,
     search_user_speaking: bool,
     /// One-shot v0.3:有序 PCM 代次(Some=实验模式;None=现役 RTC,本字段零参与)
@@ -1067,6 +1069,7 @@ pub async fn run_pipeline(
     let search = llm.try_lock().ok().and_then(|g| crate::search_tasks::SearchSession::from_config(&g.prewarm_parts().1, tts_cfg.provider_name(), tts_cfg.voice()));
     let onboarding = crate::llm::LlmConfig::from_env().and_then(|cfg| crate::voice_onboarding::Runtime::from_metadata(ready.onboarding.as_ref(), ready.trace_id.as_deref(), ready.session_id.as_deref(), crate::ordered_pcm::expected_device_identity(&room_name).as_deref(), &cfg.base_url, &cfg.url_query));
     let mut orch = Orchestrator {
+        calendar_active: ready.personal_device.as_ref().map(|_|Arc::new(std::sync::atomic::AtomicBool::new(false))),
         personal_device: ready.personal_device.clone(),
         personal_background: ready.personal_device.as_ref().and_then(|_|llm.try_lock().ok().and_then(|g|crate::personal_background::Session::from_config(&g.prewarm_parts().1))),
         onboarding,
@@ -3794,6 +3797,13 @@ impl Orchestrator {
                     return;
                 }
             }
+            if let (Some(device), Some(active))=(&self.personal_device,&self.calendar_active) {
+                if crate::personal_calendar::intent(&user_text,active.load(AtomicOrdering::Relaxed)){
+                    self.start_turn(TurnKind::PersonalCalendar{device:device.clone(),question:user_text});
+                    return;
+                }
+                active.store(false,AtomicOrdering::Relaxed);
+            }
             if let Some(device) = &self.personal_device
                 && let Some(intent) = crate::personal_avatar::intent(&user_text) {
                 if let Some(old) = self.spec.take() { old.task.abort(); }
@@ -3901,8 +3911,8 @@ impl Orchestrator {
     fn start_turn(&mut self, kind: TurnKind) {
         if self.onboarding.as_ref().is_some_and(|o|o.active()) { return; }
         if self.session_close.active() { return; }
-        let record_history = !matches!(&kind, TurnKind::BackgroundSay(_) | TurnKind::BackgroundClip(..) | TurnKind::PersonalBackground(..));
-        self.search_turn = !record_history;
+        self.search_turn = matches!(&kind, TurnKind::BackgroundSay(_) | TurnKind::BackgroundClip(..) | TurnKind::PersonalBackground(..));
+        let record_history = !self.search_turn && !matches!(&kind,TurnKind::PersonalCalendar{..});
         // 回声对撞:记录本 turn 的 filler 文案(Say/无 filler 轮清空)——synth_text 只有 TTS 正文,
         // filler 是预合成 pcm 直接入轨,不经它,得单独暂存才能参与对撞
         self.echo_cur_filler = match &kind {
@@ -3979,6 +3989,7 @@ impl Orchestrator {
         let search_history_handoff = self.search_history_handoff.clone();
         let room_name = self.room_name.clone();
         let personal_device = self.personal_device.clone();
+        let calendar_active = self.calendar_active.clone();
         let personal_voice_key = self.personal_voice_key.clone();
         let ev_tx = self.turn_ev_tx.clone();
         let min_len = self.cfg.tts_min_sentence_len;
@@ -4066,7 +4077,7 @@ impl Orchestrator {
                     }
                     drop(pcm_tx);let _=playout_task.await;watcher.abort();let _=ev_tx.send(TurnEvent::PlayedOut(id)).await;
                 }
-                line @ (TurnKind::Say(_) | TurnKind::BackgroundSay(_) | TurnKind::PersonalBackground(..) | TurnKind::Avatar { .. }) => {
+                line @ (TurnKind::Say(_) | TurnKind::BackgroundSay(_) | TurnKind::PersonalBackground(..) | TurnKind::PersonalCalendar{..} | TurnKind::Avatar { .. }) => {
                     let text = match line {
                         TurnKind::Avatar { device, intent, question, amend } => {
                             let response = crate::personal_avatar::answer(&lp, &device, intent).await;
@@ -4075,6 +4086,12 @@ impl Orchestrator {
                             history.push_user(&question);
                             set_caption(Some(&response));
                             response
+                        }
+                        TurnKind::PersonalCalendar{device,question}=>{
+                            let (receipt,active)=crate::personal_calendar::answer(&lp,&device,&question,id).await;
+                            if let Some(flag)=&calendar_active{flag.store(active,AtomicOrdering::Relaxed);}
+                            set_caption(Some(&receipt));
+                            receipt
                         }
                         TurnKind::PersonalBackground(text, metadata) => {
                             set_caption(Some(&text));

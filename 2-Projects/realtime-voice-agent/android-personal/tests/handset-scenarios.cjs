@@ -458,6 +458,22 @@ async function setupPage(browser, initOpts = {}) {
     assert.equal(calConflict.code, 'conflict');
     assert.ok(calConflict.suggestions.length >= 1, 'Scenario 24: conflict returns alternative slot');
 
+    const voiceCalendar=await page.evaluate(async()=>{
+      const rpc=window.__room.rpcMethods.get('personal.calendar.voice.v1');
+      return JSON.parse(await rpc({callerIdentity:window.__peer.identity,payload:JSON.stringify({text:'确认预约',id:'no-draft',turn:911})}));
+    });
+    assert.equal(voiceCalendar.handled,true);
+    assert.match(voiceCalendar.text,/没有待确认/);
+    const obsolete=await page.evaluate(async()=>{
+      try{
+        const rpc=window.__room.rpcMethods.get('personal.calendar.voice.v1');
+        await rpc({callerIdentity:window.__peer.identity,payload:JSON.stringify({text:'确认预约',id:'late',turn:910})});
+        return false;
+      }catch(err){return String(err).includes('已经结束');}
+    });
+    assert.equal(obsolete,true);
+
+
     // --- Scenario 16: Lock-screen toggle propagates to native ---
     await page.locator('#btn-lock-call').click();
     assert.equal(await page.evaluate(() => window.__test.lockCallStates.at(-1)), true, 'Scenario 16: lock-screen call flag synced to native');
