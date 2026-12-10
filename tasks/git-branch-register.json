@@ -278,12 +278,12 @@
     },
     "personal-edge-ticket": {
       "scope": "personal-voice",
-      "source_commit": "fb1f64df4f151dd32b52d379e9a372dbf9bceb4d",
-      "source_ref": "refs/heads/main",
-      "maintainer_branch": "main",
-      "sha256": "4853ff065261b884e54dda29f259a6184cb5c3979c3aa4088dc6cfae9ef1e55b",
+      "source_commit": "8325c441366e524e98bf841374ea2333421b4c04",
+      "source_ref": "refs/tags/release/personal-voice/ticket-scenarios34-20261210",
+      "maintainer_branch": "personal/date-recall-20261210",
+      "sha256": "0a93b9fc4938e9e51ec04dbe1127c438f258d73ee67337f57c31d05fff272b43",
       "proof": {
-        "object": "0fd02a510ce50bb1faddc43217f2389d0ae731b5:2-Projects/realtime-voice-agent/docs/personal-release-20261125.json",
+        "object": "afd80a339c732797fa5863266765356f46583e81:2-Projects/realtime-voice-agent/docs/personal-edge-scenarios34-release-20261210.json",
         "keys": [
           "deployments",
           "personal-edge-ticket"
@@ -323,12 +323,12 @@
     },
     "personal-browser": {
       "scope": "personal-voice",
-      "source_commit": "ee0415421ec3652a61612c46373cd63a8d63fc8b",
-      "source_ref": "refs/heads/main",
-      "maintainer_branch": "main",
-      "sha256": "76a509d5a31edee213e2478b5aae4316ae8c130c0564045c5faa8c57d167743b",
+      "source_commit": "8325c441366e524e98bf841374ea2333421b4c04",
+      "source_ref": "refs/tags/release/personal-voice/web-scenarios34-20261210",
+      "maintainer_branch": "personal/date-recall-20261210",
+      "sha256": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
       "proof": {
-        "object": "0fd02a510ce50bb1faddc43217f2389d0ae731b5:2-Projects/realtime-voice-agent/docs/personal-release-20261125.json",
+        "object": "afd80a339c732797fa5863266765356f46583e81:2-Projects/realtime-voice-agent/docs/personal-edge-scenarios34-release-20261210.json",
         "keys": [
           "deployments",
           "personal-browser"
