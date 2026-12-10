@@ -357,12 +357,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "3752d26db5cfe523f1cd4aa7c0c9d298e1d0ac09",
-      "source_ref": "refs/tags/release/personal-voice/addressed-replay-20261211",
+      "source_commit": "2fec36b394bb2386d75f1cd72365131b9c98c59d",
+      "source_ref": "refs/tags/release/personal-voice/offline-places-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "6d91bd1fb5b8690da959e186e99917e2618abefdf4639cfe66174c4cc5a0e895",
+      "sha256": "76286cf836b1f36cb6fe2ddf750ec50348b5a53ed8297d87ed7c429013aea2d5",
       "proof": {
-        "object": "a00e77648f9ed1b7f996a768e86f372a8d4fbc6d:2-Projects/realtime-voice-agent/docs/personal-natural-playback-release-20261211.json",
+        "object": "95528e4b279d92d6608af33bba347d7f29fb15a1:2-Projects/realtime-voice-agent/docs/personal-photon-places-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
