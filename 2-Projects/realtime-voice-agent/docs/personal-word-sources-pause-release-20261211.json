@@ -1,0 +1,402 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T16:55:52+00:00",
+  "before": "2026-12-10T16:41:03+00:00",
+  "deployments": {
+    "personal-worker": {
+      "sha256": "c889e6dcd308111b3c83c65ae872a1b4aa9661419e15274ef928cb6e819552ac",
+      "source_ref": "refs/tags/release/personal-voice/continuation-20261211",
+      "source_commit": "08ef398cf0f789f327e3e65d60295083457f8a11",
+      "image_id": "sha256:002fab10db06bb516cc84a3ce72f2f98397e75c3a680a086723cba6abe252e52",
+      "previous_image_id": "sha256:c66982208082cd90fdaa373531d8d4dda11698c30efa0ca6d6eb79fb17b54408",
+      "files": {
+        "/usr/local/bin/voice-rust-worker": "c889e6dcd308111b3c83c65ae872a1b4aa9661419e15274ef928cb6e819552ac"
+      }
+    },
+    "personal-brain": {
+      "sha256": "f9e36a0b5b6b8ce2b51dcfa0a525b582a6372e72f0c0376a032bfb7240fa57f8",
+      "source_ref": "refs/tags/release/personal-voice/word-sources-20261211",
+      "source_commit": "45ae179d17742f3120010aa6c4751406ca8768b4",
+      "image_id": "sha256:0ddbe3e789b9147d2043918aaf3b62ff8532be1a1cab37b6fd166c6f7a91156c",
+      "previous_image_id": "sha256:1caaf3c1c4f0959cdd094a85ac6c9bc22db716914f148031a49f48be435ff84f",
+      "files": {
+        "/app/server.mjs": "f9e36a0b5b6b8ce2b51dcfa0a525b582a6372e72f0c0376a032bfb7240fa57f8"
+      }
+    }
+  },
+  "comparison": {
+    "components": 13,
+    "changed": [
+      "personal-brain",
+      "personal-worker"
+    ],
+    "publicApkVersion": "V1.0.23",
+    "apk_sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "dictionary": {
+    "isolatedSignedPage": {
+      "baseline": {
+        "turns": 7,
+        "domClicks": 11,
+        "wordSourceCards": [
+          {
+            "title": "萌典 · 「行」（已核实：读音）",
+            "url": "https://www.moedict.tw/uni/%E8%A1%8C"
+          },
+          {
+            "title": "汉典 · 词条「银行」（字「行」读音）",
+            "url": "https://zdic.net/hans/%E9%93%B6%E8%A1%8C"
+          },
+          {
+            "title": "汉典 · 词条「行走」（字「行」读音）",
+            "url": "https://zdic.net/hans/%E8%A1%8C%E8%B5%B0"
+          }
+        ]
+      },
+      "fixed": {
+        "turns": 7,
+        "domClicks": 9,
+        "wordSourceCards": [
+          {
+            "title": "汉典 · 词条「银行」（已核实：「银行」中的「行」读音 háng）",
+            "url": "https://zdic.net/hans/%E9%93%B6%E8%A1%8C"
+          },
+          {
+            "title": "汉典 · 词条「行走」（已核实：「行走」中的「行」读音 xíng）",
+            "url": "https://zdic.net/hans/%E8%A1%8C%E8%B5%B0"
+          }
+        ]
+      }
+    },
+    "edgeCase": {
+      "text": "「行」字：在「银行」里读 háng；「行走」里的读音暂未在字典中核实。",
+      "sources": [
+        {
+          "title": "词条（已核实：「银行」中的「行」读音 háng）",
+          "url": "https://example.org/bank",
+          "date": null
+        }
+      ]
+    },
+    "method": "Real SSE, production Worker metadata handling and signed APK web assets. Source links were clicked in Chromium; native bridge intercepted the target. A wrong historical response was synthesized. HanDian word pages were accessed live.",
+    "cutover": {
+      "atUTC": "20261210T164149Z",
+      "liveRoomsBefore": {
+        "privateRooms": 0,
+        "participants": 0,
+        "jobs": 0
+      },
+      "legacyRows": 1190,
+      "legacyTables": 43,
+      "peerTest": {
+        "clockTool": "clock",
+        "conversions": [
+          176.7,
+          190.6
+        ],
+        "locked": "deepseek-v4-flash",
+        "requested": "deepseek-v4-flash",
+        "reported": "deepseek-flash",
+        "replyReceived": true,
+        "store": false,
+        "handoffOpened": true,
+        "handoffRetired": true
+      },
+      "health": "healthy"
+    },
+    "rehearsal": {
+      "ownerData": "synthetic-only",
+      "network": "none",
+      "disk": "tmpfs",
+      "databases": 3,
+      "tables": 42,
+      "baselineRows": {
+        "search.sqlite": 1,
+        "conversations.sqlite": 1,
+        "profile.sqlite": 5
+      },
+      "productionImageAndStartUnchanged": true,
+      "publicDictFixtureCandidateHTTP": true,
+      "phases": [
+        {
+          "phase": "upgrade",
+          "image": "sha256:0ddbe3e789b9147d2043918aaf3b62ff8532be1a1cab37b6fd166c6f7a91156c",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        },
+        {
+          "phase": "rollback",
+          "image": "sha256:1caaf3c1c4f0959cdd094a85ac6c9bc22db716914f148031a49f48be435ff84f",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        },
+        {
+          "phase": "reupgrade",
+          "image": "sha256:0ddbe3e789b9147d2043918aaf3b62ff8532be1a1cab37b6fd166c6f7a91156c",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        }
+      ]
+    }
+  },
+  "pause": {
+    "isolatedRtc": {
+      "transport": "isolated real LiveKit SFU and registered Worker; network internal, no default route",
+      "recognition": "two predefined recognition finals fed through native Volc WSS parser; independent recognizer supplied texts; not a live cloud test",
+      "vad": "actual Silero ONNX in Worker",
+      "eot": "optional EOT sidecar absent in both tests",
+      "probe": "real HTTP POST arrival at local Brain fixture; no handset playback measured",
+      "sameSenderSha256": "450c07cc61e61db74f8085be5748224b946c28e51d3d491e4bf2bf6d868139d5",
+      "sileroSha256": "597d30b3ec076608d059477bb14cfeffdf951bf5cae370d38f65d33bbfe82004",
+      "cases": {
+        "sample-pre": {
+          "workerSha256": "355ffb4aa1c072315d48ed9a5578ab4cbe96c9ca9cf557055a375aa67f952ad2",
+          "pcmSha256": "bfc2ad68e856711d75f53d0b9aa829c68b0ed12acc8f5eaaecfedc5dd8af722e",
+          "receiptSha256": "d6bf7859fb3f5087018daba866ecd74329c4e6648163edd4fd4c8ca9f2a535ab",
+          "protocol": "/api/v3/sauc/bigmodel_async",
+          "receivedSamples": 230400,
+          "nonSilentFrames": 10,
+          "finalTexts": [
+            "我接到的是",
+            "一封信"
+          ],
+          "finalMs": [
+            5594,
+            6944
+          ],
+          "receivedByBrain": [
+            "我接到的是",
+            "一封信"
+          ],
+          "brainMs": [
+            6743,
+            7541
+          ],
+          "lastFinalToBrainMs": 597,
+          "pauseWindowRequests": 1
+        },
+        "short-pre": {
+          "workerSha256": "355ffb4aa1c072315d48ed9a5578ab4cbe96c9ca9cf557055a375aa67f952ad2",
+          "pcmSha256": "378eeb984c4b93e8a3f9fe2e9f77d2f590f202b54ba5f26e8bc576fcdf326aa2",
+          "receiptSha256": "7d694df9addfb9e5ede5fac062c845a9c268edb0cdadfdfecb94dd60c99afeed",
+          "protocol": "/api/v3/sauc/bigmodel_async",
+          "receivedSamples": 208000,
+          "nonSilentFrames": 4,
+          "finalTexts": [
+            "北京呢"
+          ],
+          "finalMs": [
+            5329
+          ],
+          "receivedByBrain": [
+            "北京呢"
+          ],
+          "brainMs": [
+            5360
+          ],
+          "lastFinalToBrainMs": 31,
+          "pauseWindowRequests": 0
+        },
+        "sample-fixed": {
+          "workerSha256": "49c815ba6f3fe715a3eae9dc035eb2ec093321e0c310739bef0d38acad82121e",
+          "pcmSha256": "bfc2ad68e856711d75f53d0b9aa829c68b0ed12acc8f5eaaecfedc5dd8af722e",
+          "receiptSha256": "4073fc8579c73df6238b8ae66c73b377e94f5346e358c1bcf72d043d3c393d76",
+          "protocol": "/api/v3/sauc/bigmodel_async",
+          "receivedSamples": 230400,
+          "nonSilentFrames": 10,
+          "finalTexts": [
+            "我接到的是",
+            "一封信"
+          ],
+          "finalMs": [
+            5487,
+            6837
+          ],
+          "receivedByBrain": [
+            "我接到的是一封信"
+          ],
+          "brainMs": [
+            6885
+          ],
+          "lastFinalToBrainMs": 48,
+          "pauseWindowRequests": 1
+        },
+        "short-fixed": {
+          "workerSha256": "49c815ba6f3fe715a3eae9dc035eb2ec093321e0c310739bef0d38acad82121e",
+          "pcmSha256": "378eeb984c4b93e8a3f9fe2e9f77d2f590f202b54ba5f26e8bc576fcdf326aa2",
+          "receiptSha256": "29bf9db61943097cba21e0e91abd697c0abd252ca27fe45376eb7d32f3956b85",
+          "protocol": "/api/v3/sauc/bigmodel_async",
+          "receivedSamples": 211200,
+          "nonSilentFrames": 5,
+          "finalTexts": [
+            "北京呢"
+          ],
+          "finalMs": [
+            5260
+          ],
+          "receivedByBrain": [
+            "北京呢"
+          ],
+          "brainMs": [
+            5293
+          ],
+          "lastFinalToBrainMs": 33,
+          "pauseWindowRequests": 0
+        }
+      }
+    },
+    "deployedPayloadRtc": {
+      "pause": {
+        "brain": [
+          {
+            "ms": 7071,
+            "user": "我接到的是一封信"
+          }
+        ],
+        "finals": [
+          {
+            "ms": 5678,
+            "sinceFirstEnergy": 1811,
+            "text": "我接到的是"
+          },
+          {
+            "ms": 7028,
+            "sinceFirstEnergy": 3161,
+            "text": "一封信"
+          }
+        ],
+        "frameCounts": {
+          "init": 1,
+          "audio": 72
+        },
+        "samples": 230400,
+        "asrPath": "/api/v3/sauc/bigmodel_async",
+        "pauseSettings": 1
+      },
+      "short": {
+        "brain": [
+          {
+            "ms": 5373,
+            "user": "北京呢"
+          }
+        ],
+        "finals": [
+          {
+            "ms": 5338,
+            "sinceFirstEnergy": 1472,
+            "text": "北京呢"
+          }
+        ],
+        "frameCounts": {
+          "init": 1,
+          "audio": 65
+        },
+        "samples": 208000,
+        "asrPath": "/api/v3/sauc/bigmodel_async",
+        "pauseSettings": 0
+      }
+    },
+    "build": {
+      "verifiedSourceFiles": 110,
+      "tree": "d7383165825960b4c63bbf6a74293db79b243401",
+      "sha256": "c889e6dcd308111b3c83c65ae872a1b4aa9661419e15274ef928cb6e819552ac"
+    },
+    "filterNotes": "683 Rust checks passed separately; six ignored and three P003 onboarding integration tests require a company fixture absent from the private-only checkout. The unfiltered run failed those three. Synthetic timing is not real handset first-audio latency.",
+    "switch": {
+      "atUTC": "2026-12-10T16:51:37.357840066Z",
+      "registration": {
+        "sampledMs": 1796921947858,
+        "activeJobs": 0,
+        "registered": true
+      },
+      "onlyImageChanged": true,
+      "postflight": {
+        "atUTC": "2026-12-10T16:59:02.061060+00:00",
+        "restartCount": 0,
+        "privateRooms": 0,
+        "activeJobs": 0,
+        "queuedSearches": 0,
+        "runningSearches": 0,
+        "backupMatchesOriginal": true,
+        "onlyEnvChange": "WORKER_BUILD",
+        "onlyComposeChange": "services.worker.image"
+      },
+      "initialAttestation": "Initial scripted postcheck rejected the raw Docker inspect hash. A separate real-host check confirmed all 13 configured fields, deployed binary, fresh registration and preserved backup. Exact cause of raw inspect hash difference is unmeasured; no repeat deployment."
+    },
+    "cloudPauseResult": {
+      "result": "one whole-turn commit and one relevant audible answer in one live cloud replay",
+      "input": "same synthetic PCM with 650ms pause",
+      "user": [
+        "我接到的是",
+        "一封信"
+      ],
+      "assistantRows": 1,
+      "replyMentionsLetter": true,
+      "commitMs": [
+        3361
+      ],
+      "newAudioMs": 4081,
+      "timingOrigin": "Before starting audio injection, not end of speech. Audio meter only establishes non-silence.",
+      "display": "The production browser shows a separate row for each final ASR segment. An earlier probe incorrectly required one display row.",
+      "missing": "20 paired natural utterances and physical S24 first substantive audio."
+    },
+    "rollback": {
+      "directory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-worker-pause-08ef398c",
+      "independentVerification": "release-confirmed.json",
+      "afterRoomRetired": "post-switch-readonly.json",
+      "isolatedRestoreCasesPassed": 22
+    }
+  },
+  "liveViaChromium": {
+    "afterBrain": [
+      "temporary mode explains private memory, cloud speech processing and upstream text processing",
+      "fresh QA room, temporary mode acknowledged and read back",
+      "live microphone ASR, dated caption and remote audio",
+      "real Brain -> Worker -> visible citations: 银行 háng and 行走 xíng each link to its word; replay preserves both",
+      "unrelated character radical, components and cited original retained",
+      "guide via query Markdown and original guide in both citations",
+      "guide via URL Markdown and original guide in both citations",
+      "ds-public-web",
+      "temporary-room readback {\"temporary\": 1, \"roomPhase\": \"retired\", \"conversationRows\": 0, \"turnTraces\": 0, \"searchLedgerRows\": 0, \"toolResults\": 0}"
+    ],
+    "afterBoth": [
+      "temporary mode explains private memory, cloud speech processing and upstream text processing",
+      "fresh QA room, temporary mode acknowledged and read back",
+      "live microphone ASR, dated caption and remote audio",
+      "real Brain -> Worker -> visible citations: 银行 háng and 行走 xíng each link to its word; replay preserves both",
+      "unrelated character radical, components and cited original retained",
+      "guide via query Markdown and original guide in both citations",
+      "guide via URL Markdown and original guide in both citations",
+      "public cloud ASR: full letter heard in displayed segments, one post-tail commit, one relevant audible answer",
+      "ds-public-web",
+      "temporary-room readback {\"temporary\": 1, \"roomPhase\": \"retired\", \"conversationRows\": 0, \"turnTraces\": 0, \"searchLedgerRows\": 0, \"toolResults\": 0}"
+    ]
+  },
+  "s24": {
+    "at": "2026-12-11T00:56:01+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "afterWorkerDeploy": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  },
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-pause-word-sources",
+  "androidAccessibilityFollowup": {
+    "evidence": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-microphone-uplink/android14-webview/result.json",
+    "fontScale": 2,
+    "system": "Android 14 AOSP",
+    "nativeDeniedThenTyped": true,
+    "offlineRootButtonsReached": true,
+    "connectedSimulation": "Same HTML/CSS and app JavaScript in system WebView; loopback LiveKit fixture. Send, mute and hang up exercised.",
+    "outstanding": "Update target width 18dp partially overlaps the Calendar button at font scale 2. Both centers work. Physical TalkBack pending."
+  }
+}
