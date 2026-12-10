@@ -353,12 +353,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "38420e7fcaff9ed7301c3111fb9fd8533810808f",
-      "source_ref": "refs/tags/release/personal-voice/progress-cue-brain-20261211",
+      "source_commit": "7b6065dc463d3f9d75cdffc27f38475334648628",
+      "source_ref": "refs/tags/release/personal-voice/translated-unit-symbols-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "23ed39b6431fb21360142072180dac26f578881b97bedfbc1b17735052da8f62",
+      "sha256": "2a3f0f9da15ae600484c323511771403b547a08241f5ad5f87d8502140affeee",
       "proof": {
-        "object": "2cf3876b58289ee6fc2013ced3720e3e1a7676fe:2-Projects/realtime-voice-agent/docs/personal-bridge-screenshot-release-20261211.json",
+        "object": "82618116298f8c3641649ecf3ad96c59e36c12e7:2-Projects/realtime-voice-agent/docs/personal-verified-translation-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
