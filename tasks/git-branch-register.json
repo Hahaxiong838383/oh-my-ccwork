@@ -428,12 +428,12 @@
     },
     "s24-night-apk": {
       "scope": "personal-voice",
-      "source_commit": "891af6c6f259c91c5e6836944e2c328f01ed15f7",
-      "source_ref": "refs/tags/release/personal-voice/v1.0.21",
-      "maintainer_branch": "personal/letter-shuffle-20261207",
-      "sha256": "7d5baa3572f914bd8e82fbe069a7259960107e1cdbf7e4d23a72e1ab42aee2e1",
+      "source_commit": "29ad10349d8aa2e6ee70b3a86792c0b051c7f702",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.22",
+      "maintainer_branch": "personal/date-recall-20261210",
+      "sha256": "414b388309409b22763a108eb7e1aa2f27ab1d643fac45cf5623ad09976daab4",
       "proof": {
-        "object": "2534fb14a62e3531e43a81a81a7a09001bd9dfa2:2-Projects/realtime-voice-agent/docs/personal-s24-stardust-v121-release-20261207.json",
+        "object": "874b4fc04f34856894d16fc176dc34ff2411e78b:2-Projects/realtime-voice-agent/docs/personal-s24-v122-scenarios34-release-20261210.json",
         "keys": [
           "deployments",
           "s24-night-apk"
