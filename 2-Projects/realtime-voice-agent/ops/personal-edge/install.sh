@@ -52,6 +52,16 @@ for role in ticket worker; do
         mv -T "private/$role.keys.new" "private/$role.keys"
     fi
 done
+# Only the Worker-session verifier is shared with the ticket service.
+python3 - <<'PY_SCOPE'
+import hmac
+from pathlib import Path
+source = Path("private/worker.keys").read_bytes().strip().split(b": ", 1)[1]
+output = Path("private/worker-session.scope.new")
+output.write_bytes(hmac.digest(source, b"personal-voice/worker-session/v1", "sha256"))
+output.chmod(0o600)
+output.replace("private/worker-session.scope")
+PY_SCOPE
 cat private/ticket.keys private/worker.keys > private/livekit.keys.new
 mv -T private/livekit.keys.new private/livekit.keys
 systemctl enable --now /opt/personal-edge/personal-edge-{livekit,ticket,gateway}.service

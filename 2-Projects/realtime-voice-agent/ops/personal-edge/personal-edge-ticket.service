@@ -7,6 +7,7 @@ DynamicUser=yes
 StateDirectory=personal-edge-ticket
 StateDirectoryMode=0700
 LoadCredential=livekit.keys:/opt/personal-edge/private/ticket.keys
+LoadCredential=worker-session.scope:/opt/personal-edge/private/worker-session.scope
 ExecStart=/usr/bin/python3 -B /opt/personal-edge/ticket.py serve
 NoNewPrivileges=yes
 ProtectSystem=strict
