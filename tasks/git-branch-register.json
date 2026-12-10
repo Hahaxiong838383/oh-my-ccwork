@@ -338,12 +338,12 @@
     },
     "personal-admin": {
       "scope": "personal-voice",
-      "source_commit": "8d64c551fb8d836037174feac86ca4bbc09f626b",
-      "source_ref": "refs/tags/release/personal-voice/admin-scenarios34-20261210",
+      "source_commit": "3923b64cd1168bd183b3343a54f026d431fcbeb6",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.23",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "39c8c36dc50780bd58b06f7fc5e0523a2a314f0d8656b9278265be00387aa543",
+      "sha256": "7bad3e989c11ffd1785decebab6cd6ad8538f2b6fe1be85d91b12483f04394ab",
       "proof": {
-        "object": "1c236b8e355292ff089365d1e6b10bf5cd8bb8f0:2-Projects/realtime-voice-agent/docs/personal-admin-scenarios34-release-20261210.json",
+        "object": "e81e576e798fd37d1f7413ac48ef06fccd91258e:2-Projects/realtime-voice-agent/docs/personal-s24-v123-speaker-release-20261210.json",
         "keys": [
           "deployments",
           "personal-admin"
@@ -428,12 +428,12 @@
     },
     "s24-night-apk": {
       "scope": "personal-voice",
-      "source_commit": "29ad10349d8aa2e6ee70b3a86792c0b051c7f702",
-      "source_ref": "refs/tags/release/personal-voice/v1.0.22",
+      "source_commit": "3923b64cd1168bd183b3343a54f026d431fcbeb6",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.23",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "414b388309409b22763a108eb7e1aa2f27ab1d643fac45cf5623ad09976daab4",
+      "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
       "proof": {
-        "object": "874b4fc04f34856894d16fc176dc34ff2411e78b:2-Projects/realtime-voice-agent/docs/personal-s24-v122-scenarios34-release-20261210.json",
+        "object": "e81e576e798fd37d1f7413ac48ef06fccd91258e:2-Projects/realtime-voice-agent/docs/personal-s24-v123-speaker-release-20261210.json",
         "keys": [
           "deployments",
           "s24-night-apk"
@@ -443,12 +443,12 @@
     },
     "s24-night-server": {
       "scope": "personal-voice",
-      "source_commit": "29ad10349d8aa2e6ee70b3a86792c0b051c7f702",
-      "source_ref": "refs/tags/release/personal-voice/device-sync-20261210",
+      "source_commit": "3923b64cd1168bd183b3343a54f026d431fcbeb6",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.23",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "ce329196a76ed9af1d28eea6dca92fff487a1f81cfb808d0063077fa4d428fd1",
+      "sha256": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
       "proof": {
-        "object": "544cc6a0523b4285c5319a9ceead5ec58517f5e9:2-Projects/realtime-voice-agent/docs/personal-device-sync-release-20261210.json",
+        "object": "e81e576e798fd37d1f7413ac48ef06fccd91258e:2-Projects/realtime-voice-agent/docs/personal-s24-v123-speaker-release-20261210.json",
         "keys": [
           "deployments",
           "s24-night-server"
