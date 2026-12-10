@@ -59,6 +59,8 @@ module.exports=async function verifyApkDocument(page,fixtures,askByVoice) {
   await select('A');
   await text('这份说明书里复位键要按几秒？','3\\s*秒');
   await citation('A',2);
+  await text('这份说明书里配网键要按几秒？','没有查到');
+  assert.equal(await page.locator('#sources-list button:visible').count(),0);
   await openTools();
   await page.locator('#pdf-clear').click();
   await page.locator('#pdf-clear').waitFor({state:'hidden'});
@@ -67,5 +69,5 @@ module.exports=async function verifyApkDocument(page,fixtures,askByVoice) {
   await select('scan');
   await text('这份说明书里复位键要按几秒？','扫描|可读文字|没.*文字');
   assert.equal(await page.locator('#sources-list button:visible').count(),0);
-  console.log('PASS public PDF RTC: B voice answer and returned audio, exact B p5 and A p2 citation requests, missing voltage, cleared selection and image-only PDF');
+  console.log('PASS public PDF RTC: B voice answer and returned audio, exact B p5 and A p2 citation requests, missing voltage, different button with same unit has no citation, cleared selection and image-only PDF');
 };
