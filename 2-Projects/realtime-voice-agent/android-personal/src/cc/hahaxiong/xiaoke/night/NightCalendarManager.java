@@ -30,6 +30,11 @@ final class NightCalendarManager {
     // Older builds auto-selected the first writable calendar. Only a manual selection sets this key.
     private static final String KEY_SELECTED_CALENDAR = "owner_selected_calendar_id";
 
+    // CalendarProvider accepts a selection on the collection URI. Keep both IDs
+    // in that selection so a stale event cannot modify another calendar.
+    private static final String SELECT_EVENT = CalendarContract.Events._ID + "=? AND "
+            + CalendarContract.Events.CALENDAR_ID + "=?";
+
     private NightCalendarManager() {}
 
     static boolean hasReadPermission(Context context) {
@@ -189,8 +194,8 @@ final class NightCalendarManager {
             long calId = resolveCalendarId(context, req);
             if (calId < 0 || !isCalendarWritable(context, calId)) return errorJson("no_calendar", "请先选择可写的私人日历");
             long eventId = Long.parseLong(req.optString("eventId", "").trim());
-            Uri uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId);
-            int rows = context.getContentResolver().delete(uri, CalendarContract.Events.CALENDAR_ID + "=?", new String[]{String.valueOf(calId)});
+            int rows = context.getContentResolver().delete(CalendarContract.Events.CONTENT_URI, SELECT_EVENT,
+                    new String[]{String.valueOf(eventId), String.valueOf(calId)});
             out.put("ok", rows > 0);
             out.put("code", rows > 0 ? "deleted" : "not_found");
             out.put("eventId", String.valueOf(eventId));
@@ -261,8 +266,8 @@ final class NightCalendarManager {
             String finalEventId;
             if (isUpdate) {
                 long eid = Long.parseLong(eventIdStr);
-                Uri uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eid);
-                int updated = cr.update(uri, values, CalendarContract.Events.CALENDAR_ID + "=?", new String[]{String.valueOf(calId)});
+                int updated = cr.update(CalendarContract.Events.CONTENT_URI, values, SELECT_EVENT,
+                        new String[]{String.valueOf(eid), String.valueOf(calId)});
                 if (updated <= 0) {
                     return errorJson("write_failed", "未能更新指定日程事件");
                 }
