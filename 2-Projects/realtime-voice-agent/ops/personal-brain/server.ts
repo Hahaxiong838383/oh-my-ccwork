@@ -22,6 +22,7 @@ import { PersonalMessages } from './personal-messages.js';
 import { PersonalRoutines } from './personal-routines.js';
 import { PersonalHome } from './personal-home.js';
 import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
+import { parsePracticeStart } from './practice-mode.js';
 import { parseHanziQuery } from './hanzi-dict.js';
 import { PrivateDialogue, startsNewTopic, type DialogueTurnMetadata } from './private-dialogue.js';
 import type {PlaceWeatherRequest} from './p003/tools/baidu-weather.js';
@@ -134,7 +135,7 @@ const dialogue = new PrivateDialogue({
     async giveFeedback(ctx, signal) {
       const res = await chatCompletion(
         ctx.systemPrompt,
-        [{ role: 'user', content: '请基于我刚才的各轮回答给出点评。' }],
+        [{ role: 'user', content: JSON.stringify(ctx.qaLog.map(({questionIndex, question, answer}) => ({questionIndex, question, answer}))) }],
         signal,
         { maxTokens: 768 },
       );
@@ -511,7 +512,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   const rawHistory = messages.slice(0, -1);
   const history = effectiveStore
     ? memory.replyHistory(room, rawHistory)
-    : (rawHistory.length ? rawHistory : tempSessions.getTempHistory(room, currentNow));
+    : (/^pv-[a-f0-9]{32}$/.test(room) || !rawHistory.length ? tempSessions.getTempHistory(room, currentNow) : rawHistory);
 
   const runDialogue=async (text:string) => dialogue.handleTurn({
     room, userText:text, history, store:effectiveStore, signal, ownerId:owner.accountId,
@@ -944,7 +945,8 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
       signal.throwIfAborted();
       const text = '锁定的模型暂时不可用，这次没有切换到其他模型。';
       await onText(text);
-      reply = { text, excluded:true, route:'model_unavailable', modelReceipt:error.receipt };
+      reply = { text, excluded:true, route:'model_unavailable', modelReceipt:error.receipt,
+        skipPersist:dialogue.isPracticeActive(room) || Boolean(parsePracticeStart(user.content)) };
     }
     signal.throwIfAborted();
     reports.record(room,reply);

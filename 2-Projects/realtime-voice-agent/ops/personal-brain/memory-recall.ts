@@ -38,6 +38,7 @@ type Item = {id: string; sourceMsgId:string; updatedAt: number; role: string; ty
 
 const unknown = '我不记得这件事，没有能核实的记录。';
 const nickname = /(?:怎么|如何)(?:叫|称呼|喊)我|(?:叫|称呼|喊)我(?:什么|啥)|我(?:的)?(?:名字|称呼|姓名|昵称|外号)|我叫(?:什么|啥)|我是谁|怎么叫我/u;
+const professionQuestion = /(?:我的职业(?:是|叫)?(?:什么|啥)|我(?:本人|现在|目前)?(?:是)?(?:从事|做|干)(?:的)?(?:什么|哪一?种|啥)(?:工作|职业|行业))/u;
 const dislike = /不喜欢|不爱(?:吃|喝)?|讨厌|忌口|不吃|不喝|避开|过敏/u;
 const dietary = /口味|忌口|食材|食物|吃|喝|菜|零食|过敏/u;
 const personal = /我(?:的|最|平时|平常|通常|自己|本人|喜欢|爱吃|爱喝|不爱|不吃|不喝|讨厌|不喜欢|以前|之前|上次|曾经|说过|提过|交代过|平时|亲口|叫|吃饭|现在|目前|如今)|(?:叫|称呼|喊)我/u;
@@ -61,7 +62,7 @@ export function asksForMemory(text: string): boolean {
   // “你知道我该怎么坐地铁吗” asks for advice, while “你记得我上次怎么去的吗” asks for history.
   if (/(?:你知道|告诉我)我(?:现在|接下来)?(?:该|应该|能|可以|要)?(?:怎么|如何|怎样)/u.test(text) && !/上次|以前|曾经|说过|告诉过/u.test(text)) return false;
   if (recallCue.test(text) && /我|以前|之前|上次|刚才|刚刚|说过|聊过|约定|记忆/u.test(text)) return true;
-  if (nickname.test(text)) return true;
+  if (nickname.test(text) || professionQuestion.test(text)) return true;
   if (/(?:我的|我当时说的).{1,18}(?:记得吗|还记得吗|是什么|是哪|叫什么|是几号|在周几|在星期几)|我(?:最|比较)喜欢(?:哪个|哪位|的.{1,12}是)|你知道我.{1,15}(?:吗|什么|哪)/u.test(text)) return true;
   return personal.test(text) && /我(?:自己|本人)?(?:现在|目前|如今|最|一般|平时|通常|不太)?(?:喜欢|爱吃|爱喝|不爱|不吃|不喝|讨厌|不喜欢).{0,12}(?:什么|哪|吗|谁|啥)|我(?:的|最喜欢的).{1,16}(?:是什么|是啥|是哪个|叫什么|是哪|是谁|是多少|几岁|是几|呢|还记得)|我(?:平时|平常).{0,16}(?:什么|哪)|我.{0,18}会愿意.{0,10}吗/u.test(text);
 }
@@ -292,6 +293,10 @@ export class PersonalRecall {
     if (name) {
       const found = facts.find(e=>e.kind==='name');
       parts.push(found ? say(use(found)) : '我不记得你希望我怎么称呼你。');
+    }
+    if (professionQuestion.test(text)) {
+      const profession = facts.find(e => e.kind === 'fact' && /^(?:职业|工作|职业名称)$/u.test(e.topic));
+      return profession ? say(use(profession)) : unknown;
     }
     const hits = facts.filter(e=>positiveHit(text,e));
     if (hits.length) return parts.concat(hits.slice(0,3).map(use).map(say)).join('');

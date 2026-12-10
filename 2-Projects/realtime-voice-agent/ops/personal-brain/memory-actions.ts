@@ -507,7 +507,7 @@ export class PersonalMemoryActions {
   }
 
   replyHistory(room:string,workerHistory:Chat[]):Chat[] {
-    if (!this.revision || !workerHistory.length) return workerHistory;
+    if (!workerHistory.length || (!this.revision && !/^pv-[a-f0-9]{32}$/.test(room))) return workerHistory;
     // Resolve the worker's unversioned text against authoritative, still-eligible turns in this room.
     return this.db.prepare(`SELECT c.role,c.text AS content FROM dialogs.conversation c
       WHERE c.account_id=? AND c.session_id=? AND c.ts>(SELECT cut FROM personal_legacy_boundary WHERE account_id=c.account_id)
