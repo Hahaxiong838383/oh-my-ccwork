@@ -2,8 +2,9 @@ import {startWeeklyReportScheduler} from './weekly-report-service.js';
 import { createVoiceOnboardingRoute } from './routes/voice-onboarding.js';
 import { getVoiceOnboardingStore } from './voice-onboarding-runtime.js';
 import {arkRoute} from './routes/ark.js';
+import {warmArkHistory} from './ark/warmup.js';
 import {arkFactsRoute} from './ark/proxy.js';
-import {arkService,arkStore} from './ark/service.js';
+import {arkAuthorizedSubjects,arkService,arkStore} from './ark/service.js';
 import {createArkArchiveControl} from './ark/archive-control.js';
 import { serve } from '@hono/node-server';
 import {getConnInfo} from '@hono/node-server/conninfo';
@@ -56,7 +57,7 @@ const port = Number(process.env.PORT ?? 8787);
 
 app.get('/health', (c) => c.json({ status: 'ok' }));
 app.use('/internal/ark-facts',async(c,next)=>{if(!['127.0.0.1','::ffff:127.0.0.1','::1'].includes(getConnInfo(c).remote.address??''))return c.json({ok:false},404);await next();});
-app.route('/internal/ark-facts',arkFactsRoute({secret:()=>process.env.ARK_FACTS_PROXY_SECRET??'',allowed:()=> (process.env.ARK_FACTS_PROXY_SN_ALLOW??'').split(',').filter(Boolean),facts:sn=>arkService().preview(sn)}));
+app.route('/internal/ark-facts',arkFactsRoute({secret:()=>process.env.ARK_FACTS_PROXY_SECRET??'',allowed:arkAuthorizedSubjects,facts:sn=>arkService().preview(sn)}));
 app.route('/internal/ark-archive',createArkArchiveControl({store:arkStore,secret:()=>process.env.ARK_ARCHIVE_CONTROL_SECRET??'',enabled:()=>process.env.ARK_ARCHIVE_CONTROL_ENABLED==='1'&&!process.env.ARK_FACTS_PROXY_URL}));
 app.route('/api/auth', authRoute);
 app.route('/api/auth', inviteAuthRoute);
@@ -105,6 +106,12 @@ app.route('/v1/internal/listening', createLazyListeningRoute(()=>createListening
 app.use('/admin/*', serveStatic({ root: '../web/public' }));
 app.get('/admin', (c) => c.redirect('/admin/'));
 
+// Run in the actual facts process, before accepting requests. Failure only degrades
+// history reads; no device/grant is created and normal chat keeps its original path.
+if(!process.env.ARK_FACTS_PROXY_URL){
+  const warmup=await warmArkHistory({internalUrl:process.env.ARK_ANALYTICS_INTERNAL_URL??'http://127.0.0.1:3006',internalSecret:process.env.ANALYTICS_INTERNAL_SECRET??''});
+  console.log('[ark] history startup '+warmup.status);
+}
 const server = serve(
   {
     fetch: app.fetch,

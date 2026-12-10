@@ -45,7 +45,7 @@ export async function arkContext(q:Parameters<ArkRuntime['context']>[0]):Promise
  if(process.env.ARK_FACTS_PROXY_URL){
   if(!process.env.SEARCH_WORKER_ACCOUNT_ID||q.auth.accountId!==process.env.SEARCH_WORKER_ACCOUNT_ID)return {prompt:''};
   const sn=/^sn-(BJP003\d{14})-\d{1,20}$/.exec(q.room)?.[1];if(!sn)return {prompt:''};
-  proxy??=new ArkFactsProxy({url:process.env.ARK_FACTS_PROXY_URL,secret:process.env.ARK_FACTS_PROXY_SECRET??'',allowed:()=> (process.env.SEARCH_CANARY_SN??'').split(',').filter(Boolean)});
+  proxy??=new ArkFactsProxy({url:process.env.ARK_FACTS_PROXY_URL,secret:process.env.ARK_FACTS_PROXY_SECRET??''});
   return proxy.context(sn);
  }
  try{return await arkService().context(q);}catch{return {prompt:''};}

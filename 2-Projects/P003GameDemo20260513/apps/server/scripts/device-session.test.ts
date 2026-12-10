@@ -8,6 +8,8 @@ import assert from 'node:assert';
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 
+process.env.PROFILE_DB_PATH = `/tmp/p003-style-session-profile-${process.pid}.db`;
+
 // env 必须在业务模块加载前就位（虽然路由是请求时读 env，这里仍统一先设，杜绝顺序坑）
 process.env.AUTH_JWT_SECRET = 'test-auth-secret';
 process.env.LIVEKIT_API_KEY = 'voicekey';
@@ -15,6 +17,7 @@ process.env.LIVEKIT_API_SECRET = '0123456789abcdef0123456789abcdef';
 process.env.DEVICE_SN_ALLOW = 'BJP00326060100200003,BJP00326060100200005';
 process.env.DEVICE_SESSION_RPM = '100';
 // B89：后台覆盖开关存 config.db；测试用临时库，绝不碰 ./data/config.db
+process.env.DEVICES_DB_PATH = `${(await import('node:os')).tmpdir()}/p003-device-session-registry-${process.pid}.db`;
 process.env.CONFIG_DB_PATH = `${(await import('node:os')).tmpdir()}/p003-device-session-test-${process.pid}.db`;
 
 const { deviceSessionRoute, assertTokenMatchesResponse } = await import(
@@ -94,10 +97,29 @@ await t('合法 SN 返回 200 且 claims 与响应一致', async () => {
   assert.equal(j.expected_agent_name, 'rust-worker');
   assert.equal(j.trace_id, 'trace-test-1');
   assert.ok(j.session_id && j.expires_at_ms > Date.now());
+  const dispatchLine=logLines.find(l=>l.includes(`room=${j.room_name} `));
+  assert.ok(dispatchLine?.includes('selected_agent="rust-worker"'));
+  assert.ok(dispatchLine?.includes('canary_reason=disabled'));
   assertTokenMatchesResponse(j.token, j); // 不 throw 即一致
   const c = decodeJwt(j.token) as Record<string, any>;
   assert.equal(c.iss, 'voicekey');
   assert.equal(c.video.roomJoin, true);
+  assert.deepEqual(JSON.parse(c.roomConfig.agents[0].metadata).filler_policy, {version: 1, style: 'default', probability: 0.25});
+});
+
+await t('衔接配置读取异常不阻断票据；设备不能伪造策略', async () => {
+  const { configStore } = await import('../src/config-store.js');
+  const original = configStore.getFlag.bind(configStore);
+  configStore.getFlag = (key: string) => { if (key === 'xiaoke.filler_style_probability') throw new Error('test read failure'); return original(key); };
+  try {
+    const r = await callSession({ cred }); assert.equal(r.status,200);
+    const c = decodeJwt((await r.json()).token) as any;
+    assert.equal(JSON.parse(c.roomConfig.agents[0].metadata).filler_policy,undefined);
+  } finally { configStore.getFlag = original; }
+  const r = await callSession({cred,raw:JSON.stringify({device_sn:SN,trace_id:'test-forged-policy',filler_policy:{version:1,style:'chatty',probability:1}})});
+  assert.equal(r.status,200);
+  const c = decodeJwt((await r.json()).token) as any;
+  assert.deepEqual(JSON.parse(c.roomConfig.agents[0].metadata).filler_policy,{version:1,style:'default',probability:.25});
 });
 
 // 2. ADB serial → 400（身份红线）
@@ -680,6 +702,64 @@ await t('B91 capability 下旧端（无 supports）：contract 键显式 null + 
   } finally {
     clearPolicy();
   }
+});
+
+await t('搜索灰度：完整SN、首句合同、JWT派单、到期回退', async () => {
+  const { writeFileSync, unlinkSync } = await import('node:fs');
+  const { refreshSearchCanaryLease } = await import('../src/search-canary-runtime.js');
+  const { configStore } = await import('../src/config-store.js');
+  const health = process.env.CONFIG_DB_PATH + '.health';
+  process.env.SEARCH_CANARY_HEALTH_FILE = health;
+  const flag = (k: string, v: string) => configStore.setFlag('p003.search.canary.' + k, v, 'test');
+  flag('enabled', '1'); flag('allowlist', JSON.stringify([SN]));
+  flag('agent', 'p003-search-canary-20261021');
+  const expires = Date.now() + 60000; flag('expires_at_ms', String(expires));
+  writeFileSync(health, JSON.stringify({agent:'p003-search-canary-20261021', until_ms:Date.now()+14000,ordered_pcm_v1:true,generation:'test'}));
+  await refreshSearchCanaryLease();
+  const { deviceRegistryStore } = await import('../src/device-registry-store.js');
+  const { traitStore } = await import('../src/trait-store.js');
+  for (const [sn, account, style] of [[SN,'style-a','quiet'],[SN2,'style-b','chatty']] as const) {
+    if (!deviceRegistryStore.get(sn)) deviceRegistryStore.add(sn,'filler-test');
+    deviceRegistryStore.setAccountId(sn,account); traitStore.setTemplate(account,style,{source:'parent'});
+  }
+  withPolicy('capability', '', FT_AGENT);
+  try {
+    const j:any = await (await callSession({cred,supports:['oneshot_first_turn_v1','local_receipt_v1']})).json();
+    assert.equal(j.expected_agent_name,'p003-search-canary-20261021');
+    assert.equal(j.contract.input_mode,'ordered_pcm'); assertTokenMatchesResponse(j.token,j);
+    assert.equal(metaOf(j).search_canary.sn,SN);
+    assert.deepEqual(metaOf(j).filler_policy,{version:1,style:'quiet',probability:.1});
+    assert.equal(metaOf(j).search_canary.expires_at_ms,expires);
+    assert.ok(j.expires_at_ms <= expires);
+    const selectedLog=logLines.find(l=>l.includes(`room=${j.room_name} `));
+    assert.ok(selectedLog?.includes(`selected_agent=${JSON.stringify(j.expected_agent_name)}`));
+    assert.ok(selectedLog?.includes('canary_reason=selected'));
+    const other:any = await (await callSession({cred:await deviceCred(SN2),sn:SN2,supports:['oneshot_first_turn_v1','local_receipt_v1']})).json();
+    assert.equal(other.expected_agent_name,FT_AGENT);
+    assert.deepEqual(metaOf(other).filler_policy,{version:1,style:'chatty',probability:.45});
+    assert.ok(logLines.find(l=>l.includes(`room=${other.room_name} `))?.includes('canary_reason=not_target'));
+    assert.equal((await callSession({cred:await deviceCred(SN2),sn:SN})).status,403);
+    for (const [invalidLease,reason] of [
+      [JSON.stringify({agent:'p003-search-canary-20261021',until_ms:0,ordered_pcm_v1:true,generation:'test',jobs:2,max_jobs:2,registered:true,at_ms:Date.now()}),'lease_invalid'],
+      [JSON.stringify({agent:'p003-search-canary-20261021',until_ms:Date.now()-1,ordered_pcm_v1:true,generation:'test'}),'lease_invalid'],
+      [JSON.stringify({agent:'p003-search-canary-20261021',until_ms:Date.now()+14000,ordered_pcm_v1:false,generation:'test'}),'contract_incompatible'],
+      [JSON.stringify({agent:'p003-search-canary-20261021',until_ms:Date.now()+14000,ordered_pcm_v1:true,generation:''}),'lease_invalid'],
+      ['invalid-json','lease_invalid'],
+    ]) {
+      writeFileSync(health, invalidLease); await refreshSearchCanaryLease();
+      const fallback:any=await (await callSession({cred,supports:['oneshot_first_turn_v1','local_receipt_v1']})).json();
+      assert.equal(fallback.expected_agent_name,FT_AGENT); assertTokenMatchesResponse(fallback.token,fallback);
+      const line=logLines.find(l=>l.includes(`room=${fallback.room_name} `));
+      assert.ok(line?.includes(`selected_agent=${JSON.stringify(fallback.expected_agent_name)}`));
+      assert.ok(line?.includes(`canary_reason=${reason}`));
+      if(invalidLease.includes('"jobs":2'))assert.ok(line?.includes('lease_jobs=2 lease_max_jobs=2 lease_registered=true'));
+    }
+    flag('expires_at_ms',String(Date.now()-1));
+    const closed:any = await (await callSession({cred,supports:['oneshot_first_turn_v1','local_receipt_v1']})).json();
+    assert.equal(closed.expected_agent_name,FT_AGENT); assert.equal(closed.contract.input_mode,'ordered_pcm');
+    assert.ok(logLines.find(l=>l.includes(`room=${closed.room_name} `))?.includes('canary_reason=window_invalid'));
+    assert.equal(logLines.filter(l=>/eyJ[A-Za-z0-9_-]{10,}/.test(l)).length,0);
+  } finally { flag('enabled','0'); clearPolicy(); unlinkSync(health); }
 });
 
 console.log = origLog;

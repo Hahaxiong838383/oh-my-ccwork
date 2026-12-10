@@ -5,6 +5,32 @@ description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + �
 
 # voice-agent-ops — 部署与排障 SOP
 
+## 方舟收益、道具、真实数据与配表问答
+
+涉及资源回复、用户逐条裁定或“是否读取各设备实际数据”，先读[方舟事实与回复验收](references/ark-facts-and-product-replies.md)。产品知识、设备事实、版本配表和代操作能力分别核验；文本PASS不能冒充各设备数据已通。
+
+## Worker可达性与倾听验收收口
+
+遇到SSH超时/认证拒绝、监控误报不可达、其他会话已修复或安卓倾听退出回执，读[Worker可达性与收口取证](references/worker-reachability-and-closeout.md)。按实际成功路径复核认证位置；区分Brain模式关闭、Worker删房和Android消费证据，补验完成后更新当前结论并保留旧失败。
+
+## 衔接概率、方舟知识与多版本修复
+
+遇到衔接太密/重复、按风格配置、资源用途误答或普通与候选两池同时修复，读[衔接概率与本地知识](references/style-filler-and-local-knowledge.md)。旧章节的1.0/boost等是历史快照；当前策略以可信会话快照和最新上线回执为准，倾听模式另行设计。
+
+## 后台搜索、拆句与TTS延迟验收
+
+遇到搜索后聊天变慢、重复回答、跨会话续讲、取消/退出归因、备用模型失效、搭建独立语音验证副本或准备真人验收，读[搜索与语音延迟验收](references/search-latency-acceptance.md)。普通聊天延迟优先；预连接等待、正文首帧和承接音分开计时，服务端完成与真人听到分开取证。具体部署/开窗看最新项目记录，以下历史快照不能当当前状态。
+
+遇到计时归属纠正、候选HTTP/2、首音预算或安装后回滚，读[计时归属与发布收尾](references/voice-canary-release-evidence.md)。
+
+## 天气数据源与调用额度
+
+接入天气 Key、展示剩余调用量、补额/校准或回退带计量版本时，读[天气接口与调用额度](references/weather-quota-operations.md)。
+
+## 限时搜索灰度与延窗交接
+
+先读 [限时语音灰度操作与交接](references/bounded-canary-handoff.md)：核最新授权与完整SN，逐层校验截止，完整产物SHA通过才安装，到期关闭已有会话；开窗、服务端发送、真人实听分别验收。
+
 ## 小可私人版（北京 ECS／飞牛 2）
 
 私人版只借鉴公司 P003 的代码和实现逻辑。功能取舍、交互和验收以私人版需求为准。接入优化前，先核对签票、通话控制、工具、记忆、配置和 OTA 均指向个人服务。[私人版产品边界](../../../2-Projects/realtime-voice-agent/README.md#私人小可与公司-p003-的边界)
