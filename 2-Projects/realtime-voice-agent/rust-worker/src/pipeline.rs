@@ -1956,7 +1956,9 @@ impl Orchestrator {
     async fn start_speculation(&mut self, text: String) {
         if self.session_close.active() || self.onboarding.as_ref().is_some_and(|o|o.active()) { return; }
         if self.search_ack(&text,false){return;}
-        if self.personal_device.is_some() && crate::personal_avatar::intent(&text).is_some() { return; }
+        // The private Brain can commit notes, memories and background jobs. Only a final
+        // user turn has an action id; an interim transcript must never execute them.
+        if self.personal_device.is_some() { return; }
         let search_context=self.search.as_ref().and_then(|s|s.dialogue_context());
         if self.search_history_handoff.lock().unwrap_or_else(|e| e.into_inner()).is_some() { return; }
         if self.search.is_some() && crate::search_policy::intent(&text).is_some() { return; }

@@ -347,19 +347,20 @@ pub async fn stream_chat_with_context(
     tx: mpsc::Sender<String>,
     search_context: Option<Value>,
 ) -> Result<ChatOutcome> {
-    stream_chat_inner(client, cfg, messages, tx, search_context, None, None).await
+    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, None).await
 }
 
 pub async fn stream_personal_text(
     client: &reqwest::Client, cfg: &LlmConfig, messages: Vec<Value>,
-    tx: mpsc::Sender<String>, store: bool,
+    tx: mpsc::Sender<String>, store: bool, request_id: &str,
 ) -> Result<ChatOutcome> {
-    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None).await
+    let request_id = format!("text-{request_id}");
+    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None, Some(&request_id)).await
 }
 
 async fn stream_chat_inner(
     client: &reqwest::Client, cfg: &LlmConfig, messages: Vec<Value>,
-    tx: mpsc::Sender<String>, search_context: Option<Value>, store: Option<bool>, voice_turn: Option<u64>,
+    tx: mpsc::Sender<String>, search_context: Option<Value>, store: Option<bool>, voice_turn: Option<u64>, request_id: Option<&str>,
 ) -> Result<ChatOutcome> {
     if !crate::personal::llm_request_allowed(cfg) {
         anyhow::bail!("personal_llm_route_rejected");
@@ -379,6 +380,12 @@ async fn stream_chat_inner(
     let url = cfg.chat_url();
     let t0 = std::time::Instant::now();
     let mut request = client.post(&url).bearer_auth(&cfg.api_key);
+    if let Some(key) = request_id.filter(|_| personal) {
+        request = request.header("x-personal-request-id", key);
+    }
+    if store.is_some() && !cfg.room.is_empty() {
+        request = request.header("x-personal-session", &cfg.room);
+    }
     if let Some(turn) = voice_turn.filter(|_| crate::personal::voice_brain(cfg)) {
         request = request.header("x-personal-turn", turn.to_string());
     }
@@ -611,6 +618,7 @@ async fn stream_chat_bounded(
 // --- 带历史的会话客户端 ---------------------------------------------------------
 
 pub struct Llm {
+    personal_instance: Option<uuid::Uuid>,
     cfg: LlmConfig,
     client: reqwest::Client,
     /// 赛马兜底路(client+cfg;None=未配,单路零变化)。独立 Client=独立连接池,
@@ -641,7 +649,7 @@ impl Llm {
             info!(model = %f.model, "llm bounded disaster configured");
             (build_client(), f)
         }) };
-        Self { cfg, client: build_client(), fb, history: Vec::new(), version: 0, speaker_slot: None }
+        Self { personal_instance: personal.then(uuid::Uuid::new_v4), cfg, client: build_client(), fb, history: Vec::new(), version: 0, speaker_slot: None }
     }
 
     pub fn set_speaker_slot(&mut self, slot: crate::speaker_id::StickySlot) {
@@ -695,10 +703,12 @@ impl Llm {
         let messages = self.build_messages(user_text);
         self.push_user(user_text);
         let outcome = if voice_turn.is_some() && self.fb.is_none() && crate::personal::voice_brain(&self.cfg) {
+            let request_id = self.personal_instance.zip(voice_turn)
+                .map(|(instance, turn)| format!("voice-{}-{turn}", instance.simple()));
             tokio::select! {
                 biased;
                 _ = tx.closed() => anyhow::bail!("llm cancelled"),
-                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn) => result,
+                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn, request_id.as_deref()) => result,
             }
         } else {
             stream_chat_race(
@@ -1123,6 +1133,63 @@ mod disaster_tests {
     const ANSWER:&str="data: {\"choices\":[{\"delta\":{\"content\":\"正文。\"}}]}\n\ndata: [DONE]\n\n";
     fn config(e:&Endpoint)->LlmConfig { LlmConfig {base_url:e.url.clone(),api_key:"test".into(),model:"test".into(),instructions:"".into(),thinking:"off".into(),strip_leading_filler:false,url_query:"".into(),room:"".into()} }
     #[tokio::test]
+    async fn private_action_ids_on_the_wire() {
+        // Isolate the worker identity from other concurrent unit tests.
+        const NAME: &str = "llm::disaster_tests::private_action_ids_on_the_wire";
+        if std::env::var_os("XK_ACTION_ID_CHILD").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME]).env("XK_ACTION_ID_CHILD", "1")
+                .env("AGENT_NAME", crate::personal::AGENT).status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = reqwest::Proxy::all(format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let client = reqwest::Client::builder().proxy(proxy).build().unwrap();
+        let (observed, mut requests) = mpsc::channel(8);
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket,_)) = listener.accept().await {
+                let mut buf = Vec::new();
+                while !buf.windows(4).any(|s|s == b"\r\n\r\n") {
+                    assert_ne!(socket.read_buf(&mut buf).await.unwrap(), 0);
+                }
+                observed.send(String::from_utf8(buf).unwrap().to_lowercase()).await.unwrap();
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", ANSWER.len(), ANSWER);
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let cfg = LlmConfig {base_url:"http://personal-brain:8080/v1".into(),api_key:"fixture".into(),model:"personal-brain".into(),
+            instructions:String::new(),thinking:"off".into(),strip_leading_filler:false,url_query:String::new(),room:format!("pv-{}", "4".repeat(32))};
+        let mut worker=Llm::new(cfg.clone());
+        worker.client=client.clone();
+        let mut ids=Vec::new();
+        for (restart,turn) in [(false,1),(false,1),(false,2),(true,1)] {
+            if restart {worker=Llm::new(cfg.clone());worker.client=client.clone();}
+            let (tx,_rx)=mpsc::channel(8);
+            worker.chat_for_turn("记一下",tx,None,Some(turn)).await.unwrap();
+            let req=requests.recv().await.unwrap();
+            assert!(req.contains(&format!("x-personal-turn: {turn}\r\n")));
+            assert!(!req.contains("x-personal-session:"));
+            let id=req.lines().find_map(|line|line.strip_prefix("x-personal-request-id: ")).unwrap();
+            assert!(id.starts_with("voice-"));
+            ids.push(id.to_owned());
+        }
+        assert_eq!(ids[0],ids[1]);
+        assert_ne!(ids[0],ids[2]);
+        assert_ne!(ids[0],ids[3]);
+        let phone_id="4".repeat(32);
+        for _ in 0..2 {
+            let (tx,_rx)=mpsc::channel(8);
+            stream_personal_text(&client,&cfg,vec![],tx,false,&phone_id).await.unwrap();
+            let req=requests.recv().await.unwrap();
+            assert!(req.contains(&format!("x-personal-request-id: text-{phone_id}\r\n")));
+            assert!(req.contains(&format!("x-personal-session: {}\r\n",cfg.room)));
+            assert!(!req.contains("x-personal-turn:"));
+        }
+        server.abort();
+    }
+    #[tokio::test]
     async fn personal_metadata_requires_terminal_choice_and_done() {
         const TERMINAL: &str = concat!(
             "data: {\"choices\":[{\"delta\":{\"content\":\"正文。\"}}],\"tool\":\"weather\"}\n\n",
@@ -1139,7 +1206,7 @@ mod disaster_tests {
         )), (false, TERMINAL)] {
             let server = endpoint(0, 200, body).await;
             let (tx, _rx) = mpsc::channel(16);
-            let reply = stream_personal_text(&client, &config(&server), vec![], tx, false).await.unwrap();
+            let reply = stream_personal_text(&client, &config(&server), vec![], tx, false, "a1").await.unwrap();
             assert_eq!(reply.full, "正文。");
             assert_eq!(reply.done, complete);
             assert_eq!(reply.personal.is_some(), complete);

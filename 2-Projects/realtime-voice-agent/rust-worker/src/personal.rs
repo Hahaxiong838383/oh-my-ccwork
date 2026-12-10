@@ -238,9 +238,10 @@ async fn answer(
     config: LlmConfig,
     messages: Vec<Value>,
     store: bool,
+    request_id: String,
 ) -> Result<llm::ChatOutcome> {
     let (tx, mut rx) = mpsc::channel(32);
-    let call = llm::stream_personal_text(&client, &config, messages, tx, store);
+    let call = llm::stream_personal_text(&client, &config, messages, tx, store, &request_id);
     let (reply, ()) = tokio::join!(call, async { while rx.recv().await.is_some() {} });
     reply
 }
@@ -339,7 +340,7 @@ async fn serve(
                             user_msg = json!({"role":"user", "content":text});
                             let mut messages = history.clone();
                             messages.push(user_msg.clone());
-                            let task = tokio::spawn(answer(client.clone(), config.clone(), messages, store));
+                            let task = tokio::spawn(answer(client.clone(), config.clone(), messages, store, id.clone()));
                             current = Some((id, p.sid(), OwnedTask::new(task)));
                         }
                     }
