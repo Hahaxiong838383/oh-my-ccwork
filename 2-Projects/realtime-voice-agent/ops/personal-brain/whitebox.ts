@@ -47,7 +47,7 @@ export function readWhitebox(db:DatabaseSync,search:DatabaseSync,owner:string,ro
 
   const byId=new Map(facts.map(f=>[f.id,f]));
   const factView=(f:Fact)=>({id:f.id,topic:f.topic,value:f.value,source:message(f.sourceId)});
-  const toolFor=search.prepare(`SELECT id,at,tool,outcome,source_count AS sourceCount,turn_ms AS turnMs,sources_json
+  const toolFor=search.prepare(`SELECT id,at,tool,outcome,source_count AS sourceCount,turn_ms AS turnMs,sources_json,operation_json
     FROM personal_tool_result WHERE account_id=? AND session_id=? AND reply_id=? AND at>=? LIMIT 1`);
   const retentionStart=Date.now()-7*86400000;
   const growthFor=db.prepare(`SELECT e.id,e.ts AS at,e.module,e.dimension,e.from_val AS 'from',e.to_val AS 'to',
@@ -61,7 +61,7 @@ export function readWhitebox(db:DatabaseSync,search:DatabaseSync,owner:string,ro
     const user=source?.session===room && source.role==='user'?source:null;
     const toolRow=toolFor.get(owner,room,reply.id,retentionStart);
     const tool=toolRow?{id:toolRow.id,at:toolRow.at,tool:toolRow.tool,outcome:toolRow.outcome,
-      sourceCount:toolRow.sourceCount,turnMs:toolRow.turnMs,sources:JSON.parse(String(toolRow.sources_json??'[]')) as Source[]}:null;
+      operation:toolRow.operation_json?JSON.parse(String(toolRow.operation_json)):null,sourceCount:toolRow.sourceCount,turnMs:toolRow.turnMs,sources:JSON.parse(String(toolRow.sources_json??'[]')) as Source[]}:null;
     const events=growthFor.all(owner,reply.id,user?.id??'').flatMap(e=>{
       const target=message(e.reply_msg_id),feedback=message(e.feedback_msg_id);
       if (!target || !feedback || target.session!==room || feedback.session!==room || target.role!=='assistant' || feedback.role!=='user') return [];

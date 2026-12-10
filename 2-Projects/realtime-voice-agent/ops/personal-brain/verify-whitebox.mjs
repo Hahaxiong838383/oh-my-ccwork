@@ -21,6 +21,12 @@ Server.prototype.listen=function(_port,...args){server=this;return listen.call(t
 globalThis.fetch=async(input,init)=>{
   const host=new URL(input).hostname;
   const body=JSON.parse(init.body);
+  if(host==='home-hub'){
+    assert.equal(new URL(input).pathname,'/api/v1/services/switch/turn_off');
+    assert.equal(body.entity_id,'switch.fixture');
+    return Response.json({entity_id:body.entity_id,status:'confirmed_cloud',requested:0,after:0,
+      readback_attempts:1,tx_id:'fixture-tx'});
+  }
   if (strictMode && body.stream) {
     requests.push({host,model:body.model});
     if (host==='api.deepseek.com' && failSelected) return new Response(null,{status:503});
@@ -105,6 +111,16 @@ try {
   const old=(await white('historical')).turns[0];
   assert.equal(old.user,null);assert.equal(old.route,null);assert.equal(old.recall,null);assert.equal(old.tool,null);assert.equal(old.voiceTurn,null);
   assert.equal(old.modelReceipt,null);
+  process.env.BRAIN_HOMEHUB_DEVICES=JSON.stringify([{id:'switch.fixture',name:'灯',area:'测试书房',aliases:[],write:true}]);
+  process.env.HOMEHUB_VOICE_TOKEN=randomBytes(16).toString('hex');
+  const homeRoom='pv-'+randomBytes(16).toString('hex');
+  assert.match(await say(homeRoom,'关测试书房灯',1),/中控已回读/);
+  const homeTurn=(await white(homeRoom)).turns[0];
+  assert.equal(homeTurn.route,'home');
+  assert.deepEqual(homeTurn.tool.operation,{verified:true,transaction:'fixture-tx'});
+  assert.match(await say(homeRoom,'关测试厨房灯',2),/没有匹配/);
+  assert.equal((await white(homeRoom)).turns.at(-1).tool.operation.verified,false);
+  console.log('PASS personal home: authenticated completion and owner whitebox linked to simulated device receipt.');
   strictMode=true;
   process.env.BRAIN_STRICT_LLM_MODEL='deepseek-v4-flash';
   const providers=join(dir,'providers.json');

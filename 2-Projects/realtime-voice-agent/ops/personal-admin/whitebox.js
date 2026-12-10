@@ -160,7 +160,7 @@ function evidence(t, id) {
       '按此回答的请求和接收记录取值。',{replyId:t.reply.id,route:t.route,locked:model.locked,
         profile:model.profile,requested:model.requested,reported:model.reported});
   }
-  if(id==='tools')return t.tool ? hit(humanRoute[t.tool.tool]||t.tool.tool||'工具回执','按回复标识关联的工具执行记录。',{id:t.tool.id,replyId:t.reply.id,tool:t.tool.tool,outcome:t.tool.outcome,sourceCount:t.tool.sourceCount,turnMs:t.tool.turnMs,at:t.tool.at,sources:array(t.tool.sources).flatMap(s=>safeURL(s.url)?[{title:s.title,url:s.url}]:[])},[{type:'tool',item:t.tool}]) : miss('没有与当前回复精确关联的工具回执。历史相邻查询不并入。');
+  if(id==='tools')return t.tool ? hit(humanRoute[t.tool.tool]||t.tool.tool||'工具回执','按回复标识关联的工具执行记录。',{id:t.tool.id,replyId:t.reply.id,tool:t.tool.tool,outcome:t.tool.outcome,operation:t.tool.operation,sourceCount:t.tool.sourceCount,turnMs:t.tool.turnMs,at:t.tool.at,sources:array(t.tool.sources).flatMap(s=>safeURL(s.url)?[{title:s.title,url:s.url}]:[])},[{type:'tool',item:t.tool}]) : miss('没有与当前回复精确关联的工具回执。历史相邻查询不并入。');
   if(id==='memory'||id==='extract')return memories.length ? change('写入 '+memories.length+' 条','下列当前事实的来源标识指向本轮主人的原话。完整抽取队列耗时缺测。',{replyId:t.reply.id,sourceMessage:t.user?.id,count:memories.length},memories.map(m=>({type:'memory',item:m}))) : miss('没有可以从本轮原话定位的当前事实条目；不能从空列表倒推抽取结果。');
   if(['growth','traits','examples','context','undo'].includes(id)) {
     let list=related;

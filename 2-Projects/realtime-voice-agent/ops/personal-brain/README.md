@@ -107,3 +107,9 @@ NAS 配置文件在 `/vol1/1000/docker/personal-voice-runtime/private/brain.env`
 「今天股票市场怎么样」会先确认市场。「那 A 股呢」直接读腾讯行情中的上证指数、深证成指、创业板指，按行情自己的日期和时间播报，保留三条出处。普通公开问题继续使用带引用的网页检索。能力询问、换话题和缺少主题的重试在本地回答。
 
 个人语音对话默认使用所选 DeepSeek 模型的快速模式。明确要求深度思考、深入分析或详细推导时保留模型默认推理。衡量首声时须注明是否包含衔接语。搜索正文另看任务产生有效来源的时间、客户端正文字幕时间和实际播放。
+
+## 私人家庭中控
+
+Brain 使用 HomeHub 自己的语音范围凭据。在私人部署配置中使用 `HOMEHUB_VOICE_TOKEN` 或可读的 `HOMEHUB_VOICE_TOKEN_FILE`，通过 `BRAIN_HOMEHUB_DEVICES` 指定 JSON 数组，也可用 `BRAIN_HOMEHUB_DEVICES_FILE` 指向只读配置文件。每项填写 HomeHub 的 `id`、`name`、`area`、`aliases` 字符串数组和布尔 `write`。默认列表为空。基址默认 `http://home-hub:8095`，可通过 `HOMEHUB_BASE_URL` 配置。密钥和真实设备清单保存在私人运行环境。
+
+“书房灯开着吗”要求本次实时读取；“关灯”有多个授权目标时先问房间。写回执核对设备 ID、目标值、观测值以及 HomeHub 的云端回读或操作前已满足证明。白盒工具回执中的 `operation.verified` 记录状态是否核实，`transaction` 仅在有写入事务回执时提供。

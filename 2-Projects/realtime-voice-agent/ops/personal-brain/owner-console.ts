@@ -62,7 +62,7 @@ export class OwnerConsole {
     this.searchlog.exec('BEGIN IMMEDIATE');
     try {
       const columns=new Set(this.searchlog.prepare("PRAGMA table_info(personal_tool_result)").all().map(c=>c.name));
-      for(const column of ['session_id','reply_id','sources_json']) {
+      for(const column of ['session_id','reply_id','sources_json','operation_json']) {
         if(!columns.has(column)) this.searchlog.exec('ALTER TABLE personal_tool_result ADD COLUMN '+column+' TEXT');
       }
       this.searchlog.exec('CREATE INDEX IF NOT EXISTS personal_tool_by_reply ON personal_tool_result(account_id,session_id,reply_id) WHERE reply_id IS NOT NULL');
@@ -233,13 +233,13 @@ export class OwnerConsole {
     if (table==='personal_tool_result') return Number(this.searchlog.prepare('SELECT COUNT(*) AS n FROM personal_tool_result WHERE account_id=? AND at>=?').get(this.owner,Date.now()-7*86_400_000)?.n ?? 0);
     return Number(this.db.prepare('SELECT COUNT(*) AS n FROM growth_event WHERE account_id=?').get(this.owner)?.n ?? 0);
   }
-  recordTool(tool:string,sources:readonly {title:string;url:string}[]|undefined,turnMs:number,room:string,replyId:string|null) {
-    if (!['clock','weather','search','search_cancel','memory','memory_action','style','capabilities'].includes(tool)) return;
+  recordTool(tool:string,sources:readonly {title:string;url:string}[]|undefined,turnMs:number,room:string,replyId:string|null,operation?:{verified:boolean;transaction?:string}) {
+    if (!['clock','weather','search','search_cancel','memory','memory_action','style','capabilities','home','route_receipt'].includes(tool)) return;
     const now=Date.now();
     this.searchlog.exec('BEGIN IMMEDIATE');
     try {
-      this.searchlog.prepare('INSERT INTO personal_tool_result(account_id,at,tool,outcome,source_count,turn_ms,session_id,reply_id,sources_json) VALUES(?,?,?,?,?,?,?,?,?)')
-        .run(this.owner,now,tool,sources===undefined?'handled':sources.length?'with_sources':'without_sources',sources?.length??null,Math.round(turnMs),room,replyId,JSON.stringify(publicSources(sources,safe)));
+      this.searchlog.prepare('INSERT INTO personal_tool_result(account_id,at,tool,outcome,source_count,turn_ms,session_id,reply_id,sources_json,operation_json) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(this.owner,now,tool,sources===undefined?'handled':sources.length?'with_sources':'without_sources',sources?.length??null,Math.round(turnMs),room,replyId,JSON.stringify(publicSources(sources,safe)),operation?JSON.stringify(operation):null);
       this.searchlog.prepare('DELETE FROM personal_tool_result WHERE account_id=? AND (at<? OR id <= COALESCE((SELECT id FROM personal_tool_result WHERE account_id=? ORDER BY id DESC LIMIT 1 OFFSET 1000),-1))')
         .run(this.owner,now-7*86_400_000,this.owner);
       this.searchlog.exec('COMMIT');
