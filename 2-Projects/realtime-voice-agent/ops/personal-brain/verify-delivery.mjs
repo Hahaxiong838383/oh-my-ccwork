@@ -92,6 +92,11 @@ try{
    const reread=await say('慢读英文');
    assert.equal(reread.content,good);
    assert.equal(translations,start+4);
+   fixtureTranslations=['Check the 3.5毫米 interfaces of X17 and B2.'];
+   const fromVoice=await say('把这句翻成英文：检查X17和B2的3.5毫米接口');
+   assert.equal(translations,start+5);
+   assert.equal(fromVoice.content,'Check the 3.5 mm interfaces of X17 and B2.');
+   assert.equal(fromVoice.events.find(e=>e.personal_delivery?.bilingual)?.personal_delivery.bilingual.translated,fromVoice.content);
    console.log('PASS private voice stream rejects both bad outputs without bilingual frames, does not replay an older pair, then speaks only the corrected retry');
  }
  process.env.BRAIN_TRANSLATION_ENABLED='0';

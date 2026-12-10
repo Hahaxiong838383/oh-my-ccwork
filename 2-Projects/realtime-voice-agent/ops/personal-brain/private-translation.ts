@@ -112,15 +112,15 @@ const UNIT_EQUIVALENTS: Readonly<Record<string, string[]>> = Object.freeze({
   '克': ['克', 'g', 'gram', 'grams'],
   '千克': ['千克', '公斤', 'kg', 'kilogram', 'kilograms'],
   '公斤': ['公斤', '千克', 'kg', 'kilogram', 'kilograms'],
-  '毫升': ['毫升', 'ml', 'milliliter', 'milliliters', 'millilitre', 'millilitres'],
-  '升': ['升', 'l', 'liter', 'liters', 'litre', 'litres'],
-  '伏': ['伏', 'v', 'volt', 'volts'],
-  '安': ['安', 'a', 'amp', 'amps', 'ampere', 'amperes'],
-  '瓦': ['瓦', 'w', 'watt', 'watts'],
-  '赫兹': ['赫兹', 'hz', 'hertz'],
+  '毫升': ['毫升', 'mL', 'milliliter', 'milliliters', 'millilitre', 'millilitres'],
+  '升': ['升', 'L', 'liter', 'liters', 'litre', 'litres'],
+  '伏': ['伏', 'V', 'volt', 'volts'],
+  '安': ['安', 'A', 'amp', 'amps', 'ampere', 'amperes'],
+  '瓦': ['瓦', 'W', 'watt', 'watts'],
+  '赫兹': ['赫兹', 'Hz', 'hertz'],
   '度': ['度', '°', 'deg', 'degree', 'degrees'],
-  '摄氏度': ['摄氏度', '°c', 'degrees Celsius', 'degree Celsius'],
-  '华氏度': ['华氏度', '°f', 'degrees Fahrenheit', 'degree Fahrenheit'],
+  '摄氏度': ['摄氏度', '°C', 'degrees Celsius', 'degree Celsius'],
+  '华氏度': ['华氏度', '°F', 'degrees Fahrenheit', 'degree Fahrenheit'],
   '%': ['%', 'percent', '百分之'],
 });
 
@@ -200,6 +200,21 @@ export function verifyPreservedTokens(translatedText: string, preserved: readonl
     });
     return !hasQuantity;
   }).map(token => token.raw);
+}
+
+// Some model replies keep a Chinese unit inside an otherwise English sentence.
+// Convert only quantities present in the source, without inferring or converting their value.
+function englishUnitSymbols(text: string, preserved: readonly PreservedToken[]): string {
+  return text.replace(quantityPattern, (raw, value: string | undefined, suffix: string | undefined, percent: string | undefined) => {
+    const unit = suffix ?? '百分之';
+    if (!/\p{Script=Han}/u.test(unit)) return raw;
+    const number = (value ?? percent)!.replace(',', '.');
+    const match = preserved.find(token => token.kind === 'measurement' &&
+      token.number?.replace(',', '.') === number && token.unitAliases?.includes(unit));
+    const symbol = match?.unitAliases?.find(alias => !/\p{Script=Han}/u.test(alias));
+    if (!symbol) return raw;
+    return symbol === '%' ? number + symbol : number + ' ' + symbol;
+  });
 }
 
 function guessSourceLang(text: string): LanguageCode {
@@ -546,6 +561,11 @@ export class PrivateTranslator {
         ok: false, action: intent.kind, modelCalls, modelReceipt: finalReceipt,
         text: `这次译文里的${missing.join('、')}没有核对上，暂时无法提供可靠的译文。`,
       };
+    }
+    if (targetLang === 'en' && /\p{Script=Han}/u.test(translated)) {
+      const formatted = englishUnitSymbols(translated, preserved);
+      // Explicit user-specified names can themselves contain a quantity.
+      if (verifyPreservedTokens(formatted, preserved).length === 0) translated = formatted;
     }
     const sourceLang = intent.kind === 'retranslate' ? prior!.sourceLang : guessSourceLang(sourceText);
     const nextState: TranslationState = {

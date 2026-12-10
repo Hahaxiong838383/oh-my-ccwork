@@ -725,7 +725,8 @@ test('场景19: 型号整词和数值单位成对核对，无法核对的译文�
   const percent = extractPreservedTokens('50%');
   assert.deepEqual(verifyPreservedTokens('湿度为百分之50。', percent), []);
 
-  const replies = [correct, wrong, wrong, wrong, correct];
+  const mixed = 'Connect AX-17 and B2 with a 3.5毫米 plug and a 12伏 supply.';
+  const replies = [correct, wrong, wrong, wrong, correct, mixed];
   let calls = 0;
   const dialogue = new PrivateDialogue({translationProvider: {
     translate: async () => ({text: replies[calls++]}),
@@ -747,6 +748,10 @@ test('场景19: 型号整词和数值单位成对核对，无法核对的译文�
   const recovered = await ask('把这句翻成英文：' + source);
   assert.equal(calls, 5);
   assert.equal(recovered.metadata.translation.playback.text, correct);
+  const rendered = await ask('换个译法');
+  assert.equal(calls, 6);
+  assert.equal(rendered.metadata.translation.playback.text, 'Connect AX-17 and B2 with a 3.5 mm plug and a 12 V supply.');
+  assert.equal(rendered.metadata.translation.bilingual.translated, rendered.metadata.translation.playback.text);
 });
 
 test('场景19: 保留 AX-17/B2/3.5毫米、慢读不增模型请求、换个译法才新增、服务关闭不冒充成功', async () => {
