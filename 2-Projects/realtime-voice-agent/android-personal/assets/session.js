@@ -425,7 +425,7 @@
     }).catch(() => {});
   }
   function syncPeers(s) {
-    if (!valid(s) || !s.connected) return;
+    if (!valid(s) || !s.connected || s.reconnecting) return;
     const wPeers = workers(s);
     const tPeers = textPeers(s);
     syncOutput(s, wPeers);
@@ -466,6 +466,11 @@
       }).catch(() => {});
     }
     refresh(s);
+  }
+  function documentPeer(s) {
+    const peer=s?.textPeer || s?.peer;
+    if (!peer || s.reconnecting || s.room.state!==LivekitClient.ConnectionState.Connected) return null;
+    return s.room.remoteParticipants.get(peer.identity)?.sid===peer.sid ? peer : null;
   }
   function send(s,p,topic,body) {
     return s.room.localParticipant.publishData(encode.encode(JSON.stringify(body)),{reliable:true,topic,destinationIdentities:[p.identity]});
@@ -836,7 +841,7 @@
     }
   }
   function finish(s,status='通话已结束') {
-    if(valid(s)) window.NightDocuments?.finish();
+    if(valid(s)) window.NightDocuments?.finish(status);
     if(!valid(s))return;
     window.NightTouchSound?.stop();
     window.NightLetters?.endCall();
@@ -872,7 +877,7 @@
     window.NightLetters?.beginCall();
     mark('call_start');
     const s=session={
-      room, ctx:new AudioContext(), hellos:new Map(), parts:new Map(), segments:new Set(),
+      room, reconnectAttempt:0, ctx:new AudioContext(), hellos:new Map(), parts:new Map(), segments:new Set(),
       pendingSources:new Map(), pendingDelivery:new Map(), cancelledTurns:new Set(), completedRequestIds:new Set(),
       cancelWatermarkTurn:-1, turn:null, pendingTurn:null, lastConfirmedIdx:-1, resumeFilter:null,
       seq:0, trace:uid(), speech:{index:-1,seq:0,pending:null,lastId:null,lastKind:''},
@@ -963,6 +968,7 @@
       room.on(E.ParticipantDisconnected,p=>{s.hellos.delete(p.sid);syncPeers(s);});
       room.on(E.Reconnecting,()=>{
         if (!valid(s)) return;
+        ++s.reconnectAttempt;
         s.reconnecting=true;
         if(s.textPending?.privatePoint || s.textPending?.singleTurnImage){
           const image = s.textPending.singleTurnImage;
@@ -971,8 +977,15 @@
         }
         refresh(s);
       });
-      room.on(E.Reconnected,()=>{
-        if (!valid(s)) return;
+      room.on(E.Reconnected,async()=>{
+        if (!valid(s) || !s.joined) return;
+        const attempt=++s.reconnectAttempt;
+        s.reconnecting=true;
+        // A late restart can reuse the ticket's room name after the server deleted the room.
+        // Verify the server-assigned room ID before retrying pending work.
+        const [original,current]=await Promise.all([s.originalRoomSid,room.getSid().catch(()=>'')]);
+        if (!valid(s) || s.reconnectAttempt!==attempt) return;
+        if (!original || original!==current) {finish(s,'原通话已结束，请重新开启通话。');return;}
         s.reconnecting=false;
         syncPeers(s);
         // Scenario 16: resend in-flight text/write request with the EXACT SAME client_request_id.
@@ -994,6 +1007,7 @@
         await room.connect(ticket.url,ticket.token,{rtcConfig:{iceTransportPolicy:'relay'},peerConnectionTimeout:21000});
       }
       if(!valid(s)){await room.disconnect();return;}
+      s.originalRoomSid=room.getSid().catch(()=>'');
       s.joined=true;s.connected=true;s.stage='打开回放';show({status:'已入房，正在打开回放'});
       if (!textOnly) {
         await room.startAudio().catch(()=>promptPlayback(s));
@@ -1583,7 +1597,7 @@
     setDndQuiet,
     setVolumeCap,
     requestCalendarPermission,
-    documentReady:()=>Boolean(session && (session.textPeer || session.peer) && !session.reconnecting),
+    documentReady:()=>Boolean(documentPeer(session)),
     async prepareDocumentPicker(kind){
       const s=session;if(!s)return false;
       // A text-only session has no user microphone to resume. Keep the file
@@ -1600,8 +1614,8 @@
     },
     sendInputFrame(body) {
       const s = session;
-      const peer = s?.textPeer || s?.peer;
-      if (!s || !peer || !body || typeof body !== 'object') return Promise.resolve(false);
+      const peer = documentPeer(s);
+      if (!peer || !body || typeof body !== 'object') return Promise.resolve(false);
       return send(s, peer, 'personal.v1.input', { ...body, id: body.id || uid(), recipient: peer.identity }).then(() => true, () => false);
     },
     isOnline: isDeviceOnline,

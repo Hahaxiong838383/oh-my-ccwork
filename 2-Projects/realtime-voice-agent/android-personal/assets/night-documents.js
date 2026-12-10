@@ -61,6 +61,7 @@
   get('pdf-clear').onclick=()=>void clear();
   get('pdf-confirm').onclick=async()=>{
     if(!pending || transfer)return;
+    if(!Voice.documentReady()){status('通话连接中断，恢复后请再次确认发送。');return;}
     const file=pending,id=uid(),serial=revision;
     const parts=chunks(JSON.stringify(file));
     if(parts.length>180){status('文件可读文字过多，请选择较短的 PDF。');return;}
@@ -80,7 +81,11 @@
   };
   window.NightDocuments={
     isPicking:()=>!!pickerId,
-    finish:reset,
+    finish(reason){
+      const hadFile=!!(pickerId || pending || selected || transfer);
+      reset();
+      if(hadFile && reason)status('本通话已结束。如需继续使用文件，请在新通话重新选择。');
+    },
     nativeEvent(type,data,id){
       if(type==='pageError'){status(String(data));return;}
       if(!pickerId || id!==pickerId)return;

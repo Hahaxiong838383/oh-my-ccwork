@@ -163,6 +163,8 @@ async function setupPage(browser, initOpts = {}) {
           window.__room = this;
           this.rpcMethods = new Map();
           this.registerRpcMethod = (name, handler) => this.rpcMethods.set(name, handler);
+          this.getSid = async () => this.testRoomSid;
+          this.testRoomSid = "RM_original";
           this.connect = async () => {
             this.setAndEmitConnectionState(sdk.ConnectionState.Connected);
             window.__toneCtx = new AudioContext();
@@ -969,6 +971,59 @@ async function imageSelectionRaces(browser) {
     await pdf.locator('#pdf-clear').waitFor({state:'hidden'});
     assert.deepEqual(pdfTest.errors,[]);
     await pdf.close();
+
+    const resumedPdf=await setupPage(browser), reconnectPdf=resumedPdf.page;
+    await reconnectPdf.locator('#btn-text-start').click();
+    await reconnectPdf.waitForFunction(()=>Voice.documentReady());
+    await reconnectPdf.evaluate(()=>{
+      window.NightPdf={choose(id){
+        NightDocuments.nativeEvent('preview',{name:'同名.pdf',version:'c'.repeat(64),pages:['复位键 8 秒']},id);
+      },clear(){}};
+    });
+    await reconnectPdf.locator('#btn-tools').click();
+    await reconnectPdf.locator('#pdf-select').click();
+    await reconnectPdf.locator('#pdf-confirm').waitFor({state:'visible'});
+    await reconnectPdf.evaluate(()=>__room.emit(LivekitClient.RoomEvent.Reconnecting));
+    await reconnectPdf.locator('#pdf-confirm').click();
+    assert.equal(await reconnectPdf.evaluate(()=>__test.sent.filter(x=>x.frame.type.startsWith('document_')).length),0,
+      'confirming while disconnected must send zero document frames');
+    await reconnectPdf.evaluate(()=>__room.emit(LivekitClient.RoomEvent.Reconnected));
+    await reconnectPdf.waitForFunction(()=>Voice.documentReady());
+    assert.equal(await reconnectPdf.locator('#pdf-confirm').isVisible(),true,'same physical room keeps the local preview');
+    await reconnectPdf.evaluate(()=>{
+      __room.emit(LivekitClient.RoomEvent.Reconnecting);
+      __room.testRoomSid='RM_recreated';
+      __room.emit(LivekitClient.RoomEvent.Reconnected);
+    });
+    await reconnectPdf.waitForFunction(()=>!Voice.debugState().active,undefined,{timeout:3500});
+    assert.match(await reconnectPdf.locator('#pdf-status').textContent(),/结束.*重新选择/);
+    assert.equal(await reconnectPdf.locator('#pdf-confirm').isVisible(),false);
+    assert.equal(await reconnectPdf.evaluate(()=>__test.sent.filter(x=>x.frame.type.startsWith('document_')).length),0);
+    await reconnectPdf.locator('#tools-close').click();
+    await reconnectPdf.locator('#btn-text-start').click();
+    await reconnectPdf.waitForFunction(()=>Voice.documentReady());
+    await reconnectPdf.locator('#btn-tools').click();
+    assert.equal(await reconnectPdf.locator('#pdf-confirm').isVisible(),false,'a newly opened call requires fresh selection');
+    assert.equal(await reconnectPdf.evaluate(()=>__test.tickets),2);
+    assert.deepEqual(resumedPdf.errors,[]);
+    await reconnectPdf.close();
+
+    const replaced=await setupPage(browser), oldCall=replaced.page;
+    await oldCall.locator('#btn-text-start').click();
+    await oldCall.waitForFunction(()=>Voice.documentReady());
+    await oldCall.locator('#text-input').fill('只发送给当前通话');
+    await oldCall.locator('#btn-text-send').click();
+    await oldCall.waitForFunction(()=>__test.sent.some(x=>x.frame.type==='text'));
+    await oldCall.evaluate(()=>{
+      __room.emit(LivekitClient.RoomEvent.Reconnecting);
+      __room.testRoomSid='RM_new_with_same_name';
+      __room.emit(LivekitClient.RoomEvent.Reconnected);
+    });
+    await oldCall.waitForFunction(()=>!Voice.debugState().active,undefined,{timeout:3500});
+    assert.equal(await oldCall.evaluate(()=>__test.sent.filter(x=>x.frame.type==='text').length),1,'old text must not replay into a recreated room');
+    assert.deepEqual(replaced.errors,[]);
+    await oldCall.close();
+    console.log('PASS same room keeps document preview; recreated room clears file and does not replay pending text');
 
     const {page:textPdf}=await setupPage(browser);
     await textPdf.locator('#btn-text-start').click();

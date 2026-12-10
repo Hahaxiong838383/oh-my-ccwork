@@ -51,6 +51,7 @@ const sdkPath = process.env.LIVEKIT_UMD || path.resolve(__dirname, '../../web/pe
         constructor(opts) {
           super(opts);
           window.room=this;
+          this.getSid=async()=>'RM_playback';
           this.connect=async()=>{
             this.setAndEmitConnectionState(sdk.ConnectionState.Connected);
             window.toneCtx=new AudioContext();
