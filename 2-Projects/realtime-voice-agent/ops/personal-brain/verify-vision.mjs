@@ -74,7 +74,12 @@ try{
   await import(pathToFileURL(resolve(process.argv[2])).href);while(!service.listening)await sleep(5);
   const base='http://127.0.0.1:'+service.address().port+'/v1',room='pv-'+randomBytes(16).toString('hex');
   const headers={authorization:'Bearer '+key,'content-type':'application/json','x-personal-session':room};
-  const post=async(path,data)=>(await realFetch(base+path,{method:'POST',headers,body:JSON.stringify(data)})).json();
+  const submit=async(path,data,extra={})=>(await realFetch(base+path,{method:'POST',headers:{...headers,...extra},body:JSON.stringify(data)})).json();
+  const id=()=>randomBytes(16).toString('hex');
+  const authorize=(data,requestId=id(),imageId=id())=>({...data,image:{...data.image,id:imageId},requestId,imageApproval:{requestId,imageId}});
+  const signed=image=>submit('/vision',image,{'x-personal-request-id':image.requestId});
+  const post=(path,data)=>path==='/vision' && process.env.BRAIN_PERSONAL_VISION_PROVIDER==='private-deepseek' ?
+    signed(authorize(data)) : submit(path,data);
   const capability=async()=>(await (await realFetch(base+'/vision',{headers})).json()).enabled;
   assert.equal((await post('/handoff',{op:'open'})).state,'open');
   const inspect=async(data)=>post('/vision',{question:'开关在哪里，字符是什么？',image:{mime:'image/png',data_base64:data}});
@@ -97,6 +102,22 @@ try{
   assert.match((await inspect(images[2])).text,/看不清.+放大/);
   assert.equal(calls,6);
   const image={mime:'image/png',data_base64:images[0]},question='开关在哪里，字符是什么？';
+  const packet=authorize({image,question},'a'.repeat(32),'F'.repeat(32));
+  const header={'x-personal-request-id':packet.requestId};
+  const legacy={image,question};
+  for(const [candidate,meta] of [
+    [legacy,{}], [legacy,header], [packet,{}],
+    [{...packet,imageApproval:null},header],
+    [{...packet,imageApproval:{...packet.imageApproval,revoked:true}},header],
+    [{...packet,requestId:id()},header],
+    [{...packet,imageApproval:{...packet.imageApproval,requestId:id()}},header],
+    [{...packet,imageApproval:{...packet.imageApproval,imageId:packet.image.id.toLowerCase()}},header],
+    [authorize({image,question},packet.requestId,'F'.repeat(31)),header],
+    [authorize({image,question},'A'.repeat(32),packet.image.id),{'x-personal-request-id':'A'.repeat(32)}],
+  ]){
+    assert.match((await submit('/vision',candidate,meta)).text,/本次发送的确认/);
+    assert.equal(calls,6);
+  }
   for(const invalid of [null,{...image,mime:'image/jpeg'},{...image,data_base64:Buffer.from(images[0],'base64').subarray(0,33).toString('base64')}]){
     assert.match((await post('/vision',{question,image:invalid})).text,/没有完整收到/);
   }
@@ -118,9 +139,10 @@ try{
   assert.match(await ask('现在我的屏幕上显示什么？'),/这轮没有收到截图/);
   assert.equal(calls,6);
   // Begin an actual chunked POST, then interrupt the room before the image finishes arriving.
-  const body=JSON.stringify({image,question});
+  const late=authorize({image,question});
+  const body=JSON.stringify(late);
   const receiving=new Promise(resolve=>service.once('request',incoming=>incoming.once('data',resolve)));
-  const req=request(base+'/vision',{method:'POST',headers});
+  const req=request(base+'/vision',{method:'POST',headers:{...headers,'x-personal-request-id':late.requestId}});
   const lateResult=new Promise((resolve,reject)=>{
     req.on('error',reject);
     req.on('response',response=>{response.resume();response.on('end',()=>resolve(response.statusCode));});
@@ -128,10 +150,14 @@ try{
   req.write(body.slice(0,30));await receiving;await nextTick();
   await ask('现在我的屏幕上显示什么？');
   req.end(body.slice(30));assert.equal(await lateResult,409);assert.equal(calls,6);
+  assert.match((await signed(late)).text,/已用过/);assert.equal(calls,6);
   // Once the provider has the bytes, the later turn must cancel its request and suppress its reply.
   const started=new Promise(resolve=>{onUpload=resolve;});
   const pending=post('/vision',{image,question});
   const providerSignal=await Promise.race([started,sleep(2500,undefined,{ref:false}).then(()=>{throw Error('image never dispatched');})]);
+  // A legacy V23 packet arriving late must not cancel an approved in-flight picture.
+  assert.match((await submit('/vision',legacy,header)).text,/本次发送的确认/);
+  assert.equal(providerSignal.aborted,false);assert.equal(calls,7);
   await ask('关闭外部搜索');
   assert.equal(providerSignal.aborted,true);assert.equal((await pending).error,'image_cancelled');
   assert.equal(await capability(),false);assert.match((await inspect(images[1])).text,/未启用/);
@@ -152,7 +178,17 @@ try{
   assert.match((await inspect(images[0])).text,/左侧有开关.+放大/);
   override={visibility:'unknown',answer:'不该送达的猜测'};
   assert.match((await inspect(images[0])).text,/没有给出可用结果/);
-  assert.equal(calls,11);assert.equal((await post('/handoff',{op:'retire'})).state,'retired');
+  assert.equal(calls,11);override=undefined;
+  assert.match((await signed(packet)).text,/左侧.+K7/);
+  assert.equal(calls,12);
+  assert.match((await signed(packet)).text,/已用过/);assert.equal(calls,12);
+  // Another explicit send in the same room may approve the same pixels again.
+  assert.match((await signed(authorize({image,question},id(),packet.image.id))).text,/左侧.+K7/);
+  assert.equal(calls,13);
+  await ask('现在我的屏幕上显示什么？');
+  assert.match((await submit('/vision',legacy,header)).text,/本次发送的确认/);
+  assert.match((await signed(packet)).text,/已用过/);assert.equal(calls,13);
+  assert.equal((await post('/handoff',{op:'retire'})).state,'retired');
   console.log('PASS legacy DashScope, explicitly locked DeepSeek, reversed images and blur, missing/invalid/private/offline zero extra uploads, pre/post-dispatch cancellation and room retirement');
 }finally{
   globalThis.fetch=realFetch;Server.prototype.listen=listen;

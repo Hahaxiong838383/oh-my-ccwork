@@ -24,6 +24,16 @@ function config() {
   }catch{return;}
 }
 export const visionConfigured=()=>Boolean(config());
+// The authenticated Worker binds a phone's explicit send to its received frame
+// and image. Compare its independent request header with both body references.
+export function imageRequestApproved(requestId:string|undefined, payload:unknown):boolean {
+  if(!requestId || !/^[0-9a-f]{32}$/.test(requestId) || !payload || typeof payload!=='object')return false;
+  const body=payload as {requestId?:unknown;image?:{id?:unknown};imageApproval?:{requestId?:unknown;imageId?:unknown}};
+  const imageId=body.image?.id,proof=body.imageApproval;
+  return !!proof && typeof proof==='object' && !Array.isArray(proof) && Object.keys(proof).length===2 &&
+    body.requestId===requestId && proof.requestId===requestId &&
+    typeof imageId==='string' && /^[0-9A-Fa-f]{32}$/.test(imageId) && proof.imageId===imageId;
+}
 function dimensions(image:Buffer,mime:string):[number,number]|undefined {
   if(mime==='image/png'){
     if(image.length<33 || !image.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')) ||
