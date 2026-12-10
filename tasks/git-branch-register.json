@@ -353,12 +353,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "5fbd5a4f33614d56d4f8f4db9d7ace561eae1dc1",
-      "source_ref": "refs/tags/release/personal-voice/brain-scenarios34-20261210",
+      "source_commit": "c9c04202037af46b6e96633ecc5e207d7618581f",
+      "source_ref": "refs/tags/release/personal-voice/brain-background-retire-20261210",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "aa3ba69ecaac700c5e0ec3821843d9d8d218fc2df568018f543ee606be5fca35",
+      "sha256": "bb907cea0729e50b66cc6ce64156f748173ac26fd99b1cda888cecb688d86302",
       "proof": {
-        "object": "d23ff3ca1e0eaa507d172f56f3ce7da7993a74d6:2-Projects/realtime-voice-agent/docs/personal-brain-scenarios34-release-20261210.json",
+        "object": "30f3ed5af92138f7092da8dbad56618ef009610a:2-Projects/realtime-voice-agent/docs/personal-brain-background-retire-release-20261210.json",
         "keys": [
           "deployments",
           "personal-brain"
