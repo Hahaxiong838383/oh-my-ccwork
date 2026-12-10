@@ -21,6 +21,7 @@ use crate::tts_volc::TTS_SAMPLE_RATE;
 pub struct PlayoutControl {
     room: String,
     turn_id: u64,
+    device_clock: Option<crate::personal_playback::Clock>,
     pause_tx: watch::Sender<bool>,
     abort_tx: watch::Sender<bool>,
     captured: Arc<AtomicU64>,       // 已喂 RTC 的样本数
@@ -45,6 +46,7 @@ pub fn detached_control(room: impl Into<String>) -> (
     let ctl = PlayoutControl {
         room: room.into(),
         turn_id: 0,
+        device_clock: None,
         pause_tx,
         abort_tx,
         captured: Arc::new(AtomicU64::new(0)),
@@ -117,6 +119,7 @@ impl PlayoutControl {
 
     /// 估算已播出的样本数(24k):首帧起 wall-clock 与已喂样本取小。
     pub fn played_samples(&self) -> u64 {
+        if let Some(clock)=&self.device_clock {return clock.played();}
         let first = self.first_frame_us.load(Ordering::SeqCst);
         if first == 0 {
             return 0;
@@ -392,18 +395,230 @@ async fn wait_for_playing(
     }
 }
 
+// A NativeAudioSource future submits one 10ms frame on its first poll. After
+// submission, let its callback finish. Every *new* attempt rechecks ownership.
+async fn capture_bookmarked(
+    player: &crate::personal_playback::RoomPlayback,
+    turn: u64,
+    serial: u64,
+    source: &NativeAudioSource,
+    frame: &AudioFrame<'_>,
+    gate: &mut watch::Receiver<crate::personal_playback::Gate>,
+    pause: &mut watch::Receiver<bool>,
+    abort: &mut watch::Receiver<bool>,
+) -> Option<bool> {
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+    let mut deadline = None;
+    loop {
+        let mut write = std::pin::pin!(source.capture_frame(frame));
+        let mut submitted = false;
+        let result = poll_fn(|cx| {
+            if submitted {
+                return write.as_mut().poll(cx).map(Some);
+            }
+            if *pause.borrow() || *abort.borrow() {
+                return Poll::Ready(None);
+            }
+            player
+                .submit(turn, serial, || {
+                    submitted = true;
+                    write.as_mut().poll(cx).map(Some)
+                })
+                .unwrap_or(Poll::Ready(None))
+        })
+        .await?;
+        if result.is_ok() {
+            return Some(true);
+        }
+        let until = *deadline.get_or_insert_with(|| Instant::now() + CAPTURE_RETRY_WINDOW);
+        if Instant::now() >= until {
+            return Some(false);
+        }
+        tokio::select! {
+            biased;
+            _=abort.changed()=>return None,
+            _=gate.changed()=>return None,
+            _=pause.changed()=>return None,
+            _=tokio::time::sleep(CAPTURE_RETRY_GAP)=>{},
+        }
+    }
+}
+
+/// Read original PCM once. A bookmark moves only the media cursor. A bounded
+/// transient tape keeps at most four minutes of prior audio in this private room.
+async fn device_playout(
+    player: crate::personal_playback::RoomPlayback,
+    mut gate: watch::Receiver<crate::personal_playback::Gate>,
+    source: NativeAudioSource,
+    mut input: mpsc::Receiver<Vec<u8>>,
+    ctl: PlayoutControl,
+    clock: crate::personal_playback::Clock,
+    mut soft_pause: watch::Receiver<bool>,
+    mut abort: watch::Receiver<bool>,
+) {
+    use std::collections::VecDeque;
+    const FRAME: usize = TTS_SAMPLE_RATE as usize / 100;
+    const HISTORY: u64 = TTS_SAMPLE_RATE as u64 * 240;
+    let mut buffer = BufferWatch::new(ctl.room.clone(), ctl.turn_id, ctl.final_stats.clone());
+    let mut tape: VecDeque<i16> = VecDeque::new();
+    let mut origin = 0u64;
+    let mut cursor = 0u64;
+    let mut serial = 0;
+    let mut closed = false;
+    let mut drain = None;
+    let mut was_held = false;
+    let mut gain = 1.0_f32;
+    let fade_step = 1.0 / (TTS_SAMPLE_RATE as f32 * ctl.fade_ms.max(1) as f32 / 1000.0);
+    loop {
+        if *abort.borrow() {
+            buffer.exit(ExitWhy::Aborted);
+            return;
+        }
+        if gate.has_changed().is_err() {
+            buffer.exit(ExitWhy::ControlGone);
+            return;
+        }
+        let mode = *gate.borrow_and_update();
+        if mode.serial != serial {
+            serial = mode.serial;
+            if !mode.held {
+                source.clear_buffer();
+                if mode.from < origin || mode.from > origin + tape.len() as u64 {
+                    buffer.exit(ExitWhy::Aborted);
+                    return;
+                }
+                cursor = mode.from;
+                clock.seek(cursor);
+                ctl.captured.store(cursor, Ordering::SeqCst);
+            }
+            drain = None;
+        }
+        let held = mode.held || *soft_pause.borrow_and_update();
+        if held {
+            was_held = true;
+        } else if was_held {
+            buffer.on_resume();
+            was_held = false;
+        }
+        if !closed && input.is_closed() && input.is_empty() {
+            closed = true;
+            clock.closed(origin + tape.len() as u64);
+        }
+        let available = (origin + tape.len() as u64 - cursor) as usize;
+        if !held && (available >= FRAME || (closed && available > 0)) {
+            let count = available.min(FRAME);
+            let start = (cursor - origin) as usize;
+            let mut samples = Vec::with_capacity(count);
+            let (a, b) = tape.as_slices();
+            let n = a.len().saturating_sub(start).min(count);
+            if n > 0 {
+                samples.extend_from_slice(&a[start..start + n]);
+            }
+            if n < count {
+                let i = start.saturating_sub(a.len());
+                samples.extend_from_slice(&b[i..i + count - n]);
+            }
+            if ctl.fade_req.swap(0, Ordering::SeqCst) != 0 && ctl.fade_ms > 0 {
+                gain = 0.0;
+            }
+            if gain < 1.0 {
+                for sample in &mut samples {
+                    *sample = (*sample as f32 * gain) as i16;
+                    gain = (gain + fade_step).min(1.0);
+                }
+            }
+            let frame = AudioFrame {
+                data: samples.into(),
+                sample_rate: TTS_SAMPLE_RATE,
+                num_channels: 1,
+                samples_per_channel: count as u32,
+            };
+            match capture_bookmarked(
+                &player,
+                ctl.turn_id,
+                serial,
+                &source,
+                &frame,
+                &mut gate,
+                &mut soft_pause,
+                &mut abort,
+            )
+            .await
+            {
+                Some(true) => {}
+                Some(false) => {
+                    buffer.exit(ExitWhy::CaptureFailed);
+                    return;
+                }
+                None => continue,
+            }
+            cursor += count as u64;
+            // Drop only already-consumed audio, preserving queued input and bookmark replay.
+            let trim = cursor.saturating_sub(origin + HISTORY) as usize;
+            if trim > 0 {
+                tape.drain(..trim);
+                origin += trim as u64;
+            }
+            clock.captured(cursor, count, origin);
+            ctl.captured.store(cursor, Ordering::SeqCst);
+            ctl.first_frame_us
+                .compare_exchange(
+                    0,
+                    ctl.anchor.elapsed().as_micros().max(1) as u64,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .ok();
+            buffer.on_frame(Instant::now());
+            drain = None;
+            continue;
+        }
+        if closed && !held && drain.is_none() {
+            drain = Some(tokio::time::Instant::now() + Duration::from_millis(220));
+        }
+        let began = Instant::now();
+        tokio::select! {
+            biased;
+            _=abort.changed()=>{buffer.exit(ExitWhy::Aborted);return;},
+            change=gate.changed()=>{if change.is_err(){buffer.exit(ExitWhy::ControlGone);return;}},
+            change=soft_pause.changed()=>{if change.is_err(){buffer.exit(ExitWhy::ControlGone);return;}},
+            chunk=input.recv(), if !held && !closed => {
+                if let Some(bytes)=chunk {
+                    buffer.on_wait(began,Instant::now());
+                    tape.extend(bytes.chunks_exact(2).map(|pair|i16::from_le_bytes([pair[0],pair[1]])));
+                } else {closed=true;clock.closed(origin+tape.len() as u64);}
+            }
+            _=tokio::time::sleep_until(drain.unwrap_or_else(tokio::time::Instant::now)), if !held && closed => {
+                if player.finish(ctl.turn_id,serial) {buffer.exit(ExitWhy::SourceDrained);return;}
+            }
+        }
+    }
+}
+
 /// PCM(24k i16le bytes)→ 10ms 帧逐帧 capture;暂停门 + 渐起 + 进度计数。
 /// RTC source 队列 200ms 背压限速(与 Python room_io queue_size_ms=200 对齐)。
 pub fn spawn_playout(
     source: NativeAudioSource,
+    pcm_rx: mpsc::Receiver<Vec<u8>>,
+    room: String,
+    turn_id: u64,
+) -> (JoinHandle<()>, PlayoutControl) {
+    spawn_with_bookmark(source, pcm_rx, room, turn_id, None)
+}
+
+pub fn spawn_with_bookmark(
+    source: NativeAudioSource,
     mut pcm_rx: mpsc::Receiver<Vec<u8>>,
     room: String,
     turn_id: u64,
+    bookmark: Option<(crate::personal_playback::RoomPlayback,crate::personal_playback::Boundaries)>,
 ) -> (JoinHandle<()>, PlayoutControl) {
     let (pause_tx, mut pause_rx) = watch::channel(false);
     let (abort_tx, mut abort_rx) = watch::channel(false);
     let ctl = PlayoutControl {
         room:room.clone(),turn_id,
+        device_clock:bookmark.as_ref().map(|_|crate::personal_playback::Clock::default()),
         pause_tx,
         abort_tx,
         captured: Arc::new(AtomicU64::new(0)),
@@ -417,6 +632,12 @@ pub fn spawn_playout(
         final_stats: Arc::new(Mutex::new(None)),
     };
     let ctl2 = ctl.clone();
+    if let Some((player,boundaries)) = bookmark {
+        let clock=ctl.device_clock.clone().expect("personal playout clock");
+        let gate=player.register(turn_id,source.clone(),ctl.clone(),boundaries,clock.clone());
+        let task=tokio::spawn(device_playout(player,gate,source,pcm_rx,ctl2,clock,pause_rx,abort_rx));
+        return (task,ctl);
+    }
     let task = tokio::spawn(async move {
         const FRAME_SAMPLES: usize = (TTS_SAMPLE_RATE as usize) / 100; // 10ms
         let mut watch = BufferWatch::new(room, turn_id, ctl2.final_stats.clone());

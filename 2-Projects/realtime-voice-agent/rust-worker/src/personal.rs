@@ -241,6 +241,8 @@ struct Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Action {
     Hello,
+    PlaybackPause {turn:Option<u64>,pause_id:Option<String>,last_confirmed_idx:i64,resume_from_idx:usize},
+    PlaybackResume {turn:Option<u64>,pause_id:Option<String>},
     SessionConfig { night_whisper: bool },
     DocumentChunk {index:usize,total:usize,chunk:String},
     DocumentCommit,
@@ -356,7 +358,7 @@ pub fn spoken_night_mode(text: &str) -> Option<bool> {
     }
 }
 
-pub fn spawn(room: Arc<Room>, device: String, night: NightMode) -> Option<OwnedTask<()>> {
+pub fn spawn(room: Arc<Room>, device: String, night: NightMode, playback: Option<crate::personal_playback::RoomPlayback>) -> Option<OwnedTask<()>> {
     let config = match brain_config(&room.name()) {
         Ok(config) => config,
         Err(_) => {
@@ -366,7 +368,7 @@ pub fn spawn(room: Arc<Room>, device: String, night: NightMode) -> Option<OwnedT
     };
     let events = room.subscribe();
     Some(OwnedTask::new(tokio::spawn(serve(
-        room, events, device, config, night,
+        room, events, device, config, night, playback,
     ))))
 }
 
@@ -376,6 +378,7 @@ async fn serve(
     device: String,
     config: LlmConfig,
     night: NightMode,
+    playback: Option<crate::personal_playback::RoomPlayback>,
 ) {
     let lp = room.local_participant();
     let recipient = lp.identity().to_string();
@@ -411,6 +414,24 @@ async fn serve(
                     if request.recipient != recipient || !hex_id(&request.id) { continue; }
                     let id = request.id;
                     match request.action {
+                        Action::PlaybackPause {turn,pause_id,last_confirmed_idx,resume_from_idx} => {
+                            if let Some(player) = &playback {
+                                let a=player.pause(&p.sid().to_string(),turn,&id,pause_id.as_deref(),last_confirmed_idx,resume_from_idx);
+                                let _=send(&lp,&device,json!({"type":"playback_status","id":id,"turn":turn,
+                                    "pause_id":a.pause_id,"state":a.state,"resume_from_idx":a.index})).await;
+                            }
+                        }
+                        Action::PlaybackResume {turn,pause_id} => {
+                            if let Some(player) = &playback {
+                                let sid=p.sid().to_string();
+                                let a=player.resume(&sid,turn,&id,pause_id.as_deref());
+                                if send(&lp,&device,json!({"type":"playback_status","id":id,"turn":turn,
+                                    "pause_id":a.pause_id,"state":a.state,"resume_from_idx":a.index})).await.is_ok()
+                                    && a.state=="resumed" && in_room(&room,&device,&p.sid()) {
+                                    player.release(&sid, turn, &id, &a.pause_id);
+                                }
+                            }
+                        }
                         Action::SessionConfig { night_whisper } => {
                             if recipient != RELAY {
                                 night.set(night_whisper);
@@ -517,6 +538,7 @@ async fn serve(
                 }
                 Some(RoomEvent::ParticipantDisconnected(p)) => {
                     if p.identity().as_str() == device {
+                        if let Some(player)=&playback {player.forget_peer(&p.sid().to_string());}
                         if last_receipt.as_ref().is_some_and(|r| r.sid == p.sid()) { last_receipt = None; }
                         history.clear();
                         upload=Default::default();
@@ -663,7 +685,7 @@ async fn relay_room(url: &str, token: &str, sid: &str) -> Result<()> {
             .cloned()
             .collect();
         if let [device] = devices.as_slice()
-            && let Some(mut text) = spawn(room.clone(), device.to_string(), NightMode::default())
+            && let Some(mut text) = spawn(room.clone(), device.to_string(), NightMode::default(), None)
         {
             loop {
                 tokio::select! {

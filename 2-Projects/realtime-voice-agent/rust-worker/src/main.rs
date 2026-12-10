@@ -40,6 +40,7 @@ mod personal_log;
 mod personal_floor;
 mod personal_pdf;
 mod personal_pause;
+mod personal_playback;
 mod personal_image;
 mod personal_calendar;
 mod personal_background;

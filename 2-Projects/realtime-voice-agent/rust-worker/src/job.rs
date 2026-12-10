@@ -209,9 +209,10 @@ async fn run_job_inner(config:Config,job:proto::Job,url:String,token:String,
         }
     };
     let room = std::sync::Arc::new(room);
+    let playback = personal_device.as_ref().map(|_|crate::personal_playback::RoomPlayback::default());
     let (personal_night, personal_text) = if let Some(device) = &personal_device {
         let night = crate::personal::NightMode::default();
-        let task = crate::personal::spawn(room.clone(), device.clone(), night.clone());
+        let task = crate::personal::spawn(room.clone(), device.clone(), night.clone(), playback.clone());
         (Some(night), task)
     } else {
         (None, None)
@@ -591,6 +592,7 @@ async fn run_job_inner(config:Config,job:proto::Job,url:String,token:String,
                 business: business.clone(),
                 personal_device: personal_device.clone(),
                 personal_night: personal_night.clone(),
+                personal_playback: playback.clone(),
                 onboarding: meta.voice_onboarding.clone(),
                 session_id: meta.session_id.clone(),
                 trace_id: meta.trace_id.clone(),

@@ -428,6 +428,7 @@ struct ExitSignalPending {
 
 struct Orchestrator {
     personal_night: Option<crate::personal::NightMode>,
+    personal_playback: Option<crate::personal_playback::RoomPlayback>,
     personal_device: Option<String>,
     personal_pause: Option<crate::personal_pause::Pause>,
     search: Option<crate::search_tasks::SearchSession>,
@@ -947,6 +948,7 @@ pub struct OrderedCtx {
 
 pub struct ReadyCtx {
     pub personal_night: Option<crate::personal::NightMode>,
+    pub personal_playback: Option<crate::personal_playback::RoomPlayback>,
     pub personal_device: Option<String>,
     pub onboarding: Option<serde_json::Value>,
     pub session_id: Option<String>,
@@ -1078,6 +1080,7 @@ pub async fn run_pipeline(
         calendar_active: ready.personal_device.as_ref().map(|_|Arc::new(std::sync::atomic::AtomicBool::new(false))),
         personal_device: ready.personal_device.clone(),
         personal_night: ready.personal_night.clone(),
+        personal_playback: ready.personal_playback.clone(),
         personal_pause: ready.personal_device.as_ref().map(|_| {
             let config = llm.try_lock().ok().map(|guard| guard.prewarm_parts().1);
             crate::personal_pause::Pause::new(config.as_ref())
@@ -2922,6 +2925,7 @@ impl Orchestrator {
         }
         let played = turn.ctl.played_samples();
         if let Some(bg)=&mut self.personal_background {bg.finish(if played>0 {"interrupted"} else {"unheard"});}
+        if let Some(player)=&self.personal_playback {player.cancel(turn.id);}
         turn.ctl.abort();
         turn.task.abort();
         self.source.clear_buffer();
@@ -2958,6 +2962,16 @@ impl Orchestrator {
     }
 
     /// 字幕逐句推进:句进入播出 → interim(整句);句播完 → final。50ms tick 驱动。
+    fn personal_sentence_end(&self,turn:u64,idx:usize) {
+        if let Some(device)=&self.personal_device {
+            let peer=device.clone();
+            let lp=self.participant.clone();
+            tokio::spawn(async move {
+                let _=crate::personal::send(&lp,&peer,json!({"type":"playback_sentence_end","turn":turn,"idx":idx})).await;
+            });
+        }
+    }
+
     fn publish_agent_progress(&mut self) {
         let Some(turn) = &self.agent_turn else { return };
         if !turn.ctl.audio_started() {
@@ -2985,6 +2999,7 @@ impl Orchestrator {
             }
             if i >= self.tr_finaled && played >= span.end_samples {
                 self.tr.agent_segment(turn_id, i, &span.text, true);
+                if span.end_samples>span.start_samples {self.personal_sentence_end(turn_id, i);}
                 self.tr_finaled = i + 1;
             }
         }
@@ -3059,6 +3074,7 @@ impl Orchestrator {
             }
             if played >= span.end_samples {
                 self.tr.agent_segment(turn_id, i, &span.text, true);
+                if span.end_samples>span.start_samples {self.personal_sentence_end(turn_id, i);}
                 self.tr_finaled = i + 1;
             } else if played > span.start_samples && spoken_chars > span.char_start {
                 let partial: String = spoken.chars().skip(span.char_start).collect();
@@ -3088,6 +3104,9 @@ impl Orchestrator {
         for (i, span) in spans.iter().enumerate() {
             if i >= self.tr_finaled {
                 self.tr.agent_segment(turn_id, i, &span.text, true);
+                if span.end_samples>span.start_samples && turn.ctl.played_samples()>=span.end_samples {
+                    self.personal_sentence_end(turn_id,i);
+                }
             }
         }
         self.tr_started = spans.len();
@@ -3992,13 +4011,13 @@ impl Orchestrator {
             }
             None => pcm_rx,
         };
-        let (playout_task, ctl) =
-            playout::spawn_playout(self.source.clone(), pcm_rx, self.room_name.clone(), id);
+        let progress = Arc::new(StdMutex::new(Vec::new()));
+        let (playout_task, ctl) = playout::spawn_with_bookmark(self.source.clone(), pcm_rx,
+            self.room_name.clone(), id, self.personal_playback.clone().map(|room|(room,progress.clone())));
         let search_progress=if let TurnKind::BackgroundSay(text)=&kind {if self.search.as_ref().is_some_and(|s|s.sentence_progress_enabled()){Some(Arc::new(StdMutex::new(crate::search_progress::SearchProgress::new(text))))}else{None}}else{None};
         let search_progress_task=search_progress.clone();
         let search_context=self.search.as_ref().and_then(|s|s.dialogue_context());
         let synth_text = Arc::new(StdMutex::new(String::new()));
-        let progress = Arc::new(StdMutex::new(Vec::new()));
         let llm_chars = Arc::new(AtomicUsize::new(0));
 
         // 开播观察者:首帧 capture → AudioStarted(agent_state=speaking 的时刻语义)。
