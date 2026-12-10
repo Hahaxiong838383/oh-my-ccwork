@@ -1,0 +1,260 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-11T06:50:20+08:00",
+  "officialGuide": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+  "declaredMapProvider": "https://github.com/komoot/photon/blob/master/docs/api-v1.md",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "2fec36b394bb2386d75f1cd72365131b9c98c59d",
+      "source_ref": "refs/tags/release/personal-voice/offline-places-20261211",
+      "sha256": "76286cf836b1f36cb6fe2ddf750ec50348b5a53ed8297d87ed7c429013aea2d5",
+      "image_id": "sha256:76296e42ba549f08b0544bcaf1c8f0248de744794f518d00183d0ac8dca13463",
+      "health": "healthy",
+      "strictModel": "deepseek-v4-flash"
+    }
+  },
+  "stages": [
+    {
+      "at": "20261210T224206Z",
+      "source": "ac9901ea0d5463bbda707865d52ea879a1760c64",
+      "sha256": "7789ebe9aba0ee4b5bf5eed5b53e813d2e2d5034f7b2d3ea52f0b3448f73ad6a",
+      "imageId": "sha256:2aae24ede0d8fe8ece4ede28e005ab392e29277bd43dda207af8190d48f64206",
+      "retainedRows": 1263,
+      "components": 13,
+      "changed": [
+        "personal-brain"
+      ],
+      "rehearsalPhases": [
+        "upgrade",
+        "rollback",
+        "reupgrade"
+      ]
+    },
+    {
+      "at": "20261210T224855Z",
+      "source": "2fec36b394bb2386d75f1cd72365131b9c98c59d",
+      "sha256": "76286cf836b1f36cb6fe2ddf750ec50348b5a53ed8297d87ed7c429013aea2d5",
+      "imageId": "sha256:76296e42ba549f08b0544bcaf1c8f0248de744794f518d00183d0ac8dca13463",
+      "retainedRows": 1266,
+      "components": 13,
+      "changed": [
+        "personal-brain"
+      ],
+      "rehearsalPhases": [
+        "upgrade",
+        "rollback",
+        "reupgrade"
+      ]
+    }
+  ],
+  "publicApp": "V1.0.23 的 90 个签名页面资源，浏览器经私人正式公网 LiveKit 通话，发送文字，读取实际屏幕字幕与来源卡。",
+  "officialWeb": [
+    {
+      "name": "关键词查询",
+      "question": "帮我查一下 DeepSeek 官方 Search 接口每次最多能返回多少条结果？只查 DeepSeek 官方文档。",
+      "start": "2026-12-10T22:49:35.139Z",
+      "end": "2026-12-10T22:49:36.586Z",
+      "text": "DeepSeek官方Search接口的count参数控制返回结果数，取值范围是1到50。所以每次最多能返回50条结果。",
+      "urls": [
+        "https://api-docs.deepseek.com/guides/search/?trk=article-ssr-frontend-pulse_little-text-block"
+      ],
+      "passed": true,
+      "observedServiceEvents": [
+        "deepseek_search_evidence"
+      ]
+    },
+    {
+      "name": "读取给定链接",
+      "question": "读一下这个网页，Fetch 返回的正文是什么格式？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+      "start": "2026-12-10T22:49:36.586Z",
+      "end": "2026-12-10T22:49:37.512Z",
+      "text": "Fetch 抓取单个网页后，以 Markdown 文本返回页面内容。",
+      "urls": [
+        "https://api-docs.deepseek.com/zh-cn/guides/search/"
+      ],
+      "passed": true,
+      "observedServiceEvents": [
+        "deepseek_fetch_content"
+      ]
+    },
+    {
+      "name": "按序号追读",
+      "question": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+      "start": "2026-12-10T22:49:37.513Z",
+      "end": "2026-12-10T22:49:38.412Z",
+      "text": "抓取网页用 Fetch 接口，HTTP 方法是 POST。",
+      "urls": [
+        "https://api-docs.deepseek.com/zh-cn/guides/search/"
+      ],
+      "passed": true,
+      "observedServiceEvents": [
+        "deepseek_fetch_content"
+      ]
+    },
+    {
+      "name": "禁止联网",
+      "question": "不要联网，读一下 https://api-docs.deepseek.com/zh-cn/guides/search/",
+      "start": "2026-12-10T22:49:38.412Z",
+      "end": "2026-12-10T22:49:38.512Z",
+      "text": "这轮已关闭外部查询。",
+      "urls": [],
+      "passed": true,
+      "observedServiceEvents": []
+    }
+  ],
+  "landmarks": [
+    {
+      "name": "地标澄清",
+      "query": "用开放街图查附近还开门的咖啡店",
+      "begin": "2026-12-10T22:49:38.513Z",
+      "end": "2026-12-10T22:49:38.609Z",
+      "reply": "从哪个公共地标出发？直接告诉我名字就行。",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "name": "备用确认",
+      "query": "就从北京西站出发",
+      "begin": "2026-12-10T22:49:38.609Z",
+      "end": "2026-12-10T22:49:46.705Z",
+      "reply": "开放街图地名服务暂不可用。可以改用 Photon，用公共地标“北京西站”查附近的咖啡店。要换用吗？",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "name": "营业证据",
+      "query": "可以",
+      "begin": "2026-12-10T22:49:46.705Z",
+      "end": "2026-12-10T22:49:48.036Z",
+      "reply": "地图资料不足，无法确认哪家还开门。",
+      "sources": [
+        {
+          "title": "瑞幸咖啡 · Photon · © OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/node/6528684285"
+        },
+        {
+          "title": "Wagas · Photon · © OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/node/9108205582"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "name": "显式备用",
+      "query": "用备用地图查北京西站附近的咖啡店",
+      "begin": "2026-12-10T22:49:48.036Z",
+      "end": "2026-12-10T22:49:48.111Z",
+      "reply": "可以改用 Photon，用公共地标“北京西站”查附近的咖啡店。要换用吗？",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "name": "最近地点",
+      "query": "换用备用地图",
+      "begin": "2026-12-10T22:49:48.111Z",
+      "end": "2026-12-10T22:49:48.204Z",
+      "reply": "本次地图结果中，瑞幸咖啡距起点直线约373米。营业状态未知。",
+      "sources": [
+        {
+          "title": "瑞幸咖啡 · Photon · © OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/node/6528684285"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "name": "取消前确认",
+      "query": "用备用地图查广州南站附近的药店",
+      "begin": "2026-12-10T22:49:48.204Z",
+      "end": "2026-12-10T22:49:48.278Z",
+      "reply": "可以改用 Photon，用公共地标“广州南站”查附近的药店。要换用吗？",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "name": "取消",
+      "query": "不用了",
+      "begin": "2026-12-10T22:49:48.278Z",
+      "end": "2026-12-10T22:49:48.345Z",
+      "reply": "好的，这次没有查询备用地图。",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "name": "禁网前确认",
+      "query": "用备用地图查北京西站附近的咖啡店",
+      "begin": "2026-12-10T22:49:48.345Z",
+      "end": "2026-12-10T22:49:48.411Z",
+      "reply": "可以改用 Photon，用公共地标“北京西站”查附近的咖啡店。要换用吗？",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "name": "本轮禁网",
+      "query": "这轮不要联网，换用备用地图",
+      "begin": "2026-12-10T22:49:48.411Z",
+      "end": "2026-12-10T22:49:48.480Z",
+      "reply": "这轮已关闭外部查询，没有查询地图。",
+      "sources": [],
+      "passed": true
+    }
+  ],
+  "providerReadback": {
+    "name": "北京西站",
+    "stationId": 5463450278,
+    "lat": 39.8935411,
+    "lon": 116.3151056,
+    "places": [
+      {
+        "id": 6528684285,
+        "name": "瑞幸咖啡",
+        "point": [
+          116.3160176,
+          39.8902605
+        ],
+        "hours": null,
+        "meters": 373
+      },
+      {
+        "id": 9108205582,
+        "name": "Wagas",
+        "point": [
+          116.3157049,
+          39.8985104
+        ],
+        "hours": null,
+        "meters": 555
+      }
+    ]
+  },
+  "firstAttempt": {
+    "name": "本轮禁网",
+    "query": "这轮不要联网，换用备用地图",
+    "begin": "2026-12-10T22:42:56.046Z",
+    "end": "2026-12-10T22:42:57.514Z",
+    "reply": "好，这轮不联网。备用地图我这边没法直接替你切换，也不能假装已经换好了；你在设备上手动切到备用地图，告诉我是哪一个，我按它的信息继续帮你。",
+    "sources": [],
+    "passed": false
+  },
+  "cause": "带本轮禁网前缀的备用地图确认没有识别为对上一问的回答，落到模型自由回答。工程测试原来只断言地图请求数。新增断言核对确定性回执、工具和空来源。",
+  "isolatedCases": "A 已打烊、B 标记 24/7、C 营业未知，实际选择 B。跨房、换话题、拒绝、禁网及未启用本次定位均验证地图请求计数。",
+  "privacy": {
+    "durableProfileTablesUnchanged": [
+      "personal_memory_fact",
+      "personal_memory_fact_meta",
+      "personal_fact_tombstone",
+      "personal_memory_boundary"
+    ],
+    "temporaryRoom": "PASS temporary-room readback {\"temporary\": 1, \"roomPhase\": \"retired\", \"conversationRows\": 0, \"turnTraces\": 0, \"searchLedgerRows\": 0, \"toolResults\": 0}",
+    "temporaryTestIdentityRevoked": true
+  },
+  "limits": "实际 S24 定位授权和自管地图缺测。两家店均缺营业时间，373 米为测试时的地标直线距离。首选开放街图地名服务此次实测等待约八秒才提示可换用 Photon。",
+  "ota": {
+    "version": "V1.0.23",
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "published": false
+  },
+  "physicalS24Tested": false,
+  "archive": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-photon-places-20261211",
+  "manifestSha256": "e185c6ea21dfa3c4e410ca80aedb4ca269c771c11a7b11e10c902ebf373a9234"
+}
