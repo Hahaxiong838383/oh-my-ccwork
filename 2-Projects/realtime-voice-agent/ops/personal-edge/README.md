@@ -112,3 +112,13 @@ ufw --force delete allow 18785/udp
 | `bg-continue.wav` | 一段持续约 9 秒的陈述，让查询完成时麦克风上仍有人声 |
 
 测试使用真实语音识别与合成，搜索和普通对话回包由测试数据控制。脚本同时采样麦克风和远端音轨，检查结果与来源，并复测取消、超时及换房按号领取。以脚本退出码判定整轮，单项通过与中止位置分别记录。
+
+### 点按打断的隔离回归
+
+`node ops/personal-edge/verify-handoff-rtc.cjs --apk-interrupt` 使用隔离签票、真实 LiveKit、私人 Worker、当前火山识别和讯飞合成。与 `--apk-handoff` 共用运行环境。把待验签名包解出的 assets 传给 `APK_CANDIDATE_ASSETS`。`APK_HANDOFF_AUDIO_DIR` 下的四个单声道 WAV 分别为：
+
+- `narration.wav` 问“小声说是什么意思”，隔离模型固定朗读同一段公园散步解说。
+- `tv-stop.wav` 说“停一下”，`cough.wav` 为两声合成咳声。
+- `barge-clock.wav` 问“现在几点了”。同一文件在点按模式和自然模式各送一次。
+
+用例检查手机页面的实际回放音轨、点按取消回执和隔离 Brain 中的原始用户轮次。测试录音及签名包摘要见该场景的私人验收回执。S24 的扬声器、实际电视声和真人话音继续按独立实物样本验收。

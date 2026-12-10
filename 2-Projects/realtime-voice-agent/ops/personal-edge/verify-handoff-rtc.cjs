@@ -15,7 +15,8 @@ const artifact=key=>{assert.ok(process.env[key],key+' is required');return resol
 const livekit=artifact('LIVEKIT_SERVER'),binary=artifact('PERSONAL_WORKER_BIN'),brainBundle=artifact('PERSONAL_BRAIN_BUNDLE'),sdk=artifact('LIVEKIT_UMD');
 const nightAudio = process.argv.includes('--night-audio');
 const apkBackground = process.argv.includes('--apk-background');
-const apkHandoff = apkBackground || process.argv.includes('--apk-handoff');
+const apkInterrupt = process.argv.includes('--apk-interrupt');
+const apkHandoff = apkBackground || apkInterrupt || process.argv.includes('--apk-handoff');
 const withSpeech = nightAudio || apkHandoff;
 let speechProfile;
 if (withSpeech) {
@@ -132,17 +133,18 @@ const listen=Server.prototype.listen;Server.prototype.listen=function(port,...ar
 const background = process.env.TEST_BACKGROUND_FIXTURE && (await import(pathToFileURL(process.env.TEST_BACKGROUND_FIXTURE))).default;
 globalThis.fetch=async(input,init)=>{
   if (background) return background.provider(input,init,process.env.BRAIN_DATA_DIR);
-  if(process.env.TEST_QUIET_QUOTE==='1' && new URL(input).hostname==='fixture.invalid'){
+  if(process.env.TEST_QUIET_QUOTE && new URL(input).hostname==='fixture.invalid'){
     const body=JSON.parse(init.body);
     if(body.stream===true && body.messages.at(-1)?.content?.includes('小声说是什么意思')){
-      const chunk=JSON.stringify({model:'fixture',choices:[{delta:{content:'这句话是指降低说话的音量。'},finish_reason:'stop'}]});
+      const content = process.env.TEST_QUIET_QUOTE==='interrupt' ? '我们今天一起去公园散步。先从东门出发，穿过一条石板铺的小路，再到湖边看看水里的倒影。接下来沿着步道一直往前走，走到木桥的时候稍微停一停。最后我们绕过花园，回到出发时经过的东门。' : '这句话是指降低说话的音量。';
+      const chunk=JSON.stringify({model:'fixture',choices:[{delta:{content},finish_reason:'stop'}]});
       return new Response('data: '+chunk+'\\n\\ndata: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
     }
   }
   throw Error('external provider disabled in private test');
 };
 await import(pathToFileURL(process.argv[1]).href);`;
-  child('brain',process.execPath,['--input-type=module','-e',brainHost,brainBundle],{BRAIN_DATA_DIR:dir,BRAIN_WORKER_KEY:brainKey,BRAIN_OWNER_ID:'owner',TEST_QUIET_QUOTE:nightAudio?'1':'0',
+  child('brain',process.execPath,['--input-type=module','-e',brainHost,brainBundle],{BRAIN_DATA_DIR:dir,BRAIN_WORKER_KEY:brainKey,BRAIN_OWNER_ID:'owner',TEST_QUIET_QUOTE:apkInterrupt?'interrupt':nightAudio?'1':'',
     TEST_BACKGROUND_FIXTURE:apkBackground?join(edgeDir,'verify-apk-background.cjs'):'',BRAIN_CPA_WEB_SEARCH:apkBackground?'1':'0',
     BRAIN_CONSOLE_KEY_FILE:join(dir,'admin.key'),BRAIN_UPSTREAM_BASE_URL:'https://fixture.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'fixture',PERSONAL_HANDOFF_ENABLED:'1'});
   await until(async()=>(await fetch('http://127.0.0.1:8080/health')).ok,'Brain startup');
@@ -172,7 +174,17 @@ await import(pathToFileURL(process.argv[1]).href);`;
   }));
   if(apkHandoff){
     await require('./verify-apk-handoff.cjs')({browser,origin,ticketPort,deviceKeys,web:tabs[1],standby:tabs[2],lists,
-      testId,audioDir:artifact('APK_HANDOFF_AUDIO_DIR'),backgroundDir:apkBackground?dir:null});
+      testId,audioDir:artifact('APK_HANDOFF_AUDIO_DIR'),backgroundDir:apkBackground?dir:null,interrupt:apkInterrupt});
+    if (apkInterrupt) {
+      const history = new DatabaseSync(join(dir,'conversations.sqlite'),{readOnly:true});
+      try {
+        const users = history.prepare("SELECT text FROM conversation WHERE role='user' ORDER BY rowid").all().map(r=>r.text);
+        assert.equal(users.length,3,'two narration prompts and one deliberate clock interruption');
+        assert.ok(users.slice(0,2).every(text=>/小声说/.test(text)));
+        assert.match(users[2],/几点/);
+        console.log('PASS isolated Brain history: two narration prompts and one natural clock question; zero extra turns from the tap-mode stimuli');
+      } finally { history.close(); }
+    }
     const log=readFileSync(join(dir,'worker.log'),'utf8');
     assert.ok(/registered worker/.test(log),'missing private diagnostic: registration');
     assert.ok(/room=pv-[a-f0-9]{32}/.test(log),'missing private diagnostic: room identifier');

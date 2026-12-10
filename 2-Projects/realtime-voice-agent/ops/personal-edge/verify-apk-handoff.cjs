@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 
-module.exports = async function verifyApkHandoff({browser,origin,ticketPort,deviceKeys,web,standby,lists,testId,audioDir,backgroundDir}) {
+module.exports = async function verifyApkHandoff({browser,origin,ticketPort,deviceKeys,web,standby,lists,testId,audioDir,backgroundDir,interrupt}) {
   const observations = [];
   async function handset(version, key) {
     const page = await browser.newPage({ignoreHTTPSErrors:true});
@@ -89,6 +89,15 @@ module.exports = async function verifyApkHandoff({browser,origin,ticketPort,devi
     const baseline=await web.locator('#lines li').count();
     await web.locator('#message').fill(text);await web.locator('#send').click();
     await web.waitForFunction(([n,s])=>{const lines=document.querySelectorAll('#lines li');return lines.length>=n+2&&lines[lines.length-1].textContent.includes(s);},[baseline,answer],{timeout:20000});
+  }
+  if (interrupt) {
+    const phone = await handset('candidate',deviceKeys.phone);
+    await phone.locator('#btn-call').click();
+    await voiceReady(phone);
+    await require('./verify-apk-interrupt.cjs')(phone,audioDir);
+    await phone.locator('#btn-call').click();
+    await ended(phone);
+    return;
   }
   if (backgroundDir) {
     const candidate=await handset('candidate',deviceKeys.phone);
