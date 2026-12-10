@@ -964,9 +964,10 @@
       room.on(E.Reconnecting,()=>{
         if (!valid(s)) return;
         s.reconnecting=true;
-        if(s.textPending?.privatePoint){
+        if(s.textPending?.privatePoint || s.textPending?.singleTurnImage){
+          const image = s.textPending.singleTurnImage;
           clearTimeout(s.textPending.timer);markCompletedRequest(s,s.textPending.id);s.textPending=null;
-          show({textPending:false,status:'通话重连，本次位置已丢弃。'});
+          show({textPending:false,status:image ? '通话重连，请重新确认要发送的图片。' : '通话重连，本次位置已丢弃。'});
         }
         refresh(s);
       });
@@ -1095,7 +1096,7 @@
   async function interrupt(reason = 'user_barge'){
     const s=session;
     if(!s || s.reconnecting) return;
-    if (s.textPending?.frame && !s.textPending.cancelling) {
+    if ((s.textPending?.frame || s.textPending?.singleTurnImage) && !s.textPending.cancelling) {
       await cancelText();
     }
     if(!s.peer || s.cancel) return;
@@ -1135,6 +1136,10 @@
     const s = session;
     const peer = s?.textPeer || s?.peer;
     if (!s || !updateOnlineState() || !peer || s.textPending || s.reconnecting) return false;
+    if (opts.approvedImageId && opts.approvedImageId !== s.pendingImage?.id) {
+      show({ actionFeedback: { ok: false, text: '预览图片已更换，请确认后再发送' } });
+      return false;
+    }
     const text = String(rawText || '').trim();
     if(!s.pendingImage && window.NightReminderVoice && window.NightTools) {
       const response=window.NightReminderVoice.handle(text,opts.requestId||uid(),window.NightTools,false);
@@ -1163,7 +1168,7 @@
       s.pendingImage = null;
       show({ pendingImage: null });
     }
-    let attachImg = pendingImg;
+    let attachImg = pendingImg && opts.approvedImageId === pendingImg.id ? pendingImg : null;
     if (attachImg && (!['image/png','image/jpeg'].includes(attachImg.mime) || attachImg.base64.length > 560000)) {
       show({ actionFeedback: { ok: false, text: '请选择较小的 PNG 或 JPEG 截图' } });
       return false;
@@ -1199,7 +1204,7 @@
     // An in-flight picker belongs to the draft that just left this device.
     s.imageSelection = null;
     const pending = s.textPending = {
-      id: reqId, peer, text: frame.text, frame:opts.mapPoint?null:frame, privatePoint:!!opts.mapPoint, cancelling: false,
+      id: reqId, peer, text: frame.text, frame:opts.mapPoint || attachImg ? null : frame, privatePoint:!!opts.mapPoint, singleTurnImage:!!attachImg, cancelling: false,
       timer: setTimeout(() => {
         if (!valid(s) || s.textPending !== pending) return;
         send(s, peer, 'personal.v1.input', { type: 'cancel', id: reqId, recipient: peer.identity }).catch(() => {});
@@ -1224,6 +1229,7 @@
         } else {
           const total = Math.ceil(attachImg.base64.length / IMAGE_CHUNK_SIZE);
           for (let i = 0; i < total; i++) {
+            if (!valid(s) || s.textPending !== pending || pending.cancelling) return false;
             await send(s, peer, 'personal.v1.input', {
               type: 'image_chunk', id: reqId, recipient: peer.identity,
               attachment_id: attachImg.id, index: i, total,
@@ -1237,6 +1243,8 @@
             total_chunks: total
           };
         }
+        if (!valid(s) || s.textPending !== pending || pending.cancelling) return false;
+        frame.image_approval = { request_id: reqId, image_id: attachImg.id };
       }
       await send(s, peer, 'personal.v1.input', frame);
       return true;

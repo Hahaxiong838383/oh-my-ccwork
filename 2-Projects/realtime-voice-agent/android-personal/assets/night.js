@@ -487,11 +487,14 @@
           imagePreviewThumbEl.src = s.pendingImage.dataUrl || '';
         }
         imagePreviewMetaEl.textContent = s.pendingImage.label || '已选单张图片';
-        imagePreviewNoteEl.textContent = s.visionEnabled
-          ? '仅本轮附带此图，发送后自动清除'
-          : '当前未配置视觉能力，不会发送图片，可继续文字提问';
+        imagePreviewEl.dataset.imageId = s.pendingImage.id;
+        imagePreviewNoteEl.textContent = !s.visionEnabled ? '当前未配置视觉能力，可继续发送文字'
+          : !imagePreviewThumbEl.complete ? '正在载入预览…'
+          : imagePreviewThumbEl.naturalWidth ? '点「发送图片」后，仅本轮可读取'
+          : '无法预览，请移除后重新选图';
         imagePreviewEl.hidden = false;
       } else {
+        delete imagePreviewEl.dataset.imageId;
         imagePreviewEl.hidden = true;
         if (imagePreviewThumbEl.getAttribute('src')) imagePreviewThumbEl.removeAttribute('src');
       }
@@ -505,7 +508,10 @@
       btnPickImageEl.setAttribute('aria-label', s.visionEnabled ? '选择单张图片' : '当前未配置视觉能力，选图仅预览不上传');
     }
     if (btnTextSendEl) {
-      btnTextSendEl.disabled = !s.active || !s.textReady || s.textPending;
+      var sendsImage = Boolean(s.visionEnabled && s.pendingImage);
+      btnTextSendEl.textContent = sendsImage ? '发送图片' : '发送';
+      btnTextSendEl.disabled = !s.active || !s.textReady || s.textPending
+        || (sendsImage && !(imagePreviewThumbEl?.complete && imagePreviewThumbEl.naturalWidth));
     }
     if (btnTextCancelEl) {
       btnTextCancelEl.hidden = !s.active || !s.textPending;
@@ -781,12 +787,20 @@
       callVoice('clearPendingImage');
     });
   }
+  if (imagePreviewThumbEl) {
+    var updatePreview = function () { if (currentState.pendingImage) applyStateToDom(currentState); };
+    imagePreviewThumbEl.addEventListener('load', updatePreview);
+    imagePreviewThumbEl.addEventListener('error', updatePreview);
+  }
   if (textComposeEl) {
     textComposeEl.addEventListener('submit', function (event) {
       event.preventDefault();
       var text = textInputEl ? textInputEl.value.trim() : '';
       if (!text && !currentState.pendingImage) return;
-      callVoice('sendText', text);
+      if (btnTextSendEl.disabled) return;
+      var imageId = currentState.visionEnabled && imagePreviewEl && !imagePreviewEl.hidden
+        ? imagePreviewEl.dataset.imageId : undefined;
+      callVoice('sendText', text, { approvedImageId: imageId });
     });
   }
   if (btnTextCancelEl) {

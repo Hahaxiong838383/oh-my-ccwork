@@ -249,6 +249,16 @@ async function imageSelectionRaces(browser) {
     const name = url => url === null ? null : (url === images[0] ? 'A' : (url === images[1] ? 'B' : 'unexpected'));
     const packet = ({bytes,chunks,ref}) => ({ image:name(bytes && 'data:image/png;base64,' + bytes), chunks, ref });
     const observed = {};
+    await finishPick(await pick(), images[0]);
+    await page.waitForFunction(() => document.querySelector('#btn-text-send').textContent === '发送图片' && !document.querySelector('#btn-text-send').disabled);
+    const before = await page.evaluate(() => window.__test.sent.length);
+    assert.equal(await page.evaluate(() => Voice.sendText('过期的预览', {approvedImageId:'0'.repeat(32)})),false);
+    assert.equal(await page.evaluate(() => window.__test.sent.length),before);
+    await page.evaluate(() => Voice.sendText('仅发送程序触发的文字'));
+    const plain = await page.evaluate(() => window.__test.sent.map(x=>x.frame).filter(f=>f.type==='text').at(-1));
+    assert.equal(plain.text,'仅发送程序触发的文字');
+    assert.ok(!plain.image_approval && !plain.attachment && !plain.attachment_ref);
+    await page.evaluate(id=>emitWorkerData('personal.v1.output',{type:'text_result',id,text:'收到'}),plain.id);
 
     // Closing the system picker preserves the still-visible previous attachment.
     await finishPick(await pick(), images[0]);
@@ -611,12 +621,20 @@ async function imageSelectionRaces(browser) {
     assert.ok(await page.locator('#image-preview').isHidden(), 'Scenario 26: preview cleared immediately after dispatch');
     const imgTurn1 = await page.evaluate(() => window.__test.sent.filter(x => x.frame.type === 'text').at(-1));
     assert.ok(imgTurn1.frame.attachment && imgTurn1.frame.attachment.kind === 'image', 'Scenario 26: turn 1 carries single image');
+    assert.deepEqual(imgTurn1.frame.image_approval, {request_id:imgTurn1.frame.id, image_id:imgTurn1.frame.attachment.id});
+    await page.evaluate(() => {
+      window.__room.emit(LivekitClient.RoomEvent.Reconnecting);
+      window.__room.emit(LivekitClient.RoomEvent.Reconnected);
+    });
+    assert.equal(await page.evaluate(id => window.__test.sent.filter(x=>x.frame.id===id && x.frame.type==='text').length,imgTurn1.frame.id),1,'reconnecting must not re-upload an approved image');
+
     await page.evaluate(id => emitWorkerData('personal.v1.output', { type: 'text_result', id, text: '开关在右侧。' }), imgTurn1.frame.id);
     // Turn 2 without image -> ZERO attachment
     await page.locator('#text-input').fill('那现在是什么状态？');
     await page.locator('#btn-text-send').click();
     const imgTurn2 = await page.evaluate(() => window.__test.sent.filter(x => x.frame.type === 'text').at(-1));
     assert.equal(imgTurn2.frame.attachment, undefined, 'Scenario 26: next turn sees zero previous image');
+    assert.equal(imgTurn2.frame.image_approval, undefined);
     await page.evaluate(id => emitWorkerData('personal.v1.output', { type: 'text_result', id, text: '当前没有附带新画面。' }), imgTurn2.frame.id);
 
     // A realistic image exceeds a single reliable LiveKit packet.
@@ -640,9 +658,31 @@ async function imageSelectionRaces(browser) {
     });
     assert.ok(packets.chunks.length>2);
     assert.equal(packets.ref.attachment_ref.total_chunks,packets.chunks.length);
+    assert.deepEqual(packets.ref.image_approval,{request_id:packets.ref.id, image_id:packets.ref.attachment_ref.id});
     assert.ok(packets.chunks.every((f,i)=>f.index===i && f.attachment_id===packets.ref.attachment_ref.id && Buffer.byteLength(JSON.stringify(f))<14000));
     assert.equal(packets.chunks.map(f=>f.chunk).join(''),png64);
     await page.evaluate(id=>emitWorkerData('personal.v1.output',{type:'text_result',id,text:'已收到本轮图'}),packets.ref.id);
+
+    // Cancel after the first large-image chunk goes out but before its text frame authorizes a read.
+    await page.evaluate(() => {
+      const local = __room.localParticipant, publish = local.publishData.bind(local);
+      local.publishData = async (bytes, opts) => {
+        const frame = JSON.parse(new TextDecoder().decode(bytes));
+        await publish(bytes, opts);
+        if (frame.type === 'image_chunk' && frame.index === 0) {
+          window.chunkRequest = frame.id;
+          await new Promise(resolve => { window.releaseChunk = resolve; });
+        }
+      };
+    });
+    await page.locator('#image-file-input').setInputFiles({name:'cancel.png',mimeType:'image/png',buffer:Buffer.from(png64,'base64')});
+    await page.locator('#btn-text-send').filter({hasText:'发送图片'}).click();
+    await page.waitForFunction(()=>!!window.releaseChunk);
+    await page.locator('#btn-text-cancel').click();
+    await page.evaluate(()=>window.releaseChunk());
+    const stopped = await page.evaluate(()=>window.__test.sent.map(x=>x.frame).filter(f=>f.id===window.chunkRequest));
+    assert.deepEqual(stopped.map(f=>f.type),['image_chunk','cancel']);
+    assert.ok(stopped.every(f=>!f.image_approval));
 
     // --- Scenario 34: Night Whisper (>= 6 dB attenuation), per-route cap, confirmation chime vs failure ---
     const stdVol = await page.evaluate(() => document.querySelector('audio').volume);
@@ -851,6 +891,7 @@ async function imageSelectionRaces(browser) {
     const noVisionSend = await t2.page.evaluate(() => window.__test.sent.filter(x => x.frame.type === 'text').at(-1));
     assert.equal(noVisionSend.frame.attachment, undefined, 'Scenario 26: zero attachments sent when vision disabled');
     assert.equal(noVisionSend.frame.text, '只用文字问天气', 'Scenario 26: text question still sent');
+    assert.equal(noVisionSend.frame.image_approval, undefined);
     await changeNetwork(false);
     assert.equal(await t2.page.evaluate(() => window.Voice.debugState().active),false,'full network loss ends the old room');
     await t2.page.evaluate(() => window.emitAgentTranscript([['SG_a99_0','过期回答',true]]));
