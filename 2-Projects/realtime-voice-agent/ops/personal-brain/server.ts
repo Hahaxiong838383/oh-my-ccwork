@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
-import { spokenClock, asksFirstContact, firstContactAnswer } from './personal-clock.js';
+import { spokenClock, asksFirstContact, firstContactAnswer, parseQueryAndRemember, extractResolvedDate } from './personal-clock.js';
 import { BriefSpeech, briefToolSpeech } from './brief-speech.js';
 import type {CueReceipt} from './cue-scenes.js';
 import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
@@ -38,14 +38,17 @@ Object.assign(process.env, {
   MEMORY_REUNION_RECALL: '0',
 });
 const { conversationStore } = await import('./p003/conversation-store.js');
-const { PersonalStoryFeedback, explicitReplyApproval, isReplyFeedback } = await import('./story-feedback.js');
+const { PersonalStoryFeedback, isReplyFeedback, replyFeedbackAcknowledgement } = await import('./story-feedback.js');
 const { relationStateStore } = await import('./p003/relation-state-store.js');
 const { profileStore } = await import('./p003/profile-store.js');
 const { extractAndPersist } = await import('./p003/memory-extractor.js');
 const scheduler = await import('./p003/extract-scheduler.js');
-const { isDiagnosticRoom, resolvePersonalStyle, styleHistory, briefReplyLimit } = await import('./personal-style.js');
-const { PersonalMemoryActions, parseMemoryCommand } = await import('./memory-actions.js');
+const { isDiagnosticRoom, resolvePersonalStyle, styleHistory, briefReplyLimit, clearPendingStyle, resolveDeliveryProfile } = await import('./personal-style.js');
+import type { DeliveryProfile } from './personal-style.js';
+const { PersonalMemoryActions } = await import('./memory-actions.js');
 const { PersonalRecall,evidenceId } = await import('./memory-recall.js');
+const { PRIVACY_BOUNDARIES, TemporarySessionStore, TurnDeletionService, parsePrivacyCommand } = await import('./privacy-controls.js');
+const { PersonalListsStore, PersonalNotesStore } = await import('./notes-lists.js');
 const { answerClock, resolveClock, stripClockTurns } = await import('./p003/tools/clock-query.js');
 const { SearchExecutor } = await import('./p003/tools/search-executor.js');
 const { SearchTasks, validateQuery } = await import('./p003/tools/search-tasks.js');
@@ -60,13 +63,25 @@ import type { SearchOwner, SearchResult } from './p003/tools/search-tasks.js';
 const owner = { accountId: ownerId, role: 'device' };
 if (!profileStore.getProfile(ownerId)) profileStore.upsertProfile(ownerId, { nickname: '', birthday: '', gender: '' });
 
+const nowMs = () => {
+  const override = process.env.BRAIN_TEST_NOW_MS;
+  if (override && /^\d+$/.test(override)) {
+    const parsed = Number(override);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return Date.now();
+};
 const recall = new PersonalRecall(dataDir);
-const memory = new PersonalMemoryActions(dataDir, ownerId, ()=>recall.evidence(ownerId).map(e=>({
+const memory = new PersonalMemoryActions(dataDir, ownerId, ()=>recall.evidence(ownerId, nowMs()).map(e=>({
   version:evidenceId(e),rawId:e.id,sourceId:e.sourceMsgId,kind:e.kind,topic:e.topic,
 })));
 const storyFeedback = new PersonalStoryFeedback(dataDir);
+const tempSessions = new TemporarySessionStore();
+const turnDeletion = new TurnDeletionService(dataDir, ownerId);
+const notesStore = new PersonalNotesStore(dataDir, ownerId);
+const listsStore = new PersonalListsStore(dataDir, ownerId);
 const {OwnerConsole} = await import('./owner-console.js');
-const admin = new OwnerConsole(dataDir,ownerId,memory,recall);
+const admin = new OwnerConsole(dataDir,ownerId,memory,recall,{notes:notesStore,lists:listsStore,turnDeletion});
 const searchKey = process.env.BRAIN_DEEPSEEK_SEARCH_KEY;
 const domains = ['news.cctv.com', 'cctv.com', 'gov.cn', 'news.cn', 'cas.cn', 'nasa.gov', 'chnmuseum.cn', 'dpm.org.cn'];
 const availableSearch = searchKey || cpaWebSearchEnabled ? '可以联网查公开资料和最新消息' : '可以查央视新闻和航天动态';
@@ -91,6 +106,76 @@ function verifiedHeadline(evidence: readonly { title: string; url: string; date:
   }).join('');
   return { text, sources };
 }
+async function executeSearchCore(query: string, signal: AbortSignal, createdAt: number, deadline: number, room?: string): Promise<SearchResult> {
+  const intent = weatherIntent(query);
+  const searchAllowed = admin.tools().search && (!room || !tempSessions.isExternalSearchBlocked(room));
+  if (!(intent ? admin.tools().weather : searchAllowed)) throw new Error('tool_disabled');
+  const target = intent?.request;
+  if (target) {
+    if (target.metric !== 'forecast') return weather.run(target, signal, createdAt);
+    const stop = new AbortController();
+    const budget = AbortSignal.any([stop.signal, signal]);
+    // Start the independent forecast immediately on failure, or after a slow primary.
+    let startBackup!: () => void;
+    const backupReady = new Promise<void>(resolve => { startBackup = resolve; });
+    const timer = setTimeout(startBackup, 750);
+    const primary = weather.run(target, budget, createdAt).catch(error => { startBackup(); throw error; });
+    try {
+      return await Promise.any([primary, backupReady.then(() => {
+        budget.throwIfAborted();
+        return forecastFallback(target, budget, createdAt);
+      })]);
+    } finally { clearTimeout(timer); stop.abort(); startBackup(); }
+  }
+  const marketNews = marketNewsIntent(query);
+  if (marketNews === 'today' || marketNews === 'recent') return domesticMarketNews(marketNews, signal, createdAt);
+  if (cnMarket(query) === 'cn') {
+    try { return await marketSnapshot(signal); }
+    catch { signal.throwIfAborted(); report('market_snapshot_unavailable'); }
+  }
+  const bulletin = domesticBulletin(query);
+  if (bulletin) {
+    try {
+      const items = await cctvNews.run(bulletin.query, AbortSignal.any([signal, AbortSignal.timeout(2_500)]));
+      const quick = verifiedHeadline(items, bulletin.count);
+      if (quick) { report('search_verified_domestic_bulletin'); return {...quick, text:'国内新闻，' + quick.text}; }
+    } catch { signal.throwIfAborted(); }
+    // Preserve the actual wording and requested date when falling back to the web.
+    if (!searchKey && !cpaWebSearchEnabled) return { text: '暂时没查到可核实的这条国内新闻。', sources: [] };
+  }
+  const useWebFallback = cpaWebSearchEnabled && !cctvNews.supports(query);
+  const webFallback = async () => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('search_deadline');
+    const result = await cpaWebSearch(query, AbortSignal.any([signal, AbortSignal.timeout(remaining)]));
+    if (result) return result;
+    report('cpa_search_no_citation');
+    return { text: '这次没能查到可核实的来源，可以稍后再试。', sources: [] };
+  };
+  if (useWebFallback && !searchKey) return webFallback();
+
+  let headline: SearchResult | undefined;
+  const executor = new SearchExecutor({
+    grounding: true, domains, apiKey: searchKey ?? 'cctv-public', fetch: searchFetch,
+    onCctvEvidence(evidence) {
+      headline = verifiedHeadline(evidence);
+    },
+  });
+  try {
+    const primarySignal = useWebFallback ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : signal;
+    const result = await executor.run(query, primarySignal, persona);
+    if (result.sources.length || (!useWebFallback && !headline)) return result;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!useWebFallback && !headline) throw error;
+  }
+  signal.throwIfAborted();
+  if (useWebFallback) return webFallback();
+  if (!headline) throw new Error('search_no_headline');
+  report('search_verified_headline');
+  return headline;
+}
+
 const tasks = new SearchTasks({
   dbPath: join(dataDir, 'search.sqlite'),
   enabled: () => true,
@@ -98,73 +183,8 @@ const tasks = new SearchTasks({
   // The personal service has one owner. Omitted limits inherit the shared ledger's daily caps.
   dailyDeviceLimit: Infinity,
   dailyGlobalLimit: Infinity,
-  async execute(query, signal, task) {
-    const intent = weatherIntent(query);
-    if (!admin.tools()[intent ? 'weather' : 'search']) throw new Error('tool_disabled');
-    const target = intent?.request;
-    if (target) {
-      if (target.metric !== 'forecast') return weather.run(target, signal, task.createdAt);
-      const stop = new AbortController();
-      const budget = AbortSignal.any([stop.signal, signal]);
-      // Start the independent forecast immediately on failure, or after a slow primary.
-      let startBackup!: () => void;
-      const backupReady = new Promise<void>(resolve => { startBackup = resolve; });
-      const timer = setTimeout(startBackup, 750);
-      const primary = weather.run(target, budget, task.createdAt).catch(error => { startBackup(); throw error; });
-      try {
-        return await Promise.any([primary, backupReady.then(() => {
-          budget.throwIfAborted();
-          return forecastFallback(target, budget, task.createdAt);
-        })]);
-      } finally { clearTimeout(timer); stop.abort(); startBackup(); }
-    }
-    const marketNews = marketNewsIntent(query);
-    if (marketNews === 'today' || marketNews === 'recent') return domesticMarketNews(marketNews, signal, task.createdAt);
-    if (cnMarket(query) === 'cn') {
-      try { return await marketSnapshot(signal); }
-      catch { signal.throwIfAborted(); report('market_snapshot_unavailable'); }
-    }
-    const bulletin = domesticBulletin(query);
-    if (bulletin) {
-      try {
-        const items = await cctvNews.run(bulletin.query, AbortSignal.any([signal, AbortSignal.timeout(2_500)]));
-        const quick = verifiedHeadline(items, bulletin.count);
-        if (quick) { report('search_verified_domestic_bulletin'); return {...quick, text:'国内新闻，' + quick.text}; }
-      } catch { signal.throwIfAborted(); }
-      // Preserve the actual wording and requested date when falling back to the web.
-      if (!searchKey && !cpaWebSearchEnabled) return { text: '暂时没查到可核实的这条国内新闻。', sources: [] };
-    }
-    const useWebFallback = cpaWebSearchEnabled && !cctvNews.supports(query);
-    const webFallback = async () => {
-      const remaining = task.deadline - Date.now();
-      if (remaining <= 0) throw new Error('search_deadline');
-      const result = await cpaWebSearch(query, AbortSignal.any([signal, AbortSignal.timeout(remaining)]));
-      if (result) return result;
-      report('cpa_search_no_citation');
-      return { text: '这次没能查到可核实的来源，可以稍后再试。', sources: [] };
-    };
-    if (useWebFallback && !searchKey) return webFallback();
-
-    let headline: SearchResult | undefined;
-    const executor = new SearchExecutor({
-      grounding: true, domains, apiKey: searchKey ?? 'cctv-public', fetch: searchFetch,
-      onCctvEvidence(evidence) {
-        headline = verifiedHeadline(evidence);
-      },
-    });
-    try {
-      const primarySignal = useWebFallback ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : signal;
-      const result = await executor.run(query, primarySignal, persona);
-      if (result.sources.length || (!useWebFallback && !headline)) return result;
-    } catch (error) {
-      signal.throwIfAborted();
-      if (!useWebFallback && !headline) throw error;
-    }
-    signal.throwIfAborted();
-    if (useWebFallback) return webFallback();
-    if (!headline) throw new Error('search_no_headline');
-    report('search_verified_headline');
-    return headline;
+  execute(query, signal, task) {
+    return executeSearchCore(query, signal, task.createdAt, task.deadline, task.session);
   },
 });
 setInterval(() => tasks.tick(), 30_000).unref();
@@ -180,6 +200,7 @@ const requestBody = z.object({
   stream: z.boolean().default(false),
   max_tokens: z.number().int().positive().optional(),
   store: z.boolean().default(true),
+  request_id: z.string().trim().min(1).max(128).optional(),
 });
 // Spoken requests often include a vocative or a question before the actual subject.
 const searchPrefix = /^(?:小可[，,\s]*)?(?:(?:你可不可以|你能不能|可不可以|能不能|可以|你能|请你?|麻烦你?|帮我|给我|替我|帮忙|到网上|去网上|在网上|上网|联网)\s*)*(?:搜索|检索|查询|搜一搜|查一查|查查|搜搜|搜|查)(?:一下|下)?[，,：:\s]*/u;
@@ -242,9 +263,14 @@ function persist(session: string, user: string, reply: Reply, voiceTurn:number|n
   if (!decision.run) return assistant.id;
   const snapshotRevision = memory.revision;
   extractionPending++;
-  extraction = extraction.then(() => snapshotRevision === memory.revision ? extractAndPersist(
-    owner.accountId, snapshot.slice(-decision.windowMessages), session, { reason: decision.reason, previousReplyId: adjacent ? priorReply.id : undefined },
-  ) : undefined).catch(() => report('extract_failed')).finally(() => { extractionPending--; });
+  extraction = extraction.then(async () => {
+    if (snapshotRevision !== memory.revision) return;
+    await extractAndPersist(
+      owner.accountId, snapshot.slice(-decision.windowMessages), session, { reason: decision.reason, previousReplyId: adjacent ? priorReply.id : undefined },
+    );
+    // Defense-in-depth: never allow a late or replayed extraction to resurrect tombstoned/masked facts.
+    memory.purgeTombstonedAfterExtraction();
+  }).catch(() => report('extract_failed')).finally(() => { extractionPending--; });
   return assistant.id;
 }
 
@@ -252,7 +278,7 @@ function report(event: string) {
   process.stderr.write(JSON.stringify({ service: 'personal-brain', event }) + '\n');
 }
 
-async function querySearch(query: string, room: string, signal: AbortSignal, onSearch?: () => void): Promise<SearchResult> {
+async function querySearch(query: string, room: string, signal: AbortSignal, onSearch?: () => void, store = true): Promise<SearchResult> {
   const empty = (text: string) => ({ text, sources: [] });
   if (!query || /^(?:一下|一下子|个|这个|那|那个|天气|深|北|上)[。！？?\s]*$/u.test(query)) {
     return empty(query === '天气' ? '你想查哪个城市的天气？' : '你想查什么？');
@@ -263,13 +289,28 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   }
   catch { return empty('这条查询不能直接发到网上，可以换一个不含个人信息的公开问题。'); }
   const weatherRequest = weatherIntent(query);
-  if (!admin.tools()[weatherRequest?'weather':'search']) return empty(weatherRequest?'私人后台已关闭天气查询。':'私人后台已关闭联网搜索。');
+  const searchAllowed = admin.tools().search && !tempSessions.isExternalSearchBlocked(room);
+  if (!(weatherRequest ? admin.tools().weather : searchAllowed)) {
+    return empty(weatherRequest ? '私人后台已关闭天气查询。' : '已关闭外部搜索，本次不会发出外部查询请求。');
+  }
   if (weatherRequest?.unsupported) return empty('可以查今天、明天或后天的天气预报，空气质量只支持今天的实况。你想查哪一种？');
   if (weatherRequest?.ambiguous) return empty('有好几个地方同名，可以加上省或市吗？');
   if (weatherRequest && !weatherRequest.request) return empty('你想查哪个城市的天气？');
   const marketNews = marketNewsIntent(query);
   if (!weatherRequest && (!marketNews || marketNews === 'other-market') && !domesticBulletin(query) && !cctvNews.supports(query) && !searchKey && !cpaWebSearchEnabled) {
     return empty('目前可查央视国内新闻和航天动态，这个主题暂时没有可用的查询来源。');
+  }
+  // Temporary conversations (store=false) must never persist search queries into search.sqlite.
+  if (!store && !isDiagnosticRoom(room)) {
+    try {
+      signal.throwIfAborted();
+      onSearch?.();
+      const createdAt = Date.now();
+      return await executeSearchCore(query, signal, createdAt, createdAt + 20_000, room);
+    } catch {
+      signal.throwIfAborted();
+      return empty('这次没能查到可核实的来源，可以稍后再试。');
+    }
   }
   const taskOwner: SearchOwner = { subject: owner.accountId, session: room };
   let task;
@@ -304,26 +345,113 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   }
 }
 
-type Reply = { text: string; route?:string; style?:string; committedReplyId?:string|null; sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean; selection?:{memoryIds:string[];sourceIds:string[]} };
+type Reply = {
+  text: string; route?:string; style?:string; committedReplyId?:string|null;
+  sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean;
+  selection?:{memoryIds:string[];sourceIds:string[]};
+  delivery?: DeliveryProfile;
+  skipPersist?: boolean;
+  privacy?: { temporary: boolean; externalSearchEnabled: boolean; retentionNotice: string; cloudSpeechBoundary: string; unverifiedRetention: readonly string[] };
+};
 
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
-  onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null): Promise<Reply> {
+  onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string): Promise<Reply> {
   const raw = messages.at(-1)!.content;
-  if (explicitReplyApproval(raw)) {
-    signal.throwIfAborted();
-    const text = '谢谢，我很高兴你喜欢。';
-    await onText(text);
-    return {text, excluded:false,route:'feedback'};
+  const effectiveStore = store && !tempSessions.isTemporary(room);
+  const currentNow = nowMs();
+  const buildPrivacy = () => !effectiveStore ? {
+    temporary: true,
+    externalSearchEnabled: admin.tools().search && !tempSessions.isExternalSearchBlocked(room),
+    retentionNotice: PRIVACY_BOUNDARIES.temporaryRetentionNotice,
+    cloudSpeechBoundary: PRIVACY_BOUNDARIES.cloudSpeechBoundary,
+    unverifiedRetention: PRIVACY_BOUNDARIES.unverifiedRetention,
+  } : undefined;
+
+  // Scenario 17: Privacy controls (temporary mode toggle, external search toggle, exact turn deletion preview/confirm).
+  const privacyCmd = parsePrivacyCommand(raw, tempSessions.hasPendingDelete(room, currentNow));
+  if (privacyCmd) {
+    const sayPrivacy = async (text: string, skipPersist = true): Promise<Reply> => {
+      signal.throwIfAborted();
+      await onText(text);
+      return { text, tool: 'privacy', excluded: true, skipPersist, privacy: buildPrivacy() };
+    };
+    if (privacyCmd.op === 'temp_start') {
+      tempSessions.setTemporary(room, true);
+      return sayPrivacy('已开启临时谈话。' + PRIVACY_BOUNDARIES.temporaryRetentionNotice, true);
+    }
+    if (privacyCmd.op === 'temp_stop') {
+      tempSessions.setTemporary(room, false);
+      return sayPrivacy('已退出临时谈话，后续对话恢复正常保存。', true);
+    }
+    if (privacyCmd.op === 'search_block') {
+      tempSessions.setExternalSearchBlocked(room, true);
+      return sayPrivacy('已关闭本通话的外部搜索，外部查询请求将被阻断。' + PRIVACY_BOUNDARIES.cloudSpeechBoundary, true);
+    }
+    if (privacyCmd.op === 'search_allow') {
+      tempSessions.setExternalSearchBlocked(room, false);
+      return sayPrivacy('已恢复本通话的外部搜索。', true);
+    }
+    if (privacyCmd.op === 'status') {
+      const searchOn = admin.tools().search && !tempSessions.isExternalSearchBlocked(room);
+      const modeText = effectiveStore ? '当前为正常保存模式。' : PRIVACY_BOUNDARIES.temporaryRetentionNotice;
+      return sayPrivacy(`${modeText}外部搜索当前${searchOn ? '已开启' : '已关闭'}。${PRIVACY_BOUNDARIES.cloudSpeechBoundary}`, true);
+    }
+    if (privacyCmd.op === 'delete_last_preview') {
+      const targetId = turnDeletion.latestDeletableTurnId(room);
+      if (!targetId) return sayPrivacy('当前通话没有已保存的可删原话轮次。', true);
+      const preview = turnDeletion.preview(targetId);
+      if (!preview) return sayPrivacy('未找到可删除的原话轮次。', true);
+      tempSessions.setPendingDelete(room, targetId, currentNow);
+      return sayPrivacy(
+        `将删除原话${preview.turn.messageIds.length}条、派生记忆${preview.derived.facts.length + preview.derived.memoryItems.length}条、诊断${preview.diagnostics.extractionLogs + preview.diagnostics.toolResults + preview.diagnostics.searchTasks}条。说“确认删除”即可清理，或说“取消删除”放弃。注意：离线备份与第三方云服务留存无法由本机核验删除。`,
+        true,
+      );
+    }
+    if (privacyCmd.op === 'delete_last_cancel') {
+      tempSessions.consumePendingDelete(room, currentNow);
+      return sayPrivacy('好的，已取消删除。', true);
+    }
+    if (privacyCmd.op === 'delete_last_confirm') {
+      const targetId = tempSessions.consumePendingDelete(room, currentNow) ?? turnDeletion.latestDeletableTurnId(room);
+      if (!targetId) return sayPrivacy('当前没有待删除的原话轮次。', true);
+      const completed = extraction.then(() => {
+        signal.throwIfAborted();
+        return turnDeletion.deleteTurn(targetId);
+      });
+      extraction = completed.then(() => {}, () => {});
+      const receipt = await completed;
+      if (!receipt) return sayPrivacy('未找到对应的原话轮次。', true);
+      recall.clearRoomCache(room);
+      memory.clearRoomPending(room);
+      return sayPrivacy(
+        `已清理该轮原话${receipt.deleted.messages}条、派生记忆${receipt.deleted.facts + receipt.deleted.memoryItems}条及可删诊断${receipt.deleted.extractionLogs + receipt.deleted.toolResults + receipt.deleted.searchTasks}条。离线历史备份与云供应商留存另行受外部保留策略约束。`,
+        true,
+      );
+    }
   }
-  const history = store ? memory.replyHistory(room, messages.slice(0, -1)) : messages.slice(0, -1);
+
+  // Scenario 10: Explicit single- or multi-dimension feedback on the preceding reply.
+  const feedbackAck = replyFeedbackAcknowledgement(raw);
+  if (feedbackAck) {
+    signal.throwIfAborted();
+    await onText(feedbackAck);
+    return {text: feedbackAck, excluded:false, route:'feedback', privacy: buildPrivacy()};
+  }
+
+  const rawHistory = messages.slice(0, -1);
+  const history = effectiveStore
+    ? memory.replyHistory(room, rawHistory)
+    : (rawHistory.length ? rawHistory : tempSessions.getTempHistory(room, currentNow));
   const prior = followups.get(room);
   followups.delete(room);
   const context = prior && prior.expires >= Date.now() ? prior : undefined;
   const spoken = spokenClock(raw);
-  const command = spoken.remember ? undefined : (parseMemoryCommand(raw) ?? (store ? memory.dateLabelCommand(room,raw) : undefined));
-  const style = !command || command.op === 'clarify' ? resolvePersonalStyle(owner.accountId, raw, store, history, room) : undefined;
+  const queryRemember = parseQueryAndRemember(raw);
+  const command = (spoken.remember || queryRemember) ? undefined : (memory.resolveCommand(room, raw, currentNow) ?? (effectiveStore ? memory.dateLabelCommand(room,raw,currentNow) : undefined));
+  const style = !command || command.op === 'clarify' ? resolvePersonalStyle(owner.accountId, raw, effectiveStore, history, room) : undefined;
   const user = style?.request || raw;
-  const limit = briefReplyLimit(owner.accountId, user, store, style);
+  const limit = briefReplyLimit(owner.accountId, user, effectiveStore, style);
+  const delivery = resolveDeliveryProfile(owner.accountId, effectiveStore, style, limit);
   if (limit) suppressCue?.();
   const styleNames={default:'默认',quiet:'简短',chatty:'健谈',funny:'幽默'};
   const appliedStyle=style?.key && (style.policyLine || style.reply) ?
@@ -332,31 +460,79 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     signal.throwIfAborted();
     if (limit) text = briefToolSpeech(text, tool, limit);
     await onText(text);
-    return { text, sources, tool, excluded: true,style:appliedStyle };
+    return { text, sources, tool, excluded: true, style:appliedStyle, delivery, privacy: buildPrivacy() };
   };
+
+  // Scenario 11: Two-step “query verified fact/date first, then persist once with requestId”.
+  if (queryRemember) {
+    const tools = admin.tools();
+    if (!tools.clock) return direct('私人后台已关闭时间查询，没有查到日期，也没有保存记忆。', 'clock');
+    const clockReq = resolveClock(queryRemember.queryText, history.filter(turn => turn.role === 'user').map(turn => spokenClock(turn.content).text));
+    if (!clockReq) return direct('我没有查到这个地点的日期，因此没有保存记忆。', 'clock');
+    if (clockReq.kind !== 'clock') return direct(answerClock(clockReq, currentNow) + '日期尚未确认，所以我还没有记下来。', 'clock');
+    let clockText: string;
+    try { clockText = answerClock(clockReq, currentNow); }
+    catch { return direct('查询日期时出错，没有查到有效日期，也没有保存记忆。', 'clock'); }
+    const resolvedDate = extractResolvedDate(clockText);
+    if (!resolvedDate) return direct('查询到的日期结果不完整，因此没有保存记忆。', 'clock');
+    if (!effectiveStore) return direct(`${clockText}当前是临时对话，我没有把这一天保存为长期记忆。`, 'clock');
+    const completed = extraction.then(() => {
+      signal.throwIfAborted();
+      return memory.applyWithReceipt(
+        {op:'set', facts:[{kind:'fact', topic:queryRemember.label, value:resolvedDate, quote:queryRemember.quote, speaker:'user', subject:'owner'}]},
+        room, raw, undefined, voiceTurn, {requestId, now: currentNow},
+      );
+    });
+    extraction = completed.then(() => {}, () => {});
+    let receipt: ReturnType<typeof memory.applyWithReceipt>;
+    try { receipt = await completed; }
+    catch {
+      signal.throwIfAborted();
+      report('memory_action_failed');
+      return direct(`我查到${clockText}但这次保存记忆失败了，还没有记下来。`, 'memory');
+    }
+    recall.clearRoomCache(room);
+    return {...await direct(`${clockText}已经记下，你的${queryRemember.label}是${resolvedDate}。`, 'memory_action'), committedReplyId: receipt.replyId};
+  }
+
   if (command && !(command.op === 'clarify' && style && !style.consume)) {
-    if (!store) return direct('这次是临时对话，不能修改长期记忆。','memory_action');
+    if (!effectiveStore) return direct('这次是临时对话，不能修改长期记忆。','memory_action');
     if (command.op === 'clarify') return direct(command.text, 'memory');
     const completed = extraction.then(() => {
       signal.throwIfAborted();
-      return memory.applyWithReceipt(command,room,raw,undefined,voiceTurn);
+      return memory.applyWithReceipt(command,room,raw,undefined,voiceTurn,{requestId,now:currentNow});
     });
     extraction = completed.then(() => {}, () => {});
     let receipt: ReturnType<typeof memory.applyWithReceipt>;
     try { receipt = await completed; }
     catch { signal.throwIfAborted(); report('memory_action_failed'); return direct('这次没有成功修改记忆。','memory'); }
+    recall.clearRoomCache(room);
     return {...await direct(receipt.text, 'memory_action'),committedReplyId:receipt.replyId};
   }
   if (style?.reply) return direct(style.reply, 'style');
+
+  // Scenarios 21 & 22: Dictated notes/drafts and lists (strictly separated from owner preferences).
+  const dbNoteHistory = effectiveStore
+    ? memory.filterSnapshot(conversationStore.list({ accountId: owner.accountId, sessionId: room, limit: 8 }))
+      .reverse()
+      .map(row => ({ role: row.role, content: row.text }))
+    : [];
+  const noteHistory = dbNoteHistory.some(t => t.role === 'user') ? dbNoteHistory : history;
+  const noteReply = notesStore.handleVoice(room, raw, effectiveStore, noteHistory);
+  if (noteReply) return direct(noteReply.text, 'notes');
+  const listReply = listsStore.handleVoice(room, raw, effectiveStore, requestId, currentNow);
+  if (listReply) return direct(listReply.text, 'lists');
+
   // Answer questions about personal facts from the owner's evidence, before chat or any public lookup.
   const explicitLookup = searchPrefix.test(user) && !noWeb.test(user);
   const used=new Map<string,ReturnType<typeof recall.evidence>[number]>();
   if (asksFirstContact(user, history)) {
-    const text = store ? firstContactAnswer(relationStateStore.getState(owner.accountId)?.first_seen_at)
+    const text = effectiveStore ? firstContactAnswer(relationStateStore.getState(owner.accountId)?.first_seen_at)
       : '这次是临时对话，我没有读取你的首次互动日期。';
     return direct(text, 'memory');
   }
-  const recalled = explicitLookup ? undefined : recall.answer(owner.accountId, user, store,used);
+  const tempInSessionRef = !effectiveStore && history.length > 0 && /(?:刚才|刚刚|上一句|这通|临时)/u.test(user);
+  const recalled = (explicitLookup || tempInSessionRef) ? undefined : recall.answer(owner.accountId, user, effectiveStore, used, {room, now: currentNow});
   if (recalled !== undefined) return {...await direct(recalled,'memory'),selection:{
     memoryIds:[...used.keys()],sourceIds:[...used.values()].map(e=>e.sourceMsgId??'')}};
 
@@ -364,23 +540,25 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   const clock = resolveClock(question.text, history.filter(turn => turn.role === 'user')
     .map(turn => spokenClock(turn.content).text));
   const tools = admin.tools();
+  const effectiveSearchAllowed = tools.search && !tempSessions.isExternalSearchBlocked(room);
+  const effectiveTools = {...tools, search: effectiveSearchAllowed};
   if (clock) {
     if (!tools.clock) return direct('私人后台已关闭时间查询。');
     const note = question.remember && clock.kind === 'clock' && clock.requested === 'date'
-      ? (store ? '你想把这一天记作什么日子？' : '临时对话不保存日期。') : '';
-    return direct(answerClock(clock) + note, 'clock');
+      ? (effectiveStore ? '你想把这一天记作什么日子？' : '临时对话不保存日期。') : '';
+    return direct(answerClock(clock, currentNow) + note, 'clock');
   }
   if (cancelSearch.test(user)) return direct('好，这轮不继续查询。', 'search_cancel');
   if (resumeSearch.test(user)) {
     const last = latestSearch.get(room);
-    if (last && !tools[last.tool]) return direct('私人后台已关闭这项查询。');
+    if (last && !effectiveTools[last.tool]) return direct('私人后台已关闭这项查询。');
     const result = last ? tasks.searchResult({ subject: owner.accountId, session: room }, last.id) : undefined;
     return direct(result?.text ?? '这次会话还没有可以接续的搜索结果。', 'search', result?.sources);
   }
   const compact = user.replace(/[，。！？、?！,!.\s]/gu, '');
-  if (/^(?:那+)?你(?:能|会|可以|支持)(?:查|用)?导航吗?$/u.test(compact)) return direct(tools.search?'我可以查询公开的出行信息，目前不能打开手机导航或提供实时转向指引。':'私人后台已关闭联网搜索，我也不能打开手机导航。', 'capabilities');
+  if (/^(?:那+)?你(?:能|会|可以|支持)(?:查|用)?导航吗?$/u.test(compact)) return direct(effectiveTools.search?'我可以查询公开的出行信息，目前不能打开手机导航或提供实时转向指引。':'私人后台已关闭联网搜索，我也不能打开手机导航。', 'capabilities');
   if (capability.test(compact) || toolList.test(compact) || /^(?:那+)?你(?:都)?(?:能|会|可以)(?:查询|查|搜)什么(?:呢|啊)?$/u.test(compact)) {
-    return direct(capabilities(tools)+'。', 'capabilities');
+    return direct(capabilities(effectiveTools)+'。', 'capabilities');
   }
   const search = searchPrefix.exec(user);
   const spokenQuery = search ? user.slice(search[0].length).trim() : user;
@@ -408,15 +586,15 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   if (marketReply) query = marketReply[1] + '市场最新指数行情，请注明行情时间';
   const market = cnMarket(query);
   if (allowNetwork && market === 'unspecified') {
-    if (!tools.search) return direct('私人后台已关闭联网搜索。');
+    if (!effectiveTools.search) return direct('私人后台已关闭联网搜索。');
     remember(room, {market: true});
     return direct('你想了解哪个市场？比如 A 股、港股还是美股。');
   }
   const weatherRequest = weatherIntent(query);
   const automatic = currentFacts.some((pattern) => pattern.test(query)) && !/(?:故事|作文|虚构|编一个|写一首|翻译|模拟|假设|是什么意思|是什么原理)/u.test(query);
   if (allowNetwork && (search || retry || marketReply || market || weatherRequest || marketNewsIntent(query) || domesticBulletin(query) || cctvNews.supports(query) || automatic)) {
-    if (!tools[weatherRequest?'weather':'search']) return direct(weatherRequest?'私人后台已关闭天气查询。':'私人后台已关闭联网搜索。');
-    const result = await querySearch(query, room, signal, onSearch);
+    if (!effectiveTools[weatherRequest?'weather':'search']) return direct(weatherRequest?'私人后台已关闭天气查询。':'私人后台已关闭联网搜索。');
+    const result = await querySearch(query, room, signal, onSearch, effectiveStore);
     if (weatherRequest?.target && !weatherRequest.request) remember(room, {weather: weatherRequest.target});
     else if (!result.sources.length && !privateSearch.test(query)) {
       try { remember(room, {retry: validateQuery(query)}); } catch { /* Private or invalid text is never retained for retry. */ }
@@ -428,9 +606,9 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
 
   const policy = [style?.policyLine, limit && `当前回答最多${limit}个完整句子。直接说重点，每句尽量不超过四十字，先说结论。`].filter(Boolean).join('\n');
   const brief = limit ? new BriefSpeech(limit) : undefined;
-  const instructions = base + '当前工具配置：' + capabilities(tools) + '。';
+  const instructions = base + '当前工具配置：' + capabilities(effectiveTools) + '。';
   const previousUser=history.findLast(turn=>turn.role==='user')?.content??'';
-  const selection=store ? recall.chatPrompt(instructions,owner,user,previousUser) : undefined;
+  const selection=effectiveStore ? recall.chatPrompt(instructions,owner,user,previousUser,false,currentNow) : undefined;
   const prompt=selection?.prompt??instructions;
   if (process.env.BRAIN_VERIFY_PROMPT === '1') {
     report(`prompt_rel=${Number(prompt.includes('【小可当下状态·数据】'))} trait=${Number(prompt.includes('【小可对这个主人的相处倾向·数据】'))} quiet=${Number(prompt.includes('主人设定：安静小可'))}`);
@@ -450,7 +628,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   // trusted worker's context is used for the voice reply.
   // The model may request a lookup without supplying arguments. Only the user's
   // current, validated words may leave the service as a search query.
-  let allowLookup = tools.search && allowNetwork && !privateSearch.test(user) && Boolean(searchKey || cpaWebSearchEnabled);
+  let allowLookup = effectiveTools.search && allowNetwork && !privateSearch.test(user) && Boolean(searchKey || cpaWebSearchEnabled);
   if (allowLookup) {
     try { validateQuery(user); } catch { allowLookup = false; }
   }
@@ -458,10 +636,10 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   for await (const delta of chatDeltas(policy ? `${prompt}\n\n${policy}` : prompt,
     [...stripClockTurns(styleHistory(history)), { role: 'user', content: user }], signal, allowLookup, quickConversation)) {
     if ('search' in delta) {
-      const result = await querySearch(user, room, signal);
+      const result = await querySearch(user, room, signal, undefined, effectiveStore);
       const remaining = limit && brief ? Math.max(1, limit - brief.count) as 1|2 : undefined;
       await forward(remaining ? briefToolSpeech(result.text, 'search', remaining) : result.text);
-      return { text, sources: result.sources, tool: 'search', excluded: true, selection,style:appliedStyle };
+      return { text, sources: result.sources, tool: 'search', excluded: true, selection, style:appliedStyle, delivery, privacy: buildPrivacy() };
     }
     const cleaned = claimFilter.feed(parens.feed(exits.feed(delta.text).text));
     await forward(brief ? brief.feed(cleaned) : cleaned);
@@ -473,7 +651,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   if (!text.trim()) throw new Error('chat_empty');
   style?.consume?.();
-  return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection,route:'model',style:appliedStyle };
+  return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection, route:'model', style:appliedStyle, delivery, privacy: buildPrivacy() };
 }
 
 const app = new Hono();
@@ -510,8 +688,9 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   // The Rust worker clears the room for its transport prewarm.
   const room = tagged ?? randomUUID();
   const store = body.store && tagged !== undefined && !isDiagnosticRoom(tagged);
+  const requestId = c.req.header('x-personal-request-id') ?? c.req.header('idempotency-key') ?? body.request_id;
   const turnValue=c.req.header('x-personal-turn');
-  const voiceTurn=store && isVoiceCompletion(tagged,!!c.req.header('x-personal-session')) && turnValue && /^[1-9][0-9]{0,9}$/.test(turnValue) ?
+  const voiceTurn=store && !tempSessions.isTemporary(room) && isVoiceCompletion(tagged,!!c.req.header('x-personal-session')) && turnValue && /^[1-9][0-9]{0,9}$/.test(turnValue) ?
     Number(turnValue) : null;
   if (tagged === undefined && body.stream && body.max_tokens === 8 && messages.length === 1 && user.content === 'hi') {
     return streamSSE(c, async (stream) => {
@@ -527,7 +706,10 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     return c.json({ error: { message: 'busy', type: 'rate_limit_error' } }, 429);
   }
 
-  active.get(room)?.abort();
+  if (active.has(room)) {
+    active.get(room)!.abort();
+    clearPendingStyle(owner.accountId, room);
+  }
   const controller = new AbortController();
   active.set(room, controller);
   const signal = AbortSignal.any([controller.signal, c.req.raw.signal, AbortSignal.timeout(60_000)]);
@@ -537,12 +719,16 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const run = async (onText: (text: string) => Promise<void>, onSearch?: () => void, suppressCue?: () => void) => {
     const started=performance.now();
     const revision = memory.revision;
-    const reply = await answer(room, messages, store, signal, onText, onSearch, isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn);
+    const reply = await answer(room, messages, store, signal, onText, onSearch, isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn,requestId);
     signal.throwIfAborted();
-    const replyId=store && reply.tool!=='memory_action' && memory.revision===revision ?
+    const effectiveStore = store && !tempSessions.isTemporary(room) && !reply.skipPersist;
+    if (!effectiveStore && tagged !== undefined && !reply.skipPersist) {
+      tempSessions.appendTempTurn(room, user.content, reply.text, nowMs());
+    }
+    const replyId=effectiveStore && reply.tool!=='memory_action' && memory.revision===revision ?
       persist(room,user.content,reply,voiceTurn) : reply.committedReplyId;
     savedReplyId=replyId??undefined;
-    if (store && reply.tool) {
+    if (effectiveStore && reply.tool) {
       try {admin.recordTool(reply.tool,reply.sources,performance.now()-started,room,replyId??null);}
       catch {report('tool_result_record_failed');}
     }
@@ -551,6 +737,8 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const details = (reply: Reply) => ({
     ...(reply.sources ? { sources: reply.sources } : {}),
     ...(reply.tool ? { tool: reply.tool } : {}),
+    ...(reply.delivery && (reply.delivery.scope === 'once' || reply.delivery.speechRate !== 'normal' || reply.delivery.motionIntensity !== 'normal' || reply.delivery.sentenceLimit > 0) ? { delivery: reply.delivery } : {}),
+    ...(reply.privacy ? { privacy: reply.privacy } : {}),
   });
 
   if (!body.stream) {
@@ -567,7 +755,10 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   }
 
   return streamSSE(c, async (stream) => {
-    stream.onAbort(() => controller.abort());
+    stream.onAbort(() => {
+      clearPendingStyle(owner.accountId, room);
+      controller.abort();
+    });
     const chunk = (delta: object, reason: string | null, metadata = {}) => stream.writeSSE({ data: JSON.stringify({
       ...response, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: reason }], ...metadata,
     }) });
