@@ -22,6 +22,10 @@ const realFetch=globalThis.fetch,lookup=dns.lookup,listen=Server.prototype.liste
 const source='https://birds.example.org/tern',text='北极燕鸥每年往返于南北半球。';
 const datePage='https://birds.example.org/edition';
 const datedAnswer='观测简报 2.1 的发布日期是2025年10月7日。';
+const eventSentence='2026年11月27日，候鸟观测站正式启动秋季迁徙监测。';
+const press='https://birds.example.org/news';
+const published='2026-12-04T02:00:00Z';
+let article=false;
 const calls=[];
 let service,empty=false;
 dns.lookup=async host=>{assert.equal(host,'birds.example.org');return [{address:'1.1.1.1',family:4}];};
@@ -33,9 +37,14 @@ globalThis.fetch=async(url,init)=>{
   const payload=JSON.parse(init.body);
   if(target.pathname==='/v1/tools/search'){
     assert.equal(payload.need_content,true);
+    if(article)return Response.json({results:[
+      {title:'无关文章',url:source,date:'2026-12-01T12:00:00Z',summary:'这份文章介绍沿海的自然环境。'},
+      {title:'研究站消息',url:press,date:published,summary:eventSentence,content:eventSentence+'2026年11月29日，邻县的图书馆也开幕了。'}
+    ]});
     return Response.json({results:empty?[]:[{url:source,title:'北极燕鸥迁徙',summary:text,content:text}]});
   }
   if(target.pathname==='/v1/tools/fetch'){
+    if(payload.url===press)return Response.json({title:'研究站消息',content:eventSentence});
     if(payload.url===datePage)return Response.json({title:'观测简报 2.1',content:'观测简报\nRelease date: Oct. 7, 2025'});
     assert.deepEqual(payload,{url:source});
     return Response.json({title:'北极燕鸥迁徙',content:text});
@@ -44,9 +53,9 @@ globalThis.fetch=async(url,init)=>{
   assert.equal(payload.model,model);
   const facts=JSON.parse(payload.messages.at(-1).content).facts;
   const dated=payload.messages.some(m=>typeof m.content==='string' && m.content.includes('观测简报'));
-  const fact=dated ? facts.find(f=>f.quote.includes('2.1') && f.quote.includes('2025年10月7日')) : facts.find(f=>f.quote===text);
+  const fact=article ? facts.find(f=>f.quote===eventSentence) : dated ? facts.find(f=>f.quote.includes('2.1') && f.quote.includes('2025年10月7日')) : facts.find(f=>f.quote===text);
   assert.ok(fact);
-  const content=JSON.stringify({abstain:false,claims:[{text:dated?datedAnswer:text,fact_ids:[fact.id]}]});
+  const content=JSON.stringify({abstain:false,claims:[{text:article?eventSentence:dated?datedAnswer:text,fact_ids:[fact.id]}]});
   return new Response('data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
 };
 try{
@@ -82,6 +91,22 @@ try{
   const edition=await ask(datePage+'，观测简报 2.1 的发布日期是哪天？');
   assert.equal(edition.choices[0].message.content,datedAnswer);
   assert.equal(edition.sources[0].url,datePage);
+  article=true;
+  const news=await ask('查一下候鸟观测站的迁徙监测启动消息');
+  assert.deepEqual(news.sources.map(s=>s.url),[press]);
+  assert.equal(news.sources[0].published_at,published);
+  assert.equal(news.sources[0].event_date,'2026-11-27');
+  const afterSearch=calls.length;
+  assert.match((await ask('这件事是什么时候发生的')).choices[0].message.content,/11月27日/);
+  assert.match((await ask('哪天发稿的')).choices[0].message.content,/12月4日/);
+  assert.equal(calls.length,afterSearch);
+  const reread=await ask('读第一条来源的正文');
+  assert.equal(reread.sources[0].published_at,published);
+  assert.equal(reread.sources[0].event_date,'2026-11-27');
+  const bare=await ask(press+'，这里的观测站何时启动监测？');
+  assert.equal(bare.sources[0].published_at,undefined);
+  assert.equal(bare.sources[0].event_date,'2026-11-27');
+  article=false;
   empty=true;
   const noResult=await ask('帮我查一下北极燕鸥分布资料');
   assert.equal(noResult.sources?.length??0,0);

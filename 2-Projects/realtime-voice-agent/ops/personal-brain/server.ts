@@ -180,11 +180,24 @@ function verifiedHeadline(evidence: readonly { title: string; url: string; date:
   }).join('');
   return { text, sources };
 }
-async function officialAnswer(query:string,key:string,signal:AbortSignal,url?:string,previous=''):Promise<SearchResult> {
+async function officialAnswer(query:string,key:string,signal:AbortSignal,url?:string,previous='',previousPublication?:string):Promise<SearchResult> {
+  const idsByUrl=new Map<string,number>();
   const executor=new SearchExecutor({grounding:true,domains:[],apiKey:key,fetch:searchFetch,priorPublicAnswer:previous,
-    evidenceProvider:(question,deadline)=>officialEvidence(question,key,deadline,report,url),
+    async evidenceProvider(question,deadline) {
+      const rows=await officialEvidence(question,key,deadline,report,url);
+      for(const row of rows)idsByUrl.set(row.url,row.id);
+      return rows;
+    },
     validationAudit: event => report('deepseek_answer_'+event.phase+'_'+event.codes.join('_'))});
-  return executor.run(query,signal,persona);
+  const result=await executor.run(query,signal,persona);
+  const quotes=result.grounding?.claims.flatMap(claim=>claim.evidence)??[];
+  result.sources=result.sources.map(source=>{
+    const sourceId=idsByUrl.get(source.url);
+    const cited=new Set(quotes.filter(q=>q.source_id===sourceId).map(q=>q.quote));
+    const published=source.date ?? (source.url===url ? previousPublication??null : null);
+    return reportSource(source.title,source.url,published,[...cited].join('\n'));
+  });
+  return result;
 }
 
 async function executeSearchCore(query: string, signal: AbortSignal, createdAt: number, deadline: number, room?: string): Promise<SearchResult> {
@@ -628,7 +641,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     if(!key)return direct('私人后台还没有可用于读取网页的 DeepSeek 配置。','search');
     onSearch?.();
     try {
-      const result=await officialAnswer(question,key,signal,url,link.kind==='source'?priorPublicAnswer:'');
+      const result=await officialAnswer(question,key,signal,url,link.kind==='source'?priorPublicAnswer:'',
+        link.kind==='source'?priorReports[link.index]?.published_at:undefined);
       return direct(result.sources.length?result.text:'这篇网页的正文里没有足够依据回答这个问题。','search',result.sources);
     }catch{
       signal.throwIfAborted();

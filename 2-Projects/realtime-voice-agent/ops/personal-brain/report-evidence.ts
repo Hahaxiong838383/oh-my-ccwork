@@ -20,13 +20,14 @@ function eventDate(sentence:string) {
   return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0,10)===iso ? iso : undefined;
 }
 
-export function reportSource(title:string,url:string,published:string,body?:string):OriginalSource {
-  const source:OriginalSource={title,url,date:published,published_at:published};
+export function reportSource(title:string,url:string,published:string|null,body?:string):OriginalSource {
+  const source:OriginalSource={title,url,date:published,...(published?{published_at:published}:{})};
   if(!body) return source;
   const sentences=body.split(/[。！？\n]/u).map(s=>s.trim()).filter(Boolean);
   const candidates=sentences.map(text=>({date:eventDate(text),text})).filter(s=>s.date);
   const event=candidates.length===1 ? candidates[0] : undefined;
-  if(event?.date && event.date<=published.slice(0,10)){
+  const latest=published?.slice(0,10) ?? new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(Date.now());
+  if(event?.date && event.date<=latest){
     source.event_date=event.date;
     source.quote=event.text.slice(0,180);
   }
