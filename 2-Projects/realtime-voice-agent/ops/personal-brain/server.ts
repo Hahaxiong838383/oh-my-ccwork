@@ -689,7 +689,11 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     : [];
   const noteHistory = dbNoteHistory.some(t => t.role === 'user') ? dbNoteHistory : history;
   const noteReply = notesStore.handleVoice(room, raw, effectiveStore, noteHistory);
-  if (noteReply) return direct(noteReply.text, 'notes');
+  if (noteReply) {
+    const reply = await direct(noteReply.text, 'notes');
+    if (noteReply.savedNoteId) reply.operation = {verified:true,transaction:noteReply.savedNoteId};
+    return reply;
+  }
   const listReply = listsStore.handleVoice(room, raw, effectiveStore, requestId, currentNow);
   if (listReply) return direct(listReply.text, 'lists');
 

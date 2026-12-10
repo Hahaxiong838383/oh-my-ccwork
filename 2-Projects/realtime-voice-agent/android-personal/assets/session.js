@@ -494,17 +494,26 @@
     s.duckCancelled = true;
     applyOutputVolume(s);
   }
-  function handleActionReceipt(s, f) {
-    const ok = Boolean(f.ok) && !f.needs_choice;
+  function handleActionReceipt(s, f, audible = true) {
+    if (typeof f.id !== 'string' || !/^[A-Za-z0-9._-]{1,96}$/.test(f.id) ||
+        typeof f.ok !== 'boolean' || s.confirmedActions.has(f.id)) return;
+    const ok = f.ok && !f.needs_choice;
+    if (ok) s.confirmedActions.add(f.id);
     const text = typeof f.message === 'string' && f.message.trim()
       ? f.message.trim()
       : (ok ? '已完成操作' : '操作未成功，请重试');
     s.lastActionReceipt = { id: f.id || '', ok, needsChoice: Boolean(f.needs_choice), text, at: Date.now() };
     show({ actionFeedback: { ok, text } });
     // Scenario 34: play short confirmation chime ONCE ONLY on ok && !needs_choice; NEVER on failure.
-    if (ok && !model.muted && !s.paused && f.confirm_sound !== false) {
-      const gain = effectiveOutputVolume(s) || NIGHT_GAIN;
+    const gain = effectiveOutputVolume(s);
+    if (audible && !s.textOnlyStart && ok && gain > 0 && f.confirm_sound !== false) {
       void window.NightTouchSound?.playConfirm?.(s.ctx, gain);
+    }
+  }
+  function showSavedNote(s, metadata, audible) {
+    const id = metadata?.saved_note;
+    if (typeof id === 'string' && /^note-[0-9a-f-]{36}$/.test(id)) {
+      handleActionReceipt(s, {id, ok:true, message:'笔记已保存'}, audible);
     }
   }
   function handleReminderDirective(s, p, f) {
@@ -573,6 +582,7 @@
       const turn = Number(f.id);
       if (s.cancelledTurns.has(turn) || turn <= s.cancelWatermarkTurn) return;
       if (s.turn !== null && turn < s.turn) return;
+      showSavedNote(s, f.metadata, model.nightMode);
       const meta = hasValidSources(f.metadata) ? f.metadata : null;
       if (s.turn === turn) {
         show({ sources: meta });
@@ -591,6 +601,7 @@
         const text = typeof f.text === 'string' ? f.text.trim() : '';
         const meta = hasValidSources(f.metadata) ? f.metadata : null;
         show({ reply: text, sources: meta, textPending: false });
+        showSavedNote(s, f.metadata, false);
       } else if (f.type === 'cancelled') {
         markCompletedRequest(s, f.id);
         show({ sources: null, textPending: false, status: '已停止本次回复' });
@@ -819,7 +830,7 @@
       duckCancelled:false, tapGatedMic:false, suppressedBargeCount:0,
       textOnlyStart:textOnly, userMicMuted:textOnly, micEnabled:false, textPeer:null, textPending:null,
       pendingImage:null, paused:null, turnTiming:null, timingHistory:[], hotwordVersion:'', hotwordCount:0,
-      lastInterruptAudit:null, lastActionReceipt:null,
+      lastInterruptAudit:null, lastActionReceipt:null, confirmedActions:new Set(),
       letterVoiceAt:-Infinity, letterOverlap:false, letterHasUser:false, letterHasReply:false, letterSegment:null, letterManual:false
     };
     room.registerRpcMethod('personal.avatar.v1', async ({callerIdentity,payload}) => {

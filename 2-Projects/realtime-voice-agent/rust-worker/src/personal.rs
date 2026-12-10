@@ -121,6 +121,8 @@ pub type DeliverySlot=Arc<std::sync::Mutex<Option<VoiceDelivery>>>;
 #[derive(Serialize, Debug)]
 pub struct Metadata {
     #[serde(skip_serializing_if = "Option::is_none")]
+    saved_note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     document: Option<Value>,
     tool: Option<String>,
     sources: Vec<Source>,
@@ -191,7 +193,18 @@ impl Metadata {
             sources.pop();
         }
         let document=crate::personal_pdf::citation(&value["document"]);
-        (tool.is_some() || !sources.is_empty() || document.is_some()).then(|| Self {
+        let saved_note = if value["tool"] == "notes" && value["operation"]["verified"] == true {
+            value["operation"]["transaction"]
+                .as_str()
+                .filter(|id| id.strip_prefix("note-").is_some_and(|suffix| {
+                    suffix.len() == 36 && uuid::Uuid::parse_str(suffix).is_ok()
+                }))
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        (tool.is_some() || !sources.is_empty() || document.is_some() || saved_note.is_some()).then(|| Self {
+            saved_note,
             document,
             tool: tool.map(str::to_owned),
             sources,
@@ -639,6 +652,21 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn only_a_verified_note_commit_reaches_the_handset() {
+        let id = format!("note-{}", uuid::Uuid::new_v4());
+        let value = json!({"tool":"notes","operation":{"verified":true,"transaction":id}});
+        assert_eq!(serde_json::to_value(Metadata::from_final(&value).unwrap()).unwrap()["saved_note"], id);
+        for invalid in [
+            json!({"tool":"notes"}),
+            json!({"tool":"clock","operation":{"verified":true,"transaction":id}}),
+            json!({"tool":"notes","operation":{"verified":false,"transaction":id}}),
+            json!({"tool":"notes","operation":{"verified":true,"transaction":"unknown"}}),
+        ] {
+            assert!(Metadata::from_final(&invalid).and_then(|meta| meta.saved_note).is_none());
+        }
     }
 
     #[test]

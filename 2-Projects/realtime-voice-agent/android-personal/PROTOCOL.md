@@ -49,6 +49,7 @@ Worker 回复 `control` `cancel.ack` 时可附带 `cancelled_turn` 或 `cancelle
 | `personal.v1.output` / `turn_cancelled` | `turn?`, `cancelled_turns?` | 13 | 同步取消轮次集合，丢弃迟到字幕和来源。 |
 | `personal.v1.output` / `hotwords_updated` | `version`, `count` | 13 | 记录热词表版本回执（`Voice.debugState().hotwordVersion`）。 |
 | `personal.v1.output` / `session_mode` | `night_whisper` (`bool`), `barge_mode?`, `scope?` | 34/14 | 仅调整当前会话的夜间低语（衰减 ~8.4 dB + 叠加当前路由音量上限）或插话模式，挂断复原。 |
+| `personal.v1.output` / `voice_result` 或 `text_result` | `metadata.saved_note`（已提交的私人笔记 ID） | 21、34 | Brain 在事务提交后附回执，Worker 验证工具、提交标记及笔记 ID。手机按原轮次或文字请求核对，重复回执至多提示一次。夜间语音播短确认音，文字请求仅更新保存状态。 |
 | `personal.v1.output` / `action_receipt` | `id`, `ok`, `needs_choice?`, `message`, `confirm_sound?` | 34 | 仅当 `ok === true && !needs_choice && confirm_sound !== false` 时播放一次短确认音并出字幕；失败或需选择时绝不响成功音，直接显示原因。 |
 | `personal.v1.output` / `reminder_sync` \| `reminder_snooze` \| `reminder_cancel` \| `reminder_ack` \| `subscription_update` | 见 `NightReminderManager` 字段 | 23 | 调度/延后/取消/确认本机系统通知，或按 `A,A,B,B` 去重与勿扰判定处理订阅更新，并回发 `reminder_receipt`。 |
 | `state` / `k: "searching"` \| `"speaking"` | `searching`/`speaking`, `turn?` | 13/14 | 更新状态；`tap` 模式下播报期自动静音本地麦上行防旁人/电视误打断。 |

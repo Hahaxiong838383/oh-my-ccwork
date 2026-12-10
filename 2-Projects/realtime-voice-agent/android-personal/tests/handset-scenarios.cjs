@@ -448,9 +448,14 @@ async function setupPage(browser, initOpts = {}) {
     assert.ok(Math.abs(cappedNightVol - 0.6 * 0.38) < 0.01, `Scenario 34: headset cap applied (${cappedNightVol})`);
     // Action receipts: success plays confirm chime ONCE; failure & needs_choice play ZERO chimes!
     await page.evaluate(() => { window.__test.confirmChimes = 0; });
-    await page.evaluate(() => emitWorkerData('personal.v1.output', { type: 'action_receipt', id: 'a1', ok: true, message: '已保存备忘' }));
+    const savedNote='note-c13e109d-9845-4237-99f0-000000000001';
+    await page.evaluate(id => {
+      const frame={type:'voice_result',id:'340',metadata:{saved_note:id}};
+      emitWorkerData('personal.v1.output',frame);
+      emitWorkerData('personal.v1.output',frame);
+    },savedNote);
     await page.waitForFunction(() => window.__test.confirmChimes === 1, null, { timeout: 2500 });
-    assert.equal(await page.locator('#action-feedback').textContent(), '已保存备忘');
+    assert.equal(await page.locator('#action-feedback').textContent(), '笔记已保存');
     await page.evaluate(() => emitWorkerData('personal.v1.output', { type: 'action_receipt', id: 'a2', ok: false, message: '保存失败：只读权限' }));
     await page.waitForTimeout(250);
     assert.equal(await page.evaluate(() => window.__test.confirmChimes), 1, 'Scenario 34: failure must NOT play success chime');
@@ -458,6 +463,15 @@ async function setupPage(browser, initOpts = {}) {
     await page.evaluate(() => emitWorkerData('personal.v1.output', { type: 'action_receipt', id: 'a3', ok: true, needs_choice: true, message: '请选择目标清单' }));
     await page.waitForTimeout(250);
     assert.equal(await page.evaluate(() => window.__test.confirmChimes), 1, 'Scenario 34: needs_choice must NOT play success chime');
+    await page.evaluate(()=>{
+      const saved={type:'action_receipt',id:'a3',ok:true,message:'已确认选择并保存'};
+      emitWorkerData('personal.v1.output',saved);
+      emitWorkerData('personal.v1.output',saved);
+      emitWorkerData('personal.v1.output',{type:'action_receipt',id:'a3',ok:false,message:'过期的失败'});
+    });
+    await page.waitForFunction(()=>window.__test.confirmChimes===2);
+    assert.equal(await page.locator('#action-feedback').textContent(),'已确认选择并保存');
+    console.log('PASS night confirmations: duplicate note receipt plays once, failures and pending choices stay quiet, completed choice plays once');
     // Turning off night mode restores standard level for current route cap
     await page.locator('#btn-night-mode').click();
     assert.ok(Math.abs((await page.evaluate(() => document.querySelector('audio').volume)) - 0.6) < 0.01, 'Scenario 34: restoring standard level respects headset cap');
@@ -595,6 +609,9 @@ async function setupPage(browser, initOpts = {}) {
     await t2.page.locator('#btn-text-send').click();
     assert.deepEqual(await t2.page.evaluate(() => window.__test.sent.filter(x => x.frame.type==='text').map(x=>x.frame.text)),
       ['只用文字问天气','重新查新闻'], 'restoration sends only the new query and never replays old actions');
+    await t2.page.evaluate(id => emitWorkerData('personal.v1.output',{type:'text_result',id,text:'已保存',metadata:{saved_note:'note-c13e109d-9845-4237-99f0-000000000002'}}),await t2.page.evaluate(()=>window.__test.sent.filter(x=>x.frame.type==='text').at(-1).frame.id));
+    assert.equal(await t2.page.locator('#action-feedback').textContent(),'笔记已保存');
+    assert.equal(await t2.page.evaluate(()=>window.__test.confirmChimes),0,'text-only committed receipt remains silent');
     assert.deepEqual(t2.errors, [], 'no page errors in text-only / offline test');
     console.log('PASS offline WebView: local clock, zero microphone and ticket requests, late old transcript ignored after disconnect, explicit new session sends only the new text');
     await t2.page.close();

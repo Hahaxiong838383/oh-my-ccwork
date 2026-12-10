@@ -128,6 +128,7 @@ try {
       text: data.choices[0].message.content,
       tool: data.tool,
       sources: data.sources,
+      operation: data.operation,
       delivery: data.delivery,
       privacy: data.privacy,
     };
@@ -394,9 +395,36 @@ try {
   assert.equal((await consoleApi('/note-drafts?status=draft')).total, 1);
 
   await say('把第一条改成明天交房租3200元', {room: r21a});
-  await say('保存笔记', {room: r21a});
+  assert.equal(draftPreview.operation,undefined);
+  profileDb.exec("CREATE TRIGGER fail_note_save BEFORE INSERT ON personal_note BEGIN SELECT RAISE(ABORT,'simulated write failure'); END");
+  try {
+    const failure=await say('保存笔记',{room:r21a});
+    assert.match(failure.text,/没能保存/);
+    assert.equal(failure.operation,undefined);
+    assert.equal((await consoleApi('/notes')).total,0);
+    assert.equal((await consoleApi('/note-drafts?status=draft')).total,1);
+  } finally {
+    profileDb.exec('DROP TRIGGER fail_note_save');
+  }
+  const voiced=await nativeFetch(base+'/v1/chat/completions?room='+r21a,{
+    method:'POST',headers:{authorization:'Bearer '+workerKey,'content-type':'application/json','x-personal-turn':'8'},
+    body:JSON.stringify({store:true,stream:true,messages:[{role:'user',content:'保存笔记'}]})
+  });
+  assert.equal(voiced.status,200);
+  const stream=await voiced.text();
+  assert.ok(stream.includes('data: [DONE]'));
+  const frames=stream.split('\n').filter(line=>line.startsWith('data: {')).map(line=>JSON.parse(line.slice(5)));
+  const finished=frames.filter(f=>f.choices?.[0]?.finish_reason==='stop');
+  assert.equal(finished.length,1);
+  assert.equal(frames.filter(f=>f.operation).length,1);
+  const saved=finished[0];
+  const savedRow=profileDb.prepare('SELECT id FROM personal_note').get();
+  assert.match(savedRow.id,/^note-/);
+  assert.deepEqual(saved.operation,{verified:true,transaction:savedRow.id});
   const readNoteCrossRoom = await say('读一下我的备忘', {room: r21b});
   assert.match(readNoteCrossRoom.text, /3200元/);
+  assert.equal(readNoteCrossRoom.operation,undefined);
+  console.log('PASS note confirmation: rejected database insert rolls back; voice SSE completion identifies committed note; reading that note produces no save receipt');
   assert.equal((await consoleApi('/memories')).total, prefsBefore21);
 
   await say('整理成两条备忘：报销高铁票大概五百块左右；给李老师发邮件', {room: r21b});

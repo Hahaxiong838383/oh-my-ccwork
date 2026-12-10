@@ -289,7 +289,7 @@ export class PersonalNotesStore {
    * Handle voice commands for Scenario 21 (dictated memo draft -> edit -> save/cancel -> cross-room read).
    * Returns undefined if the utterance is not a note command.
    */
-  handleVoice(room: string, input: string, store: boolean, history: readonly {role:string; content:string}[]): {text: string; draftId?: string; noteId?: string} | undefined {
+  handleVoice(room: string, input: string, store: boolean, history: readonly {role:string; content:string}[]): {text: string; draftId?: string; noteId?: string; savedNoteId?: string} | undefined {
     const t = input.normalize('NFKC').trim().replace(/^(?:小可[,，、\s]*)?/u, '');
     if (!t || t.length > 600) return;
     const active = this.activeDraft(room);
@@ -298,9 +298,14 @@ export class PersonalNotesStore {
     if (active) {
       if (/^(?:请(?:你)?|帮我)?(?:就这样|确认|直接)?(?:保存|存下)(?:这(?:份|条|个))?(?:笔记|备忘|草稿)?[。！!吧呀]*$/u.test(t)) {
         if (!store) return {text: '这次是临时对话，不会保存长期笔记。'};
-        const saved = this.saveDraft(active.id);
+        let saved: SavedNote | null;
+        try {
+          saved = this.saveDraft(active.id);
+        } catch {
+          return {text: '这次没能保存笔记。请先查看已有笔记，再重试。'};
+        }
         if (!saved) return {text: '当前没有待保存的备忘草稿。'};
-        return {text: `已保存为私人笔记（共${saved.items.length}条），不会计入你的长期偏好。`, noteId: saved.id};
+        return {text: `已保存为私人笔记（共${saved.items.length}条），不会计入你的长期偏好。`, noteId: saved.id, savedNoteId: saved.id};
       }
       if (/^(?:请(?:你)?|帮我)?(?:取消|放弃|不用|不要)(?:保存|存了|这份?(?:笔记|备忘|草稿)|了)[。！!吧呀]*$|^算了(?:[,，\s]*(?:不存了|不要保存了|取消保存))?[。！!]*$/u.test(t)) {
         this.cancelDraft(active.id);

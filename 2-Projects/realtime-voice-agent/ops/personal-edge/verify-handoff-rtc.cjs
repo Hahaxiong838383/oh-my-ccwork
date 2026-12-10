@@ -142,6 +142,26 @@ await import(pathToFileURL(process.argv[1]).href);`;
     assert.match(result,match,text+' -> '+result+' / '+await p.locator('#error').textContent());
   }
   await phone.locator('#connect-text').click();await phone.locator('#compose').waitFor({state:'visible',timeout:15000});
+  // Subscribe to the connected browser room alongside its production receiver.
+  await phone.evaluate(()=>{
+    window.noteReceipts=[];
+    active.room.on(LivekitClient.RoomEvent.DataReceived,(bytes,peer,kind,topic)=>{
+      if(topic!=='personal.v1.output' || !isWorker(peer))return;
+      const frame=JSON.parse(new TextDecoder().decode(bytes));
+      if(frame.type==='text_result')window.noteReceipts.push(frame.metadata?.saved_note??null);
+    });
+  });
+  await send(phone,'整理成两条备忘：周三取快递；周五取回电脑',/备忘草稿/);
+  db.exec("CREATE TRIGGER fail_note BEFORE INSERT ON personal_note BEGIN SELECT RAISE(ABORT,'test rollback'); END");
+  try { await send(phone,'保存笔记',/没能保存/); }
+  finally { db.exec('DROP TRIGGER fail_note'); }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM personal_note').get().n,0);
+  await send(phone,'保存笔记',/已保存/);
+  await send(phone,'读一下我的备忘',/周三取快递/);
+  const committed=db.prepare('SELECT id FROM personal_note').all();
+  assert.equal(committed.length,1);
+  assert.deepEqual(await phone.evaluate(()=>window.noteReceipts),[null,null,committed[0].id,null]);
+  console.log('PASS private RTC note save: draft and failed write have no receipt; only the committed note ID reaches the client; read produces no new receipt');
   await send(phone,'测试单加牛奶',/同名/);await send(phone,'选第一份',/牛奶/);
   assert.deepEqual((await lists()).items.find(v=>v.id===list1).items.map(x=>x.text),['牛奶']);
   for(const p of standby){await p.locator('#connect-text').click();await p.getByRole('dialog').waitFor();assert.equal(await p.locator('#lines li').count(),0);}
