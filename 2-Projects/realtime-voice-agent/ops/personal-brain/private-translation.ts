@@ -235,6 +235,40 @@ const LANG_WORDS = SUPPORTED_LANGUAGES.flatMap((l) => l.aliases)
   .map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   .join('|');
 
+// Parse a whole playback instruction so a question about the words “慢读英文” stays a question.
+const replayLanguage = new RegExp(LANG_WORDS, 'iu');
+const replayLabel = `(?:原文|原话|原本|译文|译本|翻译结果|(?:${LANG_WORDS})(?:的?(?:原文|译文|版本|版))?)`;
+const replayObject = `(?:刚才的?|刚刚的?|上一句的?|上段的?)?(?:这|那)?(?:一?段|一?句|个)?${replayLabel}`;
+const slower = '慢(?:一点儿?|点儿?|一些|些)?';
+const readVerb = '(?:朗读|朗诵|播放|读|念|播)';
+const repeat = '(?:一遍|一下|一次)?';
+const statedRate = '(?:(?:按(?:照)?|用)(?:正常|原来|原本|慢速|较慢|更慢)(?:的)?(?:语速|速度)?)?';
+const readAction = `${statedRate}(?:再|重新|重)?(?:${slower}|放慢(?:速度|语速)?)?${readVerb}(?:得?${slower})?${repeat}`;
+const readPrefix = '^(?:请你?|麻烦你?)?(?:帮我|给我|能不能|可以)?';
+const readSuffix = '(?:吧|呗|好吗|可以吗|吗)?[。！？!?.]*$';
+const objectFirst = new RegExp(`${readPrefix}(?:把|将)?(${replayObject})[，,]?${readAction}${readSuffix}`, 'iu');
+const verbFirst = new RegExp(`${readPrefix}${readAction}(${replayObject})?${repeat}${readSuffix}`, 'iu');
+function playbackInstruction(text: string, prior?: TranslationState): TranslationIntent | undefined {
+  const match = objectFirst.exec(text) ?? verbFirst.exec(text);
+  if (!match) return undefined;
+  const label = match[1] ?? '';
+  // A bare “说” or “读” does not select a recording.
+  if (!label && !/慢|一遍|一次|一下|重读|重播/u.test(text)) return undefined;
+  const language = lookupLanguage(replayLanguage.exec(label)?.[0] ?? '')?.code;
+  const source = /原文|原话|原本/u.test(label);
+  const translated = /译文|译本|翻译结果/u.test(label);
+  if (prior && language) {
+    if (source && prior.sourceLang !== language || translated && prior.targetLang !== language) return undefined;
+    if (prior.sourceLang !== language && prior.targetLang !== language) return undefined;
+  }
+  const matchesSource = !!language && language === prior?.sourceLang && language !== prior?.targetLang;
+  return {
+    kind: 'playback',
+    target: source || (!translated && matchesSource) ? 'source' : 'translated',
+    rate: /慢/u.test(text) ? 'slow' : 'normal',
+  };
+}
+
 export function parseTranslationIntent(rawText: string, prior?: TranslationState, translationTopic = false): TranslationIntent | undefined {
   const raw = rawText.trim();
   if (!raw || raw.length > 2_000) return undefined;
@@ -247,18 +281,8 @@ export function parseTranslationIntent(rawText: string, prior?: TranslationState
 
   // 2. Playback-only controls on existing translation (ZERO model requests!)
   if (prior || translationTopic) {
-    const slow = /慢(?:一点|点|些|一些)?(?:读|念|播|说)|放慢(?:速度)?(?:读|念|播)|慢读/u.test(cleaned);
-    const playCue = /慢读|慢(?:一点|点|些)?(?:读|念|播)|(?:再|重)?(?:读|念|播)(?:一?遍|一下)|读原文|读译文|读英文|读中文|读日文|读韩文|读法文|读德文/u.test(cleaned);
-    if (playCue && !/翻译|翻成|译成|换个译法|重新翻译|重译/u.test(cleaned)) {
-      const wantsSource = /原文|原话|原本/u.test(cleaned) ||
-        (prior?.sourceLang === 'zh' && /中文|汉语/u.test(cleaned) && prior.targetLang !== 'zh') ||
-        (prior?.sourceLang === 'en' && /英文|英语/u.test(cleaned) && prior.targetLang !== 'en');
-      return {
-        kind: 'playback',
-        target: wantsSource ? 'source' : 'translated',
-        rate: slow ? 'slow' : 'normal',
-      };
-    }
+    const playback = playbackInstruction(cleaned, prior);
+    if (playback) return playback;
 
     // 3. Re-translation request (triggers a NEW model request)
     const retranslate = /^(?:帮我|请|你)?(?:再)?(?:换个译法|换一种译法|换种译法|换个说法|换一种说法|重新翻译|重译|再翻一遍|再翻译一遍|换个更.+的译法)(?:吧|呗|啊|吗|呢)?[。！？!?.\s]*$/u.exec(cleaned);
