@@ -312,6 +312,57 @@
       "qaCredentialRevoked": true,
       "physicalS24Tested": false,
       "receipt": "personal-search-publisher-release-20261211.json"
+    },
+    {
+      "brainSource": "941b1ab1b4fa0815c343a704112dd987f4c4402e",
+      "workerSource": "c56ce15d2c72ec4b3c787e9be94ecb2bc01a207a",
+      "toolWindows": [
+        {
+          "label": "guide via query",
+          "startUtc": "2026-12-10T20:16:18.459Z",
+          "endUtc": "2026-12-10T20:16:19.661Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "guide via URL",
+          "startUtc": "2026-12-10T20:16:19.662Z",
+          "endUtc": "2026-12-10T20:16:20.394Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        },
+        {
+          "label": "follow first source",
+          "startUtc": "2026-12-10T20:16:20.395Z",
+          "endUtc": "2026-12-10T20:16:21.211Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        },
+        {
+          "label": "independent publisher",
+          "startUtc": "2026-12-10T20:16:21.211Z",
+          "endUtc": "2026-12-10T20:16:22.782Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "read searched article",
+          "startUtc": "2026-12-10T20:16:22.782Z",
+          "endUtc": "2026-12-10T20:16:23.711Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        }
+      ],
+      "result": "在 Worker 换版后的同一公开测试房，普通搜索与指定网页读取均得到来源。查到 Python 发行页排第二后，追读第二条取得全局解释器锁（GIL），有独立 Fetch 事件。",
+      "temporaryRoomRetired": true,
+      "qaCredentialRevoked": true,
+      "physicalS24Tested": false,
+      "receipt": "personal-asr-literal-release-20261211.json"
     }
   ]
 }

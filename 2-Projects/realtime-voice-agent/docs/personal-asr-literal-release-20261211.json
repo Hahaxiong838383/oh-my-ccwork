@@ -1,0 +1,475 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T20:11:32+00:00",
+  "deployments": {
+    "personal-worker": {
+      "source_commit": "c56ce15d2c72ec4b3c787e9be94ecb2bc01a207a",
+      "source_ref": "refs/tags/release/personal-voice/asr-literals-20261211",
+      "sha256": "61c6cb20ea0171bf030137783ca9f4278573d40349bf26c213785d0cb87baac7",
+      "image_id": "sha256:6715e7fe33d5bb9b744368fa7122cb66926cf34e1d783fb64b47bbebbf9d181e",
+      "previous_source": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+      "previous_image_id": "sha256:67e1810e268170cf35b8c9c188c730da59811853fe2a5044d70496b7e2c5dafc",
+      "registered": true
+    }
+  },
+  "comparison": {
+    "scope": "personal-voice",
+    "before": "2026-12-10T20:10:27+00:00",
+    "after": "2026-12-10T20:11:32+00:00",
+    "source": "c56ce15d2c72ec4b3c787e9be94ecb2bc01a207a",
+    "registered": true,
+    "count": 13,
+    "changedComponents": [
+      "personal-worker"
+    ],
+    "unchanged": 12,
+    "changedImageReferencesSharingWorkerContainer": [
+      "personal-worker",
+      "personal-worker-eot"
+    ],
+    "unchangedEotFiles": true,
+    "old": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+    "new": "61c6cb20ea0171bf030137783ca9f4278573d40349bf26c213785d0cb87baac7",
+    "oldImage": "sha256:67e1810e268170cf35b8c9c188c730da59811853fe2a5044d70496b7e2c5dafc",
+    "newImage": "sha256:6715e7fe33d5bb9b744368fa7122cb66926cf34e1d783fb64b47bbebbf9d181e",
+    "beforeSha256": "16c374b52a3092fdc5711e6ffe1d1eeb87196701f6d99d5ae09d9e59f7f2981f",
+    "afterSha256": "6f82c68c504ded9dee5aaa172e10b498bb4e4eb2e566e95c5d3f4cbb48e975f6",
+    "applyReceiptSha256": "6b0c304ab49a37e3d36d138dab1fbc425914b1cf75a29c49ab5f61833631ed04",
+    "verifyReceiptSha256": "f1811b6f1ebffe2849f6dc26c64bc3faacdaa09018382ee36bf74017a45a130d",
+    "rows": [
+      {
+        "component": "personal-edge-livekit",
+        "before": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52",
+        "after": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52"
+      },
+      {
+        "component": "personal-edge-ticket",
+        "before": "0a93b9fc4938e9e51ec04dbe1127c438f258d73ee67337f57c31d05fff272b43",
+        "after": "0a93b9fc4938e9e51ec04dbe1127c438f258d73ee67337f57c31d05fff272b43"
+      },
+      {
+        "component": "personal-edge-gateway",
+        "before": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+        "after": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae"
+      },
+      {
+        "component": "personal-edge-sfu-config",
+        "before": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9",
+        "after": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9"
+      },
+      {
+        "component": "personal-browser",
+        "before": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+        "after": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f"
+      },
+      {
+        "component": "s24-night-server",
+        "before": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+        "after": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5"
+      },
+      {
+        "component": "personal-admin",
+        "before": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+        "after": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4"
+      },
+      {
+        "component": "personal-brain",
+        "before": "dd1f2a28e460b1dd54e465793850bcc065366125a933cdb204dae54650b18a5c",
+        "after": "dd1f2a28e460b1dd54e465793850bcc065366125a933cdb204dae54650b18a5c"
+      },
+      {
+        "component": "personal-worker",
+        "before": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "after": "61c6cb20ea0171bf030137783ca9f4278573d40349bf26c213785d0cb87baac7"
+      },
+      {
+        "component": "personal-worker-eot",
+        "before": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+        "after": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9"
+      },
+      {
+        "component": "personal-local-speech",
+        "before": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f",
+        "after": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f"
+      },
+      {
+        "component": "personal-speech-models",
+        "before": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e",
+        "after": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e"
+      },
+      {
+        "component": "s24-night-apk",
+        "before": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+        "after": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+      }
+    ]
+  },
+  "rustTest": {
+    "passed": 698,
+    "failed": 0,
+    "ignored": 6
+  },
+  "publicVoice": {
+    "input": "合成 PCM 经签名 V1.0.23 页面、私人公网 RTC、线上火山识别；两轮翻译另拿到了回复音轨。",
+    "checks": {
+      "tech": {
+        "case": "tech",
+        "asr": "你把检查 X-17和 B2的3.5毫米接口翻译成英文。",
+        "visibleUser": "你把检查 X-17和 B2的3.5毫米接口翻译成英文。",
+        "turn": 2,
+        "waitError": null,
+        "checks": {
+          "finalReachedPage": true,
+          "turnAndCard": true,
+          "sourceBoundToSpoken": true,
+          "englishTranslation": true,
+          "formalTurnAndReply": true,
+          "digitalSignalInFormalSegment": true,
+          "noInventedAX17": true,
+          "spokenHyphenAndSpaces": true,
+          "sourceKeepsLiteral": true,
+          "translationKeepsActualModel": true,
+          "actualB2": true,
+          "actualMeasurement": true
+        },
+        "source": "检查 X-17和 B2的3.5毫米接口",
+        "translated": "Check the 3.5 mm interface of X-17 and B2.",
+        "formal": "Check the 3.5 mm interface of X-17 and B2.",
+        "digitalEnergyBlocks": 186,
+        "observedModel": "X-17",
+        "spokenMissingA": true,
+        "originalAX17WasRecognized": false,
+        "formattingEvidence": "observed_on_this_call",
+        "passed": true
+      },
+      "blind": {
+        "case": "blind",
+        "asr": "把确认级为钢95的探头长度翻译成英文。",
+        "visibleUser": "把确认级为钢95的探头长度翻译成英文。",
+        "turn": 3,
+        "waitError": null,
+        "checks": {
+          "finalReachedPage": true,
+          "turnAndCard": true,
+          "sourceBoundToSpoken": true,
+          "englishTranslation": true,
+          "formalTurnAndReply": true,
+          "digitalSignalInFormalSegment": true,
+          "noInventedAX17": true,
+          "blindTaskActuallyHeard": true,
+          "blindTranslationAboutProbe": true,
+          "noInventedGV95": true,
+          "missingModelControlExercised": true
+        },
+        "source": "确认级为钢95的探头长度",
+        "translated": "Probe length for confirmation grade steel 95",
+        "formal": "Probe length for confirmation grade steel 95",
+        "digitalEnergyBlocks": 132,
+        "negativeExercised": true,
+        "gvRecoveredOnThisCall": false,
+        "passed": true
+      },
+      "control-en": {
+        "case": "control-en",
+        "asr": " Please check the 3.5 millimeter port on the X 17 and B 2.",
+        "visibleUser": " Please check the 3.5 millimeter port on the X 17 and B 2.",
+        "turn": 3,
+        "waitError": null,
+        "checks": {
+          "finalReachedPage": true,
+          "englishWordSpaces": true
+        },
+        "wordSpacingEvidence": "observed_on_this_call",
+        "englishPairs": [
+          "Please check",
+          "millimeter port",
+          "on the"
+        ],
+        "passed": true
+      }
+    },
+    "cleanup": {
+      "temporaryIdentityRevoked": true,
+      "roomRetentionVerified": true,
+      "harnessExit": 0
+    },
+    "retention": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    }
+  },
+  "heldAndroid": {
+    "sourceCommit": "f8e6fee659aed29e90d37ea60dcc4f2cacd774ee",
+    "package": {
+      "bytes": 1171077,
+      "sha256": "1f57c0ceb94356fb3376f93611c45395efdcfd9b5e7eda6d55342f58749003d5",
+      "versionName": "V1.0.30",
+      "versionCode": 1000030,
+      "signerCertSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+      "verifiedV2": true,
+      "verifiedV3": true,
+      "packagingChecks": 88
+    },
+    "rtcFixture": {
+      "selectorFields": [
+        "#mine-text",
+        "#reply-text",
+        "#translation-source",
+        "#translation-target"
+      ],
+      "v29ExactVisibleMatched": 4,
+      "v30ExactVisibleMatched": 6,
+      "cases": [
+        {
+          "case": "ascii",
+          "v29VisibleMatches": true,
+          "v30VisibleMatches": true,
+          "sdkFinalMatches": true,
+          "sqliteMatches": true,
+          "css": "pre-wrap",
+          "literalSpaceGroups": []
+        },
+        {
+          "case": "fullwidth",
+          "v29VisibleMatches": false,
+          "v30VisibleMatches": true,
+          "sdkFinalMatches": true,
+          "sqliteMatches": true,
+          "css": "pre-wrap",
+          "literalSpaceGroups": [
+            {
+              "offset": 8,
+              "widths": [
+                2.921875,
+                2.921875
+              ]
+            },
+            {
+              "offset": 11,
+              "widths": [
+                2.921875,
+                2.921875
+              ]
+            }
+          ]
+        },
+        {
+          "case": "missingA",
+          "v29VisibleMatches": true,
+          "v30VisibleMatches": true,
+          "sdkFinalMatches": true,
+          "sqliteMatches": true,
+          "css": "pre-wrap",
+          "literalSpaceGroups": []
+        },
+        {
+          "case": "symbols",
+          "v29VisibleMatches": true,
+          "v30VisibleMatches": true,
+          "sdkFinalMatches": true,
+          "sqliteMatches": true,
+          "css": "pre-wrap",
+          "literalSpaceGroups": []
+        },
+        {
+          "case": "dashes",
+          "v29VisibleMatches": true,
+          "v30VisibleMatches": true,
+          "sdkFinalMatches": true,
+          "sqliteMatches": true,
+          "css": "pre-wrap",
+          "literalSpaceGroups": []
+        },
+        {
+          "case": "spaces",
+          "v29VisibleMatches": false,
+          "v30VisibleMatches": true,
+          "sdkFinalMatches": true,
+          "sqliteMatches": true,
+          "css": "pre-wrap",
+          "literalSpaceGroups": [
+            {
+              "offset": 7,
+              "widths": [
+                2.921875,
+                2.921875
+              ]
+            },
+            {
+              "offset": 16,
+              "widths": [
+                2.921875,
+                2.921875
+              ]
+            },
+            {
+              "offset": 27,
+              "widths": [
+                2.921875,
+                2.921875
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "otaPublished": false
+  },
+  "pairedHandset": {
+    "observedAt": "2026-12-11T04:13:12+08:00",
+    "pairedOwnerDeviceCount": 1,
+    "installedVersionCode": 1000023,
+    "phase": "idle",
+    "publicVersionCode": 1000023,
+    "publicVersionName": "V1.0.23",
+    "publicApkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "switchRegisteredAt": "2026-12-11T04:11:07.568+08:00",
+    "latestConnection": {
+      "at": "2026-12-10T21:20:23+08:00",
+      "count": 1
+    },
+    "latestCallStart": {
+      "at": "2026-12-10T21:20:21+08:00",
+      "count": 1
+    },
+    "latestCallEnd": {
+      "at": "2026-12-10T21:23:31+08:00",
+      "count": 1
+    },
+    "latestReceivedAudio": {
+      "at": "2026-12-10T21:20:23+08:00",
+      "count": 1
+    },
+    "latestOutputRoute": {
+      "at": "2026-12-10T21:20:22+08:00",
+      "route": "speaker"
+    },
+    "sinceWorkerSwitch": {},
+    "eventsAtRegistrationSecond": {},
+    "newObservedPhysicalEvidence": false,
+    "evidenceBoundary": "仅自有配对白名单诊断事件；接收远端音频与系统路由是设备上报，未测量现场扬声器发声。"
+  },
+  "publicSearch": {
+    "brainCommit": "941b1ab1b4fa0815c343a704112dd987f4c4402e",
+    "officialGuide": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+    "checks": [
+      {
+        "label": "guide via query",
+        "question": "帮我查一下 DeepSeek 官方 Search 接口，每次最多能返回多少条网页结果？优先查 DeepSeek 官方文档。",
+        "text": "DeepSeek 官方 Search 接口每次最多返回 50 条网页结果。count 参数控制返回条数，范围是 1 到 50，默认 10 条。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ]
+      },
+      {
+        "label": "guide via URL",
+        "question": "帮我读一下这个网页，Fetch 返回的正文是什么格式？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "text": "Fetch 接口抓取单个网页，正文以 Markdown 文本返回。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ]
+      },
+      {
+        "label": "follow first source",
+        "question": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+        "text": "抓取网页用 Fetch 接口，HTTP 方法是 POST。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ]
+      },
+      {
+        "label": "independent publisher",
+        "question": "帮我查一下 Python 3.13.0 正式版是哪天发布的 site:python.org",
+        "text": "Python 3.13.0 正式版发布于 2024 年 10 月 7 日。",
+        "tool": "search",
+        "wire": [
+          "https://peps.python.org/pep-0719/?trk=article-ssr-frontend-pulse_little-text-block",
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "urls": [
+          "https://peps.python.org/pep-0719/?trk=article-ssr-frontend-pulse_little-text-block",
+          "https://www.python.org/downloads/release/python-3130/"
+        ]
+      },
+      {
+        "label": "read searched article",
+        "question": "读一下第二条来源，实验性的自由线程构建会关闭哪一把锁？",
+        "text": "实验性自由线程构建会关闭全局解释器锁，让线程更并发。",
+        "tool": "search",
+        "wire": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "urls": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ]
+      }
+    ],
+    "toolWindows": [
+      {
+        "label": "guide via query",
+        "startUtc": "2026-12-10T20:16:18.459Z",
+        "endUtc": "2026-12-10T20:16:19.661Z",
+        "counts": {
+          "deepseek_search_evidence": 1
+        }
+      },
+      {
+        "label": "guide via URL",
+        "startUtc": "2026-12-10T20:16:19.662Z",
+        "endUtc": "2026-12-10T20:16:20.394Z",
+        "counts": {
+          "deepseek_fetch_content": 1
+        }
+      },
+      {
+        "label": "follow first source",
+        "startUtc": "2026-12-10T20:16:20.395Z",
+        "endUtc": "2026-12-10T20:16:21.211Z",
+        "counts": {
+          "deepseek_fetch_content": 1
+        }
+      },
+      {
+        "label": "independent publisher",
+        "startUtc": "2026-12-10T20:16:21.211Z",
+        "endUtc": "2026-12-10T20:16:22.782Z",
+        "counts": {
+          "deepseek_search_evidence": 1
+        }
+      },
+      {
+        "label": "read searched article",
+        "startUtc": "2026-12-10T20:16:22.782Z",
+        "endUtc": "2026-12-10T20:16:23.711Z",
+        "counts": {
+          "deepseek_fetch_content": 1
+        }
+      }
+    ],
+    "observedBeforeFix": "独立试问中限定 site:www.python.org 被现有隐私校验误拒；site:python.org 搜到发布页后按实际序号追读成功。另有一次追读 PEP 计划耗时约15秒后未取得依据，小可未给出猜测。",
+    "directFetchProbe": {
+      "urlCount": 2,
+      "samples": 6,
+      "receivedNonemptyHttp200": 6,
+      "slowestMs": 14365
+    }
+  },
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-worker-literals-20261211",
+  "manifestSha256": "057b7a01bb2a548e512c35f739e2cd3e08e4595ca9e672fd6ee43eb518a72def"
+}
