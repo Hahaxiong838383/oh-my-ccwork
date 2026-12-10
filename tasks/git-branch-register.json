@@ -353,12 +353,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "1ff933fb91b745a5351bbd64c673c652abce564d",
-      "source_ref": "refs/tags/release/personal-voice/weather-growth-20261211",
+      "source_commit": "38420e7fcaff9ed7301c3111fb9fd8533810808f",
+      "source_ref": "refs/tags/release/personal-voice/progress-cue-brain-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457",
+      "sha256": "23ed39b6431fb21360142072180dac26f578881b97bedfbc1b17735052da8f62",
       "proof": {
-        "object": "e8a4b505d3e2c459ee604215285ac64ef3838f62:2-Projects/realtime-voice-agent/docs/personal-brain-weather-growth-20261211.json",
+        "object": "2cf3876b58289ee6fc2013ced3720e3e1a7676fe:2-Projects/realtime-voice-agent/docs/personal-bridge-screenshot-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -368,12 +368,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "6d773c86a30af4633d1c7fe4919a60ce1ccfd6ad",
-      "source_ref": "refs/tags/release/personal-voice/playback-resume-20261211",
+      "source_commit": "7f725d1fb722ea88cd4e90fff908ef8af9292471",
+      "source_ref": "refs/tags/release/personal-voice/progress-cue-worker-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "c1dad4250ff2d6f72eea5a7253a9a52dfd5cb49bba28624db765a08dff13eaf3",
+      "sha256": "e7e0f39097cf71d34f96dd0fa83da0b5f57919e9c55ef50cd5915f15c333cdc3",
       "proof": {
-        "object": "0bb37d8e9ff0ad07068d3e0478f1626a1aa8b399:2-Projects/realtime-voice-agent/docs/personal-worker-resume-release-20261211.json",
+        "object": "2cf3876b58289ee6fc2013ced3720e3e1a7676fe:2-Projects/realtime-voice-agent/docs/personal-bridge-screenshot-release-20261211.json",
         "keys": [
           "deployments",
           "personal-worker"
