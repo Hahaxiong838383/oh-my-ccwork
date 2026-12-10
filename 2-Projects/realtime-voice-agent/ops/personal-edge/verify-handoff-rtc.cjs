@@ -14,7 +14,8 @@ const edgeDir=__dirname,webDir=resolve(edgeDir,'../../web/personal');
 const artifact=key=>{assert.ok(process.env[key],key+' is required');return resolve(process.env[key]);};
 const livekit=artifact('LIVEKIT_SERVER'),binary=artifact('PERSONAL_WORKER_BIN'),brainBundle=artifact('PERSONAL_BRAIN_BUNDLE'),sdk=artifact('LIVEKIT_UMD');
 const nightAudio = process.argv.includes('--night-audio');
-const apkHandoff = process.argv.includes('--apk-handoff');
+const apkBackground = process.argv.includes('--apk-background');
+const apkHandoff = apkBackground || process.argv.includes('--apk-handoff');
 const withSpeech = nightAudio || apkHandoff;
 let speechProfile;
 if (withSpeech) {
@@ -128,7 +129,9 @@ with ticket.TicketServer(('127.0.0.1',int(sys.argv[3])),ticket.TicketHandler) as
   writeFileSync(join(dir,'admin.key'),admin,{mode:0o600});
   const brainHost=`import {Server} from 'node:net';import {pathToFileURL} from 'node:url';
 const listen=Server.prototype.listen;Server.prototype.listen=function(port,...args){return listen.call(this,8080,'127.0.0.1',...args.slice(1));};
+const background = process.env.TEST_BACKGROUND_FIXTURE && (await import(pathToFileURL(process.env.TEST_BACKGROUND_FIXTURE))).default;
 globalThis.fetch=async(input,init)=>{
+  if (background) return background.provider(input,init,process.env.BRAIN_DATA_DIR);
   if(process.env.TEST_QUIET_QUOTE==='1' && new URL(input).hostname==='fixture.invalid'){
     const body=JSON.parse(init.body);
     if(body.stream===true && body.messages.at(-1)?.content?.includes('小声说是什么意思')){
@@ -140,6 +143,7 @@ globalThis.fetch=async(input,init)=>{
 };
 await import(pathToFileURL(process.argv[1]).href);`;
   child('brain',process.execPath,['--input-type=module','-e',brainHost,brainBundle],{BRAIN_DATA_DIR:dir,BRAIN_WORKER_KEY:brainKey,BRAIN_OWNER_ID:'owner',TEST_QUIET_QUOTE:nightAudio?'1':'0',
+    TEST_BACKGROUND_FIXTURE:apkBackground?join(edgeDir,'verify-apk-background.cjs'):'',BRAIN_CPA_WEB_SEARCH:apkBackground?'1':'0',
     BRAIN_CONSOLE_KEY_FILE:join(dir,'admin.key'),BRAIN_UPSTREAM_BASE_URL:'https://fixture.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'fixture',PERSONAL_HANDOFF_ENABLED:'1'});
   await until(async()=>(await fetch('http://127.0.0.1:8080/health')).ok,'Brain startup');
   async function startWorker(){
@@ -168,7 +172,7 @@ await import(pathToFileURL(process.argv[1]).href);`;
   }));
   if(apkHandoff){
     await require('./verify-apk-handoff.cjs')({browser,origin,ticketPort,deviceKeys,web:tabs[1],standby:tabs[2],lists,
-      testId,audioDir:artifact('APK_HANDOFF_AUDIO_DIR')});
+      testId,audioDir:artifact('APK_HANDOFF_AUDIO_DIR'),backgroundDir:apkBackground?dir:null});
     const log=readFileSync(join(dir,'worker.log'),'utf8');
     assert.ok(/registered worker/.test(log),'missing private diagnostic: registration');
     assert.ok(/room=pv-[a-f0-9]{32}/.test(log),'missing private diagnostic: room identifier');

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 
-module.exports = async function verifyApkHandoff({browser,origin,ticketPort,deviceKeys,web,standby,lists,testId,audioDir}) {
+module.exports = async function verifyApkHandoff({browser,origin,ticketPort,deviceKeys,web,standby,lists,testId,audioDir,backgroundDir}) {
   const observations = [];
   async function handset(version, key) {
     const page = await browser.newPage({ignoreHTTPSErrors:true});
@@ -32,11 +32,17 @@ module.exports = async function verifyApkHandoff({browser,origin,ticketPort,devi
       window.NightHost={paired:()=>true,setCall(){},event:e=>testState.events.push(e),
         micPermission:id=>queueMicrotask(()=>Voice.onPermission(id,true)),ticket,handoffTicket:ticket};
       const input=new AudioContext(), mic=input.createMediaStreamDestination();
-      navigator.mediaDevices.getUserMedia=async()=>{await input.resume();return mic.stream.clone();};
+      navigator.mediaDevices.getUserMedia=async()=>{
+        await input.resume();
+        const stream=mic.stream.clone();
+        if(window.observeBackgroundMic) window.observeBackgroundMic(input,stream);
+        return stream;
+      };
       window.speakTestWav=async encoded=>{
         const bytes=Uint8Array.from(atob(encoded),s=>s.charCodeAt(0));
         const sample=await input.decodeAudioData(bytes.buffer);
-        const source=input.createBufferSource();source.buffer=sample;source.connect(mic);source.start();
+        const source=input.createBufferSource();source.buffer=sample;source.connect(mic);
+        source.start();
       };
       // Observe the actual element the APK uses for playback, after mute/volume controls.
       window.observeApkAudio=async()=>{
@@ -83,6 +89,34 @@ module.exports = async function verifyApkHandoff({browser,origin,ticketPort,devi
     const baseline=await web.locator('#lines li').count();
     await web.locator('#message').fill(text);await web.locator('#send').click();
     await web.waitForFunction(([n,s])=>{const lines=document.querySelectorAll('#lines li');return lines.length>=n+2&&lines[lines.length-1].textContent.includes(s);},[baseline,answer],{timeout:20000});
+  }
+  if (backgroundDir) {
+    const candidate=await handset('candidate',deviceKeys.phone);
+    await candidate.evaluate(()=>{
+      window.backgroundMic=[];
+      window.observeBackgroundMic=(ctx,stream)=>{
+        const track=stream.getAudioTracks()[0], analyser=ctx.createAnalyser();
+        const tap=ctx.createMediaStreamSource(stream);
+        tap.connect(analyser);analyser.fftSize=1024;
+        const buffer=new Float32Array(analyser.fftSize);
+        function sample(){
+          if(track.readyState==='ended'){tap.disconnect();return;}
+          analyser.getFloatTimeDomainData(buffer);
+          if(track.enabled && buffer.some(v=>Math.abs(v)>.025)) backgroundMic.push(performance.timeOrigin+performance.now());
+          requestAnimationFrame(sample);
+        }
+        sample();
+      };
+    });
+    await candidate.locator('#btn-call').click();
+    await voiceReady(candidate);
+    const reopen=async()=>{
+      await candidate.evaluate(()=>Voice.stop());
+      await ended(candidate);
+      await candidate.locator('#btn-call').click();
+      await voiceReady(candidate);
+    };
+    return require('./verify-apk-background.cjs').conversation(candidate,audioDir,backgroundDir,reopen);
   }
   const old=await handset('previous',deviceKeys.phone);
   const newer=await handset('candidate',deviceKeys.phone);

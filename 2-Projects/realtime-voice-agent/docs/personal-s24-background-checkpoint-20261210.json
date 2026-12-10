@@ -1,0 +1,102 @@
+{
+  "scope": "私人小可",
+  "androidRelease": "1.0.23",
+  "releaseTag": "release/personal-voice/v1.0.23",
+  "phone": {
+    "asOf": "2026-12-10T21:28:30+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "muted": false,
+    "lastSeen": "2026-12-10T21:24:43+08:00",
+    "events": {
+      "call_end": {
+        "count": 1,
+        "first": "2026-12-10T21:23:31+08:00",
+        "last": "2026-12-10T21:23:31+08:00"
+      },
+      "call_start": {
+        "count": 1,
+        "first": "2026-12-10T21:20:21+08:00",
+        "last": "2026-12-10T21:20:21+08:00"
+      },
+      "connected": {
+        "count": 1,
+        "first": "2026-12-10T21:20:23+08:00",
+        "last": "2026-12-10T21:20:23+08:00"
+      },
+      "mic_on": {
+        "count": 1,
+        "first": "2026-12-10T21:20:23+08:00",
+        "last": "2026-12-10T21:20:23+08:00"
+      },
+      "out_speaker": {
+        "count": 1,
+        "first": "2026-12-10T21:20:22+08:00",
+        "last": "2026-12-10T21:20:22+08:00"
+      },
+      "rx_audio": {
+        "count": 1,
+        "first": "2026-12-10T21:20:23+08:00",
+        "last": "2026-12-10T21:20:23+08:00"
+      },
+      "rx_caption": {
+        "count": 56,
+        "first": "2026-12-10T21:20:24+08:00",
+        "last": "2026-12-10T21:23:11+08:00"
+      },
+      "spoken_interrupt": {
+        "count": 4,
+        "first": "2026-12-10T21:21:17+08:00",
+        "last": "2026-12-10T21:23:09+08:00"
+      },
+      "tx_caption": {
+        "count": 15,
+        "first": "2026-12-10T21:20:36+08:00",
+        "last": "2026-12-10T21:23:08+08:00"
+      }
+    }
+  },
+  "scenario25": {
+    "runner": "node ops/personal-edge/verify-handoff-rtc.cjs --apk-background",
+    "exitCode": 1,
+    "environment": "正式包页面、隔离 LiveKit/Worker/Brain、合成麦克风、真实火山 ASR 和讯飞 TTS、受控搜索及普通对话回包",
+    "observations": {
+      "providerMs": 15000,
+      "clockReplyByMs": 2876,
+      "speechAfterReadyMs": 5904,
+      "deliveryAfterSpeechMs": 4893,
+      "overlapSamples": 0,
+      "deliveries": 1,
+      "source": "https://example.org/qa/library"
+    },
+    "clockReplyByMsOrigin": "测试搜索开始",
+    "passed": [
+      "PASS background cancellation over signed APK RTC: provider returned success after cancellation, no result audio or cited receipt",
+      "PASS background timeout over signed APK RTC: audible timeout with no source card, late successful provider response did not play"
+    ],
+    "failed": {
+      "case": "换通后按号领取两个在同一通发起的任务",
+      "observed": "收到两个不同任务号，海洋查询有上游完成记录，森林查询未出现上游开始或完成记录。测试在领取前终止。",
+      "assertion": "provider did not return for forest"
+    },
+    "fixtures": {
+      "bg-clock.wav": {
+        "sha256": "811ce7a4de648808237117ac19f6237870e9d760154a0a7f40e9c1226afe422b",
+        "durationMs": 1196
+      },
+      "bg-continue.wav": {
+        "sha256": "748eda3ddc5243810a1e3cee7cb4986a974d6639d520a10b5e8c9565f5f7e903",
+        "durationMs": 9272
+      },
+      "bg-query.wav": {
+        "sha256": "0b8b93443866c8a9ef45986a67d0e65853ef4a24564f34f5eeda0f0105ab56bc",
+        "durationMs": 2496
+      }
+    },
+    "localArtifact": "artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-background-rtc"
+  },
+  "notMeasured": [
+    "S24 扬声器的实际声压及主观听感",
+    "S24 上第 25 项的逐轮重叠、字幕及换通领取"
+  ]
+}

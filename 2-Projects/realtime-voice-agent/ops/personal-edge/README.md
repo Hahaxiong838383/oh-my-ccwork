@@ -98,3 +98,15 @@ ufw --force delete allow 18785/udp
 签名包与网页的混合接力回归可用 `node ops/personal-edge/verify-handoff-rtc.cjs --apk-handoff`。沿用脚本的 LiveKit、Worker、Brain、浏览器与语音配置输入，`APK_PREVIOUS_ASSETS` 和 `APK_CANDIDATE_ASSETS` 分别指向从两个已核签 APK 解出的 `assets/`。`APK_HANDOFF_AUDIO_DIR` 放两句合成录音，`date.wav` 问“今天几号”，`create.wav` 说“帮我创建一份旅行清单”。测试浏览器把 APK 固定的信令域名解析到回环地址，实际从本地 HTTPS 读取这些页面，并核对本次测试专有的响应头。回环端口 8080 和 8666 须空闲。语音用真实识别与合成，测试身份、房间和清单均在隔离栈内。
 
 同一回归可以加测个人 PDF。用 `node ops/personal-edge/make-document-fixtures.cjs <目录>` 生成 A、B 和扫描版三份同名说明书。生成器沿用 `PLAYWRIGHT_MODULE`、`CHROMIUM_PATH`，主机需要中文字体和 Poppler 的 `pdftotext`。将 `APK_DOCUMENT_FIXTURES` 指向该目录，在上述录音目录放入问“这份说明书里，复位键要按几秒”的 `pdf-question.wav`，再运行同一条接力回归命令。脚本核对两个版本各自的答案、文件摘要和引用页，另验资料缺失、撤销选择、扫描件。安卓文件桥由浏览器模拟；系统选择器与原文页显示另行验收。
+
+## 私人后台长查询通话回归
+
+运行 `node ops/personal-edge/verify-handoff-rtc.cjs --apk-background`。沿用上述签名包、隔离 LiveKit、Worker、Brain 与浏览器参数，将 `APK_CANDIDATE_ASSETS` 指向从已核签的 V1.0.23 解出的页面资源。`APK_HANDOFF_AUDIO_DIR` 需要三份合成录音。按[阶段回执](../../docs/personal-s24-background-checkpoint-20261210.json)中的文件名与 SHA256，可从项目数据盘的 `scenarios-34-20261210/checkpoint-background-rtc/` 找回同一组输入。
+
+| 录音 | 用途 |
+|---|---|
+| `bg-query.wav` | “后台查一下北京图书馆的资料”，启动耗时 15 秒的测试查询 |
+| `bg-clock.wav` | “现在几点了”，核对前台答复及音频先到 |
+| `bg-continue.wav` | 一段持续约 9 秒的陈述，让查询完成时麦克风上仍有人声 |
+
+测试使用真实语音识别与合成，搜索和普通对话回包由测试数据控制。脚本同时采样麦克风和远端音轨，检查结果与来源，并复测取消、超时及换房按号领取。以脚本退出码判定整轮，单项通过与中止位置分别记录。
