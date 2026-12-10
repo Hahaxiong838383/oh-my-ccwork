@@ -56,7 +56,7 @@ test('voice result has a sentence from the story body and the original dated lin
   assert.deepEqual(seen, [primary, story]);
   assert.ok(answer.text.includes(sentence));
   assert.ok(answer.text.includes('证券时报'));
-  assert.deepEqual(answer.sources, [{ title, url: story, date: '2026-11-27T16:00:00+08:00' }]);
+  assert.deepEqual(answer.sources, [{ title, url: story, date: '2026-11-27T16:00:00+08:00', published_at: '2026-11-27T16:00:00+08:00' }]);
 });
 
 test('old, undated, future, off-topic, incomplete and mismatched articles cannot substantiate today', async () => {
@@ -88,7 +88,7 @@ test('fallback independently checks the second publisher and never follows arbit
   assert.deepEqual(seen, [primary, secondary, backup]);
   assert.match(result.text, /东方财富网/u);
   assert.ok(result.text.includes(sentence));
-  assert.deepEqual(result.sources, [{ title, url: backup, date: '2026-11-27T10:00:00+08:00' }]);
+  assert.deepEqual(result.sources, [{ title, url: backup, date: '2026-11-27T10:00:00+08:00', published_at: '2026-11-27T10:00:00+08:00' }]);
 });
 
 test('a canceled turn stops before switching publishers', async () => {

@@ -1,3 +1,4 @@
+import { reportSource } from './report-evidence.js';
 import type { SearchResult } from './p003/tools/search-tasks.js';
 
 type Scope = 'today' | 'recent' | 'other-market';
@@ -72,7 +73,7 @@ function listedArticles(p: Publisher, html: string) {
     .slice(0, 3);
 }
 
-function readReport(p: Publisher, html: string, expectedTitle: string, now: number, today: boolean) {
+function readReport(p: Publisher, html: string, expectedTitle: string, now: number, today: boolean, failures?:{stale?:boolean}) {
   const isStcn = p === 'stcn';
   const titleMarkup = (isStcn ? /<div class="detail-title">([\s\S]*?)<\/div>/u
     : /id="topbox"[^>]*>\s*<div class="title">([\s\S]*?)<\/div>/u).exec(html)?.[1];
@@ -82,7 +83,11 @@ function readReport(p: Publisher, html: string, expectedTitle: string, now: numb
   if (!stamp) return;
   const date = isStcn ? stamp[1] + 'T' + stamp[2] : stamp[1] + '-' + stamp[2] + '-' + stamp[3] + 'T' + stamp[4];
   const iso = date + ':00+08:00', ms = Date.parse(iso);
-  if (!Number.isFinite(ms) || day(ms) !== date.slice(0, 10) || ms > now || now - ms > 3 * 86400_000 || (today && day(ms) !== day(now))) return;
+  if (!Number.isFinite(ms) || day(ms) !== date.slice(0, 10) || ms > now) return;
+  if(now-ms>3*86400_000 || (today && day(ms)!==day(now))){
+    if(failures) failures.stale=true;
+    return;
+  }
   const body = (isStcn ? /class="detail-content">([\s\S]*?)<div class="detail-content-editor"/u
     : /id="ContentBody"[^>]*>([\s\S]*?)<div class="zwothers"/u).exec(html)?.[1];
   if (!body) return;
@@ -100,37 +105,62 @@ function readReport(p: Publisher, html: string, expectedTitle: string, now: numb
   }
 }
 
-// First try the stock desk, then an independently published market report. Both must verify the original article.
-export async function domesticMarketNews(scope: 'today' | 'recent', signal: AbortSignal, now = Date.now(), fetcher = fetch): Promise<SearchResult> {
-  for (const publisher of ['stcn', 'eastmoney'] as const) {
-    signal.throwIfAborted();
-    const budget = AbortSignal.any([signal, AbortSignal.timeout(2200)]);
-    try {
-      const list = listedArticles(publisher, await readHtml(sources[publisher].list, budget, fetcher));
-      // Preserve the editor's ordering. A missing, stale or mismatched story does not hide its successor.
-      for (const { url, title } of list) {
-        let html: string;
-        try {
-          html = await readHtml(url, budget, fetcher);
-        } catch {
-          budget.throwIfAborted();
-          continue;
-        }
-        const article = readReport(publisher, html, title, now, scope === 'today');
-        if (article) {
-          const [, month, date] = article.date.slice(0, 10).split('-').map(Number);
-          const [hour, minute] = article.date.slice(11, 16).split(':').map(Number);
-          const time = minute ? hour + '点' + minute + '分' : hour + '点';
-          return {
-            text: `A股方面，${sources[publisher].name}${month}月${date}日${time}报道，${article.text}`,
-            sources: [{ title, url, date: article.date }],
-          };
-        }
-      }
-    } catch {
-      signal.throwIfAborted();
+type MarketScope = 'today' | 'recent';
+type IndexName = '上证指数'|'深证成指'|'创业板指';
+
+export function comparisonIndex(text:string):IndexName|undefined {
+  if(!/报道|媒体|来源|两家/u.test(text) || !/对比|比较|核对|冲突|一致|说法不同/u.test(text) ||
+    !/收盘|收报|收于/u.test(text)) return;
+  return (['上证指数','深证成指','创业板指'] as const).find(name=>text.includes(name));
+}
+
+async function publishedReport(publisher:Publisher,scope:MarketScope,signal:AbortSignal,now:number,fetcher:typeof fetch,index?:IndexName,failures?:{stale?:boolean;timeout?:boolean}){
+  signal.throwIfAborted();
+  const budget=AbortSignal.any([signal,AbortSignal.timeout(2200)]);
+  try{
+    const list=listedArticles(publisher,await readHtml(sources[publisher].list,budget,fetcher));
+    for(const {url,title} of list){
+      let html:string;
+      try{html=await readHtml(url,budget,fetcher);}
+      catch{budget.throwIfAborted();continue;}
+      const article=readReport(publisher,html,title,now,scope==='today',failures);
+      if(!article) continue;
+      const source=reportSource(title,url,article.date,article.text);
+      // Comparing numbers requires the same named index, metric, unit and explicit trading date.
+      const closing=index && new RegExp(index+'(?:当日)?(?:收盘报|收报|收于|收盘点位为)([0-9]+(?:\\.[0-9]+)?)点','u').exec(article.text);
+      if(index && (!closing || !source.event_date)) continue;
+      return {source,text:article.text,value:closing?closing[1]:undefined,publisher:sources[publisher].name};
     }
+  }catch{
+    signal.throwIfAborted();
+    if(failures && budget.aborted) failures.timeout=true;
+  }
+}
+
+export async function compareIndexReports(index:IndexName,signal:AbortSignal,now=Date.now(),fetcher=fetch):Promise<SearchResult>{
+  const reports=(await Promise.all((['stcn','eastmoney'] as const).map(p=>publishedReport(p,'recent',signal,now,fetcher,index)))).filter(r=>r!==undefined);
+  const citations=reports.map(r=>r.source);
+  if(reports.length!==2 || reports[0].source.event_date!==reports[1].source.event_date)
+    return {text:'没有取得两份能核对同一交易日、同一指数收盘点位的原文，暂时无法比较。',sources:citations};
+  const [a,b]=reports;
+  const intro=a.source.event_date+'的'+index+'收盘点位，';
+  if(Number(a.value)===Number(b.value)) return {text:intro+'两份报道一致，都是'+a.value+'点。',sources:citations};
+  return {text:intro+a.publisher+'写的是'+a.value+'点，'+b.publisher+'写的是'+b.value+'点。两份原文数字不同，暂时不能确定哪一个准确。',sources:citations};
+}
+
+export async function domesticMarketNews(scope:MarketScope,signal:AbortSignal,now=Date.now(),fetcher=fetch):Promise<SearchResult>{
+  const failures:{stale?:boolean;timeout?:boolean}={};
+  for(const publisher of ['stcn','eastmoney'] as const){
+    const report=await publishedReport(publisher,scope,signal,now,fetcher,undefined,failures);
+    if(!report) continue;
+    const stamp=report.source.published_at!;
+    const [,month,date]=stamp.slice(0,10).split('-').map(Number);
+    const [hour,minute]=stamp.slice(11,16).split(':').map(Number);
+    const time=minute ? hour+'点'+minute+'分' : hour+'点';
+    return {text:`A股方面，${report.publisher}${month}月${date}日${time}报道，${report.text}`,sources:[report.source]};
   }
   signal.throwIfAborted();
-  return { text: scope === 'today' ? '暂时没有查到能核实为今天发布的A股新闻。' : '暂时没有查到可核实的近期A股新闻。', sources: [] };
+  if(failures.timeout) return {text:'查询新闻原文超时，这次没有取得可核实的最新报道。',sources:[]};
+  const missing=scope==='today'?'暂时没有查到能核实为今天发布的A股新闻。':'暂时没有查到可核实的近期A股新闻。';
+  return {text:missing+(failures.stale?'找到的报道早于所问的时间。':''),sources:[]};
 }

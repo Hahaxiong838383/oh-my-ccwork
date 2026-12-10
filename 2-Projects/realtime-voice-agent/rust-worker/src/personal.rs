@@ -112,6 +112,14 @@ struct Source {
     title: String,
     url: String,
     date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    published_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sampled_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quote: Option<String>,
 }
 
 impl Metadata {
@@ -147,7 +155,12 @@ impl Metadata {
                     .as_str()
                     .filter(|s| s.len() <= 40)
                     .map(str::to_owned);
+                let stamp = |field:&str| item[field].as_str().filter(|s|s.len()<=40 && s.bytes().all(|b| b.is_ascii_digit() || b"-:+.TZ".contains(&b))).map(str::to_owned);
                 Some(Source {
+                    published_at:stamp("published_at"),
+                    event_date:stamp("event_date"),
+                    sampled_at:stamp("sampled_at"),
+                    quote:item["quote"].as_str().map(|s|s.chars().take(180).collect()),
                     title,
                     url: url.to_owned(),
                     date,
@@ -571,5 +584,19 @@ mod tests {
         assert_eq!(metadata.tool.as_deref(), Some("search"));
         assert_eq!(metadata.sources.len(), 1);
         assert_eq!(metadata.sources[0].title, "Python");
+    }
+    #[test]
+    fn original_report_fields_survive_the_final_rtc_frame() {
+        let meta=Metadata::from_final(&json!({"tool":"search","sources":[
+            {"title":"报道","url":"https://example.org/report","published_at":"2026-12-04T16:00:00+08:00","event_date":"2026-11-27","quote":"11月27日收盘。"},
+            {"title":"行情","url":"https://example.org/quote","sampled_at":"2026-12-04T15:00:00+08:00"}
+        ]})).unwrap();
+        let packet=json!({"type":"voice_result","id":"5","metadata":meta});
+        let sources=&packet["metadata"]["sources"];
+        assert_eq!(sources[0]["event_date"],"2026-11-27");
+        assert_eq!(sources[0]["published_at"],"2026-12-04T16:00:00+08:00");
+        assert_eq!(sources[0]["quote"],"11月27日收盘。");
+        assert_eq!(sources[1]["sampled_at"],"2026-12-04T15:00:00+08:00");
+        assert!(sources[1].get("event_date").is_none());
     }
 }

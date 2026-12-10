@@ -160,7 +160,7 @@ function evidence(t, id) {
       '按此回答的请求和接收记录取值。',{replyId:t.reply.id,route:t.route,locked:model.locked,
         profile:model.profile,requested:model.requested,reported:model.reported});
   }
-  if(id==='tools')return t.tool ? hit(humanRoute[t.tool.tool]||t.tool.tool||'工具回执','按回复标识关联的工具执行记录。',{id:t.tool.id,replyId:t.reply.id,tool:t.tool.tool,outcome:t.tool.outcome,operation:t.tool.operation,sourceCount:t.tool.sourceCount,turnMs:t.tool.turnMs,at:t.tool.at,sources:array(t.tool.sources).flatMap(s=>safeURL(s.url)?[{title:s.title,url:s.url}]:[])},[{type:'tool',item:t.tool}]) : miss('没有与当前回复精确关联的工具回执。历史相邻查询不并入。');
+  if(id==='tools')return t.tool ? hit(humanRoute[t.tool.tool]||t.tool.tool||'工具回执','按回复标识关联的工具执行记录。',{id:t.tool.id,replyId:t.reply.id,tool:t.tool.tool,outcome:t.tool.outcome,operation:t.tool.operation,sourceCount:t.tool.sourceCount,turnMs:t.tool.turnMs,at:t.tool.at,sources:array(t.tool.sources).flatMap(s=>safeURL(s.url)?[{title:s.title,url:s.url,event_date:s.event_date,published_at:s.published_at,sampled_at:s.sampled_at}]:[])},[{type:'tool',item:t.tool}]) : miss('没有与当前回复精确关联的工具回执。历史相邻查询不并入。');
   if(id==='memory'||id==='extract')return memories.length ? change('写入 '+memories.length+' 条','下列当前事实的来源标识指向本轮主人的原话。完整抽取队列耗时缺测。',{replyId:t.reply.id,sourceMessage:t.user?.id,count:memories.length},memories.map(m=>({type:'memory',item:m}))) : miss('没有可以从本轮原话定位的当前事实条目；不能从空列表倒推抽取结果。');
   if(['growth','traits','examples','context','undo'].includes(id)) {
     let list=related;
@@ -284,7 +284,13 @@ function quoteLink(message, caption, module) {
 function recordView(record){
   const v=record.item;
   if(record.type==='tool'){
-    const sources=array(v.sources).map(s=>{const url=safeURL(s.url);return url?'<a href="'+esc(url)+'" rel="noopener noreferrer" target="_blank">'+esc(s.title||'查看来源')+' ↗</a>':'';}).join('');
+    const sources=array(v.sources).map(s=>{
+      const url=safeURL(s.url);
+      if(!url)return '';
+      const dates=[s.event_date && '事件 '+s.event_date,s.published_at && '发稿 '+s.published_at,s.sampled_at && '采样 '+s.sampled_at].filter(Boolean);
+      return '<div><a href="'+esc(url)+'" rel="noopener noreferrer" target="_blank">'+esc(s.title||'查看来源')+' ↗</a>'+
+        (dates.length?'<small>'+esc(dates.join(' · '))+'</small>':'')+(s.quote?'<blockquote>'+esc(s.quote)+'</blockquote>':'')+'</div>';
+    }).join('');
     return '<div class="record"><b>'+esc(humanRoute[v.tool]||v.tool||'工具')+'</b>　'+esc(toolOutcome(v.outcome))+'<p>'+esc(finite(v.turnMs)?v.turnMs+' ms':'耗时缺测')+' · '+esc(finite(v.sourceCount)?v.sourceCount+' 条来源':'来源数缺测')+'</p>'+sources+'<span class="sourceid">回执 '+esc(v.id||'缺测')+'</span></div>';
   }
   if(record.type==='memory'){

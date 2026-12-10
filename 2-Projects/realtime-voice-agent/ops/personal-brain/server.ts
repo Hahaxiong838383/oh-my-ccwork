@@ -10,9 +10,10 @@ import { spokenClock, asksFirstContact, firstContactAnswer, parseQueryAndRemembe
 import { BriefSpeech, briefToolSpeech } from './brief-speech.js';
 import type {CueReceipt} from './cue-scenes.js';
 import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
-import {domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './market-news.js';
+import {comparisonIndex, compareIndexReports, domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './market-news.js';
 import {forecastFallback} from './weather-fallback.js';
 import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnapshot, domesticBulletin} from './public-queries.js';
+import { reportSource, ReportFollowups } from './report-evidence.js';
 import { PersonalBackground, backgroundAction } from './personal-background.js';
 import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './personal-document.js';
 import { PersonalHome } from './personal-home.js';
@@ -139,12 +140,13 @@ const dialogue = new PrivateDialogue({
 });
 const home = new PersonalHome();
 const documents = new PersonalDocuments();
+const reports = new ReportFollowups();
 const background = new PersonalBackground((q,room,signal,store)=>querySearch(q,room,signal,undefined,store,false));
 setInterval(()=>{documents.sweep();background.sweep();},60_000).unref();
-function verifiedHeadline(evidence: readonly { title: string; url: string; date: string | null }[], limit = 1): SearchResult | undefined {
+function verifiedHeadline(evidence: readonly { title: string; url: string; date: string | null; text?:string }[], limit = 1): SearchResult | undefined {
   const sources = evidence.filter(({title, date}) => date && Number.isFinite(Date.parse(date)) && title.length <= 100
     && !/[<>]|\[\[|\]\]|https?:\/\//i.test(title)).slice(0, limit)
-    .map(({title, url, date}) => ({title, url, date}));
+    .map(({title, url, date, text}) => reportSource(title, url, date!, text));
   if (!sources.length) return;
   const fmt = new Intl.DateTimeFormat('zh-CN', {month:'long', day:'numeric', timeZone:'Asia/Shanghai'});
   let previousDay = '';
@@ -177,6 +179,8 @@ async function executeSearchCore(query: string, signal: AbortSignal, createdAt: 
       })]);
     } finally { clearTimeout(timer); stop.abort(); startBackup(); }
   }
+  const index=comparisonIndex(query);
+  if(index) return compareIndexReports(index,signal,createdAt);
   const marketNews = marketNewsIntent(query);
   if (marketNews === 'today' || marketNews === 'recent') return domesticMarketNews(marketNews, signal, createdAt);
   if (cnMarket(query) === 'cn') {
@@ -347,7 +351,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   if (weatherRequest?.ambiguous) return empty('有好几个地方同名，可以加上省或市吗？');
   if (weatherRequest && !weatherRequest.request) return empty('你想查哪个城市的天气？');
   const marketNews = marketNewsIntent(query);
-  if (!weatherRequest && (!marketNews || marketNews === 'other-market') && !domesticBulletin(query) && !cctvNews.supports(query) && !searchKey && !cpaWebSearchEnabled) {
+  if (!comparisonIndex(query) && !cnMarket(query) && !weatherRequest && (!marketNews || marketNews === 'other-market') && !domesticBulletin(query) && !cctvNews.supports(query) && !searchKey && !cpaWebSearchEnabled) {
     return empty('目前可查央视国内新闻和航天动态，这个主题暂时没有可用的查询来源。');
   }
   // Temporary conversations (store=false) must never persist search queries into search.sqlite.
@@ -409,6 +413,7 @@ type Reply = {
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string): Promise<Reply> {
   let raw = messages.at(-1)!.content;
+  const priorReports=reports.take(room);
   const effectiveStore = store && !tempSessions.isTemporary(room);
   const currentNow = nowMs();
   const buildPrivacy = () => !effectiveStore ? {
@@ -546,6 +551,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     await onText(text);
     return { text, sources, tool, excluded: true, style:appliedStyle, delivery, privacy: buildPrivacy() };
   };
+  const reportReply=reports.answer(raw,priorReports);
+  if(reportReply) return direct(reportReply.text,'search',reportReply.sources);
   const bg=backgroundAction(raw);
   if(bg){
     if(bg.kind==='start'){
@@ -712,7 +719,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   const weatherRequest = weatherIntent(query);
   const automatic = currentFacts.some((pattern) => pattern.test(query)) && !/(?:故事|作文|虚构|编一个|写一首|翻译|模拟|假设|是什么意思|是什么原理)/u.test(query);
-  if (allowNetwork && (search || retry || marketReply || market || weatherRequest || marketNewsIntent(query) || domesticBulletin(query) || cctvNews.supports(query) || automatic)) {
+  if (allowNetwork && (search || retry || marketReply || market || weatherRequest || comparisonIndex(query) || marketNewsIntent(query) || domesticBulletin(query) || cctvNews.supports(query) || automatic)) {
     if (!effectiveTools[weatherRequest?'weather':'search']) return direct(weatherRequest?'私人后台已关闭天气查询。':'私人后台已关闭联网搜索。');
     const result = await querySearch(query, room, signal, onSearch, effectiveStore);
     if (weatherRequest?.target && !weatherRequest.request) remember(room, {weather: weatherRequest.target});
@@ -882,6 +889,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
       reply = { text, excluded:true, route:'model_unavailable', modelReceipt:error.receipt };
     }
     signal.throwIfAborted();
+    reports.record(room,reply);
     const effectiveStore = store && !tempSessions.isTemporary(room) && !reply.skipPersist;
     if (!effectiveStore && tagged !== undefined && !reply.skipPersist) {
       tempSessions.appendTempTurn(room, user.content, reply.text, nowMs());

@@ -2,7 +2,7 @@ import type {DatabaseSync} from 'node:sqlite';
 
 type Fact = {id:string;topic:string;value:string;sourceId?:string;speaker?:string;subject?:string;origin?:string;scopeLabel?:string};
 type Message = {id:string;role:string;text:string;at:number;session:string};
-type Source = {title:string;url:string};
+type Source = {title:string;url:string;date?:string|null;event_date?:string;published_at?:string;sampled_at?:string;quote?:string};
 
 export function publicSources(sources:readonly Source[]|undefined,redact:(value:unknown,max:number)=>string) {
   return (sources??[]).slice(0,12).flatMap(source=>{
@@ -12,7 +12,11 @@ export function publicSources(sources:readonly Source[]|undefined,redact:(value:
       // Provider URLs can contain signed tokens. Do not persist opaque, sensitive or access-bearing links.
       if ([...url.searchParams.keys()].some(k=>/token|apikey|api_key|sign|credential|password|secret|auth|^key$/i.test(k))) return [];
       url.hash='';
-      return [{title:redact(source.title,180),url:url.href}];
+      const dates=Object.fromEntries(['date','event_date','published_at','sampled_at'].flatMap(k=>{
+        const v=source[k as keyof Source];
+        return typeof v==='string' && /^20\d{2}-\d{2}-\d{2}(?:T[\d:.+-]+Z?)?$/.test(v) && Number.isFinite(Date.parse(v)) ? [[k,v]] : [];
+      }));
+      return [{title:redact(source.title,180),url:url.href,...dates,...(source.quote?{quote:redact(source.quote,180)}:{})}];
     } catch {return [];}
   });
 }

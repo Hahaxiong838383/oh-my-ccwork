@@ -136,5 +136,5 @@ export async function marketSnapshot(signal: AbortSignal, now = Date.now()): Pro
   const t=quotes.map(q=>q.stamp).sort()[0];
   const time=Number(t.slice(4,6))+'月'+Number(t.slice(6,8))+'日'+t.slice(8,10)+'点'+t.slice(10,12)+'分';
   const text='腾讯行情截至'+time+'，'+quotes.map(q=>q.name+q.value+'点，'+(q.change===0?'持平':(q.change>0?'涨':'跌')+Math.abs(q.change)+'%')).join('；')+'。';
-  return {text, sources: quotes.map(q=>({title:'腾讯行情 · '+q.name, url:'https://gu.qq.com/'+q.id+'/zs', date:q.date}))};
+  return {text, sources: quotes.map(q=>({title:'腾讯行情 · '+q.name, url:'https://gu.qq.com/'+q.id+'/zs', date:q.date,sampled_at:q.date}))};
 }
