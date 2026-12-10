@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {spokenClock,asksFirstContact,firstContactAnswer} from './personal-clock.ts';
+import {spokenClock,asksFirstContact,firstContactAnswer,parseQueryAndRemember,extractResolvedDate} from './personal-clock.ts';
 import {resolveClock,answerClock} from '../../../P003GameDemo20260513/apps/server/src/tools/clock-query.ts';
 
 test('口语日期保留地点和记忆指令，跨日按实际时区',()=>{
@@ -34,4 +34,26 @@ test('首次互动要有明确关系指代或本轮承接',()=>{
   assert.equal(asksFirstContact('我们认识的那个朋友开会是几号',[]),false);
   assert.match(firstContactAnswer(Date.parse('2025-02-01T17:00:00Z')),/2025年2月2日/);
   assert.match(firstContactAnswer(undefined),/没有可核实/);
+});
+test('scenario 11: 先查询再记下解析与跨日时区日期抽取',()=>{
+  const crossDay = Date.parse('2026-12-10T01:00:00Z'); // Beijing 12-10, New York 12-09
+  const parsed = parseQueryAndRemember('纽约今天几号，记作出差第一天');
+  assert.ok(parsed);
+  assert.equal(parsed.label, '出差第一天');
+  const clock = resolveClock(parsed.queryText);
+  assert.equal(clock?.kind, 'clock');
+  const nyAnswer = answerClock(clock!, crossDay);
+  assert.equal(extractResolvedDate(nyAnswer), '2026年12月9日');
+  const bjAnswer = answerClock(resolveClock('北京今天几号')!, crossDay);
+  assert.equal(extractResolvedDate(bjAnswer), '2026年12月10日');
+
+  assert.equal(parseQueryAndRemember('查一下纽约今天几号，把它记成出差第一天')?.label, '出差第一天');
+  assert.equal(parseQueryAndRemember('美国今天几号，记作出差第一天')?.queryText, '美国今天几号');
+  for (const neg of [
+    '纽约今天几号',
+    '如果纽约今天几号就记作出差第一天',
+    '他说纽约今天几号记作出差第一天',
+    '纽约今天几号，不要记作出差第一天',
+    '帮我记一下今天几号',
+  ]) assert.equal(parseQueryAndRemember(neg), undefined, neg);
 });

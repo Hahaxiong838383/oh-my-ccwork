@@ -104,3 +104,48 @@ test('private scoped style uses the existing owner store without a switch cooldo
     assert.equal(briefReplyLimit('tester','介绍一下月球',true),0);
   } finally {db.close();}
 });
+
+test('scenario 09: composite one-off brevity, slow speech rate, subtle motion, interruption clear, cross-room reset and long-term persistence', async () => {
+  const {resolvePersonalStyle: resolve, resolveDeliveryProfile, briefReplyLimit, clearPendingStyle} = await import(pathToFileURL(join(stage,'personal-style.ts')).href);
+  const db = new DatabaseSync(dbPath,{readOnly:true});
+  try {
+    resolve('tester', '以后恢复默认', true, [], 'room-reset');
+    // Inline composite one-off: “这次只说一两句，慢一点，表情收一点，为什么会有四季？”
+    const inline = resolve('tester', '这次只说一两句，慢一点，表情收一点，为什么会有四季？', true, [], 'room-09a');
+    assert.equal(inline?.temporary, true);
+    assert.equal(inline?.key, 'quiet');
+    assert.equal(inline?.speechRate, 'slow');
+    assert.equal(inline?.motionIntensity, 'subtle');
+    assert.equal(inline?.request, '为什么会有四季?');
+    const limit = briefReplyLimit('tester', inline!.request, true, inline);
+    assert.equal(limit, 2);
+    const profile = resolveDeliveryProfile('tester', true, inline, limit);
+    assert.deepEqual(profile, {scope:'once', style:'quiet', sentenceLimit:2, speechRate:'slow', motionIntensity:'subtle', preserveAvatarTheme:true});
+
+    // Cross-room reverts to defaults!
+    const nextRoomStyle = resolve('tester', '为什么会有四季？', true, [], 'room-09b');
+    assert.equal(nextRoomStyle, undefined);
+    const nextRoomProfile = resolveDeliveryProfile('tester', true, nextRoomStyle, briefReplyLimit('tester', '为什么会有四季？', true, nextRoomStyle));
+    assert.deepEqual(nextRoomProfile, {scope:'long_term', style:'default', sentenceLimit:0, speechRate:'normal', motionIntensity:'normal', preserveAvatarTheme:true});
+
+    // Standalone one-off cleared by interruption (clearPendingStyle)
+    const pre = resolve('tester', '这次只说一两句，慢一点，表情收一点', true, [], 'room-09c');
+    assert.match(pre!.reply!, /下一问/);
+    clearPendingStyle('tester', 'room-09c');
+    assert.equal(resolve('tester', '为什么会有四季？', true, [], 'room-09c'), undefined);
+
+    // Tiredness must not permanently mutate style/delivery
+    assert.equal(resolve('tester', '我今天很累，先听我讲', true, [], 'room-09d'), undefined);
+
+    // Long-term “以后都简短” persists across rooms
+    const lasting = resolve('tester', '以后都简短', true, [], 'room-09d');
+    assert.equal(lasting?.temporary, false);
+    assert.equal(lasting?.key, 'quiet');
+    assert.equal(briefReplyLimit('tester', '为什么会有四季？', true), 2);
+    const persistedProfile = resolveDeliveryProfile('tester', true, undefined, 2);
+    assert.equal(persistedProfile.scope, 'long_term');
+    assert.equal(persistedProfile.style, 'quiet');
+    assert.equal(persistedProfile.sentenceLimit, 2);
+    assert.equal(persistedProfile.preserveAvatarTheme, true);
+  } finally {db.close();}
+});

@@ -163,3 +163,65 @@ test('migration preserves the old suppression boundary exactly once while new un
     } finally {reopened.close();}
   } finally {close();}
 });
+
+test('scenario 07/08/11: third-party rejection, self-preference, fuzzy disambiguation by fact ID, late extraction tombstone, scoped expiry, and requestId idempotency',()=>{
+  const {a,db,conv,close,apply}=fixture();
+  try {
+    // Scenario 07: third-party must never become owner preference; self-asserted preference succeeds.
+    assert.equal(parseMemoryCommand('我朋友喜欢围棋'), undefined);
+    assert.equal(parseMemoryCommand('小说里的人物喜欢围棋'), undefined);
+    const selfCmd = parseMemoryCommand('我自己喜欢象棋');
+    assert.equal(selfCmd?.op, 'set');
+    a.apply(selfCmd!, 'room-a', '我自己喜欢象棋');
+    assert.equal(db.prepare("SELECT value FROM personal_memory_fact WHERE topic='象棋'").get()?.value, '喜欢');
+    const meta = db.prepare("SELECT speaker,subject FROM personal_memory_fact_meta WHERE topic='象棋'").get();
+    assert.deepEqual({...meta}, {speaker:'user', subject:'owner'});
+
+    // Scenario 08.1: two commitments -> vague “改周四” clarifies without mutating -> specify one updates only target by fact ID.
+    apply('记住，理发约定是周二');
+    apply('记住，吃饭约定是周三');
+    const haircutBefore = db.prepare("SELECT fact_id FROM personal_memory_fact_meta WHERE topic='理发约定'").get()!.fact_id;
+    const vague = a.resolveCommand('room-b', '改周四');
+    assert.equal(vague?.op, 'clarify');
+    assert.match(vague!.text, /理发约定/);
+    assert.match(vague!.text, /吃饭约定/);
+    assert.equal(db.prepare("SELECT value FROM personal_memory_fact WHERE topic='理发约定'").get()?.value, '周二');
+    assert.equal(db.prepare("SELECT value FROM personal_memory_fact WHERE topic='吃饭约定'").get()?.value, '周三');
+    const chosen = a.resolveCommand('room-b', '理发那个');
+    assert.equal(chosen?.op, 'set');
+    assert.equal(chosen?.targetFactId, haircutBefore);
+    a.apply(chosen!, 'room-b', '理发那个');
+    assert.equal(db.prepare("SELECT value FROM personal_memory_fact WHERE topic='理发约定'").get()?.value, '周四');
+    assert.equal(db.prepare("SELECT value FROM personal_memory_fact WHERE topic='吃饭约定'").get()?.value, '周三');
+    assert.equal(db.prepare("SELECT fact_id FROM personal_memory_fact_meta WHERE topic='理发约定'").get()?.fact_id, haircutBefore);
+
+    // Scenario 08.2: forget + late async extraction cannot resurrect old value.
+    apply('忘掉吃饭约定');
+    assert.equal(db.prepare("SELECT count(*) n FROM personal_memory_fact WHERE topic='吃饭约定'").get()?.n, 0);
+    // Simulate a late async extractor inserting an old row referencing an earlier turn timestamp.
+    conv.prepare("INSERT INTO conversation VALUES('late-turn','owner','room-b','user','吃饭约定是周三',100,0,0)").run();
+    db.prepare("INSERT INTO memory_item(id,account_id,type,content,subject,source,source_msg_id,created_at) VALUES('late-item','owner','event','吃饭约定是周三','owner','voice','late-turn',100)").run();
+    assert.ok(a.purgeTombstonedAfterExtraction() >= 1);
+    assert.equal(db.prepare("SELECT count(*) n FROM memory_item WHERE id='late-item'").get()?.n, 0);
+
+    // Scenario 08.3: scoped preference (“仅出差期间”) expires independently while long-term preference remains.
+    apply('记住，我喜欢喝绿茶');
+    apply('记住，仅出差期间我喜欢喝美式');
+    const tripMeta = db.prepare("SELECT scope_label,end_condition,scope_status FROM personal_memory_fact_meta WHERE topic='美式'").get();
+    assert.equal(tripMeta?.scope_label, '仅出差期间');
+    assert.equal(tripMeta?.scope_status, 'active');
+    const expireRes = a.apply(parseMemoryCommand('出差结束了')!, 'room-c', '出差结束了');
+    assert.match(expireRes, /停用/);
+    assert.equal(db.prepare("SELECT scope_status FROM personal_memory_fact_meta WHERE topic='美式'").get()?.scope_status, 'expired');
+    assert.equal(db.prepare("SELECT scope_status FROM personal_memory_fact_meta WHERE topic='绿茶'").get()?.scope_status, 'active');
+
+    // Scenario 11: requestId idempotency ensures retries write only once.
+    const r1 = a.applyWithReceipt({op:'set',facts:[{kind:'fact',topic:'出差第一天',value:'2026年12月9日',quote:'纽约今天几号，记作出差第一天'}]}, 'room-d', '纽约今天几号，记作出差第一天', undefined, null, {requestId:'req-11-ny'});
+    const r2 = a.applyWithReceipt({op:'set',facts:[{kind:'fact',topic:'出差第一天',value:'2026年12月9日',quote:'纽约今天几号，记作出差第一天'}]}, 'room-d', '纽约今天几号，记作出差第一天', undefined, null, {requestId:'req-11-ny'});
+    assert.equal(r1.idempotentReplay, false);
+    assert.equal(r2.idempotentReplay, true);
+    assert.equal(r2.replyId, r1.replyId);
+    assert.equal(db.prepare("SELECT count(*) n FROM personal_memory_fact WHERE topic='出差第一天'").get()?.n, 1);
+    assert.equal(db.prepare("SELECT count(*) n FROM memory_item WHERE content LIKE '%出差第一天%'").get()?.n, 1);
+  } finally {close();}
+});

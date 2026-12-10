@@ -85,3 +85,68 @@ test('recall checks the owner, role, quote and polarity of the original source f
     db.close();
   }
 });
+
+test('scenario 07 & 08: third-party rejection, provenance query ("你怎么知道"), and scoped expiry before/after deadline', async () => {
+  const { PersonalRecall } = await moduleUnderTest;
+  const data = join(stage, 'fixture-07-08');
+  mkdirSync(data);
+  const db = new DatabaseSync(join(data, 'profile.sqlite'));
+  const conv = new DatabaseSync(join(data, 'conversations.sqlite'));
+  const now = Date.parse('2026-12-10T01:00:00Z');
+  const expireAt = now + 3_600_000;
+  db.exec(`CREATE TABLE family_member(account_id TEXT, nickname TEXT, interests TEXT);
+    CREATE TABLE personal_memory_fact(account_id TEXT,kind TEXT,topic TEXT,value TEXT,source_quote TEXT,source_msg_id TEXT,updated_at INT);
+    CREATE TABLE personal_memory_fact_meta(account_id TEXT,kind TEXT,topic TEXT,fact_id TEXT,speaker TEXT,subject TEXT,scope_label TEXT,valid_from INT,valid_until INT,end_condition TEXT,scope_status TEXT);
+    CREATE TABLE memory_item(id TEXT,account_id TEXT,type TEXT,content TEXT,subject TEXT,source_quote TEXT,source_msg_id TEXT,status TEXT,created_at INT);
+    INSERT INTO family_member VALUES('owner','','[]');
+    INSERT INTO personal_memory_fact VALUES
+      ('owner','preference','象棋','喜欢','我自己喜欢象棋','m-chess',20),
+      ('owner','preference','围棋','喜欢','我朋友喜欢围棋','m-friend',10),
+      ('owner','preference','喝美式','喜欢','仅出差期间我喜欢喝美式','m-trip',30),
+      ('owner','preference','喝绿茶','喜欢','我喜欢喝绿茶','m-long',40);
+    INSERT INTO personal_memory_fact_meta VALUES
+      ('owner','preference','象棋','f-chess','user','owner','',20,NULL,'','active'),
+      ('owner','preference','围棋','f-go','user','friend','',10,NULL,'','active'),
+      ('owner','preference','喝美式','f-trip','user','owner','仅出差期间',30,${expireAt},'出差结束','active'),
+      ('owner','preference','喝绿茶','f-long','user','owner','',40,NULL,'','active');`);
+  conv.exec(`CREATE TABLE conversation(id TEXT,account_id TEXT,role TEXT,text TEXT,memory_excluded INT,ts INT);
+    INSERT INTO conversation VALUES
+      ('m-friend','owner','user','我朋友喜欢围棋。',0,10),
+      ('m-chess','owner','user','我自己喜欢象棋。',1,20),
+      ('m-trip','owner','user','仅出差期间我喜欢喝美式。',1,30),
+      ('m-long','owner','user','我喜欢喝绿茶。',1,40);`);
+  const recall = new PersonalRecall(data);
+  try {
+    // Scenario 07: friend's Go is excluded; owner's Chess is recalled; provenance returns exact quote; unknown returns 0 citations.
+    const usedLikes = new Map();
+    const likes = recall.answer('owner', '我喜欢什么？', true, usedLikes, {room:'room-2', now});
+    assert.match(likes!, /象棋/);
+    assert.doesNotMatch(likes!, /围棋/);
+    assert.ok([...usedLikes.values()].some(e => e.sourceMsgId === 'm-chess'));
+
+    const usedWhy = new Map();
+    const why = recall.answer('owner', '你怎么知道我喜欢象棋？', true, usedWhy, {room:'room-2', now});
+    assert.match(why!, /我自己喜欢象棋/);
+    assert.equal([...usedWhy.values()][0].sourceMsgId, 'm-chess');
+
+    const usedFollow = new Map();
+    const bareWhy = recall.answer('owner', '你怎么知道？', true, usedFollow, {room:'room-2', now});
+    assert.match(bareWhy!, /我自己喜欢象棋/);
+    assert.equal(usedFollow.size, 1);
+
+    const usedUnknown = new Map();
+    const unmentioned = recall.answer('owner', '你记得我喜欢冲浪吗？', true, usedUnknown, {room:'room-2', now});
+    assert.match(unmentioned!, /不记得/);
+    assert.equal(usedUnknown.size, 0);
+
+    // Scenario 08: scoped preference active before expiry, absent after expiry; long-term preference stays active at both times.
+    assert.match(recall.answer('owner', '我喜欢喝美式吗？', true, undefined, {room:'room-3', now: expireAt - 1000})!, /喝美式.*仅出差期间/);
+    assert.match(recall.answer('owner', '我喜欢喝绿茶吗？', true, undefined, {room:'room-3', now: expireAt - 1000})!, /喝绿茶/);
+    assert.match(recall.answer('owner', '我喜欢喝美式吗？', true, undefined, {room:'room-4', now: expireAt + 1000})!, /不记得/);
+    assert.match(recall.answer('owner', '我喜欢喝绿茶吗？', true, undefined, {room:'room-4', now: expireAt + 1000})!, /喝绿茶/);
+  } finally {
+    recall.close();
+    conv.close();
+    db.close();
+  }
+});
