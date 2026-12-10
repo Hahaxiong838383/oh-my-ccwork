@@ -22,7 +22,7 @@ import java.util.UUID;
 /**
  * 场景 23（含原 35）：本机系统通知提醒、周重复调度、订阅状态去重与勿扰处理。
  * - 回执严格区分 saved / scheduled_local / delivered / snoozed / cancelled / acknowledged / permission_denied / deferred_dnd；
- * - 使用 AlarmManager 精确/允许空闲唤醒闹钟，锁屏与飞行模式下仍可准点投递系统通知；
+ * - 使用 AlarmManager 提交本机闹钟，锁屏和离线时也可投递；缺少精确闹钟权限时系统可能延迟；
  * - 拒绝通知权限当场返回 permission_denied，绝不谎称已排入。
  */
 final class NightReminderManager {

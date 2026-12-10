@@ -51,6 +51,15 @@
     }
   }
 
+  function notificationStatus() {
+    const h = host();
+    return typeof h?.notificationPermissionStatus === 'function' ? safeJsonParse(h.notificationPermissionStatus(), {}) : null;
+  }
+
+  function reminderTimingNotice(status = notificationStatus()) {
+    return status?.exactAlarm === false ? '精确闹钟未开启，系统可能延迟提醒。' : '';
+  }
+
   function getReminders() {
     const h = host();
     if (h && typeof h.reminderList === 'function') {
@@ -172,6 +181,7 @@
     if (!panel || !trigger) return;
 
     let clockTimer = 0;
+    let renderedReminders;
     const calFeedback = get('calendar-feedback');
 
     function setClock() {
@@ -215,24 +225,28 @@
       if (hsVal) hsVal.textContent = Math.round((cfg.volumeCaps?.headset ?? 1) * 100) + '%';
     }
 
-    function renderReminders() {
+    function renderReminders(onlyIfChanged = false) {
+      const items = getReminders();
+      const st = notificationStatus();
+      const snapshot = JSON.stringify([items, st]);
+      if (onlyIfChanged && renderedReminders === snapshot) return;
+      renderedReminders = snapshot;
       const list = get('reminder-list');
       const permEl = get('reminder-perm-status');
-      const h = host();
       if (permEl) {
-        if (h && typeof h.notificationPermissionStatus === 'function') {
-          const st = safeJsonParse(h.notificationPermissionStatus(), {});
+        if (st) {
           if (get('watch-private-release')) get('watch-private-release').checked = !!st.watchRelease;
-          permEl.textContent = st.granted
+          const notifications = st.granted
             ? (st.dndActive ? '通知已开启（当前系统勿扰模式）' : '系统通知已开启，支持锁屏/离线触发')
             : '系统通知权限未开启，排入本机前请先允许通知';
+          const timing = reminderTimingNotice(st);
+          permEl.textContent = timing ? notifications + '。' + timing : notifications;
         } else {
           permEl.textContent = '浏览器预览模式（本机调度模拟）';
         }
       }
       if (!list) return;
       list.textContent = '';
-      const items = getReminders();
       if (!items.length) {
         const empty = document.createElement('li');
         empty.className = 'tools-meta';
@@ -360,7 +374,11 @@
         renderReminders();
         refreshCalendars();
         clearInterval(clockTimer);
-        clockTimer = setInterval(setClock, 1000);
+        clockTimer = setInterval(() => {
+          if (document.hidden) return;
+          setClock();
+          renderReminders(true);
+        }, 1000);
       } else {
         clearInterval(clockTimer);
         clockTimer = 0;
@@ -479,12 +497,16 @@
       }
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !panel.hidden) renderReminders();
+    });
     global.addEventListener('night-reminders-change', () => { if (!panel.hidden) renderReminders(); });
     global.addEventListener('night-config-change', () => { if (!panel.hidden) syncControls(); });
   }
 
   global.NightTools = {
     getReminders,
+    reminderTimingNotice,
     scheduleReminder,
     snoozeReminder,
     cancelReminder,

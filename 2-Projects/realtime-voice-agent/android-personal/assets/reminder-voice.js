@@ -35,7 +35,7 @@
       }
       const result=tools.scheduleReminder(spec);
       if (!result?.ok || result.status!=='scheduled_local') return reply(result?.message || '这次未收到本机排程确认，请打开日程查看。');
-      return reply(spec.title+'，'+(timer?spec.minutes+'分钟后':('每周'+week[1]+' '+spec.time+'，'+spec.timeZone))+'，已排入本机。');
+      return reply(spec.title+'，'+(timer?spec.minutes+'分钟后':('每周'+week[1]+' '+spec.time+'，'+spec.timeZone))+'，已排入本机。'+(tools.reminderTimingNotice?.() || ''));
     }
     const op=bareAck?'确认':edit[1];
     const target=bareAck?'':(edit[2]||'').trim();
@@ -53,7 +53,7 @@
     const item=matches[0];
     const result=op==='确认'?tools.ackReminder(item.id):op==='取消'?tools.cancelReminder(item.id):tools.snoozeReminder(item.id,5);
     if (!result?.ok) return reply(result?.message || '这次没有收到手机的操作回执。');
-    return reply(item.title+'，'+({确认:'已确认。',取消:'已取消。',延后:'已延后五分钟。'})[op]);
+    return reply(item.title+'，'+({确认:'已确认。',取消:'已取消。',延后:'已延后五分钟。'})[op]+(op==='延后'?(tools.reminderTimingNotice?.() || ''):''));
   }
   global.NightReminderVoice={handle};
 })(window);

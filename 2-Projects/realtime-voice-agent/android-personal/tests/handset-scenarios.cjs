@@ -48,6 +48,7 @@ async function setupPage(browser, initOpts = {}) {
       calendarOps: [],
       reminders: [],
       notifGranted: opts.notifGranted !== false,
+      exactAlarm: opts.exactAlarm !== false,
       micGranted: opts.micGranted !== false,
       visionEnabled: opts.visionEnabled !== false
     };
@@ -82,7 +83,7 @@ async function setupPage(browser, initOpts = {}) {
         const reply = window.__test.handoffClaims.length===1 ? {state:'releasing'} : {url:'wss://pa.hahaxiong.cc:8666',token:'fixture-token',room:'pv-successor'};
         queueMicrotask(() => window.Voice.onTicket(id,reply));
       },
-      notificationPermissionStatus: () => JSON.stringify({ granted: window.__test.notifGranted, dndActive: false, exactAlarm: true }),
+      notificationPermissionStatus: () => JSON.stringify({ granted: window.__test.notifGranted, dndActive: false, exactAlarm: window.__test.exactAlarm }),
       approxLocation(id){queueMicrotask(()=>window.Voice.onApproxLocation(id,window.__test.mapPoint||null));},
       reminderList: () => JSON.stringify(window.__test.reminders),
       reminderSchedule(raw) {
@@ -525,14 +526,17 @@ async function setupPage(browser, initOpts = {}) {
       const rpc=window.__room.rpcMethods.get('personal.reminder.voice.v1');
       const call=async(text,n)=>JSON.parse(await rpc({callerIdentity:window.__peer.identity,payload:JSON.stringify({text,turn:n,id:String(n).padStart(32,'0')})}));
       const start=test.reminders.length;
+      test.exactAlarm=false;
       const first=await call('两分钟后提醒我喝水',913);
       await call('两分钟后提醒我喝水',913);
       const created=test.reminders.at(-1);
+      test.exactAlarm=true;
       const delayed=await call('延后提醒喝水',914);
       const cancelled=await call('取消提醒喝水',915);
       return {first,delta:test.reminders.length-start,created,delayed,cancelled};
     });
-    assert.match(reminderRpc.first.text,/已排入本机/);
+    assert.match(reminderRpc.first.text,/已排入本机。精确闹钟未开启，系统可能延迟提醒/);
+    assert.doesNotMatch(reminderRpc.delayed.text,/系统可能延迟/);
     assert.equal(reminderRpc.delta,1);
     assert.match(reminderRpc.delayed.text,/已延后五分钟/);
     assert.match(reminderRpc.cancelled.text,/已取消/);
@@ -581,6 +585,35 @@ async function setupPage(browser, initOpts = {}) {
     await t2.page.locator('#reminder-title').fill('两分钟喝水');
     await t2.page.locator('#btn-reminder-add').click();
     assert.ok((await t2.page.locator('#reminder-perm-status').textContent()).includes('未开启系统通知权限'), 'Scenario 23: denied notification permission reported immediately');
+    await t2.page.evaluate(() => {window.__test.notifGranted=true;});
+    await t2.page.locator('#btn-reminder-add').click();
+    const badge = t2.page.locator('#reminder-list .tools-badge');
+    assert.equal(await badge.textContent(),'已排到本机');
+    // The receiver changes local storage while this same open panel is behind the lock screen.
+    await t2.page.evaluate(() => {
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>window.__test.background===true});
+      window.__test.background=true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.__test.exactAlarm=false;
+      window.__test.reminders[0].status='delivered';
+      window.__test.reminders[0].triggerAtMs=Date.now()-90000;
+    });
+    const wakeState = await t2.page.evaluate(() => {
+      window.__test.background=false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      return [document.querySelector('#reminder-list .tools-badge')?.textContent,document.querySelector('#reminder-perm-status').textContent];
+    });
+    assert.equal(wakeState[0],'已投递','resuming the still-open panel reads the offline native delivery');
+    assert.match(wakeState[1],/精确闹钟未开启，系统可能延迟提醒/);
+    await t2.page.evaluate(() => {
+      window.__test.exactAlarm=true;
+      window.__test.reminders[0].status='scheduled_local';
+    });
+    await badge.filter({hasText:'已排到本机'}).waitFor({timeout:5000});
+    assert.doesNotMatch(await t2.page.locator('#reminder-perm-status').textContent(),/系统可能延迟/);
+    await t2.page.evaluate(() => {window.__test.reminders[0].status='delivered';});
+    await badge.filter({hasText:'已投递'}).waitFor({timeout:5000});
+    await t2.page.evaluate(() => {delete document.hidden;});
     await t2.page.locator('#tools-close').click();
 
     // Open both cloud entry points while truly offline. Neither should acquire
