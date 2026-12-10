@@ -1,6 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite';
 
-type Fact = {id:string;topic:string;value:string;sourceId?:string};
+type Fact = {id:string;topic:string;value:string;sourceId?:string;speaker?:string;subject?:string;origin?:string;scopeLabel?:string};
 type Message = {id:string;role:string;text:string;at:number;session:string};
 type Source = {title:string;url:string};
 
@@ -46,7 +46,13 @@ export function readWhitebox(db:DatabaseSync,search:DatabaseSync,owner:string,ro
   }
 
   const byId=new Map(facts.map(f=>[f.id,f]));
-  const factView=(f:Fact)=>({id:f.id,topic:f.topic,value:f.value,source:message(f.sourceId)});
+  const factView=(f:Fact)=>({
+    id:f.id,topic:f.topic,value:f.value,source:message(f.sourceId),
+    ...(f.speaker?{speaker:f.speaker}:{}),
+    ...(f.subject?{subject:f.subject}:{}),
+    ...(f.origin?{origin:f.origin}:{}),
+    ...(f.scopeLabel?{scopeLabel:f.scopeLabel}:{}),
+  });
   const toolFor=search.prepare(`SELECT id,at,tool,outcome,source_count AS sourceCount,turn_ms AS turnMs,sources_json
     FROM personal_tool_result WHERE account_id=? AND session_id=? AND reply_id=? AND at>=? LIMIT 1`);
   const retentionStart=Date.now()-7*86400000;

@@ -10,6 +10,8 @@ import {bodyLimit} from 'hono/body-limit';
 import {z} from 'zod';
 import {PersonalMemoryActions, parseMemoryCommand} from './memory-actions.js';
 import {PersonalRecall,evidenceId} from './memory-recall.js';
+import {PRIVACY_BOUNDARIES, TurnDeletionService} from './privacy-controls.js';
+import {PersonalListsStore, PersonalNotesStore} from './notes-lists.js';
 import {TRAIT_DIMS, TRAIT_LABELS, traitStore} from './p003/trait-store.js';
 import {memoryItemStore} from './p003/memory-item-store.js';
 import {extractionTarget} from './providers.js';
@@ -42,19 +44,26 @@ function validate<T>(schema:z.ZodType<T,any,any>,raw:unknown):T {
 const memoryFields = z.object({kind:z.enum(['fact','preference','name']),topic:z.string().trim().min(1).max(50),value:z.string().trim().min(1).max(50)}).strict();
 type MemoryFields = z.infer<typeof memoryFields>;
 type State = 'verified'|'pending'|'inactive';
-type MemoryRow = {id:string;kind:string;topic:string;value:string;source:string;updatedAt:number|null;manageable:boolean;editable:boolean;state:State;canApprove:boolean;canResolve:boolean;itemId?:string;sourceId?:string;disposition?:string;proposed?:MemoryFields;conflict?:MemoryFields & {id:string}};
+type MemoryRow = {id:string;factId?:string;kind:string;topic:string;value:string;source:string;updatedAt:number|null;manageable:boolean;editable:boolean;state:State;canApprove:boolean;canResolve:boolean;itemId?:string;sourceId?:string;disposition?:string;proposed?:MemoryFields;conflict?:MemoryFields & {id:string};speaker?:string;subject?:string;origin?:string;scopeLabel?:string;validFrom?:number|null;validUntil?:number|null;endCondition?:string;scopeStatus?:string};
 type GrowthRow = {id:string;at:number;module:string;dimension:string;from:string;to:string;reason:string;rule:string;quote:string;replyId:string|null;feedbackId:string|null;example:string|null;question:string|null;revokedAt:number|null;rowNumber:number};
 
 export class OwnerConsole {
   private readonly db: DatabaseSync;
   private readonly searchlog: DatabaseSync;
+  private readonly turnDeletion: TurnDeletionService;
+  private readonly notes: PersonalNotesStore;
+  private readonly lists: PersonalListsStore;
   private lastSnapshot='';
   cuePhrases() {return prewarmPhrases(readSceneLibrary(this.db,this.owner));}
-  constructor(private readonly dir:string, private readonly owner:string, private readonly memory:PersonalMemoryActions, private readonly recall:PersonalRecall) {
+  constructor(private readonly dir:string, private readonly owner:string, private readonly memory:PersonalMemoryActions, private readonly recall:PersonalRecall,
+    stores?:{notes?:PersonalNotesStore;lists?:PersonalListsStore;turnDeletion?:TurnDeletionService}) {
     this.db=new DatabaseSync(join(dir,'profile.sqlite'));
     this.db.exec('PRAGMA busy_timeout=3000');
     this.db.prepare('ATTACH DATABASE ? AS transcripts').run(join(dir,'conversations.sqlite'));
     this.searchlog = new DatabaseSync(join(dir,'search.sqlite'));
+    this.turnDeletion = stores?.turnDeletion ?? new TurnDeletionService(dir, owner);
+    this.notes = stores?.notes ?? new PersonalNotesStore(dir, owner);
+    this.lists = stores?.lists ?? new PersonalListsStore(dir, owner);
     this.searchlog.exec(`PRAGMA busy_timeout=3000;
       CREATE TABLE IF NOT EXISTS personal_tool_result(id INTEGER PRIMARY KEY,account_id TEXT NOT NULL,at INTEGER NOT NULL,
       tool TEXT NOT NULL,outcome TEXT NOT NULL,source_count INTEGER,turn_ms INTEGER NOT NULL);
@@ -109,9 +118,11 @@ export class OwnerConsole {
     for (const e of entries) {
       if (e.id) verifiedIds.add(e.id);
       const editable=['fact','name','preference'].includes(e.kind) && safe(e.value)===e.value && safe(e.topic)===e.topic;
-      rows.push({id:evidenceId(e),state:'verified',canApprove:false,canResolve:!!e.id && ['promise','assistant-promise'].includes(e.kind),sourceId:e.sourceMsgId,
+      rows.push({id:evidenceId(e),factId:e.factId,state:'verified',canApprove:false,canResolve:!!e.id && ['promise','assistant-promise'].includes(e.kind),sourceId:e.sourceMsgId,
         kind:e.kind,topic:safe(e.topic),value:safe(e.value),source:safe(e.quote),updatedAt:e.updatedAt??null,
-        manageable:editable||!!e.id,editable,itemId:e.id});
+        manageable:editable||!!e.id,editable,itemId:e.id,
+        speaker:e.speaker??'user',subject:e.subject??'owner',origin:e.origin??'owner_quote',
+        scopeLabel:e.scopeLabel,validFrom:e.validFrom??null,validUntil:e.validUntil??null,endCondition:e.endCondition,scopeStatus:e.scopeStatus??'active'});
     }
     const knownTopics = new Set(entries.map(row=>JSON.stringify([row.kind,row.topic])));
     const saved = this.db.prepare('SELECT kind,topic,value,updated_at,source_msg_id FROM personal_memory_fact WHERE account_id=?').all(this.owner);
@@ -143,7 +154,8 @@ export class OwnerConsole {
       rows.push({id:sha('item:'+id).toString('hex'),kind:String(r.type),topic:active?'待核验条目':'历史条目',value:safe(r.content),
         source:active?'未达到语音召回的证据要求':'已从在用记忆移出',updatedAt:Number(r.created_at),manageable:active,
         editable:false,itemId:id,sourceId:String(r.source_msg_id??''),state:active?'pending':'inactive',disposition,
-        proposed,conflict,canApprove:active && safe(r.content)===r.content,canResolve:active && r.type==='promise'});
+        proposed,conflict,canApprove:active && safe(r.content)===r.content,canResolve:active && r.type==='promise',
+        speaker:r.role==='assistant'?'assistant':'user',subject:'owner',origin:'model_summary'});
     }
     return rows.sort((a,b)=>(b.updatedAt??0)-(a.updatedAt??0)||a.id.localeCompare(b.id));
   }
@@ -203,6 +215,7 @@ export class OwnerConsole {
     if (row.revokedAt) return '已经撤销';
     if (!row.replyId || !row.feedbackId) return '历史观察记录';
     if (row.rule==='explicit_style_feedback') return row.example===null?'样例已移除':'';
+    if (row.rule==='explicit_content_disagreement') return '';
     if (row.rule!=='explicit_story_feedback' || row.dimension!==TRAIT_LABELS.storytelling) return '观察记录';
     // Removing an old delta after a newer setting changed the same dimension would undo the wrong decision.
     const next=this.db.prepare("SELECT 1 FROM growth_event WHERE account_id=? AND module='trait' AND dimension=? AND rowid>? LIMIT 1").get(this.owner,row.dimension,row.rowNumber);
@@ -218,7 +231,9 @@ export class OwnerConsole {
         if (reason) throw new ConsoleError(409,reason);
         const ts=Date.now();
         if (row.rule==='explicit_style_feedback') this.db.prepare('DELETE FROM style_pool WHERE account_id=? AND id=?').run(this.owner,id);
-        else {
+        else if (row.rule==='explicit_content_disagreement') {
+          // Only mark this content-stance feedback revoked; do not touch style or trait state.
+        } else {
           this.db.prepare('UPDATE trait_state SET storytelling=?,updated_at=? WHERE account_id=?').run(Number(row.from),ts,this.owner);
           this.db.prepare(`INSERT INTO growth_event(id,account_id,ts,module,dimension,from_val,to_val,rule,theory,note)
             VALUES(?,?,?,'trait',?,?,?,'rollback','setpoint','主人在私人后台撤销这次特质变化')`).run(randomUUID(),this.owner,ts,row.dimension,row.to,row.from);
@@ -234,7 +249,7 @@ export class OwnerConsole {
     return Number(this.db.prepare('SELECT COUNT(*) AS n FROM growth_event WHERE account_id=?').get(this.owner)?.n ?? 0);
   }
   recordTool(tool:string,sources:readonly {title:string;url:string}[]|undefined,turnMs:number,room:string,replyId:string|null) {
-    if (!['clock','weather','search','search_cancel','memory','memory_action','style','capabilities'].includes(tool)) return;
+    if (!['clock','weather','search','search_cancel','memory','memory_action','style','capabilities','notes','lists','privacy'].includes(tool)) return;
     const now=Date.now();
     this.searchlog.exec('BEGIN IMMEDIATE');
     try {
@@ -291,7 +306,7 @@ export class OwnerConsole {
       const {offset,limit}=validate(page,c.req.query());
       const room=validate(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),c.req.param('room'));
       // Only current, grounded facts are exposed from immutable usage identifiers.
-      const facts=this.recall.evidence(this.owner).map(e=>({id:evidenceId(e),topic:safe(e.topic),value:safe(e.value),sourceId:e.sourceMsgId}));
+      const facts=this.recall.evidence(this.owner).map(e=>({id:evidenceId(e),topic:safe(e.topic),value:safe(e.value),sourceId:e.sourceMsgId,speaker:e.speaker,subject:e.subject,origin:e.origin,scopeLabel:e.scopeLabel}));
       const result=readWhitebox(this.db,this.searchlog,this.owner,room,offset,limit,facts,safe);
       if(!result) throw missing();
       return c.json(result);
@@ -364,6 +379,123 @@ export class OwnerConsole {
       const edit=c.req.method==='PUT';
       const input=validate(z.object({expected,value:edit?z.string().trim().min(1).max(50):z.undefined()}).strict(),body);
       await serialize(()=>this.changeMemory(c.req.param('id')!,input.expected,input.value));return c.json({ok:true});
+    });
+    routes.put('/memories/:id/scope',async c=>{
+      const input=validate(z.object({
+        scopeLabel:z.string().trim().max(40).optional(),
+        validFrom:z.number().int().nullable().optional(),
+        validUntil:z.number().int().nullable().optional(),
+        endCondition:z.string().trim().max(60).optional(),
+        scopeStatus:z.enum(['active','expired']).optional(),
+      }).strict(),await c.req.json().catch(()=>null));
+      await serialize(()=>{
+        const row=this.memories(true).find(r=>r.id===c.req.param('id') || r.factId===c.req.param('id'));
+        if(!row?.factId) throw missing();
+        if(!this.memory.setFactScope(row.factId,input)) throw missing();
+      });
+      return c.json({ok:true});
+    });
+    routes.get('/privacy-boundaries',c=>c.json({externalSearchEnabled:this.tools().search,...PRIVACY_BOUNDARIES}));
+    routes.get('/turns/:id/delete-preview',c=>{
+      const id=validate(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),c.req.param('id'));
+      const preview=this.turnDeletion.preview(id,(v,max=180)=>safe(v,max));
+      if(!preview) throw missing();
+      return c.json(preview);
+    });
+    routes.delete('/turns/:id',async c=>{
+      const id=validate(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),c.req.param('id'));
+      const body=await c.req.json().catch(()=>null);
+      validate(z.object({confirm:z.literal(true)}).strict(),body);
+      const receipt=await serialize(()=>this.turnDeletion.deleteTurn(id));
+      if(!receipt) throw missing();
+      return c.json(receipt);
+    });
+    // Scenario 21: Dictated drafts & saved notes (stored separately from preferences)
+    routes.get('/notes',c=>{
+      const q=c.req.query('q');
+      const items=this.notes.listNotes(q);
+      return c.json({total:items.length,items});
+    });
+    routes.delete('/notes/:id',async c=>{
+      const ok=await serialize(()=>this.notes.deleteNote(c.req.param('id')));
+      if(!ok) throw missing();
+      return c.json({ok:true});
+    });
+    routes.get('/note-drafts',c=>{
+      const status=c.req.query('status');
+      const valid=status?validate(z.enum(['draft','saved','cancelled']),status):undefined;
+      const items=this.notes.listDrafts(valid);
+      return c.json({total:items.length,items});
+    });
+    routes.post('/note-drafts',async c=>{
+      const input=validate(z.object({
+        sessionId:z.string().min(1).max(128),
+        sourceQuote:z.string().trim().min(1).max(2000),
+        items:z.array(z.string().trim().min(1).max(300)).min(1).max(20),
+        title:z.string().trim().min(1).max(60).optional(),
+        sourceMsgIds:z.array(z.string().min(1).max(128)).max(20).optional(),
+      }).strict(),await c.req.json().catch(()=>null));
+      const draft=await serialize(()=>this.notes.createDraft(input.sessionId,input.sourceQuote,input.items,input.sourceMsgIds??[],input.title));
+      return c.json({draft});
+    });
+    routes.put('/note-drafts/:id',async c=>{
+      const input=validate(z.object({
+        title:z.string().trim().min(1).max(60).optional(),
+        items:z.array(z.string().trim().min(1).max(300)).min(1).max(20).optional(),
+      }).strict(),await c.req.json().catch(()=>null));
+      const draft=await serialize(()=>this.notes.updateDraft(c.req.param('id'),input));
+      if(!draft) throw missing();
+      return c.json({draft});
+    });
+    routes.post('/note-drafts/:id/save',async c=>{
+      const note=await serialize(()=>this.notes.saveDraft(c.req.param('id')));
+      if(!note) throw missing();
+      return c.json({note});
+    });
+    routes.post('/note-drafts/:id/cancel',async c=>{
+      const ok=await serialize(()=>this.notes.cancelDraft(c.req.param('id')));
+      if(!ok) throw missing();
+      return c.json({ok:true});
+    });
+    // Scenario 22: Lists, duplicate-name items, idempotent mutations, targeted undo
+    routes.get('/lists',c=>{
+      const items=this.lists.listAll();
+      return c.json({total:items.length,items});
+    });
+    routes.post('/lists',async c=>{
+      const input=validate(z.object({
+        name:z.string().trim().min(1).max(40),
+        label:z.string().trim().max(40).optional(),
+        requestId:z.string().trim().min(1).max(128).optional(),
+      }).strict(),await c.req.json().catch(()=>null));
+      return c.json(await serialize(()=>this.lists.createList(input.name,input.label??'',input.requestId)));
+    });
+    routes.post('/lists/:id/items',async c=>{
+      const input=validate(z.object({
+        items:z.array(z.string().trim().min(1).max(60)).min(1).max(30),
+        requestId:z.string().trim().min(1).max(128).optional(),
+      }).strict(),await c.req.json().catch(()=>null));
+      try {return c.json(await serialize(()=>this.lists.addItems(c.req.param('id'),input.items,input.requestId)));}
+      catch(e){if(e instanceof Error && e.message==='list_not_found') throw missing();throw e;}
+    });
+    routes.put('/lists/:id/items/:itemId',async c=>{
+      const input=validate(z.object({
+        text:z.string().trim().min(1).max(60),
+        requestId:z.string().trim().min(1).max(128).optional(),
+      }).strict(),await c.req.json().catch(()=>null));
+      try {return c.json(await serialize(()=>this.lists.replaceItemById(c.req.param('id'),c.req.param('itemId'),input.text,input.requestId)));}
+      catch(e){if(e instanceof Error && ['list_not_found','item_not_found'].includes(e.message)) throw missing();throw e;}
+    });
+    routes.delete('/lists/:id/items/:itemId',async c=>{
+      const body=await c.req.json().catch(()=>({}));
+      const input=validate(z.object({requestId:z.string().trim().min(1).max(128).optional()}).strict(),body??{});
+      try {return c.json(await serialize(()=>this.lists.deleteItemById(c.req.param('id'),c.req.param('itemId'),input.requestId)));}
+      catch(e){if(e instanceof Error && ['list_not_found','item_not_found'].includes(e.message)) throw missing();throw e;}
+    });
+    routes.post('/lists/:id/ops/:opId/undo',async c=>{
+      const res=await serialize(()=>this.lists.undoOp(c.req.param('id'),c.req.param('opId')));
+      if(!res.ok) throw missing();
+      return c.json(res);
     });
     routes.get('/growth',c=>{
       const {limit,offset}=validate(page,c.req.query());
