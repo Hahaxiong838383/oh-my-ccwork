@@ -19,7 +19,7 @@ import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './per
 import { PersonalHome } from './personal-home.js';
 import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import { parseHanziQuery } from './hanzi-dict.js';
-import { PrivateDialogue, type DialogueTurnMetadata } from './private-dialogue.js';
+import { PrivateDialogue, startsNewTopic, type DialogueTurnMetadata } from './private-dialogue.js';
 import type {PlaceWeatherRequest} from './p003/tools/baidu-weather.js';
 import { chatCompletion, chatDeltas, cpaWebSearch, cpaWebSearchEnabled, searchFetch, type TextTurn } from './upstream.js';
 
@@ -160,7 +160,8 @@ function verifiedHeadline(evidence: readonly { title: string; url: string; date:
 }
 async function executeSearchCore(query: string, signal: AbortSignal, createdAt: number, deadline: number, room?: string): Promise<SearchResult> {
   const intent = weatherIntent(query);
-  const searchAllowed = admin.tools().search && (!room || !tempSessions.isExternalSearchBlocked(room));
+  if(room && tempSessions.isExternalSearchBlocked(room)) throw new Error('external_search_blocked');
+  const searchAllowed = admin.tools().search;
   if (!(intent ? admin.tools().weather : searchAllowed)) throw new Error('tool_disabled');
   const target = intent?.request;
   if (target) {
@@ -342,6 +343,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
     query = validateQuery(publicMarketNewsQuery(query));
   }
   catch { return empty('这条查询不能直接发到网上，可以换一个不含个人信息的公开问题。'); }
+  if(tempSessions.isExternalSearchBlocked(room)) return empty('本通已关闭外部查询。');
   const weatherRequest = weatherIntent(query);
   const searchAllowed = admin.tools().search && !tempSessions.isExternalSearchBlocked(room);
   if (!(weatherRequest ? admin.tools().weather : searchAllowed)) {
@@ -414,6 +416,13 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string): Promise<Reply> {
   let raw = messages.at(-1)!.content;
   const priorReports=reports.take(room);
+  if(startsNewTopic(raw)){
+    memory.clearRoomPending(room);
+    listsStore.clearRoomState(room);
+    tempSessions.consumePendingDelete(room,nowMs());
+    clearPendingStyle(owner.accountId,room);
+    followups.delete(room);
+  }
   const effectiveStore = store && !tempSessions.isTemporary(room);
   const currentNow = nowMs();
   const buildPrivacy = () => !effectiveStore ? {
@@ -502,7 +511,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     tools: admin.tools(), now:currentNow, allowNetwork: !noWeb.test(text) && !tempSessions.isExternalSearchBlocked(room),
     callbacks:{runWeather:(req:PlaceWeatherRequest,sig:AbortSignal)=>{
       const metric={current:'实时天气',aqi:'空气质量',forecast:'天气'}[req.metric];
-      return querySearch(req.place+['今天','明天','后天'][req.day_offset]+metric,room,sig,onSearch);
+      return querySearch(req.place+['今天','明天','后天'][req.day_offset]+metric,room,sig,onSearch,effectiveStore);
     }},
   });
   const fromDialogue=(out:Extract<NonNullable<Awaited<ReturnType<typeof runDialogue>>>,{handled:true}>):Reply=>({
@@ -569,7 +578,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   const doc=documents.answer(room,raw);
   if(doc) return {...await direct(doc.text,'document'),document:doc.citation ?? (doc.cleared ? {cleared:true} : undefined)};
-  const homeReply=await home.handle(room,raw,signal);
+  const homeReply=await home.handle(room,raw,signal,requestId);
   if (homeReply) return {...await direct(homeReply.text,'home'),operation:{verified:homeReply.verified,transaction:homeReply.transaction}};
   if (/^(?:(?:请问|小可)[，, ]*)?(?:刚才|上(?:一|个)?(?:轮|次|句)|刚刚).{0,12}(?:(?:用|是|走|调).{0,5}(?:哪|什么).{0,4}(?:版|型号|模型)|查过资料|用过工具)/u.test(raw)) {
     const last=effectiveStore ? memory.lastRoute(room) : null;

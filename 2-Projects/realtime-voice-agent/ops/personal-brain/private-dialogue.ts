@@ -250,6 +250,10 @@ const TOPIC_SWITCH_RE =
 const PICK_TOPIC_RE =
   /^(?:小可[，,\s]*)?(?:那)?你(?:来)?(?:挑个话题|选个话题|找个话题|定个话题)(?:吧|呗|啊|呀)?[。！？!?.\s]*$/u;
 
+export function startsNewTopic(text:string):boolean {
+  return TOPIC_SWITCH_RE.test(text.trim()) || PICK_TOPIC_RE.test(text.trim());
+}
+
 const WAIT_MORE_ON_RE =
   /^(?:小可[，,\s]*)?(?:请|麻烦|以后|先)?(?:多等我一下|多等一下|等我说完(?:再说|再答|再回答)?|别抢答[，,\s]*多等我一下|说话慢[，,\s]*多等我一下)(?:吧|好吗|行吗|可以吗)?[。！？!?.\s]*$/u;
 
