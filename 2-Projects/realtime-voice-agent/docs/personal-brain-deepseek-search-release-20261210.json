@@ -142,5 +142,40 @@
     },
     "qaCredentialRevoked": true,
     "physicalS24Tested": false
-  }
+  },
+  "followUpChecks": [
+    {
+      "brainSource": "1ff933fb91b745a5351bbd64c673c652abce564d",
+      "bundleSha256": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457",
+      "client": "Private public /talk/ in Chromium; search questions sent in this call via text",
+      "result": "Both answers identified Markdown, with the original guide URL present in the Worker metadata and the rendered citation.",
+      "questions": [
+        "帮我查一下 DeepSeek 官方网页抓取接口返回哪种格式的正文，优先看官方文档",
+        "读一下这个网页，Fetch 接口返回什么格式的正文？ https://api-docs.deepseek.com/zh-cn/guides/search/"
+      ],
+      "toolWindows": [
+        {
+          "label": "guide via query",
+          "startUtc": "2026-12-10T18:03:36.948Z",
+          "endUtc": "2026-12-10T18:03:38.500Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "guide via URL",
+          "startUtc": "2026-12-10T18:03:38.500Z",
+          "endUtc": "2026-12-10T18:03:40.340Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        }
+      ],
+      "windowAttribution": "Aggregate per-event counters in separate consecutive request windows. Worker metadata and visible citations verified in the test room.",
+      "isolatedRegression": "Current deployed bundle with fixture provider passed search, direct link, previous citation, background delivery, offline/private URLs and empty evidence.",
+      "physicalS24Tested": false,
+      "temporaryRoomRetired": true,
+      "qaCredentialRevoked": true
+    }
+  ]
 }
