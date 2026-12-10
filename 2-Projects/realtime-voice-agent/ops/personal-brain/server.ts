@@ -180,9 +180,10 @@ function verifiedHeadline(evidence: readonly { title: string; url: string; date:
   }).join('');
   return { text, sources };
 }
-async function officialAnswer(query:string,key:string,signal:AbortSignal,url?:string):Promise<SearchResult> {
-  const executor=new SearchExecutor({grounding:true,domains:[],apiKey:key,fetch:searchFetch,
-    evidenceProvider:(question,deadline)=>officialEvidence(question,key,deadline,report,url)});
+async function officialAnswer(query:string,key:string,signal:AbortSignal,url?:string,previous=''):Promise<SearchResult> {
+  const executor=new SearchExecutor({grounding:true,domains:[],apiKey:key,fetch:searchFetch,priorPublicAnswer:previous,
+    evidenceProvider:(question,deadline)=>officialEvidence(question,key,deadline,report,url),
+    validationAudit: event => report('deepseek_answer_'+event.phase+'_'+event.codes.join('_'))});
   return executor.run(query,signal,persona);
 }
 
@@ -445,7 +446,7 @@ type Reply = {
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string, onDelivery?:(profile:DeliveryProfile, translation?:{source:string;translated:string})=>Promise<void>): Promise<Reply> {
   let raw = messages.at(-1)!.content;
-  const priorReports=reports.take(room);
+  const {sources:priorReports,text:priorPublicAnswer}=reports.take(room);
   const previousWord=takeWordCandidate(room);
   if(startsNewTopic(raw)){
     messageDrafts.cancel(room);
@@ -627,7 +628,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     if(!key)return direct('私人后台还没有可用于读取网页的 DeepSeek 配置。','search');
     onSearch?.();
     try {
-      const result=await officialAnswer(question,key,signal,url);
+      const result=await officialAnswer(question,key,signal,url,link.kind==='source'?priorPublicAnswer:'');
       return direct(result.sources.length?result.text:'这篇网页的正文里没有足够依据回答这个问题。','search',result.sources);
     }catch{
       signal.throwIfAborted();
@@ -972,7 +973,7 @@ app.post('/v1/background',bodyLimit({maxSize:1024}),async c=>{
   }
   if(input?.op==='disconnect'){background.disconnect(room,input.worker);return c.json({ok:true});}
   if(input?.op==='receipt' && ['completed','interrupted','unheard','deferred'].includes(input.outcome))
-    return c.json({ok:background.receipt(room,input.id,input.token,input.outcome, result=>reports.record(room,{tool:'search',sources:result.sources}))});
+    return c.json({ok:background.receipt(room,input.id,input.token,input.outcome, result=>reports.record(room,{tool:'search',text:result.text,sources:result.sources}))});
   return c.json({error:'invalid_request'},400);
 });
 app.put('/v1/document',bodyLimit({maxSize:1_500_000}),async c=>{

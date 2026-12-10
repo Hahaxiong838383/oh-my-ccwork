@@ -36,17 +36,17 @@ export function reportSource(title:string,url:string,published:string,body?:stri
 const displayDate=(v:string)=>v.slice(0,10).replace(/^(\d{4})-(\d{2})-(\d{2})$/u,(_,y,m,d)=>y+'年'+Number(m)+'月'+Number(d)+'日');
 
 export class ReportFollowups {
-  private rooms=new Map<string,{at:number,sources:OriginalSource[]}>();
-  record(room:string,result:{tool?:string;sources?:OriginalSource[]}) {
+  private rooms=new Map<string,{at:number,sources:OriginalSource[],text:string}>();
+  record(room:string,result:{tool?:string;sources?:OriginalSource[],text?:string}) {
     this.rooms.delete(room);
     if(result.tool!=='search' || !result.sources?.length) return;
     if(this.rooms.size>=128) this.rooms.delete(this.rooms.keys().next().value!);
-    this.rooms.set(room,{at:Date.now(),sources:result.sources.slice(0,5)});
+    this.rooms.set(room,{at:Date.now(),sources:result.sources.slice(0,5),text:result.text?.slice(0,300)??''});
   }
   take(room:string) {
     const entry=this.rooms.get(room);
     this.rooms.delete(room);
-    return entry && Date.now()-entry.at<180_000 ? entry.sources : [];
+    return entry && Date.now()-entry.at<180_000 ? entry : {sources:[],text:''};
   }
   answer(raw:string,sources:OriginalSource[]):SearchResult|undefined {
     const q=raw.replace(/[，。？！,.!?\s]/gu,'');

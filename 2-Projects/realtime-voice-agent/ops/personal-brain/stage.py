@@ -210,9 +210,19 @@ before = "type Options = { toolAudit?"
 evidence = "      const evidence=await this.news.run(query,signal);"
 if text.count(before) != 1 or text.count(evidence) != 1:
     raise SystemExit('P003 verified public evidence hook moved')
-text = text.replace(before, "type Options = { evidenceProvider?:(query:string,signal:AbortSignal)=>Promise<Evidence[]>; onCctvEvidence?:(evidence:readonly Evidence[])=>void; toolAudit?")
+text = text.replace(before, "type Options = { priorPublicAnswer?:string; evidenceProvider?:(query:string,signal:AbortSignal)=>Promise<Evidence[]>; onCctvEvidence?:(evidence:readonly Evidence[])=>void; toolAudit?")
 search_call = "this.searchInner(query, signal)"
 if text.count(search_call) != 1:
     raise SystemExit('P003 search entry moved')
 text = text.replace(search_call, "this.opts.evidenceProvider ? this.opts.evidenceProvider(query, signal) : this.searchInner(query, signal)")
+for anchor in ("    const answerBase=messages.map", "question:query,facts:factTable,draft:parsed"):
+    if text.count(anchor) != 1:
+        raise SystemExit('P003 grounded public question hook moved')
+text = text.replace("    const answerBase=messages.map",
+    """    if(this.opts.priorPublicAnswer) messages.push({role:'user',content:JSON.stringify({
+      instruction:'上一轮的公开答复只用于解析本轮的指代。只从本页提供的facts核实答案。',
+      prior_public_answer:this.opts.priorPublicAnswer,question:query})});
+    const answerBase=messages.map""")
+text = text.replace("question:query,facts:factTable,draft:parsed",
+    "question:query,prior_public_answer_for_reference_only:this.opts.priorPublicAnswer,facts:factTable,draft:parsed")
 path.write_text(text.replace(evidence, evidence + "\n      this.opts.onCctvEvidence?.(evidence);"))

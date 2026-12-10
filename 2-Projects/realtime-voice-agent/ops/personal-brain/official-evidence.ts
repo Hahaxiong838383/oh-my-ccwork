@@ -11,11 +11,17 @@ function clarifyDates(line:string) {
   return line.replace(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2}),\s+(\d{4})\b/gi,
     (original,month:string,d:string,y:string) => original + '（'+y+'年'+(monthNames.indexOf(month.slice(0,3).toLowerCase())+1)+'月'+Number(d)+'日）');
 }
-function excerpt(body: string, question: string, limit: number) {
+function excerpt(body: string, question: string, limit: number, title: string) {
   const terms: string[] = question.toLowerCase().match(/[a-z\d][a-z\d.]+|[\p{Script=Han}]{2}/gu) || [];
   if (/哪天|何时|哪一天|日期|什么时候/.test(question)) terms.push('release date','发布日期','发布时间','date');
   const lines = body.split(/\n+|(?<=[。！？])|(?<=\. )(?=[A-Z])/u)
-    .map((line, index) => ({text:clarifyDates(line.trim()),index}))
+    .map((line, index) => {
+      const value=clarifyDates(line.trim());
+      // A labeled date belongs to this document. Preserve the title with it so a verified
+      // claim can identify both the version and its date from the same source passage.
+      const labeled=/^(?:[*#\s]*)(?:release date|publication date|published(?: on)?|发布日期|发布时间)\s*[:：]/iu.test(value);
+      return {text:labeled && title ? title.slice(0,100)+' — '+value : value,index};
+    })
     .filter(({text}) => text.length >= 4 && !suspect.test(text) && !/^\s*[-*]?\s*\[[^\]]*\]\([^)]*\)\s*$/u.test(text))
     .map(row => ({...row, relevance:terms.reduce((n,term)=>n+Number(row.text.toLowerCase().includes(term)),0)}));
   const kept: typeof lines = [];
@@ -42,7 +48,7 @@ export async function officialEvidence(question:string,key:string,signal:AbortSi
   try {
     if(url){
       const page=await fetchOfficial(url,key,signal);
-      const text=excerpt(page.content,question,3200);
+      const text=excerpt(page.content,question,3200,page.title);
       audit('deepseek_fetch_'+(text?'content':'empty'));
       return text ? [{id:1,title:page.title.slice(0,100)||new URL(url).hostname,url,date:null,text}] : [];
     }
@@ -50,7 +56,7 @@ export async function officialEvidence(question:string,key:string,signal:AbortSi
     const evidence:Evidence[]=[];
     for(const row of rows){
       if(!freshEnough(question,row.date) || suspect.test(row.title)) continue;
-      const text=excerpt([row.summary,row.content].filter(Boolean).join('\n'),question,1800);
+      const text=excerpt([row.summary,row.content].filter(Boolean).join('\n'),question,1800,row.title);
       if(!text)continue;
       evidence.push({id:evidence.length+1,title:row.title.slice(0,100)||new URL(row.url).hostname,url:row.url,date:row.date,text});
       if(evidence.length===3)break;

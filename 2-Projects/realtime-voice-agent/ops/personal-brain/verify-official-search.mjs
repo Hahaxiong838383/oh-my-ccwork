@@ -20,6 +20,8 @@ Object.assign(process.env,{BRAIN_DATA_DIR:dir,BRAIN_OWNER_ID:'search-test',BRAIN
 delete process.env.BRAIN_DEEPSEEK_SEARCH_KEY;
 const realFetch=globalThis.fetch,lookup=dns.lookup,listen=Server.prototype.listen;
 const source='https://birds.example.org/tern',text='北极燕鸥每年往返于南北半球。';
+const datePage='https://birds.example.org/edition';
+const datedAnswer='观测简报 2.1 的发布日期是2025年10月7日。';
 const calls=[];
 let service,empty=false;
 dns.lookup=async host=>{assert.equal(host,'birds.example.org');return [{address:'1.1.1.1',family:4}];};
@@ -34,15 +36,17 @@ globalThis.fetch=async(url,init)=>{
     return Response.json({results:empty?[]:[{url:source,title:'北极燕鸥迁徙',summary:text,content:text}]});
   }
   if(target.pathname==='/v1/tools/fetch'){
+    if(payload.url===datePage)return Response.json({title:'观测简报 2.1',content:'观测简报\nRelease date: Oct. 7, 2025'});
     assert.deepEqual(payload,{url:source});
     return Response.json({title:'北极燕鸥迁徙',content:text});
   }
   assert.equal(target.pathname,'/v1/chat/completions');
   assert.equal(payload.model,model);
   const facts=JSON.parse(payload.messages.at(-1).content).facts;
-  const fact=facts.find(f=>f.quote===text);
+  const dated=payload.messages.some(m=>typeof m.content==='string' && m.content.includes('观测简报'));
+  const fact=dated ? facts.find(f=>f.quote.includes('2.1') && f.quote.includes('2025年10月7日')) : facts.find(f=>f.quote===text);
   assert.ok(fact);
-  const content=JSON.stringify({abstain:false,claims:[{text,fact_ids:[fact.id]}]});
+  const content=JSON.stringify({abstain:false,claims:[{text:dated?datedAnswer:text,fact_ids:[fact.id]}]});
   return new Response('data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
 };
 try{
@@ -75,6 +79,9 @@ try{
   assert.equal((await post('background',{op:'receipt',worker,id:delivery.id,token:delivery.token,outcome:'completed'})).ok,true);
   cited(await ask('读第一条来源的正文'));
   assert.equal(count('fetch'),3);
+  const edition=await ask(datePage+'，观测简报 2.1 的发布日期是哪天？');
+  assert.equal(edition.choices[0].message.content,datedAnswer);
+  assert.equal(edition.sources[0].url,datePage);
   empty=true;
   const noResult=await ask('帮我查一下北极燕鸥分布资料');
   assert.equal(noResult.sources?.length??0,0);
