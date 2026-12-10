@@ -1,0 +1,116 @@
+{
+  "scope": "personal Android reminders, scenario 23",
+  "formalApk": {
+    "publishedVersion": "1.0.23",
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "osVerification": {
+    "package": "cc.hahaxiong.xiaoke.night",
+    "versionCode": 1000023,
+    "androidFingerprint": "Android/sdk_phone64_x86_64/emu64x:14/UE1A.230829.036.A1/11228894:userdebug/test-keys",
+    "initialScreenLockedAsleepAirplaneNoDefaultNetwork": true,
+    "tag": "rem_d9957f2887c4",
+    "initial": {
+      "dueUTC": "2026-12-10T15:05:53.049+00:00",
+      "batchWindowMs": 89999,
+      "enqueuedUTC": "2026-12-10T15:07:23.052+00:00",
+      "offsetFromDueMs": 90003,
+      "offsetFromWindowEndMs": 4
+    },
+    "snoozeDueUTC": "2026-12-10T15:12:57.790+00:00",
+    "cancelTag": "rem_284d74e700f1",
+    "cancelDueUTC": "2026-12-10T15:10:27.972+00:00",
+    "cancelWindowEndUTC": "2026-12-10T15:11:57.971+00:00",
+    "cancelRemovedBeforeDue": true,
+    "complete": true,
+    "snooze": {
+      "dueUTC": "2026-12-10T15:12:57.790+00:00",
+      "batchWindowMs": 224999,
+      "enqueuedUTC": "2026-12-10T15:14:00.315+00:00",
+      "offsetFromDueMs": 62525,
+      "offsetFromWindowEndMs": -162474
+    },
+    "enqueueCountsByTag": {
+      "rem_d9957f2887c4": 2,
+      "rem_284d74e700f1": 0
+    },
+    "alertCountsByTag": {
+      "rem_d9957f2887c4": 2,
+      "rem_284d74e700f1": 0
+    },
+    "alertBeep": [
+      1,
+      1
+    ],
+    "deviceEventSchemaChecked": true,
+    "permissionDenied": true,
+    "pendingAppAlarmsAfterDenied": 0,
+    "audibleSoundMeasured": false
+  },
+  "physicalS24Tested": false,
+  "candidate": {
+    "sourceCommit": "b77f3fbe3b18081003decdc2788037079e228351",
+    "candidateSha256": "2fdaf355a3c9cfb01664cae4ae3343bd00bd7f347c2ead167b1dbe52bc3fd856",
+    "distribution": "private isolated emulator only; same version as formal APK for local replacement",
+    "changedApkEntries": [
+      "assets/handset-tools.js",
+      "assets/reminder-voice.js"
+    ],
+    "originalSchedulingCodeUnchanged": true,
+    "osVerification": {
+      "apk": "2fdaf355a3c9cfb01664cae4ae3343bd00bd7f347c2ead167b1dbe52bc3fd856",
+      "syntheticClock": false,
+      "systemNotificationPermission": "granted",
+      "exactWarningWhileDisabled": true,
+      "warningRemovedAfterExactGrant": true,
+      "lock": {
+        "targetMs": 1796915992890,
+        "enqueueMs": 1796915992893,
+        "offsetMs": 3,
+        "windowMs": 0,
+        "displayedBefore": "已排到本机",
+        "displayedAfter": "已投递"
+      },
+      "front": {
+        "targetMs": 1796916078088,
+        "enqueueMs": 1796916078092,
+        "offsetMs": 4,
+        "windowMs": 0,
+        "displayedBefore": "已排到本机",
+        "displayedAfter": "已投递"
+      }
+    }
+  },
+  "privateProductionCapabilities": {
+    "visualProviderEnabled": false,
+    "coordinateProviderEnabled": false,
+    "roomRetired": true
+  },
+  "pairedHandsetSample": {
+    "sampledAt": "2026-12-10T23:15:41+08:00",
+    "pairedCount": 1,
+    "version": 1000023,
+    "phase": "idle",
+    "last24hConnectedCount": 8,
+    "eventsAfterBrainRelease": 0,
+    "reminderStatusCounts": {}
+  },
+  "artifactDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-reminder-os-20261210",
+  "screenshots": {
+    "formal": [
+      "scheduled.png",
+      "after-first-actions.png",
+      "snoozed.png",
+      "cancelled.png",
+      "denied.png"
+    ],
+    "candidate": [
+      "candidate/inexact.png",
+      "candidate/exact-on.png",
+      "candidate/lock-before.png",
+      "candidate/lock-returned.png",
+      "candidate/front-before.png",
+      "candidate/front-after.png"
+    ]
+  }
+}
