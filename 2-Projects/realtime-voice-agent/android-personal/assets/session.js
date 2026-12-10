@@ -683,7 +683,8 @@
     } else if (topic === 'state' && fromWorker && f.k === 'speaking' && typeof f.speaking === 'boolean') {
       if (Number.isInteger(f.turn) && (s.cancelledTurns.has(f.turn) || f.turn <= s.cancelWatermarkTurn)) return;
       if (f.speaking && s.paused) return;
-      if (f.speaking && s.duckCancelled && Number.isSafeInteger(f.turn) && f.turn > s.cancelWatermarkTurn) {
+      if (f.speaking && s.duckCancelled && (!s.awaitFreshTurn || Number.isSafeInteger(f.turn))) {
+        s.awaitFreshTurn = false;
         s.duckCancelled = false;
         applyOutputVolume(s);
       }
@@ -763,6 +764,7 @@
           s.workerDone = false;
           s.inBridge = false;
           s.searching = false;
+          s.awaitFreshTurn = false;
           s.duckCancelled = false;
           applyOutputVolume(s);
           if (!s.turnTiming || s.turnTiming.formalCaptionAt) {
@@ -839,7 +841,7 @@
       cancelWatermarkTurn:-1, turn:null, pendingTurn:null, lastConfirmedIdx:-1, resumeFilter:null,
       seq:0, trace:uid(), speech:{index:-1,seq:0,pending:null,lastId:null,lastKind:''},
       workerDone:false, speechActive:false, lastVoiceAt:0, searching:false, inBridge:false,
-      duckCancelled:false, tapGatedMic:false, suppressedBargeCount:0,
+      duckCancelled:false, awaitFreshTurn:false, tapGatedMic:false, suppressedBargeCount:0,
       textOnlyStart:textOnly, userMicMuted:textOnly, micEnabled:false, textPeer:null, textPending:null,
       pendingImage:null, paused:null, turnTiming:null, timingHistory:[], hotwordVersion:'', hotwordCount:0,
       lastInterruptAudit:null, lastActionReceipt:null, confirmedActions:new Set(),
@@ -1395,7 +1397,10 @@
     if (!pause || pause.resumeId) return;
     void s.ctx.resume().catch(() => {});
     if (pause.turn === null || pause.unavailable || !s.peer || s.peer.sid !== pause.peerSid) {
-      if (pause.turn !== null) cancelActiveTurns(s, pause.turn);
+      if (pause.turn !== null) {
+        s.awaitFreshTurn = true;
+        cancelActiveTurns(s, pause.turn);
+      }
       void leaveAudioPause(s, pause);
       return;
     }

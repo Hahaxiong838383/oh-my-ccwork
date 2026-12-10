@@ -272,6 +272,8 @@ async function setupPage(browser, initOpts = {}) {
     });
     assert.ok(!(await page.locator('#reply-text').textContent()).includes('迟到的旧搜索'), 'Scenario 13: stale turn dropped');
     assert.ok(await page.locator('#reply-sources').isHidden(), 'Scenario 13: stale turn sources dropped');
+    await page.evaluate(()=>emitWorkerData('state',{k:'speaking',speaking:true}));
+    assert.equal(await page.evaluate(()=>document.querySelector('audio').muted),false,'normal interruption accepts the deployed unnumbered speaking signal');
     // New turn 4 ("现在几点") renders cleanly and records formalAudioAt
     await page.evaluate(() => {
       emitUserTranscript([['SG_u_time', '现在几点', true]]);
@@ -397,7 +399,8 @@ async function setupPage(browser, initOpts = {}) {
     await page.locator('#btn-resume-call').click();
     await page.waitForFunction(()=>document.getElementById('pause-banner').hidden);
     await page.evaluate(()=>emitWorkerData('state',{k:'speaking',speaking:true,turn:6}));
-    assert.equal(await page.evaluate(()=>document.querySelector('audio').muted),true,'stale voice after fallback stays silent');
+    await page.evaluate(()=>emitWorkerData('state',{k:'speaking',speaking:true}));
+    assert.equal(await page.evaluate(()=>document.querySelector('audio').muted),true,'stale numbered or unnumbered voice after fallback stays silent');
     await page.evaluate(()=>emitAgentTranscript([['SG_a7_0','新一轮回答。',false]]));
     assert.equal(await page.evaluate(()=>document.querySelector('audio').muted),false,'a fresh turn can speak after fallback');
 
