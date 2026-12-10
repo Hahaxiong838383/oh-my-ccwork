@@ -1,0 +1,133 @@
+{
+  "scope": "personal-voice",
+  "source_commit": "3923b64cd1168bd183b3343a54f026d431fcbeb6",
+  "published_at": "2026-12-10T13:15:11+00:00",
+  "sampled_at": "2026-12-10T13:15:20+00:00",
+  "deployments": {
+    "s24-night-server": {
+      "sha256": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+      "files": {
+        "app/cli.py": "0f9f37ba9df2bfa8bc48c88398b049382078d2643f88412119122bea3b0947d3",
+        "app/device_link.py": "601a82f251bdbe24256fb4469df36966e896cfdb3ab6805c72286a2d87977f9e",
+        "app/night_server.py": "1b997baa2176d4985b7c47d8bf4e9e433b930c0c707dd3c001582261bdb746b4",
+        "app/release_info.py": "d41378e84670b3d93c86fcf79697ad7ea3541363901b91ad7feb169ed0ac7830",
+        "app/schema.sql": "faaf29423d9cc51d73ec16225bef1b393044e008819b47331017c423b85e4de1",
+        "compose.yaml": "30fc665dc9735fcd08a74471eca995f2fc52ff35858e7977ad732e15fdd459f5"
+      },
+      "source_commit": "3923b64cd1168bd183b3343a54f026d431fcbeb6",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.23"
+    },
+    "personal-admin": {
+      "sha256": "7bad3e989c11ffd1785decebab6cd6ad8538f2b6fe1be85d91b12483f04394ab",
+      "files": {
+        "/app/server.mjs": "ddf74ec70515fa579276b591b425888d4b7a0e5326534a7606c21e31bbe658a7",
+        "/app/index.html": "b2b2e95d7f68ea288c68fbdca4dce00c0673e05fae66480cb6b794868d4c2fc4",
+        "/app/design.html": "5c02ba1508ce9da058687da650e718ab2d283aea18baa9083ae825387dfe35b9",
+        "/app/event-property-schema-v1.json": "7050d0be830669b63d444245f26fff2407fc3daf4d4b0866e4b2b309be06b1bc",
+        "/app/whitebox.html": "8a0e105fc5e91c2466b5503bb8002d451195cd8496633945940edde6f06c4ac5",
+        "/app/whitebox.js": "944c2214dc5c61554d9c74048e16e8457ae658f031d810cb2344f7f057f9c2d2",
+        "/app/whitebox.css": "bb75d53fb7effb2ff1e124456762f17ce99f2fa3410696f542380174d4046fb6"
+      },
+      "source_commit": "3923b64cd1168bd183b3343a54f026d431fcbeb6",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.23"
+    },
+    "s24-night-apk": {
+      "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+      "files": {
+        "xiaoke-night-1000023.apk": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+      },
+      "source_commit": "3923b64cd1168bd183b3343a54f026d431fcbeb6",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.23"
+    }
+  },
+  "incident": {
+    "phone_calls_began_cst": [
+      "20:56:11",
+      "20:56:40"
+    ],
+    "phone_first_audio_cst": [
+      "20:56:14",
+      "20:56:45"
+    ],
+    "muted_snapshot": false,
+    "tts_example_first_pcm_ms": [
+      220,
+      193
+    ],
+    "hardware_route_in_incident": "V1.0.22 未记录系统输出设备。主人反馈使用手机外放时有字幕、听不到声音。"
+  },
+  "regression": {
+    "comparison": "同一模拟系统序列：从听筒选外放，在开麦前上报仅输入的蓝牙设备，然后系统按有效的通话设备选择输出。",
+    "v21": "保留外放",
+    "v22": "错误撤销外放，回落听筒",
+    "v23": "保留外放",
+    "other_replays": [
+      "开麦前显示扬声器、开麦后系统尝试选听筒",
+      "首次外放请求被拒，开麦后重试",
+      "使用中的蓝牙耳机",
+      "真正拔耳机后等待手动恢复",
+      "挂断撤销外放请求和延迟检查"
+    ]
+  },
+  "public_voice_qa": {
+    "input": "合成语音问今天几号",
+    "client": "Chromium 加载正式签名 V1.0.23 的页面，模拟麦克风，禁用浏览器默认静音，独立 PipeWire 输出端",
+    "transport": "北京私人正式房，火山识别、讯飞合成。两轮均收到当日日期字幕。",
+    "output_measurement_window_ms": 10000,
+    "standard": {
+      "above_threshold_ms": 3440,
+      "peak_s16": 21241
+    },
+    "app_mute": {
+      "above_threshold_ms": 0,
+      "peak_s16": 0
+    },
+    "threshold_frame_rms": 0.008,
+    "qa_credential_revoked": true
+  },
+  "public_apk": {
+    "code": 1000023,
+    "bytes": 1166981,
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "certificate_sha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+    "passed": 88,
+    "failed": 0
+  },
+  "diagnostics_service": {
+    "previous_rows_verified": 970,
+    "authenticated_admin_readback": true,
+    "accepted_new_route_and_zero_volume_event_types": 7
+  },
+  "phone_observation": {
+    "asOf": "2026-12-10T13:15:41+00:00",
+    "paired": 1,
+    "snapshot": [
+      {
+        "version": 1000022,
+        "lastSeen": "2026-12-10T13:15:38+00:00"
+      }
+    ],
+    "v22": {
+      "events": 65,
+      "byKind": {
+        "call_end": 1,
+        "call_start": 2,
+        "connected": 2,
+        "mic_on": 2,
+        "rx_audio": 2,
+        "rx_caption": 47,
+        "spoken_interrupt": 1,
+        "tx_caption": 8
+      },
+      "latestOccurrence": "2026-12-10T13:03:00+00:00",
+      "latestReceipt": "2026-12-10T13:04:33+00:00"
+    },
+    "v23": {
+      "events": 0,
+      "byKind": {},
+      "latestOccurrence": null,
+      "latestReceipt": null
+    }
+  },
+  "remaining": "V1.0.23 三星实体扬声器听感待主人日常使用反馈。系统路由和真实可听声音分别验收。"
+}

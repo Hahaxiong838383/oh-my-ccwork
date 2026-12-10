@@ -326,6 +326,15 @@ def main() -> int:
         finally:
             low.close()
 
+        output_kinds = ["out_speaker", "out_earpiece", "out_bluetooth", "out_wired", "out_unknown",
+                        "out_call_volume_zero", "out_media_volume_zero"]
+        route_events = [ev(f"output-{i}", kind, now, vc=1000023) for i, kind in enumerate(output_kinds)]
+        status, body, _ = post_events(srv, route_events)
+        check("V1.0.23 输出路由与零音量均确认", status == 200 and len(json.loads(body)["acked"]) == len(route_events))
+        with sqlite3.connect(db) as conn:
+            found = {row[0] for row in conn.execute("SELECT kind FROM events WHERE id LIKE 'output-%' AND version_code=1000023")}
+        check("接收端按原版本保留实际路由", found == set(output_kinds))
+
         print("\n[10] 日志与库里不出现凭据")
         srv.close()
         log_text = getattr(srv, "log", "")

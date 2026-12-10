@@ -16,6 +16,7 @@ const sdkPath = process.env.LIVEKIT_UMD || path.resolve(__dirname, '../../web/pe
     await page.route('http://localhost:13972/', route => route.fulfill({body:html,contentType:'text/html'}));
     await page.goto('http://localhost:13972/');
     await page.addScriptTag({path:sdkPath});
+    await page.addScriptTag({path:path.resolve(__dirname, '../../web/personal/handoff.js')});
     await page.addScriptTag({path:path.join(assets,'touch-sound.js')});
     await page.evaluate(() => {
       const sdk = window.LivekitClient;
@@ -33,7 +34,7 @@ const sdkPath = process.env.LIVEKIT_UMD || path.resolve(__dirname, '../../web/pe
           window.display=s; audit.shows.push({t:performance.now(),reply:s.reply,phase:s.phase});
           document.getElementById('status-banner').hidden=!s.status;
         },level(v){audit.level=v;},speech(patch){ audit.speech.push({t:performance.now(),patch}); }};
-      window.NightHost = {paired:()=>true,event:e=>events.push(e),setCall(){},
+      window.NightHost = {paired:()=>true,event:e=>events.push(e),setCall(){},captureStarted:resumed=>events.push('route_after_mic_'+resumed),
         micPermission:id=>queueMicrotask(()=>Voice.onPermission(id,true)),
         ticket:id=>queueMicrotask(()=>Voice.onTicket(id,{url:'wss://pa.hahaxiong.cc:8666',token:'fixture'}))};
       window.setName = name => {
@@ -84,6 +85,7 @@ const sdkPath = process.env.LIVEKIT_UMD || path.resolve(__dirname, '../../web/pe
     assert.equal(await page.locator('audio').count(),0,'incorrect worker must stay silent');
     await page.evaluate(()=>setName('personal-xiaoke'));
     await page.waitForFunction(()=>events.includes('connected'),null,{timeout:3500});
+    assert.ok(await page.evaluate(()=>events.includes('route_after_mic_false')), 'capture must request a native route check');
     assert.equal(await page.locator('audio').count(),1,'already-subscribed track must attach when worker attributes arrive');
     await page.waitForFunction(()=>events.includes('rx_audio') && !document.querySelector('audio')?.paused,null,{timeout:4000});
     await page.evaluate(()=>{window.first=document.querySelector('audio'); room.emit(LivekitClient.RoomEvent.Reconnected);});
