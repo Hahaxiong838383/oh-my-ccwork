@@ -1,0 +1,326 @@
+{
+  "scope": "personal-voice",
+  "source_commit": "3a5e41390dcb193209b17d757e7fdc104c41f0dc",
+  "sampled_at": "2026-12-10T16:16:42+00:00",
+  "before_sample": "2026-12-10T16:02:26+00:00",
+  "deployments": {
+    "personal-admin": {
+      "source_commit": "3a5e41390dcb193209b17d757e7fdc104c41f0dc",
+      "source_ref": "refs/tags/release/personal-voice/privacy-turns-20261211",
+      "sha256": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+      "image_id": "sha256:42893965d44d479d2c13df5c881f4b5a208f8e756f7b324d968094c02c038de5",
+      "previous_image_id": "sha256:a2acd33e13f7d161af2a2079b020c2f49f064014cb6792f77351264372290845",
+      "files": {
+        "/app/server.mjs": "0c88f165aabc60141f7c194d3ffdb2babba7a16927a64dcb46c90fd80d113911",
+        "/app/index.html": "ff344d999f9ad853fe4d6e3e91cb69aa60845d58e192c4965c9bed32f6214775",
+        "/app/design.html": "5c02ba1508ce9da058687da650e718ab2d283aea18baa9083ae825387dfe35b9",
+        "/app/event-property-schema-v1.json": "7050d0be830669b63d444245f26fff2407fc3daf4d4b0866e4b2b309be06b1bc",
+        "/app/whitebox.html": "8a0e105fc5e91c2466b5503bb8002d451195cd8496633945940edde6f06c4ac5",
+        "/app/whitebox.js": "944c2214dc5c61554d9c74048e16e8457ae658f031d810cb2344f7f057f9c2d2",
+        "/app/whitebox.css": "bb75d53fb7effb2ff1e124456762f17ce99f2fa3410696f542380174d4046fb6"
+      }
+    },
+    "personal-brain": {
+      "source_commit": "3a5e41390dcb193209b17d757e7fdc104c41f0dc",
+      "source_ref": "refs/tags/release/personal-voice/privacy-turns-20261211",
+      "sha256": "13e71a82da8e6770332862f177d7eb5a2c982cc44f516cf2979a09c51c45d549",
+      "image_id": "sha256:1caaf3c1c4f0959cdd094a85ac6c9bc22db716914f148031a49f48be435ff84f",
+      "previous_image_id": "sha256:d17a68ea7df20a4a9b9b192a5679b75aea35624417257680932e9bc1118c9644",
+      "files": {
+        "/app/server.mjs": "13e71a82da8e6770332862f177d7eb5a2c982cc44f516cf2979a09c51c45d549"
+      }
+    }
+  },
+  "comparison": {
+    "sampledComponents": 13,
+    "changed": [
+      "personal-admin",
+      "personal-brain"
+    ],
+    "apkVersion": "1.0.23",
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "brainCutover": {
+    "atUTC": "20261210T161445Z",
+    "idle": {
+      "privateRooms": 0,
+      "participants": 0,
+      "jobs": 0
+    },
+    "preservedOriginalRows": 1188,
+    "originalTables": 42,
+    "workerPeer": {
+      "clockTool": "clock",
+      "conversions": [
+        176.7,
+        190.6
+      ],
+      "locked": "deepseek-v4-flash",
+      "requested": "deepseek-v4-flash",
+      "reported": "deepseek-flash",
+      "replyReceived": true,
+      "store": false,
+      "handoffOpened": true,
+      "handoffRetired": true
+    }
+  },
+  "adminCutover": {
+    "idle": {
+      "privateRooms": 0,
+      "participants": 0
+    },
+    "ownerApi": {
+      "ownerLogin": true,
+      "ordinaryPage": true,
+      "workbench": true,
+      "sessionClosed": true,
+      "privacySummary": "schema-verified"
+    },
+    "preservedOriginalRows": 1,
+    "originalTables": 10
+  },
+  "upgradeRollbackReupgrade": {
+    "brain": {
+      "databases": 3,
+      "tables": 42,
+      "baselineRows": 1188,
+      "imageOld": "sha256:d17a68ea7df20a4a9b9b192a5679b75aea35624417257680932e9bc1118c9644",
+      "imageCandidate": "sha256:1caaf3c1c4f0959cdd094a85ac6c9bc22db716914f148031a49f48be435ff84f",
+      "phases": [
+        {
+          "phase": "upgrade",
+          "legacyRowsPreserved": 1188,
+          "clock": true,
+          "todaysObservationTimestampChanged": false,
+          "syntheticListRead": true
+        },
+        {
+          "phase": "rollback",
+          "legacyRowsPreserved": 1188,
+          "clock": true,
+          "todaysObservationTimestampChanged": false,
+          "syntheticListRead": false
+        },
+        {
+          "phase": "reupgrade",
+          "legacyRowsPreserved": 1188,
+          "clock": true,
+          "todaysObservationTimestampChanged": false,
+          "syntheticListRead": true
+        }
+      ],
+      "productionStartTimeUnchanged": true,
+      "network": "none",
+      "disk": "tmpfs",
+      "sameOwnerAsProduction": true
+    },
+    "admin": {
+      "liveContainerUnchanged": true,
+      "baselineRows": {
+        "config.db": 1,
+        "profile.db": 0,
+        "devices.db": 0
+      },
+      "baselineTables": {
+        "config.db": 5,
+        "profile.db": 4,
+        "devices.db": 1
+      },
+      "tables": 10,
+      "dbFiles": 3,
+      "phases": {
+        "upgrade": {
+          "image": "sha256:42893965d44d479d2c13df5c881f4b5a208f8e756f7b324d968094c02c038de5",
+          "manifestVerified": true,
+          "byDatabase": {
+            "config.db": 1,
+            "profile.db": 0,
+            "devices.db": 0
+          },
+          "legacyRows": 1,
+          "checks": {
+            "ownerLogin": true,
+            "settingsKinds": 5,
+            "workbench": true,
+            "privateRouteCodes": [
+              200,
+              200,
+              200
+            ],
+            "unauthenticatedCodes": [
+              401,
+              401,
+              401
+            ],
+            "signedUpstreamRequests": [
+              1,
+              1,
+              1
+            ],
+            "whiteboxScriptServed": true,
+            "unregisteredRouteRejected": true
+          }
+        },
+        "rollback": {
+          "image": "sha256:a2acd33e13f7d161af2a2079b020c2f49f064014cb6792f77351264372290845",
+          "manifestVerified": true,
+          "byDatabase": {
+            "config.db": 1,
+            "profile.db": 0,
+            "devices.db": 0
+          },
+          "legacyRows": 1,
+          "checks": {
+            "ownerLogin": true,
+            "settingsKinds": 5,
+            "workbench": true,
+            "privateRouteCodes": [
+              404,
+              404,
+              404
+            ],
+            "unauthenticatedCodes": [
+              401,
+              401,
+              401
+            ],
+            "signedUpstreamRequests": [
+              0,
+              0,
+              0
+            ],
+            "whiteboxScriptServed": true,
+            "unregisteredRouteRejected": true
+          }
+        },
+        "reupgrade": {
+          "image": "sha256:42893965d44d479d2c13df5c881f4b5a208f8e756f7b324d968094c02c038de5",
+          "manifestVerified": true,
+          "byDatabase": {
+            "config.db": 1,
+            "profile.db": 0,
+            "devices.db": 0
+          },
+          "legacyRows": 1,
+          "checks": {
+            "ownerLogin": true,
+            "settingsKinds": 5,
+            "workbench": true,
+            "privateRouteCodes": [
+              200,
+              200,
+              200
+            ],
+            "unauthenticatedCodes": [
+              401,
+              401,
+              401
+            ],
+            "signedUpstreamRequests": [
+              1,
+              1,
+              1
+            ],
+            "whiteboxScriptServed": true,
+            "unregisteredRouteRejected": true
+          }
+        }
+      },
+      "network": "none",
+      "localDataOnly": "tmpfs"
+    }
+  },
+  "publicReadOnlyProbe": {
+    "before": {
+      "ownerLogin": 200,
+      "pathStatus": 404,
+      "previewStatus": 404,
+      "boundaryBlockedByProxy": true,
+      "previewBlockedByProxy": true,
+      "includesCloud": false,
+      "includesBackup": false
+    },
+    "after": {
+      "ownerLogin": 200,
+      "pathStatus": 200,
+      "previewStatus": 404,
+      "boundaryBlockedByProxy": false,
+      "previewBlockedByProxy": false,
+      "includesCloud": true,
+      "includesBackup": true
+    },
+    "loggedInPublicHttpsPreviewOfKnownQaPair": {
+      "owner": 200,
+      "expectedSyntheticDate": true,
+      "previewStatus": 200,
+      "matchingIds": 2,
+      "historicalBackupAndCloudBoundary": true,
+      "afterPreviewRows": 2,
+      "deleteSent": false
+    },
+    "scope": "Before/after endpoint allowlist probes from admin container. The public HTTPS probe after release read an identified synthetic QA call through the owner interface and checked that its two original messages remained."
+  },
+  "isolatedOwnerPage": {
+    "payload": "Admin server bytes extracted from the exact NAS image, index SHA compared to container manifest, live-matching Brain bytes, TLS owner login, synthetic A and C. No real conversation was deleted.",
+    "tests": [
+      "PASS attached databases (wal,wal,delete), search write failure atomically rolled back, retry removed only A; unlinked legacy message preserved",
+      "PASS authenticated Chromium transcript, synthetic A/C, cancel, stale preview, wrong turn, anonymous/cross-origin rejection, confirmed A absent and C retained"
+    ],
+    "regressions": [
+      "PASS unrelated in-flight answer saved and extracted after precise deletion",
+      "PASS note confirmation: rejected database insert rolls back; voice SSE completion identifies committed note; reading that note produces no save receipt",
+      "PASS E2E scenarios 07, 08, 09, 10, 11, 17, 21, 22 on bundled server.mjs with real SQLite databases"
+    ],
+    "target": "Explicit preview of A, cancel, wrong target, stale scope, injected write rejection, successful retry, two A message IDs read back as 404, C and its original answer retained. Older messages without a verified pairing can only target their own verified associations.",
+    "imageDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-turn-deletion",
+    "screenshots": {
+      "preview-synthetic.png": "9288916842094ecfe3886aa7d67a58b6ad9bab3eeb39d3305abacea0b8b97365",
+      "remaining-synthetic.png": "2a5ccb44f44359ed1e4bd824adb2a6dfb7eb93bac3f916fce789ebf2a23663c4"
+    },
+    "sqliteFaultScope": "Injected run-time write error. Physical power loss across WAL databases was not exercised."
+  },
+  "publicRtc": {
+    "checks": [
+      "temporary mode explains private memory, cloud speech processing and upstream text processing",
+      "fresh QA room, temporary mode acknowledged and read back",
+      "live microphone ASR, dated caption and remote audio",
+      "RTC compound and repeated number corrections: 65, clarification, minus two",
+      "guide via query Markdown and original guide in both citations",
+      "guide via URL Markdown and original guide in both citations",
+      "explicit page, 2025-10-07 and exact source https://www.python.org/downloads/release/python-3140/",
+      "general search, 2024-10-07 and official source https://mail.python.org/archives/list/python-announce-list@python.org/message/H6XNON547KWKIC3R2FHWIIBG6VJFANB7/",
+      "ordinal follow-up, release date checked against the selected first source",
+      "cited government article event June 30, verified publication 2024-06-30, same visible source",
+      "unsolicited background answer, date, official citation and remote audio",
+      "blocked URL, general search and background job, each without citations"
+    ],
+    "retention": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    },
+    "testCredentialRevoked": true,
+    "fixture": "Real private services with Chromium, text input, virtual microphone, remote non-silent audio."
+  },
+  "backups": {
+    "metadataOnly": true,
+    "archivesSeen": 7,
+    "oldestName": "20261125T044649783282Z.xkdb",
+    "newestName": "20261210T110952319998Z.xkdb",
+    "newestBytes": 153410,
+    "contentsExamined": false,
+    "captured": "2026-12-11T00:01:39+08:00"
+  },
+  "cloudRetention": "Cloud speech recognition, synthesis and upstream text model can process input. Cloud retention is not observable locally. Existing backup files were not rewritten or opened.",
+  "pairedS24": {
+    "at": "2026-12-11T00:16:50+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "afterBrainDeploy": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  }
+}
