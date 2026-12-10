@@ -918,6 +918,14 @@ body {
 .pause-resume-btn:active { transform: scale(0.96); }
 .pause-resume-btn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
 
+/* Leave real touch space for the cited page on compact call screens. */
+@media (max-width: 600px) {
+  .night-app[data-active="true"]:has(#reply-sources:not([hidden])) .avatar-wrap {
+    width: min(45vw, 20vh, 160px);
+    height: min(45vw, 20vh, 160px);
+  }
+}
+
 /* Source cards under reply subtitle (Scenario 06) */
 .reply-sources {
   width: 100%; max-width: 96%; text-align: left; padding: 8px 10px; border-radius: 12px;

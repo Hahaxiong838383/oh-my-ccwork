@@ -1584,8 +1584,11 @@
     setVolumeCap,
     requestCalendarPermission,
     documentReady:()=>Boolean(session && (session.textPeer || session.peer) && !session.reconnecting),
-    async prepareDocumentPicker(){
+    async prepareDocumentPicker(kind){
       const s=session;if(!s)return false;
+      // A text-only session has no user microphone to resume. Keep the file
+      // and its citations usable even when the Worker has published a silent track.
+      if(kind==='pdf' && s.textOnlyStart && s.userMicMuted && !s.micEnabled && !s.audible && !s.speaking && !s.speechActive && !s.thinking && !s.textPending)return valid(s);
       try {
         if(!s.userMicMuted && s.micEnabled){await s.room.localParticipant.setMicrophoneEnabled(false);s.micEnabled=false;}
         if(s.output?.audio){s.output.audio.muted=true;s.output.audio.pause();}

@@ -3,19 +3,19 @@
   const get=id=>document.getElementById(id);
   const status=text=>{get('pdf-status').textContent=text;};
   let pending=null, selected=null, transfer=null, revision=0;
-  let picking=false;
+  let pickerId=null;
   const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join('');
   function controls(){
     get('pdf-confirm').hidden=!pending;
     get('pdf-clear').hidden=!(pending || selected);
-    get('pdf-select').disabled=!!transfer || picking;
+    get('pdf-select').disabled=!!transfer || !!pickerId;
     get('pdf-confirm').disabled=!!transfer;
   }
   function nativeClear(){window.NightPdf?.clear();}
   function reset(){
     ++revision;
     if(transfer)transfer.finish(null);
-    selected=null;pending=null;picking=false;nativeClear();controls();status('');
+    selected=null;pending=null;pickerId=null;nativeClear();controls();status('');
   }
   function request(id,send){
     return new Promise(resolve=>{
@@ -48,8 +48,15 @@
   get('pdf-select').onclick=async()=>{
     if(!window.NightPdf || !window.Voice?.documentReady()){status('请先在手机上开启通话或文字会话。');return;}
     if((selected || pending) && !await clear())return;
-    if(!(await Voice.prepareDocumentPicker())){status('暂时无法暂停采集，请稍后选择。');return;}
-    picking=true;controls();window.NightPdf.choose();
+    if(pickerId)return;
+    const id=uid();
+    pickerId=id;controls();
+    const ready=await Voice.prepareDocumentPicker('pdf');
+    if(pickerId!==id)return;
+    if(!ready || !Voice.documentReady()){
+      pickerId=null;controls();status('暂时无法暂停采集，请稍后选择。');return;
+    }
+    window.NightPdf.choose(id);
   };
   get('pdf-clear').onclick=()=>void clear();
   get('pdf-confirm').onclick=async()=>{
@@ -72,10 +79,12 @@
     pending=null;controls();status(file.name+' · 已接入本通，可语音或打字提问。');
   };
   window.NightDocuments={
-    isPicking:()=>picking,
+    isPicking:()=>!!pickerId,
     finish:reset,
-    nativeEvent(type,data){
-      picking=false;
+    nativeEvent(type,data,id){
+      if(type==='pageError'){status(String(data));return;}
+      if(!pickerId || id!==pickerId)return;
+      pickerId=null;
       if(type==='preview' && /^[a-f0-9]{64}$/.test(data?.version) && Array.isArray(data.pages)){
         pending=data;
         const preview=data.pages.find(page=>typeof page==='string' && page.trim()) || '未提取到文字，可能是扫描件。';

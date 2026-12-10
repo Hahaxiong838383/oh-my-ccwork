@@ -917,10 +917,28 @@ async function imageSelectionRaces(browser) {
     await pdf.waitForFunction(()=>window.Voice.documentReady());
     await pdf.locator('#btn-tools').click();
     await pdf.evaluate(()=>{
-      window.NightPdf={choose(){window.NightDocuments.nativeEvent('preview',{name:'说明书.pdf',version:'b'.repeat(64),pages:['','', '', '', '说明书标记：8 秒。'.repeat(650)]});},
+      window.__pdfPicks=[];
+      window.NightPdf={choose(id){window.__pdfPicks.push(id);},
         clear(){},showPage(version,page){window.__pdfPage=[version,page];}};
     });
     await pdf.locator('#pdf-select').click();
+    await pdf.evaluate(()=>NightDocuments.finish());
+    await pdf.locator('#pdf-select').click();
+    await pdf.evaluate(()=>{
+      const [old,current]=window.__pdfPicks;
+      if(!current || old===current)throw Error('the new picker needs a distinct request');
+      const stale={name:'旧说明.pdf',version:'a'.repeat(64),pages:['旧文档']};
+      NightDocuments.nativeEvent('cancelled',null,old);
+      NightDocuments.nativeEvent('preview',stale,old);
+    });
+    assert.equal(await pdf.locator('#pdf-confirm').isVisible(),false);
+    assert.equal(await pdf.locator('#pdf-select').isDisabled(),true);
+    await pdf.evaluate(()=>{
+      const current=window.__pdfPicks[1];
+      NightDocuments.nativeEvent('preview',{name:'说明书.pdf',version:'b'.repeat(64),pages:['','','','','说明书标记：8 秒。'.repeat(650)]},current);
+      NightDocuments.nativeEvent('error','旧文件读取失败',window.__pdfPicks[0]);
+    });
+    assert.doesNotMatch(await pdf.locator('#pdf-status').textContent(),/旧/);
     await pdf.locator('#pdf-confirm').waitFor({state:'visible'});
     assert.equal(await pdf.evaluate(()=>window.__test.sent.filter(x=>x.frame.type==='document_chunk').length),0);
     await pdf.locator('#pdf-confirm').click();
@@ -951,6 +969,20 @@ async function imageSelectionRaces(browser) {
     await pdf.locator('#pdf-clear').waitFor({state:'hidden'});
     assert.deepEqual(pdfTest.errors,[]);
     await pdf.close();
+
+    const {page:textPdf}=await setupPage(browser);
+    await textPdf.locator('#btn-text-start').click();
+    await textPdf.waitForFunction(()=>Voice.documentReady());
+    await textPdf.evaluate(()=>{window.__remoteGain.value=0;});
+    await textPdf.waitForFunction(()=>document.getElementById('status-text').textContent.includes('同房打字'));
+    assert.equal(await textPdf.evaluate(()=>Voice.prepareDocumentPicker('pdf')),true);
+    assert.equal(await textPdf.locator('#pause-banner').isVisible(),false);
+    assert.deepEqual(await textPdf.evaluate(()=>window.__test.micChanges),[]);
+    await textPdf.evaluate(()=>{window.__remoteGain.value=.5;});
+    await textPdf.waitForFunction(()=>document.getElementById('status-text').textContent.includes('小可在说'));
+    assert.equal(await textPdf.evaluate(()=>Voice.prepareDocumentPicker('pdf')),true);
+    assert.equal(await textPdf.locator('#pause-banner').isVisible(),true);
+    await textPdf.close();
     const takeover=await setupPage(browser,{callActive:true}),mobile=takeover.page;
     const redial = await mobile.evaluate(async () => {
       const requests = [];

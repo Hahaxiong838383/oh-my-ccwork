@@ -21,7 +21,7 @@ module.exports=async function verifyApkDocument(page,fixtures,askByVoice) {
   await page.evaluate(docs=>{
     window.pdfFixture={docs,rev:'B',opened:[]};
     window.NightPdf={
-      choose(){queueMicrotask(()=>NightDocuments.nativeEvent('preview',pdfFixture.docs[pdfFixture.rev]));},
+      choose(id){queueMicrotask(()=>NightDocuments.nativeEvent('preview',pdfFixture.docs[pdfFixture.rev],id));},
       clear(){},
       showPage(version,page){pdfFixture.opened.push({version,page});}
     };

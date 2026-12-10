@@ -36,6 +36,8 @@ final class NightDocuments {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private volatile boolean picking;
     private volatile boolean closed;
+    private int pickerTicket;
+    private String pickerId;
     private final AtomicInteger generation=new AtomicInteger();
     // Accessed on the single file worker.
     private ParcelFileDescriptor selected;
@@ -44,25 +46,31 @@ final class NightDocuments {
     NightDocuments(Activity activity, WebView web) {this.activity=activity;this.web=web;}
     boolean isPicking() {return picking;}
 
-    @JavascriptInterface public void choose() {
+    @JavascriptInterface public void choose(String id) {
+        if (id==null || !id.matches("[a-f0-9]{32}")) return;
+        final int ticket=generation.incrementAndGet();
         activity.runOnUiThread(() -> {
-            if (closed || picking) return;
-            if (Build.VERSION.SDK_INT < 35) {emitError("此设备的 PDF 文本读取需要 Android 15 或更新版本。"); return;}
+            if (closed || generation.get()!=ticket) return;
+            if (picking) {emit(ticket,id,"error",JSONObject.quote("上一次选取尚未结束，请返回后重试。"));return;}
+            if (Build.VERSION.SDK_INT < 35) {emit(ticket,id,"error",JSONObject.quote("此设备的 PDF 文本读取需要 Android 15 或更新版本。")); return;}
             Intent open=new Intent(Intent.ACTION_OPEN_DOCUMENT);
             open.addCategory(Intent.CATEGORY_OPENABLE);
             open.setType("application/pdf");
-            picking=true;
+            pickerTicket=ticket;pickerId=id;picking=true;
             try {activity.startActivityForResult(open,REQUEST);}
-            catch (RuntimeException e) {picking=false;emitError("无法打开系统文件选择器。");}
+            catch (RuntimeException e) {picking=false;pickerId=null;emit(ticket,id,"error",JSONObject.quote("无法打开系统文件选择器。"));}
         });
     }
     void result(int resultCode, Intent data) {
-        picking=false;
+        if (!picking) return;
+        final int ticket=pickerTicket;
+        final String id=pickerId;
+        picking=false;pickerId=null;
+        if (closed || generation.get()!=ticket) return;
         Uri uri=data==null?null:data.getData();
         if (resultCode!=Activity.RESULT_OK || uri==null || !"content".equals(uri.getScheme())) {
-            emit("cancelled","null");return;
+            emit(ticket,id,"cancelled","null");return;
         }
-        final int ticket=generation.incrementAndGet();
         io.execute(() -> {
             ParcelFileDescriptor copy=null;
             try {
@@ -112,16 +120,16 @@ final class NightDocuments {
                 }
                 if(generation.get()!=ticket) return;
                 closeFile(); selected=copy; copy=null; version=hash;
-                emit(ticket,"preview",payload.put("pages",pages).toString());
+                emit(ticket,id,"preview",payload.put("pages",pages).toString());
             } catch(Exception e) {
-                if(generation.get()==ticket)emitError("无法读取这份 PDF。请选可读取的 PDF，最多 150 页、12 MB。");
+                emit(ticket,id,"error",JSONObject.quote("无法读取这份 PDF。请选可读取的 PDF，最多 150 页、12 MB。"));
             } finally {if(copy!=null)try{copy.close();}catch(IOException ignored){}}
         });
     }
     @JavascriptInterface public void showPage(String expected, int number) {
         if(closed || number<1 || number>150 || expected==null) return;
         io.execute(()->{
-            if (!expected.equals(version) || selected==null){emitError("引用的文件版本已关闭。");return;}
+            if (!expected.equals(version) || selected==null){emit(generation.get(),null,"pageError",JSONObject.quote("引用的文件版本已关闭。"));return;}
             int ticket=generation.get();
             try(PdfRenderer pdf=new PdfRenderer(ParcelFileDescriptor.dup(selected.getFileDescriptor()));
                 PdfRenderer.Page page=pdf.openPage(number-1)){
@@ -137,7 +145,7 @@ final class NightDocuments {
                     dialog.setOnDismissListener(ignored->{pageView.setImageDrawable(null);bmp.recycle();});
                     dialog.show();
                 });
-            }catch(Exception e){emitError("无法打开引用页。");}
+            }catch(Exception e){emit(ticket,null,"pageError",JSONObject.quote("无法打开引用页。"));}
         });
     }
     @JavascriptInterface public void clear() {
@@ -149,11 +157,9 @@ final class NightDocuments {
         if(selected!=null)try{selected.close();}catch(IOException ignored){}
         selected=null;version="";
     }
-    private void emitError(String reason){emit("error",JSONObject.quote(reason));}
-    private void emit(String type,String json){emit(generation.get(),type,json);}
-    private void emit(int ticket,String type,String json){
+    private void emit(int ticket,String id,String type,String json){
         activity.runOnUiThread(()->{
-            if(!closed && generation.get()==ticket)web.evaluateJavascript("window.NightDocuments?.nativeEvent("+JSONObject.quote(type)+",JSON.parse("+JSONObject.quote(json)+"))",null);
+            if(!closed && generation.get()==ticket)web.evaluateJavascript("window.NightDocuments?.nativeEvent("+JSONObject.quote(type)+",JSON.parse("+JSONObject.quote(json)+"),"+(id==null?"null":JSONObject.quote(id))+")",null);
         });
     }
 }
