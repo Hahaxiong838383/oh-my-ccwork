@@ -50,6 +50,34 @@ test('Unicode limit accepts 128 astral characters and rejects larger/blank queri
   assert.equal(stub.mock.callCount(), 1);
 });
 
+test('named official documentation uses the original question and verifies the publisher before citing', async (t) => {
+  const official = {url:'https://api-docs.deepseek.com/zh-cn/guides/search/', content:'官方原文'};
+  const mirror = {url:'https://api-docs.deepseek.com.example.org/reprint', content:'转载正文'};
+  let results = [mirror, official];
+  const sent: {query: string; ori_question?: string}[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({results});
+  });
+  const q = '每次最多返回多少条？优先查 DeepSeek 官方文档。';
+  assert.deepEqual((await searchOfficial(q, testKey)).map(x => x.url), [official.url]);
+  assert.deepEqual(sent, [{query:'每次最多返回多少条 site:api-docs.deepseek.com', ori_question:q, count:5, need_content:true}]);
+
+  results = [mirror];
+  sent.length = 0;
+  assert.deepEqual(await searchOfficial(q.replace('优先查','只查'), testKey), []);
+  assert.equal(sent.length, 1);
+  sent.length = 0;
+  assert.deepEqual((await searchOfficial(q, testKey)).map(x => x.url), [mirror.url]);
+  assert.deepEqual(sent.map(x => x.query), ['每次最多返回多少条 site:api-docs.deepseek.com', q]);
+
+  for (const ordinary of ['用 DeepSeek 查 Python 官方文档', '评价 DeepSeek 官方文档的排版', '不要只看 DeepSeek 官方文档', 'site:python.org 参考资料']) {
+    sent.length = 0;
+    assert.deepEqual((await searchOfficial(ordinary, testKey)).map(x => x.url), [mirror.url]);
+    assert.deepEqual(sent.map(x => x.query), [ordinary]);
+  }
+});
+
 test('Search clips long fields, excludes untrusted metadata and caps usable rows', async (t) => {
   const long = '界'.repeat(30000);
   const results = Array.from({length: 12}, (_, i) => ({title: long, content: long, summary: long, url: `https://www.deepseek.com/${i}`, extra: 'ignored', rerank_score: 3, date: null}));

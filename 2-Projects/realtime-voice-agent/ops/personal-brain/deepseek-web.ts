@@ -96,7 +96,7 @@ async function readBody(response: Response, signal: AbortSignal): Promise<unknow
   }
 }
 
-async function request(tool: 'fetch' | 'search', payload: {url: string} | {query: string; count: number; need_content: boolean}, key: string, caller?: AbortSignal): Promise<unknown> {
+async function request(tool: 'fetch' | 'search', payload: {url: string} | {query: string; count: number; need_content: boolean; ori_question?: string}, key: string, caller?: AbortSignal): Promise<unknown> {
   if (!key || !/^[\x21-\x7e]+$/.test(key)) throw new OfficialError('deepseek_web_key');
   const deadline = AbortSignal.timeout(15000);
   const signal = caller ? AbortSignal.any([caller, deadline]) : deadline;
@@ -136,7 +136,28 @@ async function request(tool: 'fetch' | 'search', payload: {url: string} | {query
 
 export async function searchOfficial(query: string, key: string, signal?: AbortSignal): Promise<OfficialSearchResult[]> {
   if (typeof query !== 'string' || !query.trim() || query.length > 256 || Array.from(query).length > 128) throw new OfficialError('deepseek_web_query');
-  const data = await request('search', {query, count: COUNT, need_content: true}, key, signal);
+  // A named documentation source is a retrieval constraint. A syndicated article can
+  // have the same authority score as the publisher, so check the returned host too.
+  const sourceClause = /(?:^|[，,。！？!?；;]\s*)(?:请你?)?(优先|只|仅)(?:查阅|查询|查|看|参考|使用|用|依据)\s*DeepSeek\s*(?:的\s*)?官方\s*(?:API\s*)?(?:文档|指南|手册)(?=$|[，,。！？!?；;\s])/iu;
+  const site = 'api-docs.deepseek.com';
+  const preference = /(?:^|\s)-?site:/iu.test(query) ? null : sourceClause.exec(query);
+  const regular = {query, count: COUNT, need_content: true};
+  if (!preference) return parseResults(await request('search', regular, key, signal));
+
+  const topic = query.replace(sourceClause, ' ').replace(/^[\s，,。！？!?；;]+|[\s，,。！？!?；;]+$/gu, '');
+  const siteQuery = topic + ' site:' + site;
+  // Keep the whole question when adding the domain would exceed the documented limit.
+  const first = topic && Array.from(siteQuery).length <= 128 ? {...regular, query: siteQuery, ori_question: query} : regular;
+  const rows = parseResults(await request('search', first, key, signal));
+  const fromPublisher = (row: OfficialSearchResult) => new URL(row.url).hostname === site && !!(row.content || row.summary);
+  const official = rows.filter(fromPublisher);
+  if (official.length || preference[1] !== '优先') return official;
+  const fallback = first === regular ? rows : parseResults(await request('search', regular, key, signal));
+  const primary = fallback.filter(fromPublisher);
+  return primary.length ? primary : fallback;
+}
+
+function parseResults(data: unknown): OfficialSearchResult[] {
   if (!record(data) || !Array.isArray(data.results)) throw new OfficialError('deepseek_web_results');
   const out: OfficialSearchResult[] = [];
   const seen = new Set<string>();
