@@ -1,0 +1,410 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T17:44:34+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "1ff933fb91b745a5351bbd64c673c652abce564d",
+      "source_ref": "refs/tags/release/personal-voice/weather-growth-20261211",
+      "sha256": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457",
+      "image_id": "sha256:5a44330c60a7cddcc8ee160b857d623011b11eff7609edd14c79e4981d737cc9",
+      "previous_image_id": "sha256:0ddbe3e789b9147d2043918aaf3b62ff8532be1a1cab37b6fd166c6f7a91156c",
+      "files": {
+        "/app/server.mjs": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457"
+      }
+    }
+  },
+  "comparison": {
+    "before": "2026-12-10T17:37:09+00:00",
+    "changed": [
+      "personal-brain"
+    ],
+    "afterFingerprints": {
+      "personal-edge-livekit": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52",
+      "personal-edge-ticket": "0a93b9fc4938e9e51ec04dbe1127c438f258d73ee67337f57c31d05fff272b43",
+      "personal-edge-gateway": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+      "personal-edge-sfu-config": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9",
+      "personal-browser": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+      "s24-night-server": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+      "personal-admin": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+      "personal-brain": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457",
+      "personal-worker": "c889e6dcd308111b3c83c65ae872a1b4aa9661419e15274ef928cb6e819552ac",
+      "personal-worker-eot": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+      "personal-local-speech": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f",
+      "personal-speech-models": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e",
+      "s24-night-apk": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+    },
+    "publicApkVersion": "V1.0.23"
+  },
+  "build": {
+    "baseline": {
+      "commit": "45ae179d17742f3120010aa6c4751406ca8768b4",
+      "bundleSha256": "f9e36a0b5b6b8ce2b51dcfa0a525b582a6372e72f0c0376a032bfb7240fa57f8",
+      "lockSha256": "5a8faee611938a153d2c929566cade3833e1325440a9c7cf075af404fa6ac8a2",
+      "inputs": 111,
+      "esbuildPathStringsRebased": 119
+    },
+    "candidate": {
+      "commit": "1ff933fb91b745a5351bbd64c673c652abce564d",
+      "bundleSha256": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457",
+      "lockSha256": "5a8faee611938a153d2c929566cade3833e1325440a9c7cf075af404fa6ac8a2",
+      "inputs": 111,
+      "esbuildPathStringsRebased": 119
+    }
+  },
+  "cutover": {
+    "atUTC": "20261210T174355Z",
+    "component": "personal-brain",
+    "operation": "apply",
+    "sourceCommit": "1ff933fb91b745a5351bbd64c673c652abce564d",
+    "imageId": "sha256:5a44330c60a7cddcc8ee160b857d623011b11eff7609edd14c79e4981d737cc9",
+    "tag": "personal-brain:qa34-1ff933fb91b7",
+    "previousImage": "sha256:0ddbe3e789b9147d2043918aaf3b62ff8532be1a1cab37b6fd166c6f7a91156c",
+    "serverSha256": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457",
+    "liveRoomsBefore": {
+      "privateRooms": 0,
+      "participants": 0,
+      "jobs": 0
+    },
+    "legacyRows": 1196,
+    "legacyTables": 43,
+    "peerTest": {
+      "clockTool": "clock",
+      "conversions": [
+        176.7,
+        190.6
+      ],
+      "locked": "deepseek-v4-flash",
+      "requested": "deepseek-v4-flash",
+      "reported": "deepseek-flash",
+      "replyReceived": true,
+      "store": false,
+      "handoffOpened": true,
+      "handoffRetired": true
+    },
+    "health": "healthy",
+    "handoffEnabled": true,
+    "strictModel": "deepseek-v4-flash",
+    "onlyBuildChanged": true
+  },
+  "rehearsal": {
+    "ownerData": "synthetic-only",
+    "network": "none",
+    "disk": "tmpfs",
+    "databases": 3,
+    "tables": 42,
+    "baselineRows": {
+      "profile.sqlite": 5,
+      "conversations.sqlite": 1,
+      "search.sqlite": 1
+    },
+    "productionImageAndStartUnchanged": true,
+    "publicDictFixtureCandidateHTTP": true,
+    "phases": [
+      {
+        "phase": "upgrade",
+        "image": "sha256:5a44330c60a7cddcc8ee160b857d623011b11eff7609edd14c79e4981d737cc9",
+        "clock": true,
+        "handoffOpenedAndRetired": true,
+        "retainedLegacyRows": 7,
+        "seedListPresent": true,
+        "candidateListPresent": true
+      },
+      {
+        "phase": "rollback",
+        "image": "sha256:0ddbe3e789b9147d2043918aaf3b62ff8532be1a1cab37b6fd166c6f7a91156c",
+        "clock": true,
+        "handoffOpenedAndRetired": true,
+        "retainedLegacyRows": 7,
+        "seedListPresent": true,
+        "candidateListPresent": true
+      },
+      {
+        "phase": "reupgrade",
+        "image": "sha256:5a44330c60a7cddcc8ee160b857d623011b11eff7609edd14c79e4981d737cc9",
+        "clock": true,
+        "handoffOpenedAndRetired": true,
+        "retainedLegacyRows": 7,
+        "seedListPresent": true,
+        "candidateListPresent": true
+      }
+    ],
+    "sourceCommit": "1ff933fb91b745a5351bbd64c673c652abce564d",
+    "serverSha256": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457",
+    "parentImage": "sha256:0ddbe3e789b9147d2043918aaf3b62ff8532be1a1cab37b6fd166c6f7a91156c",
+    "candidateImage": "sha256:5a44330c60a7cddcc8ee160b857d623011b11eff7609edd14c79e4981d737cc9"
+  },
+  "combined": {
+    "sourceCommit": "1ff933fb91b745a5351bbd64c673c652abce564d",
+    "serverSha256": "02229fbf2f496272bbfa0e21584d30f55bcfea0148af2ad7e3783dfb3e854457",
+    "tests": {
+      "absoluteWeather": true,
+      "growthAllRows": true,
+      "officialSearchFetch": true
+    },
+    "weatherQuestions": 40,
+    "testedForecasts": 21,
+    "boundary": "Controlled weather and chat providers, real private HTTP and SQLite, synthetic personal rooms."
+  },
+  "growthExactIsolatedImages": {
+    "previousImage": "sha256:0ddbe3e789b9147d2043918aaf3b62ff8532be1a1cab37b6fd166c6f7a91156c",
+    "previousExit": 1,
+    "previousObservedRows": 1,
+    "candidateImage": "sha256:5a44330c60a7cddcc8ee160b857d623011b11eff7609edd14c79e4981d737cc9",
+    "candidateExit": 0,
+    "candidateObservedRows": 0,
+    "checks": [
+      "PASS 10 unfiltered growth ledger, story/joy in different rooms, direct relation +/- and same-room answer evidence, style revocation leaves content disagreement"
+    ],
+    "network": "none",
+    "storage": "tmpfs",
+    "profile": "synthetic"
+  },
+  "growthPositiveAndRevoke": {
+    "negativeDelta": 0,
+    "negativeInput": "太开心了，我今天升职啦！",
+    "positiveRows": [
+      {
+        "dimension": "讲法",
+        "rule": "explicit_style_feedback",
+        "trigger_quote": "这种讲法我喜欢，内容我不同意",
+        "from_val": "",
+        "to_val": "明确喜欢",
+        "reply_msg_id": "f6b3a320-a4f6-4dc4-afcc-4455cf048a07",
+        "feedback_msg_id": "349d9dda-0e9a-438f-baa7-86bdb3e3da5f"
+      },
+      {
+        "dimension": "内容观点",
+        "rule": "explicit_content_disagreement",
+        "trigger_quote": "这种讲法我喜欢，内容我不同意",
+        "from_val": "",
+        "to_val": "不同意内容",
+        "reply_msg_id": "f6b3a320-a4f6-4dc4-afcc-4455cf048a07",
+        "feedback_msg_id": "349d9dda-0e9a-438f-baa7-86bdb3e3da5f"
+      },
+      {
+        "dimension": "valence_ema",
+        "rule": "ema_valence_a0.3",
+        "trigger_quote": "我很信任你。",
+        "from_val": "0",
+        "to_val": "0.3",
+        "reply_msg_id": null,
+        "feedback_msg_id": null
+      },
+      {
+        "dimension": "valence_ema",
+        "rule": "ema_valence_a0.3",
+        "trigger_quote": "我对你很失望。",
+        "from_val": "0.3",
+        "to_val": "-0.09",
+        "reply_msg_id": null,
+        "feedback_msg_id": null
+      },
+      {
+        "dimension": "valence_ema",
+        "rule": "ema_valence_a0.3",
+        "trigger_quote": "你刚才的回答让我安心。",
+        "from_val": "-0.09",
+        "to_val": "0.237",
+        "reply_msg_id": null,
+        "feedback_msg_id": null
+      },
+      {
+        "dimension": "valence_ema",
+        "rule": "ema_valence_a0.3",
+        "trigger_quote": "小可，你让我觉得很踏实。",
+        "from_val": "0.237",
+        "to_val": "0.466",
+        "reply_msg_id": null,
+        "feedback_msg_id": null
+      },
+      {
+        "dimension": "温柔度",
+        "rule": "comfort_effect",
+        "trigger_quote": "小可，你让我觉得很踏实。",
+        "from_val": "0.7",
+        "to_val": "0.71",
+        "reply_msg_id": null,
+        "feedback_msg_id": null
+      }
+    ],
+    "story": [
+      {
+        "id": "909b904d-9efe-41b2-8f11-c6900ad3f9a2",
+        "role": "user",
+        "text": "请给我讲个故事"
+      },
+      {
+        "id": "f6b3a320-a4f6-4dc4-afcc-4455cf048a07",
+        "role": "assistant",
+        "text": "从前有一只小狐狸，在雪夜里点亮了一盏蓝色的灯笼。"
+      },
+      {
+        "id": "349d9dda-0e9a-438f-baa7-86bdb3e3da5f",
+        "role": "user",
+        "text": "这种讲法我喜欢，内容我不同意"
+      },
+      {
+        "id": "b9f63f29-ce29-40a5-87e2-def4d2bb8732",
+        "role": "assistant",
+        "text": "明白了，我记下你喜欢这种讲法，但不同意刚才的内容。"
+      }
+    ],
+    "afterRevoke": {
+      "styleRevertible": false,
+      "contentRevertible": true
+    }
+  },
+  "realTemporaryRtc": {
+    "client": "public private /talk/, Chromium with synthetic microphone and WebRTC playback",
+    "before": [
+      "PASS temporary mode explains private memory, cloud speech processing and upstream text processing",
+      "PASS fresh QA room, temporary mode acknowledged and read back",
+      "PASS live microphone ASR, dated caption and remote audio",
+      "PASS guide via query Markdown and original guide in both citations",
+      "PASS guide via URL Markdown and original guide in both citations",
+      "PASS ds-public-web",
+      "PASS temporary-room readback {\"temporary\": 1, \"roomPhase\": \"retired\", \"conversationRows\": 0, \"turnTraces\": 0, \"searchLedgerRows\": 0, \"toolResults\": 0}",
+      "Temporary QA credential revoked."
+    ],
+    "priorWeather": "北京明天有逐日预报；同房改问“北京12月12日的天气怎么样”追问日期，返回零来源。",
+    "priorOfficialEvents": {
+      "start": "2026-12-10T17:37:09+00:00",
+      "at": "2026-12-10T17:39:33.368764+00:00",
+      "counts": {
+        "deepseek_search_evidence": 1,
+        "deepseek_fetch_content": 1
+      }
+    },
+    "firstPostCutover": "首次复验中明确日期的严格断言失败。测试只留首行错误，未保存该轮原始回包，无法判定原因。该房的禁存与退役验证通过。加上合成问答的明细后在两个新房间完整重跑。",
+    "after": [
+      {
+        "forecasts": [
+          {
+            "city": "北京",
+            "date": "2026-12-12",
+            "provider": "百度天气",
+            "daytime": "多云",
+            "night": "多云",
+            "low": -8,
+            "high": -1,
+            "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E5%8C%97%E4%BA%AC%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+          },
+          {
+            "city": "上海",
+            "date": "2026-12-12",
+            "provider": "百度天气",
+            "daytime": "小雨",
+            "night": "中雨",
+            "low": 9,
+            "high": 12,
+            "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E4%B8%8A%E6%B5%B7%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+          },
+          {
+            "city": "上海",
+            "date": "2026-12-13",
+            "provider": "百度天气",
+            "daytime": "中雨",
+            "night": "小雨",
+            "low": 7,
+            "high": 13,
+            "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E4%B8%8A%E6%B5%B7%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+          }
+        ],
+        "passed": [
+          "PASS temporary mode explains private memory, cloud speech processing and upstream text processing",
+          "PASS fresh QA room, temporary mode acknowledged and read back",
+          "PASS live microphone ASR, dated caption and remote audio",
+          "PASS real Brain -> Worker -> visible citations: 银行 háng and 行走 xíng each link to its word; replay preserves both",
+          "PASS unrelated character radical, components and cited original retained",
+          "PASS guide via query Markdown and original guide in both citations",
+          "PASS guide via URL Markdown and original guide in both citations",
+          "PASS absolute weather {\"city\":\"北京\",\"date\":\"2026-12-12\",\"provider\":\"百度天气\",\"daytime\":\"多云\",\"night\":\"多云\",\"low\":-8,\"high\":-1,\"url\":\"https://weathernew.pae.baidu.com/weathernew/pc?query=%E5%8C%97%E4%BA%AC%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast\"}",
+          "PASS absolute weather {\"city\":\"上海\",\"date\":\"2026-12-12\",\"provider\":\"百度天气\",\"daytime\":\"小雨\",\"night\":\"中雨\",\"low\":9,\"high\":12,\"url\":\"https://weathernew.pae.baidu.com/weathernew/pc?query=%E4%B8%8A%E6%B5%B7%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast\"}",
+          "PASS absolute weather {\"city\":\"上海\",\"date\":\"2026-12-13\",\"provider\":\"百度天气\",\"daytime\":\"中雨\",\"night\":\"小雨\",\"low\":7,\"high\":13,\"url\":\"https://weathernew.pae.baidu.com/weathernew/pc?query=%E4%B8%8A%E6%B5%B7%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast\"}",
+          "PASS ordinary talk after weather: zero forecasts or source cards",
+          "PASS ds-public-web",
+          "PASS temporary-room readback {\"temporary\": 1, \"roomPhase\": \"retired\", \"conversationRows\": 0, \"turnTraces\": 0, \"searchLedgerRows\": 0, \"toolResults\": 0}",
+          "Temporary QA credential revoked."
+        ]
+      },
+      {
+        "forecasts": [
+          {
+            "city": "北京",
+            "date": "2026-12-12",
+            "provider": "百度天气",
+            "daytime": "多云",
+            "night": "多云",
+            "low": -8,
+            "high": -1,
+            "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E5%8C%97%E4%BA%AC%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+          },
+          {
+            "city": "上海",
+            "date": "2026-12-12",
+            "provider": "百度天气",
+            "daytime": "小雨",
+            "night": "中雨",
+            "low": 9,
+            "high": 12,
+            "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E4%B8%8A%E6%B5%B7%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+          },
+          {
+            "city": "上海",
+            "date": "2026-12-13",
+            "provider": "百度天气",
+            "daytime": "中雨",
+            "night": "小雨",
+            "low": 7,
+            "high": 13,
+            "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E4%B8%8A%E6%B5%B7%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+          }
+        ],
+        "passed": [
+          "PASS temporary mode explains private memory, cloud speech processing and upstream text processing",
+          "PASS fresh QA room, temporary mode acknowledged and read back",
+          "PASS live microphone ASR, dated caption and remote audio",
+          "PASS real Brain -> Worker -> visible citations: 银行 háng and 行走 xíng each link to its word; replay preserves both",
+          "PASS unrelated character radical, components and cited original retained",
+          "PASS guide via query Markdown and original guide in both citations",
+          "PASS guide via URL Markdown and original guide in both citations",
+          "PASS absolute weather {\"city\":\"北京\",\"date\":\"2026-12-12\",\"provider\":\"百度天气\",\"daytime\":\"多云\",\"night\":\"多云\",\"low\":-8,\"high\":-1,\"url\":\"https://weathernew.pae.baidu.com/weathernew/pc?query=%E5%8C%97%E4%BA%AC%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast\"}",
+          "PASS absolute weather {\"city\":\"上海\",\"date\":\"2026-12-12\",\"provider\":\"百度天气\",\"daytime\":\"小雨\",\"night\":\"中雨\",\"low\":9,\"high\":12,\"url\":\"https://weathernew.pae.baidu.com/weathernew/pc?query=%E4%B8%8A%E6%B5%B7%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast\"}",
+          "PASS absolute weather {\"city\":\"上海\",\"date\":\"2026-12-13\",\"provider\":\"百度天气\",\"daytime\":\"中雨\",\"night\":\"小雨\",\"low\":7,\"high\":13,\"url\":\"https://weathernew.pae.baidu.com/weathernew/pc?query=%E4%B8%8A%E6%B5%B7%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast\"}",
+          "PASS ordinary talk after weather: zero forecasts or source cards",
+          "PASS ds-public-web",
+          "PASS temporary-room readback {\"temporary\": 1, \"roomPhase\": \"retired\", \"conversationRows\": 0, \"turnTraces\": 0, \"searchLedgerRows\": 0, \"toolResults\": 0}",
+          "Temporary QA credential revoked."
+        ]
+      }
+    ],
+    "officialSearchFetchWindows": [
+      {
+        "label": "guide via query",
+        "startUtc": "2026-12-10T17:45:32.891Z",
+        "endUtc": "2026-12-10T17:45:34.990Z",
+        "counts": {
+          "deepseek_search_evidence": 1
+        }
+      },
+      {
+        "label": "guide via URL",
+        "startUtc": "2026-12-10T17:45:34.990Z",
+        "endUtc": "2026-12-10T17:45:36.889Z",
+        "counts": {
+          "deepseek_fetch_content": 1
+        }
+      }
+    ],
+    "eventAttribution": "两个连续请求按独立时间窗统计指定事件，生产事件只记类型，不存问句或房号。"
+  },
+  "s24": {
+    "at": "2026-12-11T01:44:30+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "since0120": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  },
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-weather-growth-1ff933fb91b7"
+}
