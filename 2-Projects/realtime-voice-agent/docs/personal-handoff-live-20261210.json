@@ -1,0 +1,90 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T22:06:31+08:00",
+  "deployments": {
+    "personal-edge-gateway": {
+      "source_commit": "b01fb5f7b872b68f0bec6fcf27b9999a549e1a6f",
+      "source_ref": "refs/tags/release/personal-voice/gateway-handoff-20261210",
+      "sha256": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+      "files": {
+        "nginx.conf": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae"
+      }
+    }
+  },
+  "ticket": {
+    "unitSha256": "7b87ad139dd1591b84d61b321c32f39d91dc313fc95417fd0e6772cd518d1a30",
+    "effectiveUnitLoadsWorkerScope": true,
+    "challengeMatchesRunningNasWorker": true,
+    "dropInContents": "[Service]\nEnvironment=PERSONAL_HANDOFF_ENABLED=1\n",
+    "enabled": true,
+    "registryRowsRetainedAtSwitch": 28
+  },
+  "nas": {
+    "atUTC": "20261210T135952Z",
+    "enabled": true,
+    "workerRegistered": true,
+    "brainHealthy": true,
+    "imagesUnchanged": true,
+    "idleBefore": {
+      "privateRooms": 0,
+      "participants": 0
+    },
+    "composeSha256": {
+      "worker": "c0b48a9883f295353d0acbf2e4dac3de96656bb9b144392584311021b57656c6",
+      "brain": "e72ac1f77a96e2c9c8b42a0b0ec1032df0a064519e8d4facfdf87efacdd91a9c"
+    }
+  },
+  "sampling": {
+    "time": "2026-12-10T14:01:52+00:00",
+    "components": 13,
+    "changedSinceBackgroundSearchRelease": [
+      "personal-edge-gateway"
+    ],
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "isolated": {
+    "clients": [
+      "signed V1.0.21 assets",
+      "signed V1.0.23 assets",
+      "Web"
+    ],
+    "statefulList": "同一份清单先创建，接手后按原 ID 添加一次。旧端和待机端没有播放。",
+    "droppedReceipt": "已提交的写入重试后正确返回原回执"
+  },
+  "public": {
+    "clients": "真实公网签票及 RTC；Chromium 加载正式包页面，安卓桥和麦克风由测试替代。",
+    "threeWebClients": "取消接力后原通话仍能回应；两个设备同时确认接手，只有一个新房间和应答端。",
+    "mixed": "V1.0.23 页面→网页→V1.0.23 页面，三个不同房间代数。网页换算正确，接回后语音识别成功，并在新音轨测得非静音音频。",
+    "privacy": "第二次明确开启临时模式，网页接手和手机页面接回都读到临时状态。三个临时房均无持久原话行。",
+    "normalModeTestData": "首次混合回归运行在正常保存模式，两次问日期共留下 4 条合成测试原话。已只读核对其关联记忆及成长项。",
+    "qaDevicesRevoked": 10,
+    "roomAudit": {
+      "retired": 10,
+      "conversationRows": 4,
+      "searchRows": 0,
+      "normalQaDateTurns": 2,
+      "explicitTemporaryRoomConversationRows": 0,
+      "privateEffects": {
+        "facts": 0,
+        "memoryItems": 0,
+        "interests": 0,
+        "growthEvents": 0,
+        "styleExamples": 0
+      }
+    },
+    "handset": {
+      "sampledAt": "2026-12-10T22:06:31+08:00",
+      "version": 1000023,
+      "phase": "idle",
+      "callStartsAfterStrict": 0
+    },
+    "activeNow": {
+      "privateRooms": 0,
+      "participants": 0
+    }
+  },
+  "unverified": [
+    "S24 实机和网页面对面接力的实际显示、两个物理扬声器及真机清单操作。"
+  ],
+  "archive": "artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-floor29-live"
+}

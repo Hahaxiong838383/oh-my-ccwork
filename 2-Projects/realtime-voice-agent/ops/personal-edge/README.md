@@ -89,11 +89,13 @@ ufw --force delete allow 18785/udp
 - 北京三项 systemd 服务均为 active/enabled，飞牛用试点 CA 验证远端 HTTPS。实机 LiveKit 二进制 SHA256 为 `85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52`，签票源码为 `4853ff065261b884e54dda29f259a6184cb5c3979c3aa4088dc6cfae9ef1e55b`，网关配置为 `fb9505379a62c7257ad8be1ee59e3f0f1054240efdd7933263dd025f4c1c98f8`。发布基线为 `090268900bed3642d6c141d7b0f62ef25667571f` 加此独占目录的工作树文件。
 - 媒体验收用临时探针。个人 Rust worker 的业务通话、手机移动网络和应用层字幕、打断、工具另按产品架构验收。
 
-## 私人多设备接力候选
+## 私人多设备接力
 
 签票、主 Worker 与 Brain 使用部署开关 `PERSONAL_HANDOFF_ENABLED`，默认关闭。飞牛 2 的主 Worker 同时接语音和文字；旧的独立文字中继在 2026 年 11 月 25 日已停作回退备用。12 月 10 日从公网「仅用文字」入口核实，两轮温度换算均由派单 Worker 回答。部署接力功能时先更新三项现役服务和两个客户端，核对当前无通话，再协调开启。启用后，新票带会话代数。若某个环境仍在运行独立中继，也须同步更新其二进制和开关，使其进入待机。Brain 在旧对话结束后向显式接手的房间提供原先选中的清单和隐私设置。手机或网页在主人点“接到此设备”前只显示询问。
 
 签票与 Worker 使用各自原有的 LiveKit 凭据。安装脚本从 Worker 现有凭据导出仅供此协议验证的值并经 systemd 传入签票服务。该值和设备票均不应写入日志。本地验收用独立 SQLite、生成的测试身份与占位凭据。
+
+12 月 10 日，线上已为私人签票、主 Worker、Brain 开启 `PERSONAL_HANDOFF_ENABLED=1`。北京网关需要将 `/api/voice/worker-session` 转给签票服务，签票单元通过 `LoadCredential` 加载从 Worker 现有凭据派生的 `worker-session.scope`。运行中两端的验证材料已用一次性挑战核对；安装和配置来源见同目录的 `install.sh`、`nginx.conf` 与 `personal-edge-ticket.service`。换版本时核对服务实际加载的路由、凭据及开关。回退时在空闲窗口先恢复 Worker 与 Brain 的非强制模式，再关闭签票开关。[发布配置与公网复验](../../docs/personal-handoff-live-20261210.json)
 
 签名包与网页的混合接力回归可用 `node ops/personal-edge/verify-handoff-rtc.cjs --apk-handoff`。沿用脚本的 LiveKit、Worker、Brain、浏览器与语音配置输入，`APK_PREVIOUS_ASSETS` 和 `APK_CANDIDATE_ASSETS` 分别指向从两个已核签 APK 解出的 `assets/`。`APK_HANDOFF_AUDIO_DIR` 放两句合成录音，`date.wav` 问“今天几号”，`create.wav` 说“帮我创建一份旅行清单”。测试浏览器把 APK 固定的信令域名解析到回环地址，实际从本地 HTTPS 读取这些页面，并核对本次测试专有的响应头。回环端口 8080 和 8666 须空闲。语音用真实识别与合成，测试身份、房间和清单均在隔离栈内。
 

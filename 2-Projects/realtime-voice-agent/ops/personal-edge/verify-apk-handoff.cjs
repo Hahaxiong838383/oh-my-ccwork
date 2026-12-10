@@ -137,7 +137,7 @@ module.exports = async function verifyApkHandoff({browser,origin,ticketPort,devi
   await ended(old);
   assert.ok(observations.slice(position).some(entry=>entry.status===409&&!entry.claim),'old APK gets a busy response');
   await webText('改成375','190.6');
-  console.log('PASS V1.0.21 voice and remote PCM with handoff enabled; cancel leaves the call running; occupied legacy retry leaves the web conversation intact');
+  console.log('PASS previous signed APK voice and remote PCM with handoff enabled; cancel leaves the call running; occupied legacy retry leaves the web conversation intact');
 
   await newer.locator('#btn-call').click();
   await newer.getByRole('button',{name:'接到此设备',exact:true}).click();
@@ -166,5 +166,5 @@ module.exports = async function verifyApkHandoff({browser,origin,ticketPort,devi
   assert.deepEqual(after[0].items.map(i=>i.text),['苹果']);
   assert.equal(await standby.locator('#lines li').count(),0);
   await web.locator('#end').click();await web.locator('#compose').waitFor({state:'hidden'});
-  console.log('PASS V1.0.22 APK accepts an explicit web handoff, creates a list by voice, plays its reply, releases to the web and appends once to the same list ID; the two inactive clients have no playing remote track');
+  console.log('PASS candidate signed APK accepts an explicit web handoff, creates a list by voice, plays its reply, releases to the web and appends once to the same list ID; the two inactive clients have no playing remote track');
 };
