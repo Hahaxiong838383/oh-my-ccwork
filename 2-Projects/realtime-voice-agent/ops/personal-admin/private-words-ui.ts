@@ -26,6 +26,10 @@ function wordPanel() {
         nodes.push(element('p','Worker 基础附和词：'+list(r.last.environmentBackchannel)));
       const label=asr?'最近通话识别词（通用与设备合并）':'最近通话实际加载';
       nodes.push(element('p',label+'：'+(asr&&r.last?.cloudAsr===false?'该通使用本地识别':Array.isArray(seen)?list(seen):'缺测，等待新版 Worker 的通话回执')));
+      if(asr && r.last?.cloudAsr!==false) {
+        const sent=r.asrSent;
+        nodes.push(element('p',sent?'已送入在线识别请求 · 版本 '+sent.revision+' · '+list(sent.words):'识别请求实发词表：缺测'));
+      }
       const publish=async(body:object)=>{
         if(writing)return;writing=true;
         panel!.querySelectorAll('button').forEach(b=>b.disabled=true);
@@ -33,6 +37,13 @@ function wordPanel() {
         catch(e){await show();panel!.append(element('p',String((e as Error).message)));}
         finally{writing=false;}
       };
+      if(asr && live.length){
+        const choices=document.createElement('select');choices.setAttribute('aria-label','选择已发布的识别热词');
+        for(const word of live){const option=element('option',word);choices.append(option);}
+        const remove=document.createElement('button');remove.type='button';remove.textContent='移除识别热词';
+        remove.onclick=()=>void publish({removeRecognition:choices.value});
+        nodes.push(choices,remove);
+      }
       if(d){
         nodes.push(element('p','草稿将新增：'+changes(planned,live)+'　移除：'+changes(live,planned)));
         const b=document.createElement('button');b.type='button';b.textContent='将此草稿用于下一通';

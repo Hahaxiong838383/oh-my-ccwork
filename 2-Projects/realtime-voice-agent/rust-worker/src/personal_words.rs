@@ -45,6 +45,17 @@ impl WordSnapshot {
             .collect()
     }
 
+    pub fn configure_asr(&self, cfg: &mut crate::stt_volc::SttConfig, room: &str, status: Option<&Path>) {
+        cfg.hotwords.extend(self.recognition());
+        if matches!(cfg.personal_route, crate::stt_volc::PersonalAsrRoute::Online) {
+            cfg.word_receipt = status.map(|path| InitReceipt {
+                file: path.with_file_name("asr-words-receipt.json"),
+                revision: self.revision,
+                room: room.to_owned(),
+            });
+        }
+    }
+
     pub fn apply_controls(&self, config: &mut PipelineConfig) {
         if let Some(words) = self.words.get("interrupt") {
             config
@@ -60,6 +71,40 @@ impl WordSnapshot {
             config.backchannel.words =
                 BackchannelCfg::from_values(Some(&words.join(",")), None, None).words;
         }
+    }
+}
+
+#[derive(Clone)]
+pub struct InitReceipt {
+    file: std::path::PathBuf,
+    revision: u64,
+    room: String,
+}
+
+impl InitReceipt {
+    pub fn sent(&self, request_id: &str, payload: &serde_json::Value) {
+        // Copy only the words actually serialized to the provider, including an empty corpus.
+        #[derive(Deserialize)]
+        struct Word { word: String }
+        #[derive(Deserialize)]
+        struct Context { hotwords: Vec<Word> }
+        let words: Vec<String> = match payload.pointer("/request/corpus/context") {
+            None => vec![],
+            Some(value) => match value.as_str().and_then(|text|serde_json::from_str::<Context>(text).ok()) {
+                Some(list) => list.hotwords.into_iter().map(|entry|entry.word).collect(),
+                None => return,
+            }
+        };
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let value = serde_json::json!({"room":self.room,"revision":self.revision,"request":request_id,"at":at,"words":words});
+        let file = self.file.clone();
+        tokio::task::spawn_blocking(move || {
+            let temp=file.with_extension(format!("{}.tmp",uuid::Uuid::new_v4()));
+            if fs::write(&temp,value.to_string()).and_then(|_|fs::rename(&temp,&file)).is_err() {
+                let _=fs::remove_file(temp);
+                tracing::warn!("private ASR initialization receipt unavailable");
+            }
+        });
     }
 }
 

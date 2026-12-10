@@ -1,4 +1,6 @@
 import {recentTurnTimings} from './turn-timing.ts';
+import {dirname} from 'node:path';
+import {listenVoiceWords} from './voice-words-socket.ts';
 import {wordPublications} from './word-publications.ts';
 import {privateWordsJs} from './private-words-ui.ts';
 import {readFileSync} from 'node:fs';
@@ -344,3 +346,8 @@ app.put('/api/probabilities',async c=>{
 });
 const server=serve({fetch:app.fetch,port:8443,createServer,serverOptions:{cert:readFileSync('/run/private/cert.pem'),key:readFileSync('/run/private/key.pem')}});
 if(upgradeTalk) server.on('upgrade',upgradeTalk);
+
+if (process.env.PERSONAL_PROVIDERS_FILE) {
+  listenVoiceWords(dirname(process.env.PERSONAL_PROVIDERS_FILE), '/run/brain-console.key')
+    .catch(()=>console.error('personal voice word socket unavailable'));
+}

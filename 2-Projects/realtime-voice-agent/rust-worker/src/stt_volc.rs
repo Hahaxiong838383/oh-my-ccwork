@@ -70,6 +70,7 @@ pub struct SttConfig {
     /// pipeline 改写为 ASYNC_ASR_URL(bigmodel_async,官方现行推荐端点)。
     pub url: String,
     pub personal_route: PersonalAsrRoute,
+    pub word_receipt: Option<crate::personal_words::InitReceipt>,
 }
 
 /// 双向流式新端点(官方现行文档唯一出现的双向流式地址;老 bigmodel 已从文档消失)。
@@ -121,6 +122,7 @@ impl SttConfig {
             nonstream: false,
             url: ASR_URL.to_string(),
             personal_route: PersonalAsrRoute::Inherit,
+            word_receipt: None,
         }
     }
 }
@@ -321,6 +323,9 @@ async fn run_asr_stream_inner(
     observed.stage="init_write";
     tx.send(WsMessage::Binary(init.marshal().into())).await?;
     observed.stats.init_written=true;
+    if let Some(target) = &cfg.word_receipt {
+        target.sent(&request_id, &init_payload);
+    }
     observed.stage="receive";
 
     // 已发 Final 的句子游标:utterances 是全量数组,靠计数防重发
@@ -632,6 +637,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn private_asr_peer_receives_published_words() {
+        use crate::personal_words::WordSnapshot;
+        use std::{fs, path::PathBuf};
+        let supplied=std::env::var_os("PRIVATE_ASR_TEST_DIR").map(PathBuf::from);
+        let dir=supplied.clone().unwrap_or_else(||std::env::temp_dir().join(format!("private-asr-word-check-{}",uuid::Uuid::new_v4())));
+        assert!(dir.starts_with(std::env::temp_dir()) && dir.file_name().unwrap().to_string_lossy().starts_with("private-asr-word-check-"));
+        let file=dir.join("interaction.json");let status=dir.join("worker.json");
+        if supplied.is_none() {
+            fs::create_dir(&dir).unwrap();
+            fs::write(&file,r#"{"current":{"revision":1,"words":{"asr":["测试词","LiveKit"]}}}"#).unwrap();
+        }
+        let snapshot=WordSnapshot::read(&file).unwrap();
+        let room=format!("pv-{}",uuid::Uuid::new_v4().simple());
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address=listener.local_addr().unwrap();
+        let receiver=tokio::spawn(async move {
+            let (socket,_)=listener.accept().await.unwrap();
+            let mut ws=tokio_tungstenite::accept_async(socket).await.unwrap();
+            let msg=ws.next().await.unwrap().unwrap();
+            let init=Frame::unmarshal(&msg.into_data()).unwrap();
+            assert_eq!(init.msg_type,MsgType::FullClientRequest);
+            let body:serde_json::Value=serde_json::from_reader(flate2::read::GzDecoder::new(init.payload.as_slice())).unwrap();
+            let words:Vec<String>=match body.pointer("/request/corpus/context"){
+                Some(c)=>serde_json::from_str::<serde_json::Value>(c.as_str().unwrap()).unwrap()["hotwords"].as_array().unwrap()
+                    .iter().map(|v|v["word"].as_str().unwrap().to_owned()).collect(),
+                None=>vec![],
+            };
+            while let Some(Ok(msg))=ws.next().await {
+                let frame=Frame::unmarshal(&msg.into_data()).unwrap();
+                if frame.flag==Flags::NegativeSeq {
+                    let response=Frame{msg_type:MsgType::FullServerResponse,flag:Flags::LastNoSeq,
+                        payload:br#"{"result":{"utterances":[]}}"#.to_vec(),..Default::default()};
+                    ws.send(WsMessage::Binary(response.marshal().into())).await.unwrap();break;
+                }
+            }
+            words
+        });
+        let mut config=cfg(vec![]);config.personal_route=PersonalAsrRoute::Online;
+        config.url=format!("ws://{address}/recognize");config.api_key=Some("test-key".into());
+        snapshot.configure_asr(&mut config,&room,Some(&status));
+        if supplied.is_some() {
+            assert_eq!(std::env::var_os("PERSONAL_STATUS_FILE").as_deref(),Some(status.as_os_str()));
+            crate::personal_words::receipt(&room,Some(snapshot.revision),true,&crate::pipeline::PipelineConfig::from_env(),&config.hotwords).unwrap();
+        }
+        let(tx,mut rx)=mpsc::channel(4);let(events,_ev_rx)=mpsc::channel(4);
+        tx.send(vec![100;3200]).await.unwrap();drop(tx);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(3),run_asr_stream(config,&mut rx,events)).await.unwrap().unwrap(),AsrEnd::InputDone);
+        let received=receiver.await.unwrap();assert_eq!(received,snapshot.recognition());
+        let receipt=tokio::time::timeout(Duration::from_secs(2),async {
+            loop {
+                if let Ok(data)=fs::read(dir.join("asr-words-receipt.json")) {
+                    let value:serde_json::Value=serde_json::from_slice(&data).unwrap();
+                    if value["room"]==room {break value;}
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(receipt["words"],json!(received));assert_eq!(receipt["revision"],snapshot.revision);
+        println!("ASR_PEER {}",json!({"revision":snapshot.revision,"words":received}));
+        if supplied.is_none() {fs::remove_dir_all(dir).unwrap();}
+    }
+
+    #[tokio::test]
     async fn delayed_six_second_handshake_delivers_final_before_recognition_hold_expires() {
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr=listener.local_addr().unwrap();
@@ -768,6 +836,7 @@ mod tests {
             nonstream: false,
             url: ASR_URL.to_string(),
             personal_route: PersonalAsrRoute::Inherit,
+            word_receipt: None,
         }
     }
 

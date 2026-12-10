@@ -814,7 +814,8 @@ pub async fn prebuild_with(room_name: String, metadata: String) -> Result<Prebui
         None => stt_cfg_for_room(&room_name),
     };
     if let Some(Ok(snapshot)) = &words {
-        stt_cfg.hotwords.extend(snapshot.recognition());
+        let status = std::env::var_os("PERSONAL_STATUS_FILE");
+        snapshot.configure_asr(&mut stt_cfg, &room_name, status.as_deref().map(std::path::Path::new));
     }
     let tts_cfg = match &speech {
         Some(plan) => plan.tts.clone(),

@@ -340,6 +340,7 @@ fn resolve_asr(profiles: &[Profile], pick: Pick, local_base: Option<&str>) -> Re
         nonstream: url.trim_end_matches('/').ends_with("/api/v3/sauc/bigmodel_async"),
         url,
         personal_route: PersonalAsrRoute::Online,
+        word_receipt: None,
     }))
 }
 
@@ -432,6 +433,7 @@ fn local_stt(local_base: Option<&str>) -> Result<SttConfig, ProvidersError> {
         nonstream: false,
         url: String::new(),
         personal_route: PersonalAsrRoute::Local { base },
+        word_receipt: None,
     })
 }
 

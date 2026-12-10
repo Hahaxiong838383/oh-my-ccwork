@@ -64,8 +64,13 @@ async function main() {
       if(p==='/api/operations')return out({sampledAt:timestamp,ota:{state:'ready',versionName:'V3',versionCode:3},speech:{state:'ready',voice:'local'},brain:{state:'ready',revision:0,llmModel:'test-chat'},backup:{state:'unreported'}});
       if(p==='/api/brain/overview')return out({style,traits:[{key:'story',label:'故事倾向',value:.4,baseline:.5}],relationship:null,tools,searchStats:{total:1,answered:1,failed:0,noEvidence:0},memoryCount:dataOf().length,growthCount:1});
       if(p==='/api/word-publications'){
-        if(m==='POST'){assert.equal(body.previous,wordRevision);assert.equal(body.token,draft.token);wordRevision++;published++;liveWords=draft.words;}
-        return out({current:{revision:wordRevision,words:{asr:liveWords}},drafts:draft?{asr:draft}:{},history:[],last:null});
+        if(m==='POST'){
+          assert.equal(body.previous,wordRevision);
+          if(body.removeRecognition){assert.ok(liveWords.includes(body.removeRecognition));liveWords=liveWords.filter(w=>w!==body.removeRecognition);}
+          else {assert.equal(body.token,draft.token);published++;liveWords=draft.words;}
+          wordRevision++;
+        }
+        return out({current:{revision:wordRevision,words:{asr:liveWords}},drafts:draft?{asr:draft}:{},history:[],last:{revision:2,cloudAsr:true,at:now},asrSent:{revision:2,at:now,words:['早先词']}});
       }
       if(p==='/api/drafts/asr'){assert.equal(m,'PUT');draft={id:12,token:'fixture-draft',words:body.words,created_at:now};return out(draft);}
       if(p==='/api/turn-timing')return out({items:[{room:'测试通话',turn:1,at:now,commit:220,asr_final:null,speakable:590,first_audio:920,post_filler_audio:null}]});
@@ -199,6 +204,10 @@ async function main() {
     await view('tools');await view('filler');assert.equal(await id('cueName').inputValue(),'茶会本机草稿');
     await id('reloadCues').click();await has('cueState','修订 4');assert.equal(await id('cueName').inputValue(),'茶会远端');
     await view('hotwords');await has('privateWordsPanel','版本 2');await id('words').fill('测试热词');await id('saveWords').click();await has('privateWordsPanel','草稿将新增：测试热词');await btn('将此草稿用于下一通').click();await has('privateWordsPanel','版本 3');assert.equal(published,1);
+    await has('privateWordsPanel','已送入在线识别请求 · 版本 2 · 1 条 · 早先词');
+    await page.getByLabel('选择已发布的识别热词').selectOption('测试热词');
+    await btn('移除识别热词').click();await has('privateWordsPanel','版本 4');
+    assert.deepEqual(liveWords,[]);
     for(const width of [360,390,768,1280]){
       await page.setViewportSize({width,height:844});
       for(const name of ['overview','memories','growth','activity','tools','operations','devices','providers','voice','hotwords','filler','diagnostics']){

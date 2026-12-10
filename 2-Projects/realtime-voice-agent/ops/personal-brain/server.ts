@@ -23,6 +23,7 @@ import { PersonalRoutines } from './personal-routines.js';
 import { PersonalHome } from './personal-home.js';
 import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import { parsePracticeStart } from './practice-mode.js';
+import { correctedRecognition, takeWordCandidate } from './personal-asr-words.js';
 import { parseHanziQuery } from './hanzi-dict.js';
 import { PrivateDialogue, startsNewTopic, type DialogueTurnMetadata } from './private-dialogue.js';
 import type {PlaceWeatherRequest} from './p003/tools/baidu-weather.js';
@@ -423,6 +424,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string, onDelivery?:(profile:DeliveryProfile, translation?:{source:string;translated:string})=>Promise<void>): Promise<Reply> {
   let raw = messages.at(-1)!.content;
   const priorReports=reports.take(room);
+  const previousWord=takeWordCandidate(room);
   if(startsNewTopic(raw)){
     messageDrafts.cancel(room);
     memory.clearRoomPending(room);
@@ -539,6 +541,13 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   if(parseHanziQuery(raw,dialogue.getRoomState(room)?.hanziSlot)){
     const result=await runDialogue(raw);
     if(result?.handled){signal.throwIfAborted();await onText(result.text);return fromDialogue(result);}
+  }
+  const wordResult=await correctedRecognition(room,raw,previousWord,effectiveStore,requestId,signal);
+  if(wordResult) {
+    signal.throwIfAborted();
+    await onText(wordResult.text);
+    return {text:wordResult.text,tool:'asr_words',excluded:true,privacy:buildPrivacy(),
+      ...(wordResult.revision!==undefined?{operation:{verified:true,transaction:'asr-words-'+wordResult.revision}}:{})};
   }
   // Scenario 10: Explicit single- or multi-dimension feedback on the preceding reply.
   const feedbackAck = replyFeedbackAcknowledgement(raw);
