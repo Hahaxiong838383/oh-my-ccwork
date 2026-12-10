@@ -16,7 +16,8 @@ const livekit=artifact('LIVEKIT_SERVER'),binary=artifact('PERSONAL_WORKER_BIN'),
 const nightAudio = process.argv.includes('--night-audio');
 const apkBackground = process.argv.includes('--apk-background');
 const apkInterrupt = process.argv.includes('--apk-interrupt');
-const apkHandoff = apkBackground || apkInterrupt || process.argv.includes('--apk-handoff');
+const apkModalities = process.argv.includes('--apk-modalities');
+const apkHandoff = apkBackground || apkInterrupt || apkModalities || process.argv.includes('--apk-handoff');
 const withSpeech = nightAudio || apkHandoff;
 let speechProfile;
 if (withSpeech) {
@@ -131,7 +132,9 @@ with ticket.TicketServer(('127.0.0.1',int(sys.argv[3])),ticket.TicketHandler) as
   const brainHost=`import {Server} from 'node:net';import {pathToFileURL} from 'node:url';
 const listen=Server.prototype.listen;Server.prototype.listen=function(port,...args){return listen.call(this,8080,'127.0.0.1',...args.slice(1));};
 const background = process.env.TEST_BACKGROUND_FIXTURE && (await import(pathToFileURL(process.env.TEST_BACKGROUND_FIXTURE))).default;
+const fetchPublic=globalThis.fetch;
 globalThis.fetch=async(input,init)=>{
+  if(process.env.TEST_PUBLIC_WEATHER && ['https://www.weather.com.cn','https://weathernew.pae.baidu.com','https://wwwapi.moji.com'].includes(new URL(input).origin)) return fetchPublic(input,init);
   if (background) return background.provider(input,init,process.env.BRAIN_DATA_DIR);
   if(process.env.TEST_QUIET_QUOTE && new URL(input).hostname==='fixture.invalid'){
     const body=JSON.parse(init.body);
@@ -144,7 +147,7 @@ globalThis.fetch=async(input,init)=>{
   throw Error('external provider disabled in private test');
 };
 await import(pathToFileURL(process.argv[1]).href);`;
-  child('brain',process.execPath,['--input-type=module','-e',brainHost,brainBundle],{BRAIN_DATA_DIR:dir,BRAIN_WORKER_KEY:brainKey,BRAIN_OWNER_ID:'owner',TEST_QUIET_QUOTE:apkInterrupt?'interrupt':nightAudio?'1':'',
+  child('brain',process.execPath,['--input-type=module','-e',brainHost,brainBundle],{BRAIN_DATA_DIR:dir,BRAIN_WORKER_KEY:brainKey,BRAIN_OWNER_ID:'owner',TEST_PUBLIC_WEATHER:apkModalities?'1':'',TEST_QUIET_QUOTE:apkInterrupt?'interrupt':nightAudio?'1':'',
     TEST_BACKGROUND_FIXTURE:apkBackground?join(edgeDir,'verify-apk-background.cjs'):'',BRAIN_CPA_WEB_SEARCH:apkBackground?'1':'0',
     BRAIN_CONSOLE_KEY_FILE:join(dir,'admin.key'),BRAIN_UPSTREAM_BASE_URL:'https://fixture.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'fixture',PERSONAL_HANDOFF_ENABLED:'1'});
   await until(async()=>(await fetch('http://127.0.0.1:8080/health')).ok,'Brain startup');
@@ -174,7 +177,7 @@ await import(pathToFileURL(process.argv[1]).href);`;
   }));
   if(apkHandoff){
     await require('./verify-apk-handoff.cjs')({browser,origin,ticketPort,deviceKeys,web:tabs[1],standby:tabs[2],lists,
-      testId,audioDir:artifact('APK_HANDOFF_AUDIO_DIR'),backgroundDir:apkBackground?dir:null,interrupt:apkInterrupt});
+      testId,audioDir:artifact('APK_HANDOFF_AUDIO_DIR'),backgroundDir:apkBackground?dir:null,interrupt:apkInterrupt,modalities:apkModalities});
     if (apkInterrupt) {
       const history = new DatabaseSync(join(dir,'conversations.sqlite'),{readOnly:true});
       try {

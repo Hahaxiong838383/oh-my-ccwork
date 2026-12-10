@@ -965,15 +965,38 @@
       if(e?.message==='通话留在原设备'){finish(s,e.message);return;}
       mark('transport_error');finish(s, e?.message?.includes('凭据')?'设备凭据无效，请重新配对':/权限|超时|签票|已结束|交接|通话状态已变化/.test(e?.message||'')?e.message:(s.stage||'建立通话')+'失败'+connectionHint(e));}
   }
+  async function suspendUserMic(s) {
+    const publication = await s.room.localParticipant.setMicrophoneEnabled(false);
+    // Muting the capture track alone can leave Opus transmitting silence.
+    if (publication?.track) await publication.track.pauseUpstream();
+  }
+  async function enableUserMic(s) {
+    const allowed = () => valid(s) && !s.paused && !s.userMicMuted;
+    const publication = await s.room.localParticipant.setMicrophoneEnabled(true);
+    if (allowed() && publication?.track?.isUpstreamPaused) await publication.track.resumeUpstream();
+    if (allowed()) return true;
+    if (valid(s)) await suspendUserMic(s);
+    return false;
+  }
   async function toggleMic() {
     const s = session;
-    if (!s || !s.connected) return;
+    if (!s?.connected || s.changingMic) return;
+    s.changingMic = true;
+    try { await changeMic(s); } finally { s.changingMic = false; }
+  }
+  async function changeMic(s) {
     if (!s.userMicMuted) {
       s.userMicMuted = true;
       s.micEnabled = false;
       s.tapGatedMic = false;
       stopMicMeter(s);
-      try { await s.room.localParticipant.setMicrophoneEnabled(false); } catch { /* ignore */ }
+      try {
+        await suspendUserMic(s);
+      } catch {
+        if (valid(s)) finish(s, '未能关闭麦克风，通话已结束');
+        return;
+      }
+      if (!valid(s)) return;
       mark('mic_off');
       show({ micMuted: true });
       refresh(s);
@@ -989,8 +1012,7 @@
       }
       s.userMicMuted = false;
       if (!s.paused) {
-        await s.room.localParticipant.setMicrophoneEnabled(true);
-        if (!valid(s)) return;
+        if (!await enableUserMic(s)) return;
         host?.captureStarted?.(false);
         s.micEnabled = true;
         startMicMeter(s);
@@ -1001,7 +1023,8 @@
     } catch {
       if (valid(s)) {
         s.userMicMuted = true;
-        show({ micMuted: true, status: '麦克风开启失败，可继续用文字对话' });
+        try { await suspendUserMic(s); } catch { finish(s, '未能恢复麦克风，通话已结束'); return; }
+        if (valid(s)) show({ micMuted: true, status: '麦克风开启失败，可继续用文字对话' });
       }
     }
   }
@@ -1331,8 +1354,7 @@
     }
     if (!s.userMicMuted && s.connected) {
       try {
-        await s.room.localParticipant.setMicrophoneEnabled(true);
-        if (!valid(s)) return;
+        if (!await enableUserMic(s)) return;
         host?.captureStarted?.(true);
         s.micEnabled = true;
       } catch { /* ignore */ }

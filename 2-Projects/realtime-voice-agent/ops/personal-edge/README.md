@@ -122,3 +122,9 @@ ufw --force delete allow 18785/udp
 - `barge-clock.wav` 问“现在几点了”。同一文件在点按模式和自然模式各送一次。
 
 用例检查手机页面的实际回放音轨、点按取消回执和隔离 Brain 中的原始用户轮次。测试录音及签名包摘要见该场景的私人验收回执。S24 的扬声器、实际电视声和真人话音继续按独立实物样本验收。
+
+### 同房切换语音与文字
+
+运行 `node ops/personal-edge/verify-handoff-rtc.cjs --apk-modalities`。沿用签名包页面、LiveKit、私人 Worker/Brain 与语音配置的隔离回归环境。`APK_HANDOFF_AUDIO_DIR` 提供三段固定录音，分别为 `weather-beijing.wav`（北京明天的天气怎么样）、`barge-clock.wav`（现在几点）和 `weather-follow.wav`（后天的天气呢）。天气查询允许访问百度天气、墨迹和中国天气网。
+
+同一张票完成北京语音提问、关麦后打字追问上海、重新开麦后用语音追问后天。用 WebRTC 的出站音频包计数和播放元素音量采样核对关麦时的行为。另一张全新页面拒绝模拟的系统麦克风许可，再从文字入口发起报时，核对申请次数、签票数和回答。真实 Android 权限提示、扬声器和 TalkBack 需由真机另行取证。
