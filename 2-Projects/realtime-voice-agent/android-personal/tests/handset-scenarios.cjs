@@ -382,6 +382,56 @@ async function imageSelectionRaces(browser) {
     assert.equal(await page.locator('#reply-text').textContent(), '现在北京时间 14:00。');
     assert.equal(await page.evaluate(() => Voice.debugState().hotwordVersion), 'hw-v2');
 
+    // A natural change of question can precede or follow the Worker's cancellation notice.
+    for (const workerFirst of [false, true]) {
+      const bridge = await setupPage(browser);
+      const peerPage = bridge.page;
+      try {
+        await peerPage.locator('#btn-call').click();
+        await peerPage.waitForFunction(() => document.getElementById('app').dataset.active === 'true' && !document.getElementById('btn-text-send').disabled);
+        await peerPage.evaluate(() => {
+          emitUserTranscript([['SG_u1', '查一下报告', true]]);
+          emitWorkerData('personal.v1.output', {type:'bridge',turn:3,text:'我来查一下'});
+        });
+        await peerPage.waitForFunction(() => Voice.debugState().turnTiming?.bridgeAudioAt > 0);
+        const bridgeTiming = await peerPage.evaluate(() => Voice.debugState().turnTiming);
+        assert.equal(bridgeTiming.turn,3);
+        assert.equal(bridgeTiming.formalAudioAt,0);
+        if (workerFirst) {
+          await peerPage.evaluate(() => {
+            emitWorkerData('personal.v1.output',{type:'turn_cancelled',turn:3});
+            emitWorkerData('state',{k:'speaking',speaking:true});
+          });
+          assert.equal(await peerPage.locator('#reply-text').textContent(),'');
+          assert.equal(await peerPage.locator('audio').evaluate(audio=>audio.muted),true);
+        }
+        await peerPage.evaluate(() => {
+          emitUserTranscript([['SG_u2','现在几点',false]]);
+          emitWorkerData('personal.v1.output',{type:'turn_cancelled',turn:3});
+          emitAgentTranscript([['SG_a3_0','迟到旧答',true]]);
+          emitWorkerData('personal.v1.output',{type:'voice_result',id:'3',metadata:{tool:'search',sources:[{title:'旧来源',url:'https://example.org/old'}]}});
+        });
+        assert.equal(await peerPage.locator('#reply-text').textContent(),'');
+        assert.equal(await peerPage.locator('#reply-sources').isHidden(),true);
+        assert.equal(await peerPage.locator('audio').evaluate(audio=>audio.muted),true);
+        await peerPage.evaluate(() => {
+          emitUserTranscript([['SG_u2','现在几点',true]]);
+          emitAgentTranscript([['SG_a4_0','现在是两点。',true]]);
+          emitWorkerData('personal.v1.output',{type:'bridge',turn:3,text:'过期桥句'});
+          emitWorkerData('personal.v1.output',{type:'bridge',turn:4,text:'晚于正式字幕的桥句'});
+        });
+        await peerPage.waitForFunction(()=>Voice.debugState().turnTiming?.formalAudioAt>0);
+        const debug=await peerPage.evaluate(()=>Voice.debugState());
+        assert.equal(debug.turnTiming.turn,4);
+        assert.equal(debug.turnTiming.bridgeAudioAt,0);
+        assert.ok(debug.timingHistory.some(t=>t.turn===3 && t.bridgeAudioAt>0 && t.formalAudioAt===0));
+        assert.equal(await peerPage.locator('#reply-text').textContent(),'现在是两点。');
+        assert.deepEqual(bridge.errors,[]);
+      } finally {
+        await peerPage.close();
+      }
+    }
+
     // --- Scenario 14: Tap-to-interrupt drops TV/cough while speaking; explicit tap stops immediately ---
     await page.evaluate(() => { window.__test.micChanges.length = 0; });
     await page.locator('#btn-barge-mode').click();

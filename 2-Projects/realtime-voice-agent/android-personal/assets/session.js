@@ -169,7 +169,7 @@
       s.lastVoiceAt = now;
       if (s.turnTiming) {
         if (s.inBridge && !s.turnTiming.bridgeAudioAt) s.turnTiming.bridgeAudioAt = now;
-        else if (!s.inBridge && !s.turnTiming.formalAudioAt) s.turnTiming.formalAudioAt = now;
+        else if (!s.inBridge && s.turnTiming.formalCaptionAt && !s.turnTiming.formalAudioAt) s.turnTiming.formalAudioAt = now;
       }
       const cue = s.speech.pending;
       if (cue) { s.speech.pending = null; window.NightView?.speech?.(cue); }
@@ -477,6 +477,11 @@
       s.completedRequestIds.delete(s.completedRequestIds.values().next().value);
     }
   }
+  function rememberTurnTiming(s) {
+    if (!s.turnTiming || s.turnTiming.turn === null) return;
+    s.timingHistory.push({ ...s.turnTiming });
+    if (s.timingHistory.length > 10) s.timingHistory.shift();
+  }
   function cancelActiveTurns(s, extraTurn) {
     if (s.turn !== null) s.cancelledTurns.add(s.turn);
     if (s.pendingTurn !== null) s.cancelledTurns.add(s.pendingTurn);
@@ -488,6 +493,9 @@
       Number.isInteger(extraTurn) ? extraTurn : -1
     );
     for (const t of s.cancelledTurns) s.pendingSources.delete(t);
+    muteCancelledOutput(s);
+  }
+  function muteCancelledOutput(s) {
     s.inBridge = false;
     s.searching = false;
     s.pendingTurn = null;
@@ -613,23 +621,50 @@
       }
       refresh(s);
     } else if (topic === 'personal.v1.output' && f.type === 'bridge' && fromWorker) {
-      const turn = Number.isInteger(f.turn) ? f.turn : null;
-      if (turn !== null && (s.cancelledTurns.has(turn) || turn <= s.cancelWatermarkTurn)) return;
+      if (s.peer?.sid !== p.sid) return;
+      const turn = Number.isSafeInteger(f.turn) ? f.turn : null;
+      if (s.waitAfterBridgeCancel && turn === null) return;
+      if (turn !== null && (s.cancelledTurns.has(turn) || turn <= s.cancelWatermarkTurn ||
+          (s.turn !== null && turn <= s.turn) || (s.pendingTurn !== null && turn < s.pendingTurn))) return;
+      if (s.inBridge && turn !== null && s.pendingTurn === turn) return;
+      if (s.waitAfterBridgeCancel && turn !== null) {
+        s.waitAfterBridgeCancel = false;
+        s.duckCancelled = false;
+        applyOutputVolume(s);
+      }
       s.inBridge = true;
       s.searching = true;
       if (turn !== null) s.pendingTurn = turn;
-      if (!s.turnTiming) s.turnTiming = { turn, userEndAt: 0, bridgeCaptionAt: 0, bridgeAudioAt: 0, formalCaptionAt: 0, formalAudioAt: 0 };
+      if (!s.turnTiming || (turn !== null && s.turnTiming.turn !== null && turn !== s.turnTiming.turn)) {
+        rememberTurnTiming(s);
+        s.turnTiming = { turn, userEndAt: 0, bridgeCaptionAt: 0, bridgeAudioAt: 0, formalCaptionAt: 0, formalAudioAt: 0 };
+      }
+      if (turn !== null) s.turnTiming.turn = turn;
       if (!s.turnTiming.bridgeCaptionAt) s.turnTiming.bridgeCaptionAt = performance.now();
       if (typeof f.text === 'string' && f.text.trim()) {
         show({ reply: f.text.trim(), sources: null });
       }
       refresh(s);
     } else if (topic === 'personal.v1.output' && f.type === 'turn_cancelled' && fromWorker) {
-      if (Number.isInteger(f.turn)) s.cancelledTurns.add(f.turn);
-      if (Array.isArray(f.cancelled_turns)) {
-        for (const t of f.cancelled_turns) if (Number.isInteger(t)) s.cancelledTurns.add(t);
+      if (s.peer?.sid !== p.sid) return;
+      const cancelled = [f.turn, ...(Array.isArray(f.cancelled_turns) ? f.cancelled_turns : [])].filter(Number.isSafeInteger);
+      for (const turn of cancelled) {
+        s.cancelledTurns.add(turn);
+        s.pendingSources.delete(turn);
       }
-      if (s.turn !== null && s.cancelledTurns.has(s.turn)) {
+      if (s.duckCancelled && !s.turnTiming?.formalCaptionAt && cancelled.includes(s.turnTiming?.turn)) {
+        s.waitAfterBridgeCancel = true;
+      }
+      if (s.inBridge && cancelled.includes(s.pendingTurn)) {
+        s.waitAfterBridgeCancel = true;
+        s.cancelWatermarkTurn = Math.max(s.cancelWatermarkTurn, s.pendingTurn);
+        s.speaking = false;
+        s.thinking = false;
+        muteCancelledOutput(s);
+        syncTapMicGate(s);
+        clearSpeech(s, true);
+        show({ sources: null });
+      } else if (!s.inBridge && s.turn !== null && cancelled.includes(s.turn)) {
         clearSpeech(s, true);
         show({ reply: '', sources: null });
       }
@@ -683,6 +718,7 @@
     } else if (topic === 'state' && fromWorker && f.k === 'speaking' && typeof f.speaking === 'boolean') {
       if (Number.isInteger(f.turn) && (s.cancelledTurns.has(f.turn) || f.turn <= s.cancelWatermarkTurn)) return;
       if (f.speaking && s.paused) return;
+      if (f.speaking && s.duckCancelled && s.waitAfterBridgeCancel && !Number.isSafeInteger(f.turn)) return;
       if (f.speaking && s.duckCancelled && (!s.awaitFreshTurn || Number.isSafeInteger(f.turn))) {
         s.awaitFreshTurn = false;
         s.duckCancelled = false;
@@ -737,6 +773,7 @@
           s.segments.add(it.id);
           if (s.segments.size > 128) s.segments.delete(s.segments.values().next().value);
           if (it.text.trim()) {
+            rememberTurnTiming(s);
             s.turnTiming = { turn: null, userEndAt: performance.now(), bridgeCaptionAt: 0, bridgeAudioAt: 0, formalCaptionAt: 0, formalAudioAt: 0 };
           }
         }
@@ -754,12 +791,10 @@
         if (s.resumeFilter && s.resumeFilter.turn === turn && idx < s.resumeFilter.minIdx) continue;
         if (s.turn !== turn) {
           if (s.turn !== null) clearSpeech(s, true);
-          if (s.turnTiming) {
-            s.timingHistory.push({ ...s.turnTiming });
-            if (s.timingHistory.length > 10) s.timingHistory.shift();
-          }
           s.turn = turn;
           s.parts.clear();
+          if (s.pendingTurn !== null && s.pendingTurn <= turn) s.pendingTurn = null;
+          s.waitAfterBridgeCancel = false;
           s.lastConfirmedIdx = -1;
           s.workerDone = false;
           s.inBridge = false;
@@ -767,7 +802,8 @@
           s.awaitFreshTurn = false;
           s.duckCancelled = false;
           applyOutputVolume(s);
-          if (!s.turnTiming || s.turnTiming.formalCaptionAt) {
+          if (!s.turnTiming || s.turnTiming.formalCaptionAt || (s.turnTiming.turn !== null && s.turnTiming.turn !== turn)) {
+            rememberTurnTiming(s);
             s.turnTiming = { turn, userEndAt: 0, bridgeCaptionAt: 0, bridgeAudioAt: 0, formalCaptionAt: performance.now(), formalAudioAt: 0 };
           } else {
             s.turnTiming.turn = turn;
