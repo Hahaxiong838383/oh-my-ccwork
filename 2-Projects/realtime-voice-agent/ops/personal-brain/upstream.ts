@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import { planChat, planResponses, resolvePersonalLlm } from './providers.js';
+import { planChat, planResponses, resolvePersonalLlm, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import type { SearchResult } from './p003/tools/search-tasks.js';
 
 export type TextTurn = { role: 'user' | 'assistant'; content: string };
@@ -31,10 +31,15 @@ function postJson(url: string, apiKey: string, body: object, signal: AbortSignal
   });
 }
 
-function requestChat(payload: object, signal: AbortSignal) {
-  const planned = planChat(payload as Record<string, unknown>, resolvePersonalLlm(), {
+function requestChat(payload: object, signal: AbortSignal, receipt?: PersonalModelReceipt) {
+  const llm = resolvePersonalLlm();
+  const planned = planChat(payload as Record<string, unknown>, llm, {
     url: `${upstreamBase}/chat/completions`, apiKey: providerKey, model,
   });
+  if (receipt) {
+    receipt.profile = llm.provider === 'deepseek' ? llm.profile : null;
+    receipt.requested = String(planned.body.model);
+  }
   return postJson(planned.url, planned.apiKey, planned.body, signal);
 }
 
@@ -131,15 +136,23 @@ const lookupTool = {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
 };
-export async function* chatDeltas(system: string, messages: TextTurn[], signal: AbortSignal, allowLookup: boolean, quickConversation = false): AsyncGenerator<ChatDelta> {
-  const response = await requestChat({
+export async function* chatDeltas(system: string, messages: TextTurn[], signal: AbortSignal, allowLookup: boolean, quickConversation = false,
+  receipt?: PersonalModelReceipt): AsyncGenerator<ChatDelta> {
+  let response: Response;
+  try {
+    response = await requestChat({
     stream: true, max_tokens: 2048,
     ...(quickConversation ? {thinking: {type: 'disabled'}} : {}),
     ...(allowLookup ? { tools: [lookupTool], tool_choice: 'auto' } : {}),
     messages: [{ role: 'system', content: system }, ...messages],
-  }, signal);
+    }, signal, receipt);
+  } catch (error) {
+    if (error instanceof PersonalModelUnavailable || signal.aborted || !receipt?.locked) throw error;
+    throw new PersonalModelUnavailable(receipt);
+  }
   if (!response.ok || !response.body) {
     await response.body?.cancel();
+    if (receipt?.locked) throw new PersonalModelUnavailable(receipt);
     throw new Error(`chat_upstream_${response.status}`);
   }
   let pending = '';
@@ -162,6 +175,9 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
         if (data === '[DONE]') throw new Error('chat_upstream_missing_stop');
         const event = JSON.parse(data);
         if (event.error) throw new Error('chat_upstream_error');
+        if (receipt && typeof event.model === 'string' && /^[a-zA-Z0-9._:/-]{1,128}$/.test(event.model)) {
+          receipt.reported = event.model;
+        }
         const choice = event.choices?.[0];
         for (const part of choice?.delta?.tool_calls ?? []) {
           if (!allowLookup || part.index !== 0 || (part.type && part.type !== 'function')) throw new Error('unexpected_chat_tool');

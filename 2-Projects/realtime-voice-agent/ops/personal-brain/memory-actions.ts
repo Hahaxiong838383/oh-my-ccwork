@@ -151,15 +151,27 @@ export class PersonalMemoryActions {
         CREATE TABLE IF NOT EXISTS personal_whitebox_retired(account_id TEXT NOT NULL,msg_id TEXT NOT NULL,PRIMARY KEY(account_id,msg_id))`);
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('personal_turn_trace') WHERE name='cue_json'").get())
         this.db.exec('ALTER TABLE personal_turn_trace ADD COLUMN cue_json TEXT');
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('personal_turn_trace') WHERE name='model_json'").get())
+        this.db.exec('ALTER TABLE personal_turn_trace ADD COLUMN model_json TEXT');
       // Pre-upgrade masks did not distinguish a newly written fact from an erased source.
       if (!hadRetirementLedger) this.db.exec('INSERT OR IGNORE INTO personal_whitebox_retired SELECT account_id,msg_id FROM personal_history_mask');
       this.db.exec('COMMIT');
     } catch (err) {this.db.exec('ROLLBACK');throw err;}
   }
 
-  recordTrace(room:string,userId:string,replyId:string,route:string,voiceTurn:number|null,style:string|null) {
-    this.db.prepare('INSERT INTO personal_turn_trace(account_id,session_id,user_id,reply_id,route,voice_turn,style) VALUES(?,?,?,?,?,?,?)')
-      .run(this.owner,room,userId,replyId,route,voiceTurn,style);
+  recordTrace(room:string,userId:string,replyId:string,route:string,voiceTurn:number|null,style:string|null,model?:import('./providers.js').PersonalModelReceipt) {
+    this.db.prepare('INSERT INTO personal_turn_trace(account_id,session_id,user_id,reply_id,route,voice_turn,style,model_json) VALUES(?,?,?,?,?,?,?,?)')
+      .run(this.owner,room,userId,replyId,route,voiceTurn,style,model ? JSON.stringify(model) : null);
+  }
+
+  lastRoute(room:string) {
+    const turn=this.db.prepare(`SELECT t.route,t.model_json FROM dialogs.conversation c
+      LEFT JOIN personal_turn_trace t ON c.account_id=t.account_id AND c.session_id=t.session_id AND c.id=t.reply_id
+      WHERE c.account_id=? AND c.session_id=? AND c.role='assistant'
+      ORDER BY c.ts DESC,c.rowid DESC LIMIT 1`).get(this.owner,room);
+    if(!turn) return null;
+    const model:import('./providers.js').PersonalModelReceipt|null=turn.model_json ? JSON.parse(String(turn.model_json)) : null;
+    return { route:turn.route===null ? null : String(turn.route), model };
   }
 
   recordCue(room:string,replyId:string,cue:CueReceipt) {

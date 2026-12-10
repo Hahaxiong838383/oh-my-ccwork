@@ -18,6 +18,20 @@ type Kind = 'llm' | 'asr' | 'tts';
 type Mount = 'unset' | 'ready' | 'missing' | 'unreadable';
 type Reason = 'json' | 'schema' | 'size' | 'io';
 
+export type PersonalModelReceipt = {
+  locked: string | null;
+  profile: string | null;
+  requested: string | null;
+  reported: string | null;
+};
+export class PersonalModelUnavailable extends Error {
+  readonly receipt: PersonalModelReceipt;
+  constructor(receipt: PersonalModelReceipt) {
+    super('private_model_unavailable');
+    this.receipt = receipt;
+  }
+}
+
 export type ResolvedLlm =
   | { provider: 'cpa' }
   | { provider: 'deepseek'; profile: string; model: string; apiKey: string };
@@ -229,6 +243,10 @@ export function publicProviderStatus(): ProviderHealth {
 export function resolvePersonalLlm(): ResolvedLlm {
   const snap = load();
   const selected = snap.profiles.find((item) => item.id === snap.active.llm && item.driver === 'deepseek');
+  const locked = process.env.BRAIN_STRICT_LLM_MODEL;
+  if (locked && (!selected?.apiKey || selected.model !== locked || snap.state !== 'ready')) {
+    throw new PersonalModelUnavailable({ locked, profile: snap.active.llm, requested: null, reported: null });
+  }
   if (snap.state === 'ready' && selected?.apiKey && selected.model) {
     return { provider: 'deepseek', profile: selected.id, model: selected.model, apiKey: selected.apiKey };
   }
@@ -245,7 +263,12 @@ export type ExtractionTarget = {
 };
 
 export function extractionTarget(): ExtractionTarget {
-  const llm = resolvePersonalLlm();
+  let llm: ResolvedLlm;
+  try { llm = resolvePersonalLlm(); }
+  catch (error) {
+    if (!(error instanceof PersonalModelUnavailable)) throw error;
+    return { provider: 'unavailable', source: 'model-lock', model: error.receipt.locked ?? '', extraBody: {} };
+  }
   if (llm.provider === 'deepseek') {
     return {
       provider: 'deepseek', source: 'personal-providers', apiKey: llm.apiKey,

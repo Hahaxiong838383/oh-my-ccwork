@@ -21,7 +21,7 @@ export function readWhitebox(db:DatabaseSync,search:DatabaseSync,owner:string,ro
   facts:readonly Fact[],redact:(value:unknown,max:number)=>string) {
   const total=Number(db.prepare("SELECT count(*) AS n FROM transcripts.conversation WHERE account_id=? AND session_id=? AND role='assistant'").get(owner,room)!.n);
   if (!total) return null;
-  const replies=db.prepare(`SELECT c.id,c.ts,r.user_id,r.cue_json,
+  const replies=db.prepare(`SELECT c.id,c.ts,r.user_id,r.cue_json,r.model_json,
     CASE WHEN r.voice_turn IS NOT NULL AND NOT EXISTS (SELECT 1 FROM personal_turn_trace other
       WHERE other.account_id=r.account_id AND other.session_id=r.session_id AND other.voice_turn=r.voice_turn AND other.reply_id<>r.reply_id)
     THEN r.voice_turn END AS voice_turn,r.route,r.style,m.mode,m.memory_ids
@@ -74,6 +74,7 @@ export function readWhitebox(db:DatabaseSync,search:DatabaseSync,owner:string,ro
       return f?factView(f):{id:null,topic:'旧版本',value:'',source:null};
     })}:null;
     return {ordinal:total-offset-index,reply,user,route:row.route,voiceTurn:row.voice_turn,style:row.style,
+      modelReceipt:row.model_json ? JSON.parse(String(row.model_json)) : null,
       cue:row.cue_json?JSON.parse(String(row.cue_json)):null,recall,memories:user?facts.filter(f=>f.sourceId===user.id).map(factView):[],
       growth:events.filter(e=>e.feedback.id===user?.id),
       attributedGrowth:events.filter(e=>e.reply.id===reply.id),tool};

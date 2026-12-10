@@ -15,14 +15,19 @@ const keys=join(dir,'console.key');writeFileSync(keys,key,{mode:0o600});
 Object.assign(process.env,{BRAIN_DATA_DIR:dir,BRAIN_OWNER_ID:owner,BRAIN_WORKER_KEY:worker,BRAIN_CONSOLE_KEY_FILE:keys,
   BRAIN_UPSTREAM_BASE_URL:'https://whitebox.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'fixture'});
 const listen=Server.prototype.listen, fetchLocal=globalThis.fetch;
-let server,chat;
+let server,chat,strictMode=false,failSelected=false;
+const requests=[];
 Server.prototype.listen=function(_port,...args){server=this;return listen.call(this,0,'127.0.0.1',...args.slice(1));};
 globalThis.fetch=async(input,init)=>{
-  assert.equal(new URL(input).hostname,'whitebox.invalid');
+  const host=new URL(input).hostname;
   const body=JSON.parse(init.body);
+  if (strictMode && body.stream) {
+    requests.push({host,model:body.model});
+    if (host==='api.deepseek.com' && failSelected) return new Response(null,{status:503});
+  } else if (!strictMode) assert.equal(host,'whitebox.invalid');
   if(body.stream===false)return Response.json({choices:[{message:{content:'{}'}}]});
   if (body.messages.at(-1)?.content.includes('验收彩虹')) await wait(250);
-  const data=JSON.stringify({choices:[{delta:{content:'从前，一朵小浪花找到了灯塔。'},finish_reason:'stop'}]});
+  const data=JSON.stringify({model:strictMode?'reported-alias':'whitebox-fixture',choices:[{delta:{content:'从前，一朵小浪花找到了灯塔。'},finish_reason:'stop'}]});
   return new Response('data: '+data+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
 };
 try {
@@ -99,6 +104,33 @@ try {
   }
   const old=(await white('historical')).turns[0];
   assert.equal(old.user,null);assert.equal(old.route,null);assert.equal(old.recall,null);assert.equal(old.tool,null);assert.equal(old.voiceTurn,null);
+  assert.equal(old.modelReceipt,null);
+  strictMode=true;
+  process.env.BRAIN_STRICT_LLM_MODEL='deepseek-v4-flash';
+  const providers=join(dir,'providers.json');
+  process.env.PERSONAL_PROVIDERS_FILE=providers;
+  const profile={id:'private-flash',name:'test',kind:'llm',driver:'deepseek',
+    config:{DEEPSEEK_MODEL:'deepseek-v4-flash'},secrets:{DEEPSEEK_API_KEY:randomBytes(16).toString('hex')}};
+  const profiles={version:1,revision:1,active:{llm:profile.id,asr:null,tts:null},profiles:[profile]};
+  writeFileSync(providers,JSON.stringify(profiles));
+  const strictRoom='pv-'+randomBytes(16).toString('hex');
+  await say(strictRoom,'讲一个树叶的小故事。',1);
+  const okModel=(await white(strictRoom)).turns.at(-1).modelReceipt;
+  assert.deepEqual(okModel,{locked:'deepseek-v4-flash',profile:'private-flash',requested:'deepseek-v4-flash',reported:'reported-alias'});
+  assert.match(await say(strictRoom,'刚才是哪版模型回答的？',8),/reported-alias/);
+  failSelected=true;
+  assert.match(await say(strictRoom,'说说茉莉花的香气。',2),/锁定的模型暂时不可用/);
+  const failed=(await white(strictRoom)).turns.at(-1);
+  assert.equal(failed.route,'model_unavailable');assert.equal(failed.modelReceipt.requested,okModel.requested);
+  assert.equal(failed.modelReceipt.reported,null);
+  writeFileSync(providers,'{');
+  assert.match(await say(strictRoom,'聊聊清晨的山谷。',3),/锁定的模型暂时不可用/);
+  assert.equal((await white(strictRoom)).turns.at(-1).modelReceipt.requested,null);
+  await say(strictRoom,'北京现在几点了？',4);
+  const localClock=(await white(strictRoom)).turns.at(-1);
+  assert.equal(localClock.tool.tool,'clock');assert.equal(localClock.modelReceipt,null);
+  assert.deepEqual(requests,[1,2].map(()=>({host:'api.deepseek.com',model:'deepseek-v4-flash'})));
+  console.log('PASS strict-model: selected chat, provider failure, invalid selection (zero fallback requests), independent clock, observed alias and missing legacy receipt.');
   console.log('PASS whitebox: 2 independent rooms; exact voice IDs; tool, source, growth and recall receipts; pagination and duplicate native counters; erased versions; missing legacy anchors; owner authentication.');
 } finally {
   globalThis.fetch=fetchLocal;Server.prototype.listen=listen;chat?.close();

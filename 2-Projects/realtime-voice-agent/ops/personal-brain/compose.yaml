@@ -12,6 +12,7 @@ services:
       TZ: Asia/Shanghai
       BRAIN_CONSOLE_KEY_FILE: /run/private/brain-console.key
       BRAIN_DATA_DIR: /data
+      BRAIN_STRICT_LLM_MODEL: ${BRAIN_STRICT_LLM_MODEL:-deepseek-v4-flash}
       BRAIN_BUILD: ${BRAIN_BUILD:?}
       PERSONAL_PROVIDERS_FILE: /run/personal-providers/providers.json
     volumes:

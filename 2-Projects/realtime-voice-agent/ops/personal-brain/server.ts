@@ -13,7 +13,7 @@ import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
 import {domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './market-news.js';
 import {forecastFallback} from './weather-fallback.js';
 import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnapshot, domesticBulletin} from './public-queries.js';
-import { publicProviderStatus } from './providers.js';
+import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import { chatDeltas, cpaWebSearch, cpaWebSearchEnabled, searchFetch, type TextTurn } from './upstream.js';
 
 const dataDir = process.env.BRAIN_DATA_DIR;
@@ -212,7 +212,7 @@ function persist(session: string, user: string, reply: Reply, voiceTurn:number|n
   const [feedback,assistant] = conversationStore.addTurn({
     account_id: owner.accountId, session_id: session, memory_excluded: excluded || replyFeedback,
   }, user, answer, !!reply.feedbackEligible && !replyFeedback);
-  try { memory.recordTrace(session,feedback.id,assistant.id,reply.route??reply.tool??'direct',voiceTurn,reply.style??null); }
+  try { memory.recordTrace(session,feedback.id,assistant.id,reply.route??reply.tool??'direct',voiceTurn,reply.style??null,reply.modelReceipt); }
   catch { report('turn_trace_failed'); }
   try { memory.recordRecall(assistant.id,reply.selection,reply.tool==='memory'); }
   catch { report('recall_receipt_failed'); }
@@ -304,7 +304,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   }
 }
 
-type Reply = { text: string; route?:string; style?:string; committedReplyId?:string|null; sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean; selection?:{memoryIds:string[];sourceIds:string[]} };
+type Reply = { text: string; modelReceipt?: PersonalModelReceipt; route?:string; style?:string; committedReplyId?:string|null; sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean; selection?:{memoryIds:string[];sourceIds:string[]} };
 
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null): Promise<Reply> {
@@ -334,6 +334,17 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     await onText(text);
     return { text, sources, tool, excluded: true,style:appliedStyle };
   };
+  if (/^(?:(?:请问|小可)[，, ]*)?(?:刚才|上(?:一|个)?(?:轮|次|句)|刚刚).{0,12}(?:(?:用|是|走|调).{0,5}(?:哪|什么).{0,4}(?:版|型号|模型)|查过资料|用过工具)/u.test(raw)) {
+    const last=store ? memory.lastRoute(room) : null;
+    if (!last?.route) return direct('这通没有可核对的上一轮回执。','route_receipt');
+    const model=last.model;
+    const routeLabel:Record<string,string>={clock:'时钟',weather:'天气',search:'搜索',memory:'记忆查询',model:'模型回答',
+      model_unavailable:'模型不可用',memory_action:'记忆操作',direct:'直接回答'};
+    const path=routeLabel[last.route] ?? last.route;
+    const evidence=model?.reported ? '上游回包型号是 '+model.reported+'。'
+      : model?.requested ? '请求的型号是 '+model.requested+'，上游回包型号缺测。' : '没有上游型号回执。';
+    return direct('上一轮记录为'+path+'。'+evidence,'route_receipt');
+  }
   if (command && !(command.op === 'clarify' && style && !style.consume)) {
     if (!store) return direct('这次是临时对话，不能修改长期记忆。','memory_action');
     if (command.op === 'clarify') return direct(command.text, 'memory');
@@ -455,13 +466,15 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     try { validateQuery(user); } catch { allowLookup = false; }
   }
   const quickConversation = voice && !/仔细分析|深入|详细推导|分步推理|深度思考|认真分析|详细分析/u.test(user);
+  const modelReceipt: PersonalModelReceipt = { locked:process.env.BRAIN_STRICT_LLM_MODEL || null,
+    profile:null, requested:null, reported:null };
   for await (const delta of chatDeltas(policy ? `${prompt}\n\n${policy}` : prompt,
-    [...stripClockTurns(styleHistory(history)), { role: 'user', content: user }], signal, allowLookup, quickConversation)) {
+    [...stripClockTurns(styleHistory(history)), { role: 'user', content: user }], signal, allowLookup, quickConversation, modelReceipt)) {
     if ('search' in delta) {
       const result = await querySearch(user, room, signal);
       const remaining = limit && brief ? Math.max(1, limit - brief.count) as 1|2 : undefined;
       await forward(remaining ? briefToolSpeech(result.text, 'search', remaining) : result.text);
-      return { text, sources: result.sources, tool: 'search', excluded: true, selection,style:appliedStyle };
+      return { text, sources: result.sources, tool: 'search', excluded: true, selection,style:appliedStyle,modelReceipt };
     }
     const cleaned = claimFilter.feed(parens.feed(exits.feed(delta.text).text));
     await forward(brief ? brief.feed(cleaned) : cleaned);
@@ -473,7 +486,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   if (!text.trim()) throw new Error('chat_empty');
   style?.consume?.();
-  return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection,route:'model',style:appliedStyle };
+  return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection,modelReceipt,route:'model',style:appliedStyle };
 }
 
 const app = new Hono();
@@ -537,7 +550,17 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const run = async (onText: (text: string) => Promise<void>, onSearch?: () => void, suppressCue?: () => void) => {
     const started=performance.now();
     const revision = memory.revision;
-    const reply = await answer(room, messages, store, signal, onText, onSearch, isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn);
+    let reply: Reply;
+    try {
+      reply = await answer(room, messages, store, signal, onText, onSearch,
+        isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn);
+    } catch (error) {
+      if (!(error instanceof PersonalModelUnavailable)) throw error;
+      signal.throwIfAborted();
+      const text = '锁定的模型暂时不可用，这次没有切换到其他模型。';
+      await onText(text);
+      reply = { text, excluded:true, route:'model_unavailable', modelReceipt:error.receipt };
+    }
     signal.throwIfAborted();
     const replyId=store && reply.tool!=='memory_action' && memory.revision===revision ?
       persist(room,user.content,reply,voiceTurn) : reply.committedReplyId;
@@ -549,6 +572,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     return reply;
   };
   const details = (reply: Reply) => ({
+    ...(reply.modelReceipt ? { model_receipt: reply.modelReceipt } : {}),
     ...(reply.sources ? { sources: reply.sources } : {}),
     ...(reply.tool ? { tool: reply.tool } : {}),
   });

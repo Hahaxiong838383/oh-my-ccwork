@@ -153,7 +153,13 @@ function evidence(t, id) {
     return hit(label,why,{replyId:t.reply.id,mode:t.recall.mode,count:selected.length},selected.map(m=>({type:'memory',item:m})));
   }
   if(id==='style')return t.style ? hit(t.style,'读取本轮实际记录的风格策略。',{replyId:t.reply.id,style:t.style}) : miss('缺少本轮生效风格，不能从当前配置倒推。');
-  if(id==='llm')return t.route==='model' ? hit('已生成回答','成功完成模型生成，并保存了右侧回复。',{replyId:t.reply.id,route:t.route}) : miss('本轮没有可验证的普通模型生成回执。');
+  if(id==='llm') {
+    const model=t.modelReceipt;
+    if (!model) return miss(t.route==='model'?'这一轮走过模型，缺少上游型号回执。':'本轮没有模型请求回执。');
+    return hit(t.route==='model_unavailable'?'锁定模型不可用':model.reported || '上游型号缺测',
+      '按此回答的请求和接收记录取值。',{replyId:t.reply.id,route:t.route,locked:model.locked,
+        profile:model.profile,requested:model.requested,reported:model.reported});
+  }
   if(id==='tools')return t.tool ? hit(humanRoute[t.tool.tool]||t.tool.tool||'工具回执','按回复标识关联的工具执行记录。',{id:t.tool.id,replyId:t.reply.id,tool:t.tool.tool,outcome:t.tool.outcome,sourceCount:t.tool.sourceCount,turnMs:t.tool.turnMs,at:t.tool.at,sources:array(t.tool.sources).flatMap(s=>safeURL(s.url)?[{title:s.title,url:s.url}]:[])},[{type:'tool',item:t.tool}]) : miss('没有与当前回复精确关联的工具回执。历史相邻查询不并入。');
   if(id==='memory'||id==='extract')return memories.length ? change('写入 '+memories.length+' 条','下列当前事实的来源标识指向本轮主人的原话。完整抽取队列耗时缺测。',{replyId:t.reply.id,sourceMessage:t.user?.id,count:memories.length},memories.map(m=>({type:'memory',item:m}))) : miss('没有可以从本轮原话定位的当前事实条目；不能从空列表倒推抽取结果。');
   if(['growth','traits','examples','context','undo'].includes(id)) {
