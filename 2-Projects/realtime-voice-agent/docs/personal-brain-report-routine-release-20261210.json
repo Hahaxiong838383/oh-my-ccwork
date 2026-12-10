@@ -1,0 +1,210 @@
+{
+  "scope": "personal-voice",
+  "source_commit": "4496785564857fa5ba1134851a91261777a7b189",
+  "sampled_at": "2026-12-10T14:47:11+00:00",
+  "deployed_at": "2026-12-10T14:46:19+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "4496785564857fa5ba1134851a91261777a7b189",
+      "source_ref": "refs/tags/release/personal-voice/brain-report-routine-20261210",
+      "sha256": "fa58ad867024384e963e9b94316e77253095f7f875e8453c0aebc033d20950ab",
+      "files": {
+        "/app/server.mjs": "fa58ad867024384e963e9b94316e77253095f7f875e8453c0aebc033d20950ab"
+      },
+      "image_id": "sha256:c889fb699735b47789ec16f1af50c1a9059c73a48737e057047f8c30e5c06a4b",
+      "previous_image_id": "sha256:d0a6a10db8432e29fcaa41b49d5772d33ec846b4689d791e69a7292103ab1b38",
+      "health": "healthy"
+    }
+  },
+  "comparison": {
+    "totalComponents": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "androidVersion": "1.0.23",
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "regression06": {
+    "originalFailure": "Official search returned a dated result but the publication field was absent. A subsequent real webpage comparison also found index timestamps that fell on different reporting days.",
+    "positiveAndNegative": "Separate two dates, second source selected, unrelated event in same article excluded, unknown publication and source index labeled separately, timezone boundary, no disclosure across rooms, quote conflicts and query timeouts.",
+    "firstPartyPrintedHeaders": [
+      {
+        "url": "https://www.gov.cn/yaowen/liebiao/202406/content_6960221.htm",
+        "time": "2024-06-30 12:57"
+      },
+      {
+        "url": "https://www.gov.cn/lianbo/difang/202406/content_6960281.htm",
+        "time": "2024-06-30 15:43"
+      }
+    ],
+    "candidateUsingRealDeepSeek": {
+      "source": {
+        "case": "source",
+        "answer": "中国政府网消息说，深中通道在2024年6月30日正式通车。",
+        "sources": [
+          {
+            "title": "习近平致信祝贺深圳至中山跨江通道建成开通",
+            "url": "https://www.gov.cn/yaowen/liebiao/202406/content_6960221.htm",
+            "date": "2024-06-30",
+            "published_at": "2024-06-30",
+            "quote": "新华社深圳6月30日电 深圳至中山跨江通道6月30日建成开通",
+            "event_date": "2024-06-30",
+            "search_index_date": "2024-06-29T16:00:00+00:00"
+          },
+          {
+            "title": "超级工程深中通道正式通车试运营",
+            "url": "https://www.gov.cn/lianbo/difang/202406/content_6960281.htm",
+            "date": "2024-06-30",
+            "published_at": "2024-06-30",
+            "search_index_date": "2024-06-30T16:00:00+00:00"
+          }
+        ]
+      },
+      "published": {
+        "case": "published",
+        "answer": "发稿日期是2024年6月30日。",
+        "sources": [
+          "https://www.gov.cn/yaowen/liebiao/202406/content_6960221.htm",
+          "https://www.gov.cn/lianbo/difang/202406/content_6960281.htm"
+        ]
+      },
+      "event": {
+        "case": "event",
+        "answer": "事件日期是2024年6月30日。",
+        "sources": [
+          "https://www.gov.cn/yaowen/liebiao/202406/content_6960221.htm"
+        ]
+      }
+    },
+    "publicRtc": "Read the first linked government page, received event date and confirmed publication date with the same link in visible subtitles."
+  },
+  "regression31": {
+    "previousFailure": "Rebinding an existing phrase then retrying dispatched the old device. Reproduced with in-memory devices only.",
+    "checks": [
+      "reads a printed publication date and ignores dates inside article prose",
+      "ties a same-day dispatch to the confirmed publication day only",
+      "direct replacement and unbind/rebind isolate historical failures, including an identical definition",
+      "redelivery of bind, unbind and retry requests cannot change the current binding or repeat a step",
+      "an in-flight old write can finish while remaining steps are stopped across rooms",
+      "a retry awaiting readback checks the current revision before issuing a write",
+      "a legacy database preserves its definitions and history; unproven old runs cannot issue a retry",
+      "previous positional SQL remains writable across rollback and invalidates prior runs even for identical steps"
+    ],
+    "previousBinaryRoutineModuleMatchesDeployedSource": "9e5da47b5262712c82444c2d6ff0d86b54f3f09c",
+    "oldWriterAfterMigration": "Updated, removed and recreated a same-name binding using previous code. After re-upgrade, stale retries made no device calls.",
+    "legacyFailedRuns": "Historical runs lacking an identifiable binding revision require a new invocation.",
+    "realHouseholdDeviceCalls": 0
+  },
+  "localHttpSuites": {
+    "background": 6,
+    "calendar-memory": 1,
+    "document": 1,
+    "handoff": 2,
+    "memory-scenarios": 2,
+    "message-drafts": 2,
+    "official-search": 1,
+    "places": 1,
+    "report-evidence": 3,
+    "routines": 2,
+    "snapshot-restart": 1,
+    "vision": 1
+  },
+  "regressionTests": {
+    "adapterAndIntent": 16,
+    "binding": 6,
+    "publicationEvidence": 2,
+    "types": "strict"
+  },
+  "rollbackRehearsal": {
+    "databases": 3,
+    "tables": 40,
+    "baselineRows": 1174,
+    "imageOld": "sha256:d0a6a10db8432e29fcaa41b49d5772d33ec846b4689d791e69a7292103ab1b38",
+    "imageCandidate": "sha256:c889fb699735b47789ec16f1af50c1a9059c73a48737e057047f8c30e5c06a4b",
+    "phases": [
+      {
+        "phase": "upgrade",
+        "legacyRowsPreserved": 1174,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      },
+      {
+        "phase": "rollback",
+        "legacyRowsPreserved": 1174,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": false
+      },
+      {
+        "phase": "reupgrade",
+        "legacyRowsPreserved": 1174,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      }
+    ],
+    "productionStartTimeUnchanged": true,
+    "network": "none",
+    "disk": "tmpfs",
+    "sameOwnerAsProduction": true
+  },
+  "preDeployIdle": {
+    "privateRooms": 0,
+    "participants": 0,
+    "jobs": 0
+  },
+  "postDeployPeer": {
+    "clockTool": "clock",
+    "conversions": [
+      176.7,
+      190.6
+    ],
+    "locked": "deepseek-v4-flash",
+    "requested": "deepseek-v4-flash",
+    "reported": "deepseek-flash",
+    "replyReceived": true,
+    "store": false,
+    "handoffOpened": true,
+    "handoffRetired": true
+  },
+  "publicRtcChecks": [
+    "PASS fresh QA room, temporary mode acknowledged and read back",
+    "PASS live microphone ASR, dated caption and remote audio",
+    "PASS explicit page, 2025-10-07 and exact source https://www.python.org/downloads/release/python-3140/",
+    "PASS general search, 2024-10-07 and official source https://mail.python.org/archives/list/python-announce-list@python.org/message/H6XNON547KWKIC3R2FHWIIBG6VJFANB7/",
+    "PASS ordinal follow-up, release date checked against the selected first source",
+    "PASS cited government article event June 30, verified publication 2024-06-30, same visible source",
+    "PASS unsolicited background answer, date, official citation and remote audio",
+    "PASS blocked URL, general search and background job, each without citations"
+  ],
+  "temporaryRoomEvidence": {
+    "temporary": 1,
+    "roomPhase": "retired",
+    "conversationRows": 0,
+    "turnTraces": 0,
+    "searchLedgerRows": 0,
+    "toolResults": 0
+  },
+  "temporaryQaCredentialRevoked": true,
+  "pairedHandset": {
+    "sampledAt": "2026-12-10T22:47:58+08:00",
+    "pairedCount": 1,
+    "version": 1000023,
+    "phase": "idle",
+    "fromV123Release": {
+      "call_end": 1,
+      "call_start": 1,
+      "connected": 1,
+      "mic_on": 1,
+      "out_speaker": 1,
+      "rx_audio": 1,
+      "rx_caption": 56,
+      "spoken_interrupt": 4,
+      "tx_caption": 15
+    },
+    "afterThisBrainRelease": {},
+    "lastV123CallStart": "2026-12-10T21:20:21+08:00"
+  },
+  "physicalSpeakerOrHomeDeviceVerifiedThisRound": false
+}
