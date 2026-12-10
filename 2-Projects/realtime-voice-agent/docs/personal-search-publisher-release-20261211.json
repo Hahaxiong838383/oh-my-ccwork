@@ -1,0 +1,397 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T19:59:04+00:00",
+  "officialDocumentation": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "941b1ab1b4fa0815c343a704112dd987f4c4402e",
+      "source_ref": "refs/tags/release/personal-voice/search-publisher-20261211",
+      "sha256": "dd1f2a28e460b1dd54e465793850bcc065366125a933cdb204dae54650b18a5c",
+      "image_id": "sha256:6f03e78df9a3b89c0b3e1f3cb47700c066319c2230e387cf647904db2e09b7bd",
+      "previous_image_id": "sha256:aebfe91b52734a4ca140880b99b1e537fdba73af02ecd6fd0addb111ebf7a5bd",
+      "previous_source": "7b6065dc463d3f9d75cdffc27f38475334648628",
+      "health": "healthy",
+      "strictModel": "deepseek-v4-flash",
+      "preconditions": {
+        "privateRooms": 0,
+        "participants": 0,
+        "jobs": 0,
+        "workerSource": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+        "workerBinary": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "queued": 0,
+        "running": 0,
+        "recentSearchAgeSeconds": 23730.0
+      }
+    }
+  },
+  "comparison": {
+    "components": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "worker": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+    "publicAndroidVersion": "1.0.23",
+    "publicApkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "otaPublished": false
+  },
+  "priorIssue": {
+    "question": "帮我查一下 DeepSeek 官方 Search 接口，每次最多能返回多少条网页结果？优先查 DeepSeek 官方文档。",
+    "oldAnswer": "DeepSeek官方Search接口每次最多能返回50条网页结果。最少可选1条，默认返回10条。",
+    "oldCitations": [
+      "https://m.163.com/dy/article_cambrian/L9EUCRSP0511B8LM.html",
+      "https://www.shaqiu.cn/tracking/product%3Adeepseek%3Asearch-fetch-api-20261017"
+    ],
+    "sourcesFoundInDirectSearch": [
+      "m.163.com",
+      "api-docs.deepseek.com",
+      "www.shaqiu.cn"
+    ],
+    "firstUnreleasedCandidate": {
+      "source": "d7512bb281352f8d99c0492da409a7957ddaa719",
+      "officialSearchRows": 5,
+      "observedFactsSent": 99,
+      "countRangePresentInFacts": false
+    },
+    "privatePersona": "发往模型的初答与复核消息曾沿用儿童受众要求。现在两阶段和格式修复使用私人语音人设，并保留技术参数。"
+  },
+  "isolatedLiveApi": {
+    "boundary": "飞牛上用最终私人 Brain 镜像、临时数据库和实际私人供应商。数据来自公开合成问题。",
+    "exchanges": [
+      {
+        "q": "帮我查一下 DeepSeek 官方 Search 接口，每次最多能返回多少条网页结果？优先查 DeepSeek 官方文档。",
+        "answer": "DeepSeek官方Search接口的count参数控制返回条数，取值1到50，默认10。所以每次最多返回50条网页结果。",
+        "sources": [
+          "https://api-docs.deepseek.com/zh-cn/api/search/"
+        ],
+        "call": [
+          {
+            "tool": "/v1/tools/search",
+            "status": 200,
+            "query": "DeepSeek 官方 Search 接口,每次最多能返回多少条网页结果 site:api-docs.deepseek.com",
+            "original": "DeepSeek 官方 Search 接口,每次最多能返回多少条网页结果?优先查 DeepSeek 官方文档。",
+            "rows": 5
+          },
+          {
+            "tool": "/v1/chat/completions",
+            "status": 200
+          },
+          {
+            "tool": "/v1/chat/completions",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "q": "看下这个链接，Fetch 读回的正文是什么格式？https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "answer": "Fetch 抓取单个网页后，以 Markdown 文本返回页面内容。",
+        "sources": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "call": [
+          {
+            "tool": "/v1/tools/fetch",
+            "status": 200,
+            "url": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+            "bodyChars": 5929
+          },
+          {
+            "tool": "/v1/chat/completions",
+            "status": 200
+          },
+          {
+            "tool": "/v1/chat/completions",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "q": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+        "answer": "抓取网页用 Fetch 接口，HTTP 方法是 POST。",
+        "sources": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "call": [
+          {
+            "tool": "/v1/tools/fetch",
+            "status": 200,
+            "url": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+            "bodyChars": 5929
+          },
+          {
+            "tool": "/v1/chat/completions",
+            "status": 200
+          },
+          {
+            "tool": "/v1/chat/completions",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "q": "帮我查一下深入求索官方的网页抓取接口会返回什么格式的正文请给我原文出处",
+        "answer": "官方Fetch接口抓取单个网页，以Markdown文本返回页面内容。Search接口的content字段是网页正文，need_content为false或正文缺失时为空字符串。",
+        "sources": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/",
+          "https://api-docs.deepseek.com/zh-cn/api/search/"
+        ],
+        "call": [
+          {
+            "tool": "/v1/tools/search",
+            "status": 200,
+            "query": "DeepSeek官方的网页抓取接口会返回什么格式的正文请给我原文出处 site:api-docs.deepseek.com",
+            "original": "深入求索官方的网页抓取接口会返回什么格式的正文请给我原文出处",
+            "rows": 5
+          },
+          {
+            "tool": "/v1/chat/completions",
+            "status": 200
+          },
+          {
+            "tool": "/v1/chat/completions",
+            "status": 200
+          }
+        ]
+      }
+    ]
+  },
+  "publicBrowser": {
+    "temporaryRoom": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    },
+    "issuedDeviceRevoked": true,
+    "checks": [
+      {
+        "label": "guide via query",
+        "question": "帮我查一下 DeepSeek 官方 Search 接口，每次最多能返回多少条网页结果？优先查 DeepSeek 官方文档。",
+        "text": "DeepSeek官方Search接口的count参数控制返回条数，取值1到50，默认10。所以每次最多返回50条网页结果。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/api/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/api/search/"
+        ]
+      },
+      {
+        "label": "guide via URL",
+        "question": "帮我读一下这个网页，Fetch 返回的正文是什么格式？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "text": "Fetch 抓取单个网页后，正文以 Markdown 文本返回。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ]
+      },
+      {
+        "label": "follow first source",
+        "question": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+        "text": "抓取网页用 Fetch 接口，HTTP 方法是 POST。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ]
+      },
+      {
+        "label": "independent publisher",
+        "question": "帮我查一下 Python 3.13.0 正式版是哪天发布的 site:python.org",
+        "text": "Python 3.13.0 正式版发布于2024年10月7日。",
+        "tool": "search",
+        "wire": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "urls": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ]
+      }
+    ],
+    "toolEventWindows": [
+      {
+        "label": "guide via query",
+        "startUtc": "2026-12-10T19:59:38.816Z",
+        "endUtc": "2026-12-10T19:59:40.201Z",
+        "counts": {
+          "deepseek_search_evidence": 1
+        }
+      },
+      {
+        "label": "guide via URL",
+        "startUtc": "2026-12-10T19:59:40.202Z",
+        "endUtc": "2026-12-10T19:59:41.034Z",
+        "counts": {
+          "deepseek_fetch_content": 1
+        }
+      },
+      {
+        "label": "follow first source",
+        "startUtc": "2026-12-10T19:59:41.034Z",
+        "endUtc": "2026-12-10T19:59:41.801Z",
+        "counts": {
+          "deepseek_fetch_content": 1
+        }
+      },
+      {
+        "label": "independent publisher",
+        "startUtc": "2026-12-10T19:59:41.801Z",
+        "endUtc": "2026-12-10T19:59:43.019Z",
+        "counts": {
+          "deepseek_search_evidence": 1
+        }
+      }
+    ],
+    "attribution": "窗口按请求分开。每次取本测试房的 Worker 来源帧与可见链接对照，同时读取私人 Brain 的相应工具事件计数。"
+  },
+  "signedBrowserVoice": {
+    "version": "1.0.23",
+    "client": "签名 APK 页面资产在 Chromium 运行，用合成话音进入私人公网 RTC。",
+    "observed": {
+      "turn": 2,
+      "asrSegment": "SG_d5e1e5be51d9",
+      "recognized": "帮我查一下深入求索官方的网页抓取接口会返回什么格式的正文请给我原文出处",
+      "answer": "官方文档说，Fetch接口抓取单个网页，以Markdown文本返回页面内容。Search接口的content字段是网页正文，need_content为false或正文缺失时为空字符串。",
+      "wire": [
+        "https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "https://api-docs.deepseek.com/zh-cn/api/search/"
+      ],
+      "visible": [
+        "https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "https://api-docs.deepseek.com/zh-cn/api/search/"
+      ],
+      "formalSegment": "SG_a2_1",
+      "finalSegments": 3,
+      "audioFramesWithinSegment": 84,
+      "firstEnergyMs": 122,
+      "lastEnergyMs": 1941,
+      "formalSegmentMs": 2450
+    },
+    "temporaryRoom": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    },
+    "issuedDeviceRevoked": true,
+    "signedAssets": {
+      "count": 90,
+      "identicalBytes": 2881836
+    },
+    "handsetOrPhysicalAudioTested": false
+  },
+  "isolatedRegression": {
+    "baselinePrivatePromptRegressionFailed": true,
+    "finalPrivatePromptRegressionPassed": true,
+    "checks": {
+      "sourceCommit": "941b1ab1b4fa0815c343a704112dd987f4c4402e",
+      "serverSha256": "dd1f2a28e460b1dd54e465793850bcc065366125a933cdb204dae54650b18a5c",
+      "tests": {
+        "absoluteWeather": true,
+        "growthAllRows": true,
+        "officialSearchFetch": true,
+        "translation19": true,
+        "publisherPreference": true,
+        "publisherNegativeBaseline": true,
+        "officialAdapterUnit": true,
+        "reverseVoltage19": true,
+        "englishUnit19": true,
+        "spokenPublisher": true,
+        "longGuideQuantity": true,
+        "privateSearchPersona": true
+      },
+      "weatherQuestions": 40,
+      "testedForecasts": 21,
+      "boundary": "Controlled providers, real private HTTP, synthetic private rooms and SQLite."
+    },
+    "upgradeRollbackReupgrade": {
+      "ownerData": "synthetic-only",
+      "network": "none",
+      "disk": "tmpfs",
+      "databases": 3,
+      "tables": 42,
+      "baselineRows": {
+        "conversations.sqlite": 1,
+        "profile.sqlite": 5,
+        "search.sqlite": 1
+      },
+      "productionImageAndStartUnchanged": true,
+      "publicDictFixtureCandidateHTTP": true,
+      "phases": [
+        {
+          "phase": "upgrade",
+          "image": "sha256:6f03e78df9a3b89c0b3e1f3cb47700c066319c2230e387cf647904db2e09b7bd",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        },
+        {
+          "phase": "rollback",
+          "image": "sha256:aebfe91b52734a4ca140880b99b1e537fdba73af02ecd6fd0addb111ebf7a5bd",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        },
+        {
+          "phase": "reupgrade",
+          "image": "sha256:6f03e78df9a3b89c0b3e1f3cb47700c066319c2230e387cf647904db2e09b7bd",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        }
+      ],
+      "sourceCommit": "941b1ab1b4fa0815c343a704112dd987f4c4402e",
+      "serverSha256": "dd1f2a28e460b1dd54e465793850bcc065366125a933cdb204dae54650b18a5c",
+      "parentImage": "sha256:aebfe91b52734a4ca140880b99b1e537fdba73af02ecd6fd0addb111ebf7a5bd",
+      "candidateImage": "sha256:6f03e78df9a3b89c0b3e1f3cb47700c066319c2230e387cf647904db2e09b7bd",
+      "candidateIsolatedTranslation19": true,
+      "candidateIsolatedPublisherHTTP": true
+    },
+    "persona": {
+      "cases": 8,
+      "badClaimsWithheld": true,
+      "wireRequestChecked": true
+    }
+  },
+  "asrCheckpoint": {
+    "candidateSource": "c56ce15d2c72ec4b3c787e9be94ecb2bc01a207a",
+    "candidateBinary": "61c6cb20ea0171bf030137783ca9f4278573d40349bf26c213785d0cb87baac7",
+    "productionWorkerSwitched": false,
+    "rust": {
+      "pass": 698,
+      "failed": 0,
+      "ignored": 6
+    },
+    "sixRtcLiteralCases": {
+      "oldExact": 0,
+      "candidateExactWireDomAndStore": 6,
+      "candidateExactVisibleWhitespace": 4
+    },
+    "cloudDdcBusinessSamples": {
+      "onPassed": 10,
+      "offPassed": 10,
+      "perArm": 20
+    },
+    "scope": "合成语音和注入转写；未采 S24 真人外放。"
+  },
+  "offlineEvidence": {
+    "sha256File": "SHA256SUMS",
+    "files": 41,
+    "manifestSha256": "242cb603db3bdfe374791b8eb9c198b1cd16ebf0eae8c07bf28400bc1f31d78e",
+    "directory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-search-and-asr-20261211"
+  }
+}

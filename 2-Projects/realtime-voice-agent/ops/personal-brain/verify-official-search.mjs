@@ -57,6 +57,9 @@ globalThis.fetch=async(url,init)=>{
   }
   assert.equal(target.pathname,'/v1/chat/completions');
   assert.equal(payload.model,model);
+  assert.match(payload.messages[0].content,/个人语音伙伴小可/u);
+  const directions = payload.messages.filter(message => typeof message.content === 'string').map(message => message.content).join('\n');
+  assert.doesNotMatch(directions,/听众是6至10岁儿童|给6至10岁孩子听|不罗列代码或参数/u);
   const facts=JSON.parse(payload.messages.at(-1).content).facts;
   const dated=payload.messages.some(m=>typeof m.content==='string' && m.content.includes('观测简报'));
   const fact=dispatch ? facts.find(f=>f.quote.includes('[本页发稿日 2024-06-30]') && f.quote.includes(lead)) : article ? facts.find(f=>f.quote===eventSentence) : dated ? facts.find(f=>f.quote.includes('2.1') && f.quote.includes('2025年10月7日')) : facts.find(f=>f.quote===text);

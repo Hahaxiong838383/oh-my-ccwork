@@ -269,6 +269,49 @@
       "qaCredentialRevoked": true,
       "physicalS24Tested": false,
       "receipt": "personal-verified-translation-release-20261211.json"
+    },
+    {
+      "brainSource": "941b1ab1b4fa0815c343a704112dd987f4c4402e",
+      "workerSource": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+      "toolWindows": [
+        {
+          "label": "guide via query",
+          "startUtc": "2026-12-10T19:59:38.816Z",
+          "endUtc": "2026-12-10T19:59:40.201Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "guide via URL",
+          "startUtc": "2026-12-10T19:59:40.202Z",
+          "endUtc": "2026-12-10T19:59:41.034Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        },
+        {
+          "label": "follow first source",
+          "startUtc": "2026-12-10T19:59:41.034Z",
+          "endUtc": "2026-12-10T19:59:41.801Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        },
+        {
+          "label": "independent publisher",
+          "startUtc": "2026-12-10T19:59:41.801Z",
+          "endUtc": "2026-12-10T19:59:43.019Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        }
+      ],
+      "result": "搜索返回正确上限及官方来源，指定网址和追问第一条来源均读到同一原文。另验 Python 发布日期及签名 V23 页面合成语音。",
+      "temporaryRoomRetired": true,
+      "qaCredentialRevoked": true,
+      "physicalS24Tested": false,
+      "receipt": "personal-search-publisher-release-20261211.json"
     }
   ]
 }
