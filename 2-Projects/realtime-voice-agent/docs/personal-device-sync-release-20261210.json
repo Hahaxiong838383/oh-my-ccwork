@@ -1,0 +1,55 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T10:38:56+00:00",
+  "deployments": {
+    "s24-night-server": {
+      "source_commit": "29ad10349d8aa2e6ee70b3a86792c0b051c7f702",
+      "sha256": "ce329196a76ed9af1d28eea6dca92fff487a1f81cfb808d0063077fa4d428fd1",
+      "files": {
+        "app/cli.py": "0f9f37ba9df2bfa8bc48c88398b049382078d2643f88412119122bea3b0947d3",
+        "app/night_server.py": "149378fb33b362e78c47f3c7b68bd50f32d6d21fc06b47ee01cedbfd56580420",
+        "app/device_link.py": "601a82f251bdbe24256fb4469df36966e896cfdb3ab6805c72286a2d87977f9e",
+        "app/release_info.py": "d41378e84670b3d93c86fcf79697ad7ea3541363901b91ad7feb169ed0ac7830",
+        "app/schema.sql": "faaf29423d9cc51d73ec16225bef1b393044e008819b47331017c423b85e4de1",
+        "compose.yaml": "30fc665dc9735fcd08a74471eca995f2fc52ff35858e7977ad732e15fdd459f5"
+      }
+    }
+  },
+  "acceptance": {
+    "upgrade_rollback_reapply": [
+      "V1.0.21 pairs and syncs on old service",
+      "old service rejects optional reminder extension, ordinary sync is available",
+      "old diagnostic persisted",
+      "V1.0.21 color revision and diagnostic survive migration",
+      "V1.0.22 reads current OTA baseline via authenticated sync",
+      "owner reads test delivery from same device",
+      "previous service and old App work on upgraded DB without restoring an old data copy",
+      "new service recovers reminder after rollback and reapply",
+      "isolated OTA advances only after new APK appears",
+      "isolated HTTP download matches signed candidate"
+    ],
+    "production_schema_readback": {
+      "ownerDeviceRows": 1,
+      "historicDiagnosticsVerified": 864,
+      "publicVersionCode": 1000021,
+      "publicApkSha256": "7d5baa3572f914bd8e82fbe069a7259960107e1cdbf7e4d23a72e1ab42aee2e1"
+    },
+    "android_candidate": {
+      "api": 34,
+      "installer": "adb install -r on dedicated emulator",
+      "versions": [
+        1000021,
+        1000022
+      ],
+      "sha256": "414b388309409b22763a108eb7e1aa2f27ab1d643fac45cf5623ad09976daab4",
+      "sameFirstInstallAndUid": true,
+      "retainedPermissions": [
+        "POST_NOTIFICATIONS",
+        "RECORD_AUDIO"
+      ],
+      "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+      "apkChecksPassed": 88,
+      "published": false
+    }
+  }
+}

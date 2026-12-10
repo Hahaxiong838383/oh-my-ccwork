@@ -22,6 +22,7 @@ done
 if grep -Fq '/app/whitebox.html' "$server"; then exec sha256sum "$@"; fi
 """
 NAS_COMPONENTS = {
+    's24-night-server': ('night-ota', ['app/cli.py', 'app/device_link.py', 'app/night_server.py', 'app/release_info.py', 'app/schema.sql', 'compose.yaml']),
     'personal-admin': ('personal-voice-admin-admin-1', ['/app/server.mjs', '/app/index.html', '/app/design.html', '/app/event-property-schema-v1.json']),
     'personal-brain': ('personal-brain-brain-1', ['/app/server.mjs']),
     'personal-worker': ('personal-voice-worker-worker-1', ['/usr/local/bin/voice-rust-worker']),
@@ -73,8 +74,13 @@ def observe():
             probe = shlex.join(sample) + '\n' + WHITEBOX_PROBE
             sample = ['sh', '-ec', probe, 'whitebox', '/app/server.mjs', *WHITEBOX_FILES]
         commands += ['echo '+component,
-            'docker inspect -f '+shlex.quote('{{.State.Running}} {{.Image}}')+' '+container,
-            shlex.join(['docker', 'exec', container, *sample]), 'echo END:'+component]
+            'docker inspect -f '+shlex.quote('{{.State.Running}} {{.Image}}')+' '+container]
+        if component == 's24-night-server':
+            commands.append(shlex.join(['docker', 'exec', '-w', '/', container, 'sha256sum', *files[:-1]]))
+            commands.append('(cd /vol1/1000/docker/personal-night-ota && sha256sum compose.yaml)')
+        else:
+            commands.append(shlex.join(['docker', 'exec', container, *sample]))
+        commands.append('echo END:'+component)
     model_probe = """from pathlib import Path
 import hashlib,json
 root=Path('/models')
@@ -87,6 +93,20 @@ assert len(files)>4
 print(json.dumps({'sha256':h.hexdigest(),'count':len(files)}))
 """
     commands.append(shlex.join(['docker','exec','personal-local-speech','python','-c',model_probe]))
+    apk_probe = """import hashlib,json,urllib.request
+base='http://127.0.0.1:18786/mobile/night/'
+with urllib.request.urlopen(base+'latest.json',timeout=5) as r:
+ m=json.load(r)
+v=m['versionCode']
+if type(v) is not int or v<1 or m['packageName']!='cc.hahaxiong.xiaoke.night': raise ValueError('unexpected mobile release')
+name=f'xiaoke-night-{v}.apk'
+if m['apkUrl']!='/mobile/night/'+name: raise ValueError('unexpected APK path')
+with urllib.request.urlopen(base+name,timeout=10) as r:
+ h=hashlib.file_digest(r,'sha256').hexdigest()
+if h!=m['apkSha256']: raise ValueError('served APK digest differs from OTA manifest')
+print(json.dumps({name:h}))
+"""
+    commands.append(shlex.join(['docker','exec','night-ota','python3','-c',apk_probe]))
     stdout = subprocess.check_output(['ssh','-T','-oBatchMode=yes',NAS,
         'sudo -S -p "" -- sh -c '+shlex.quote('\n'.join(commands))],input=secret).decode().splitlines()
     at=0
@@ -102,9 +122,10 @@ print(json.dumps({'sha256':h.hexdigest(),'count':len(files)}))
             expected.update(WHITEBOX_FILES)
         if set(details[key]) != expected: raise RuntimeError('Incomplete evidence: '+key)
         at = end+1
-    if len(stdout) != at+1: raise ValueError('Unexpected output after file sampling')
+    if len(stdout) != at+2: raise ValueError('Unexpected output after file sampling')
     models = json.loads(stdout[at])
     details['personal-speech-models'] = {'/models (sorted regular-file manifest)':models['sha256']}
+    details['s24-night-apk'] = json.loads(stdout[at+1])
     return {'at':datetime.now(timezone.utc).isoformat(timespec='seconds'), 'scope':'personal-voice',
             'components':{key:fingerprint(files) for key,files in details.items()},
             'files':details, 'nas_images':images, 'model_file_count':models['count']}
