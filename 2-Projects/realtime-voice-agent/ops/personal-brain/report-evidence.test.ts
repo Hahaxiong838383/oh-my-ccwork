@@ -1,7 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {articlePublication} from './official-evidence.js';
+import {articlePublication, officialEvidence} from './official-evidence.js';
 import {reportSource} from './report-evidence.js';
+
+test('retains the published result-count range when a long technical guide would crowd it out', async t => {
+  const query = '请查 Atlas Search 每次最多能返回多少条记录？';
+  const preamble = Array.from({length:40}, (_, i) => 'Atlas Search 可以返回搜索条目的网页地址、标题与摘要，接口示例和请求的更多细节见下面的文档章节 '+i+'。').join('\n');
+  const sources = [
+    {url:'https://docs.example.org/cn', title:'Atlas Search', content:preamble+'\ncount | integer | 选填 | 返回条数，2～37。'},
+    {url:'https://docs.example.org/en', title:'Atlas Search', content:preamble+'\nThe number of results to return, between 2 and 37.'},
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({results:sources}));
+  const rows = await officialEvidence(query,'unit-fixture',new AbortController().signal,()=>{});
+  assert.equal(rows.length,2);
+  assert.match(rows[0].text,/返回条数，2～37/u);
+  assert.match(rows[1].text,/number of results to return, between 2 and 37/iu);
+});
 
 test('reads a printed publication date and ignores dates inside article prose',()=>{
   assert.equal(articlePublication('网页导航\n2024-06-30 12:57 来源： 新华社\n事件发生于前一天。'),'2024-06-30');

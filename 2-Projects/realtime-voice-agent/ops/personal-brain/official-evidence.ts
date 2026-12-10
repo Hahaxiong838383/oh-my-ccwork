@@ -15,6 +15,7 @@ function clarifyDates(line:string) {
 function excerpt(body: string, question: string, limit: number, title: string) {
   const terms: string[] = question.toLowerCase().match(/[a-z\d][a-z\d.]+|[\p{Script=Han}]{2}/gu) || [];
   if (/哪天|何时|哪一天|日期|什么时候/.test(question)) terms.push('release date','发布日期','发布时间','date');
+  const asksCount = /(?:多少|几)[条项个]|(?:最大|最多|最少|上限|下限).{0,10}(?:条数|数量|结果)|how many (?:items|results|records)/iu.test(question);
   const lines = body.split(/\n+|(?<=[。！？])|(?<=\. )(?=[A-Z])/u)
     .map((line, index) => {
       const value=clarifyDates(line.trim());
@@ -24,7 +25,15 @@ function excerpt(body: string, question: string, limit: number, title: string) {
       return {text:labeled && title ? title.slice(0,100)+' — '+value : value,index};
     })
     .filter(({text}) => text.length >= 4 && !suspect.test(text) && !/^\s*[-*]?\s*\[[^\]]*\]\([^)]*\)\s*$/u.test(text))
-    .map(row => ({...row, relevance:terms.reduce((n,term)=>n+Number(row.text.toLowerCase().includes(term)),0)}));
+    .map(row => {
+      let relevance = terms.reduce((n,term)=>n+Number(row.text.toLowerCase().includes(term)),0);
+      if (asksCount && /\d/u.test(row.text) &&
+          /(?:返回|显示|包含)(?:的)?(?:条数|数量|结果数)|(?:\d|[零一二两三四五六七八九十百千])\s*[条项个]|\bnumber of (?:results|items|records)\b|^\s*\|?\s*`?count`?\s*\|/iu.test(row.text)) {
+        // Keep the source's parameter row ahead of navigation, request examples and pricing.
+        relevance += 8;
+      }
+      return {...row,relevance};
+    });
   const kept: typeof lines = [];
   let size=0;
   for(const row of lines.sort((a,b)=>b.relevance-a.relevance || a.index-b.index)){
