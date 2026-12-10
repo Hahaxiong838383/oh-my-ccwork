@@ -8,7 +8,7 @@ import {telemetryStore, dayOf, emptyPostureReminders} from './telemetry-store.js
 import {deviceRegistryStore} from './device-registry-store.js';
 import {accountStore} from './account-store.js';
 import {dashboardArk} from './ark/dashboard.js';
-import {arkStore, arkCeiling} from './ark/service.js';
+import {arkStore, isArkCandidate} from './ark/service.js';
 import {recordsDashboard, recordsStore, recordsAllowed, legacyUploadConfigAllowed} from './ark/records-service.js';
 import {QuerySchema, RecordsError} from './ark/records-contract.js';
 import {parentConversationSummary, readParentConversations} from './parent-conversations.js';
@@ -47,7 +47,7 @@ function authority(publicId: string, accountId: string, expectedBinding?: Return
  const ownerRole=accountRole(accountId);
  if (ownerRole!=='parent') throw new MiniappReadError(404,'not_found');
  const identity = deviceRegistryStore.arkIdentity(d.sn);
- const arkEnabled = arkCeiling().includes(d.sn);
+ const arkEnabled = isArkCandidate(d.sn);
  const store = arkEnabled ? arkStore() : null;
  return JSON.stringify({sn:d.sn, public_id:d.public_id, owner:d.parent_account_id,
   account_id:d.account_id, account_uses:accountUses(d.account_id), binding_version:d.binding_version, status:d.status, identity,
@@ -163,7 +163,7 @@ function integration(sn:string,conversations:{available:boolean;reason:string|nu
   reported_version={available:!!r,reason:r?null:'no_report',source:'ota_device_status',version_code:r?.version_code??null,
    version_name:r?.version_name??null,reported_at_ms:r?.last_check_at??null};
  } catch { reported_version={available:false,reason:'dependency_unavailable',source:'ota_device_status',version_code:null,version_name:null,reported_at_ms:null}; }
- const identity=deviceRegistryStore.arkIdentity(sn),enabled=arkCeiling().includes(sn)&&arkStore().settings().enabled;
+ const identity=deviceRegistryStore.arkIdentity(sn),enabled=isArkCandidate(sn)&&arkStore().settings().enabled;
  return {upload_config,reported_version,history_authorization:{ark:{enabled,authorized:!!(enabled&&identity&&accountRole(identity.account_id)==='device'&&arkStore().grant(identity))},
   records:{enabled:recordsAllowed(sn)},conversations:conversations?{available:conversations.available,reason:conversations.reason}:{available:false,reason:'not_enabled'}}};
 }
@@ -198,7 +198,7 @@ export function readAdminMiniappConversations(sn:string,params:URLSearchParams) 
 function parentReadAuthority(publicId:string,owner:string) {
  const d=deviceRegistryStore.getByPublicId(publicId);if(!d||d.parent_account_id!==owner)throw new MiniappReadError(404,'not_found');
  const safe=(fn:()=>unknown)=>{try{return {available:true,value:fn()};}catch{return {available:false};}};
- const arkEnabled=arkCeiling().includes(d.sn);
+ const arkEnabled=isArkCandidate(d.sn);
  return JSON.stringify({sn:d.sn,public_id:d.public_id,owner:d.parent_account_id,account_id:d.account_id,
   binding_version:d.binding_version,status:d.status,identity:safe(()=>deviceRegistryStore.arkIdentity(d.sn)),
   owner_role:safe(()=>accountRole(owner)),device_role:safe(()=>d.account_id?accountRole(d.account_id):null),

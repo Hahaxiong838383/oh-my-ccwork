@@ -78,7 +78,7 @@ export class AnalyticsStore {
   }
   transaction<T>(fn:()=>T):T {
     try {this.db.exec('BEGIN IMMEDIATE');const result=fn();this.db.exec('COMMIT');return result;}
-    catch(error) {try{this.db.exec('ROLLBACK');}catch{} if(error instanceof AnalyticsRollupBudgetExceeded)throw error;throw new AnalyticsStorageUnavailable([5,6].includes((error as {errcode?:number}).errcode??0));}
+    catch(error) {try{this.db.exec('ROLLBACK');}catch{} if(error instanceof AnalyticsRollupBudgetExceeded)throw error;throw new AnalyticsStorageUnavailable([5,6].includes(((error as {errcode?:number}).errcode??0)&0xff));}
   }
   readSnapshot<T>(fn:()=>T):T{
     // Reuse a caller's existing snapshot without committing it; never take a writer lock.

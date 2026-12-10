@@ -160,27 +160,29 @@ export function rollupDirtyDaysWithStatus(store:AnalyticsStore,now=Date.now(),li
       // Bounded TTL can leave an expired day's newly marked dirty key behind.
       // Never republish the partially deleted facts as a complete historical day.
       if(day<cstDay(now-90*DAY_MS)){
-        store.transaction(()=>{
+        const dayStarted=performance.now();
+        retryWriter(()=>store.transaction(()=>{
           store.db.prepare('DELETE FROM analytics_dirty_day WHERE dimension=? AND day=?').run(dimension,day);
           store.db.prepare('DELETE FROM analytics_rollup_retry WHERE dimension=? AND day=?').run(dimension,day);
-        });
+        }),()=>{if(performance.now()-dayStarted>budget.maxDayMs)throw new AnalyticsRollupBudgetExceeded();});
         continue;
       }
       rebuildDay(store,dimension,day,now,budget);
       status.rebuilt_days++;
     }catch(error){
-      status.failed_days.push({dimension,day,reason:error instanceof AnalyticsRollupBudgetExceeded?'budget_exceeded':(error instanceof ConcurrentRollupWrite||(error instanceof AnalyticsStorageUnavailable&&error.busy)||(Number((error as {errcode?:number}).errcode)&255)===5?'concurrent_write':'storage_unavailable')});
+      status.failed_days.push({dimension,day,reason:error instanceof AnalyticsRollupBudgetExceeded?'budget_exceeded':(error instanceof ConcurrentRollupWrite||isBusy(error)?'concurrent_write':'storage_unavailable')});
       try{store.db.prepare('INSERT INTO analytics_rollup_retry VALUES (?,?,?) ON CONFLICT(dimension,day) DO UPDATE SET last_attempt_ms=excluded.last_attempt_ms').run(dimension,day,now);}catch{}
     }
   }
   status.remaining_dirty_days=Number((store.db.prepare('SELECT count(*) n FROM analytics_dirty_day').get() as {n:number}).n);
   status.partial=status.failed_days.length>0||status.remaining_dirty_days>0;
-  store.transaction(()=>{
+  const metaStarted=performance.now(),metaRetryMs=Math.min(5_000,budget.maxDayMs);
+  retryWriter(()=>store.transaction(()=>{
     const record=store.db.prepare('INSERT INTO analytics_meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
     record.run('last_rollup_attempt_ms',String(now));record.run('last_rollup_status',status.partial?'partial':'complete');
     record.run('last_rollup_failed_days',String(status.failed_days.length));record.run('last_rollup_remaining_dirty_days',String(status.remaining_dirty_days));
     if(status.partial)record.run('last_rollup_partial_ms',String(now));else record.run('last_rollup_success_ms',String(now));
-  });
+  }),()=>{if(performance.now()-metaStarted>metaRetryMs)throw new AnalyticsStorageUnavailable(true);});
   return status;
 }
 function pruneDailyTable(store:AnalyticsStore,table:string,cutoff:string,limit:number):number{
@@ -199,11 +201,11 @@ function pruneDailyTable(store:AnalyticsStore,table:string,cutoff:string,limit:n
   return limit-remaining;
 }
 export function pruneAnalytics(store:AnalyticsStore,now=Date.now(),chunk=1000):{events:number;batches:number}{
-  const {events,batches}=pruneChunk(store,now,chunk,chunk);return {events,batches};
+  const {events,batches}=pruneChunk(store,now,chunk,chunk,2500);return {events,batches};
 }
-function pruneChunk(store:AnalyticsStore,now:number,chunk:number,batchChunk:number){
-  const bounded=Math.max(1,Math.min(5000,chunk)),rawCutoff=now-14*DAY_MS,dailyCutoff=cstDay(now-90*DAY_MS);
-  return store.transaction(()=>{
+function pruneChunk(store:AnalyticsStore,now:number,chunk:number,batchChunk:number,retryBudgetMs=2500){
+  const bounded=Math.max(1,Math.min(5000,chunk)),rawCutoff=now-14*DAY_MS,dailyCutoff=cstDay(now-90*DAY_MS),chunkStarted=performance.now();
+  return retryWriter(()=>store.transaction(()=>{
     const rawEvents=Number(store.db.prepare('DELETE FROM analytics_event WHERE rowid IN (SELECT rowid FROM analytics_event WHERE received_at_ms<? LIMIT ?)').run(rawCutoff,bounded).changes);
     const events=rawEvents+pruneAnalyticsTiers(store.db,now,bounded-rawEvents);
     const old=store.db.prepare('SELECT attempt_id FROM analytics_batch WHERE received_at_ms<? LIMIT ?').all(rawCutoff,Math.min(bounded,batchChunk)) as {attempt_id:string}[];
@@ -212,7 +214,7 @@ function pruneChunk(store:AnalyticsStore,now:number,chunk:number,batchChunk:numb
     let facts=0,dailyRows=0;
     for(const table of ['analytics_rollup_fact','analytics_day','analytics_device_day','analytics_dirty_day','analytics_rollup_retry','analytics_rollup_device_stage','analytics_rollup_distinct','analytics_rollup_source']){const removed=pruneDailyTable(store,table,dailyCutoff,bounded);dailyRows+=removed;if(table==='analytics_rollup_fact')facts=removed;}
     return {events,batches:old.length,facts,changed:events+old.length+transportDays+dailyRows};
-  });
+  }),()=>{if(performance.now()-chunkStarted>retryBudgetMs)throw new AnalyticsStorageUnavailable(true);});
 }
 
 // 300 × 10 facts / 5min = 864,000 facts/day; max 1 batch (<=200
@@ -222,7 +224,8 @@ export async function pruneAnalyticsCycle(store:AnalyticsStore,now=Date.now()){
  const start=performance.now(),result={events:0,batches:0,facts:0,chunks:0,elapsed_ms:0,max_transaction_ms:0,budget_exhausted:false};
  let empty=false;
  for(let i=0;i<PRUNE_CYCLE.maxChunks&&performance.now()-start<PRUNE_CYCLE.maxMs;i++){
-  const t=performance.now(),part=pruneChunk(store,now,PRUNE_CYCLE.chunk,PRUNE_CYCLE.batchChunk);
+  const remainingMs=Math.max(250,Math.min(2500,PRUNE_CYCLE.maxMs-(performance.now()-start)));
+  const t=performance.now(),part=pruneChunk(store,now,PRUNE_CYCLE.chunk,PRUNE_CYCLE.batchChunk,remainingMs);
   result.max_transaction_ms=Math.max(result.max_transaction_ms,performance.now()-t);
   result.events+=part.events;result.batches+=part.batches;result.facts+=part.facts;result.chunks++;
   if(part.changed===0){empty=true;break;}

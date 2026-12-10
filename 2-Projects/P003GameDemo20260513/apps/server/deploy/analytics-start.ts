@@ -7,6 +7,7 @@ try {
   startAnalyticsServer(options);
   console.log('[analytics] LISTENING_3006');
 } catch {
+  options?.reader.close?.();
   options?.store.close();
   console.error('[analytics] STARTUP_CONFIGURATION_ERROR');
   process.exitCode=1;
