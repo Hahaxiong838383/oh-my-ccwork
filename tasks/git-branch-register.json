@@ -353,12 +353,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "3a5e41390dcb193209b17d757e7fdc104c41f0dc",
-      "source_ref": "refs/tags/release/personal-voice/privacy-turns-20261211",
+      "source_commit": "45ae179d17742f3120010aa6c4751406ca8768b4",
+      "source_ref": "refs/tags/release/personal-voice/word-sources-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "13e71a82da8e6770332862f177d7eb5a2c982cc44f516cf2979a09c51c45d549",
+      "sha256": "f9e36a0b5b6b8ce2b51dcfa0a525b582a6372e72f0c0376a032bfb7240fa57f8",
       "proof": {
-        "object": "4ef1d19eb8da4afd50065e19c4421d46e1c2eaf3:2-Projects/realtime-voice-agent/docs/personal-privacy-owner-release-20261211.json",
+        "object": "2dd5bfd8a407ddfab1007f19bbfd933cdbb6a3f9:2-Projects/realtime-voice-agent/docs/personal-word-sources-pause-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -368,12 +368,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "2db219c0479b9fb071d3f4ec7ec0c4ad34a8d895",
-      "source_ref": "refs/tags/release/personal-voice/worker-private-log-20261210",
+      "source_commit": "08ef398cf0f789f327e3e65d60295083457f8a11",
+      "source_ref": "refs/tags/release/personal-voice/continuation-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "355ffb4aa1c072315d48ed9a5578ab4cbe96c9ca9cf557055a375aa67f952ad2",
+      "sha256": "c889e6dcd308111b3c83c65ae872a1b4aa9661419e15274ef928cb6e819552ac",
       "proof": {
-        "object": "dfa8b4369b031f59dd0ea7650a756122c4e4a6c7:2-Projects/realtime-voice-agent/docs/personal-worker-private-diagnostics-release-20261210.json",
+        "object": "2dd5bfd8a407ddfab1007f19bbfd933cdbb6a3f9:2-Projects/realtime-voice-agent/docs/personal-word-sources-pause-release-20261211.json",
         "keys": [
           "deployments",
           "personal-worker"
