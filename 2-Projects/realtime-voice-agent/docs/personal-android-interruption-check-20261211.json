@@ -1,0 +1,69 @@
+{
+  "scope": "private voice, scenario 14",
+  "route": "Two separate runs with the V1.0.23 and V1.0.24 APK pages, real LiveKit, production-matching Worker and Brain, real selected Volcano ASR and Xfyun TTS, one hard-coded provider answer, isolated devices and databases.",
+  "source": "eb7a3862c994c5bdcc03c776790306135ef105da",
+  "apk": {
+    "source": "858fa0822ed46473733411e4706b2e04a6a3380a",
+    "candidate": "a7d43b5ee05e87189685772bafaa1008d72ca2ed5ac9746bac4c8bcde0859f55",
+    "published": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "signer": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+    "changedPageAssetsComparedWithRelease": [
+      "assets/handset-tools.js",
+      "assets/reminder-voice.js"
+    ],
+    "assetCount": 90,
+    "archive": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-interrupt-calendar"
+  },
+  "workerSha256": "355ffb4aa1c072315d48ed9a5578ab4cbe96c9ca9cf557055a375aa67f952ad2",
+  "brainSha256": "f1d12a6169b8ecba0d8c157b6cdadbfa19edcba593663dada59934916c621c73",
+  "liveSnapshotAt": "2026-12-10T16:02:26+00:00",
+  "cases": {
+    "tapMode": "During a single continuously playing park narration inject speech saying 停一下, synthesized cough-like noise, and the clock question. Check for active audio following the three inputs and any new caption or persisted user turn. Then click 停一下 and independently check the actual audio element and Worker acknowledgement.",
+    "naturalMode": "During the next narration inject the very same clock recording. Require its new user caption, a Beijing clock answer and non-silent remote audio. Every fixture database must contain exactly two narration prompts and one clock question."
+  },
+  "results": {
+    "1.0.23": {
+      "tap": {
+        "captionDelta": 0,
+        "nearStart": true,
+        "stillPlaying": true,
+        "elapsedMs": 4304
+      },
+      "stopped": {
+        "audioPeaksAfterTap": 0,
+        "lastPeakAfterTapMs": 0,
+        "cancelAcks": 1
+      },
+      "naturalClockAnsweredWithAudio": true
+    },
+    "1.0.24-candidate": {
+      "tap": {
+        "captionDelta": 0,
+        "nearStart": true,
+        "stillPlaying": true,
+        "elapsedMs": 4304
+      },
+      "stopped": {
+        "audioPeaksAfterTap": 0,
+        "lastPeakAfterTapMs": 0,
+        "cancelAcks": 1
+      },
+      "naturalClockAnsweredWithAudio": true
+    }
+  },
+  "fixturesSha256": {
+    "barge-clock.wav": "811ce7a4de648808237117ac19f6237870e9d760154a0a7f40e9c1226afe422b",
+    "cough.wav": "26a71a948616ec887c602de987d0e93393573edaaee91fd0b73fc5c3a3c38d5b",
+    "narration.wav": "b65235d920dc291315e7d53294c9ac3e906734ce83979c6e35cfecd87b09e905",
+    "tv-stop.wav": "d61d9ae8a4cd3e7a601d8030f2265d1308cca4c31e53d97664df9690a9594691"
+  },
+  "realHandsetReadback": {
+    "at": "2026-12-10T23:55:17+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "afterBrainDeploy": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  },
+  "limits": "Chromium WebRTC, synthetic input, digital output sampled with the element mute and gain. S24 physical output, owner voice, actual TV and real cough remain unmeasured."
+}
