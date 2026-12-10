@@ -293,12 +293,12 @@
     },
     "personal-edge-gateway": {
       "scope": "personal-voice",
-      "source_commit": "fb1f64df4f151dd32b52d379e9a372dbf9bceb4d",
-      "source_ref": "refs/heads/main",
+      "source_commit": "b01fb5f7b872b68f0bec6fcf27b9999a549e1a6f",
+      "source_ref": "refs/tags/release/personal-voice/gateway-handoff-20261210",
       "maintainer_branch": "main",
-      "sha256": "fb9505379a62c7257ad8be1ee59e3f0f1054240efdd7933263dd025f4c1c98f8",
+      "sha256": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
       "proof": {
-        "object": "0fd02a510ce50bb1faddc43217f2389d0ae731b5:2-Projects/realtime-voice-agent/docs/personal-release-20261125.json",
+        "object": "6d0520e9cae83aaf5ed1e337d45eca3ff71ca22d:2-Projects/realtime-voice-agent/docs/personal-handoff-live-20261210.json",
         "keys": [
           "deployments",
           "personal-edge-gateway"
