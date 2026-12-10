@@ -120,7 +120,7 @@ Content-Type: application/json
 - `versionCode`：整数 `1..2100000000`。
 
 **白名单 13 类**：
-`call_start, connected, mic_on, mic_off, rx_audio, rx_caption, tx_caption,
+`call_start, connected, mic_on, mic_off, rx_audio, out_speaker, out_earpiece, out_bluetooth, out_wired, out_unknown, out_call_volume_zero, out_media_volume_zero, rx_caption, tx_caption,
 spoken_interrupt, cancel_ack, transport_error, call_end, paired, ota_check`
 
 一批内部重复的 `id` 只记一次；跨批次重复的 `(device, id)` 幂等忽略——**同一批合成数据发两次，

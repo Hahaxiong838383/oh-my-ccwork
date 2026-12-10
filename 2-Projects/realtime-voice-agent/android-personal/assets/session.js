@@ -954,6 +954,7 @@
         s.stage='开启麦克风';show({status:'正在开启麦克风'});
         await room.localParticipant.setMicrophoneEnabled(true);
         if(!valid(s))return;
+        host?.captureStarted?.(false);
         s.micEnabled=true; s.userMicMuted=false;
         startMicMeter(s);mark('mic_on');
       }
@@ -990,6 +991,7 @@
       if (!s.paused) {
         await s.room.localParticipant.setMicrophoneEnabled(true);
         if (!valid(s)) return;
+        host?.captureStarted?.(false);
         s.micEnabled = true;
         startMicMeter(s);
         mark('mic_on');
@@ -1330,6 +1332,8 @@
     if (!s.userMicMuted && s.connected) {
       try {
         await s.room.localParticipant.setMicrophoneEnabled(true);
+        if (!valid(s)) return;
+        host?.captureStarted?.(true);
         s.micEnabled = true;
       } catch { /* ignore */ }
     }
@@ -1492,7 +1496,7 @@
       audioRoute: { ...audioRoute }
     }),
     audioSummary: () => {
-      const routeNames = { speaker: '扬声器', wired: '有线耳机', bluetooth: '蓝牙耳机', earpiece: '听筒' };
+      const routeNames = { speaker: '扬声器', wired: '有线耳机', bluetooth: '蓝牙耳机', earpiece: '听筒', unknown: '系统尚未确认' };
       const cap = audioRoute.route === 'speaker' ? prefs.volumeCaps.speaker : prefs.volumeCaps.headset;
       return '当前路由：' + (routeNames[audioRoute.route] || audioRoute.route)
         + ' · 上限 ' + Math.round(cap * 100) + '%'

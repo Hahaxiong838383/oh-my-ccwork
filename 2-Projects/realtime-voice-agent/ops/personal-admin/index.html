@@ -1319,7 +1319,7 @@ async function readActivity(seq,start=0){
 }
 
 let diagnosticsSeq=0,diagnosticsDevice=null;
-const technicalLabels={call_start:'开始通话',connected:'连接成功',mic_on:'开启麦克风',mic_off:'关闭麦克风',rx_audio:'收到音频',rx_caption:'收到字幕',tx_caption:'发送字幕',spoken_interrupt:'语音打断',cancel_ack:'收到打断回执',transport_error:'传输错误',call_end:'结束通话',paired:'设备配对',ota_check:'检查更新'};
+const technicalLabels={call_start:'开始通话',connected:'连接成功',mic_on:'开启麦克风',mic_off:'关闭麦克风',rx_audio:'收到音频',out_speaker:'系统输出到扬声器',out_earpiece:'系统输出到听筒',out_wired:'系统输出到有线耳机',out_bluetooth:'系统输出到蓝牙',out_unknown:'系统输出尚未确认',out_call_volume_zero:'通话音量为零',out_media_volume_zero:'媒体音量为零',rx_caption:'收到字幕',tx_caption:'发送字幕',spoken_interrupt:'语音打断',cancel_ack:'收到打断回执',transport_error:'传输错误',call_end:'结束通话',paired:'设备配对',ota_check:'检查更新'};
 async function readDeviceDiagnostics(){
   const target=selectedDevice,days=el('diagDays').value,seq=++diagnosticsSeq;
   if(!target||!el('deviceHistory').open||currentView!=='devices')return;

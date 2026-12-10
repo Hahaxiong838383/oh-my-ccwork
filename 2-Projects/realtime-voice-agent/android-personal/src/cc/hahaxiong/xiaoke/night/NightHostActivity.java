@@ -376,6 +376,14 @@ public final class NightHostActivity extends Activity {
         }
     }
 
+    void captureStarted(boolean userResumed) {
+        if (callActive && pageTrusted()) audio.captureStarted(userResumed);
+    }
+
+    void observePlayback() {
+        if (callActive && pageTrusted()) audio.observePlayback();
+    }
+
     String audioRouteJson() {
         return audio != null ? audio.routeSnapshot().toString() : "{\"route\":\"speaker\",\"headsetConnected\":false}";
     }

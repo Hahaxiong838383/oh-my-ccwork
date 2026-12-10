@@ -109,7 +109,7 @@ export async function getOperations(env: NodeJS.ProcessEnv = process.env) {
   return {sampledAt: new Date().toISOString(), ota, speech, brain, backup};
 }
 
-const technicalEvents = ['call_start', 'connected', 'mic_on', 'mic_off', 'rx_audio', 'rx_caption', 'tx_caption',
+const technicalEvents = ['call_start', 'connected', 'mic_on', 'mic_off', 'rx_audio', 'out_speaker', 'out_earpiece', 'out_bluetooth', 'out_wired', 'out_unknown', 'out_call_volume_zero', 'out_media_volume_zero', 'rx_caption', 'tx_caption',
   'spoken_interrupt', 'cancel_ack', 'transport_error', 'call_end', 'paired', 'ota_check'];
 const eventFilter = 'device=? AND received_at BETWEEN ? AND ? AND kind IN (' + technicalEvents.map(() => '?').join(',') + ')';
 

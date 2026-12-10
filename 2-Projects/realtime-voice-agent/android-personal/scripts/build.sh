@@ -10,7 +10,7 @@
 #   ./src ./res ./AndroidManifest.xml
 #
 # 输出：
-#   build/xiaoke-night-host-V1.0.22.apk   已签名、zipalign、非 debuggable
+#   build/xiaoke-night-host-V1.0.23.apk   已签名、zipalign、非 debuggable
 #   build/build-info.json                 产物指纹（含 SDK 来源、证书指纹，不含任何口令）
 #
 # 环境变量（全部可选）：
@@ -35,8 +35,8 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
 PKG="cc.hahaxiong.xiaoke.night"
-VERSION_NAME="V1.0.22"
-VERSION_CODE="1000022"
+VERSION_NAME="V1.0.23"
+VERSION_CODE="1000023"
 MIN_SDK="26"
 TARGET_SDK="34"
 LIVEKIT_LOCKED="2.15.6"
@@ -74,6 +74,9 @@ printf '  SDK       : %s\n' "$SDK"
 printf '  build-tools: %s\n' "$BT_VERSION"
 printf '  platform  : %s\n' "$PLATFORM"
 printf '  java      : %s\n' "$("$JAVA_HOME/bin/java" -version 2>&1 | head -1)"
+
+step "回放扬声器、耳机与 WebRTC 开麦时的 Android 路由变化"
+NIGHT_JAVA_HOME="$JAVA_HOME" NIGHT_PLATFORM="$PLATFORM" python3 "$PROJECT_DIR/tests/speaker-route.py"
 
 # -------------------------------------------------------------------- 清理
 rm -rf "$OUT"

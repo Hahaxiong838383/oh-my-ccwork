@@ -13,7 +13,7 @@ import java.io.File;
  * 小可 Night 诊断汇总与持久回传统一入口。
  *
  * 对外契约：
- * - NightDiagnostics.event(Context, String)    仅记录 13 项白名单事件，不收对话/密钥/IP
+ * - NightDiagnostics.event(Context, String)    仅记录 白名单技术事件，不收对话/密钥/IP
  * - NightDiagnostics.schedule(Context)         注册可联网、跨重启的 JobScheduler 回传任务
  * - NightDiagnostics.flush(Context)            触发后台单通道安全回传（确认才删、幂等 eventId）
  * - NightDiagnostics.summary(Context)          返回供 UI 显示的本机通话/错误/媒体/字幕/待回传汇总

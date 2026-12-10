@@ -6,7 +6,7 @@
   2. 技术事件：    POST /mobile/night/diagnostics（Bearer 设备凭据 → SHA256 允许表）
 
 设计红线（与部署文档一致）：
-  * 只收白名单 13 类技术事件，字段严格三件套 (id, kind, ts) + versionCode，多余字段直接拒。
+  * 只收白名单 技术事件，字段严格三件套 (id, kind, ts) + versionCode，多余字段直接拒。
   * 不存密钥、不存原话、不存 Authorization、不存请求体原文。
   * 幂等键 (device, id)：同一批次重放不会多记一行。
   * latest.json 一律由磁盘上真实存在的 APK 字节算出（sha256/size/versionCode），
@@ -40,6 +40,8 @@ KINDS = (
     "mic_on",
     "mic_off",
     "rx_audio",
+    "out_speaker", "out_earpiece", "out_bluetooth", "out_wired", "out_unknown",
+    "out_call_volume_zero", "out_media_volume_zero",
     "rx_caption",
     "tx_caption",
     "spoken_interrupt",

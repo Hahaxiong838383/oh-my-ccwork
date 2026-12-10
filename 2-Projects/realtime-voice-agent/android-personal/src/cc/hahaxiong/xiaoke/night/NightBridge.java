@@ -49,7 +49,9 @@ public final class NightBridge {
     }
 
     @JavascriptInterface public void event(String kind) {
-        if (host.pageTrusted()) NightDiagnostics.event(host, kind);
+        if (!host.pageTrusted()) return;
+        NightDiagnostics.event(host, kind);
+        if (NightDiagEvent.KIND_RX_AUDIO.equals(kind)) main.post(host::observePlayback);
     }
     @JavascriptInterface public String diagnostics() {
         return host.pageTrusted() ? NightDiagnostics.summaryText(host) : "";
@@ -226,6 +228,11 @@ public final class NightBridge {
                 host.setLockScreenCall(enabled);
             }
         });
+    }
+
+    @JavascriptInterface
+    public void captureStarted(final boolean userResumed) {
+        if (host.pageTrusted()) main.post(() -> host.captureStarted(userResumed));
     }
 
     @JavascriptInterface

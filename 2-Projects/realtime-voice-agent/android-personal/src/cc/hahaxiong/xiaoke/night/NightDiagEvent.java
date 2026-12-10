@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  * 严格白名单诊断事件模型。
  *
  * 硬约束：
- * - 只允许 13 个固定事件类型，不携带对话文本、录音密钥、IP 或任意扩展字段；
+ * - 只允许 固定事件类型，不携带对话文本、录音密钥、IP 或任意扩展字段；
  * - 序列化与反序列化均严格限定为 4 个字段：{id, kind, ts, versionCode}；
  * - eventId 为随机 UUIDv4，在本地持久化与重试间保持不变以保证服务端幂等去重。
  */
@@ -44,6 +44,13 @@ final class NightDiagEvent {
         set.add(KIND_MIC_ON);
         set.add(KIND_MIC_OFF);
         set.add(KIND_RX_AUDIO);
+        set.add("out_speaker");
+        set.add("out_earpiece");
+        set.add("out_bluetooth");
+        set.add("out_wired");
+        set.add("out_unknown");
+        set.add("out_call_volume_zero");
+        set.add("out_media_volume_zero");
         set.add(KIND_RX_CAPTION);
         set.add(KIND_TX_CAPTION);
         set.add(KIND_SPOKEN_INTERRUPT);
