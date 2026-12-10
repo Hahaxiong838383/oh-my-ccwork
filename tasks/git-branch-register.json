@@ -368,12 +368,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
-      "source_ref": "refs/tags/release/personal-voice/scene-library-20261130",
-      "maintainer_branch": "main",
-      "sha256": "f01aaa41546f4e37962c7cf66a7e57b96b55a044a93fb336d1e0b986a32b49d2",
+      "source_commit": "29ad10349d8aa2e6ee70b3a86792c0b051c7f702",
+      "source_ref": "refs/tags/release/personal-voice/worker-scenarios34-20261210",
+      "maintainer_branch": "personal/date-recall-20261210",
+      "sha256": "f4f71d5c7649e0d2e92f3d5ee159b10e904fad909386b0004256cbcf631c9985",
       "proof": {
-        "object": "b50f93d90ddcbb780cd903473cff427d68483963:2-Projects/realtime-voice-agent/docs/personal-scene-library-release-20261130.json",
+        "object": "fe63eede29731dd5d4d61f4f06b3890b6a1ee18e:2-Projects/realtime-voice-agent/docs/personal-worker-scenarios34-release-20261210.json",
         "keys": [
           "deployments",
           "personal-worker"
