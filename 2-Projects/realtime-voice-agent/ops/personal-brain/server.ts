@@ -15,15 +15,15 @@ import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
 import {comparisonIndex, compareIndexReports, domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './market-news.js';
 import {forecastFallback} from './weather-fallback.js';
 import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnapshot, domesticBulletin} from './public-queries.js';
-import { reportSource, ReportFollowups } from './report-evidence.js';
+import { reportSource, reportDateKind, ReportFollowups, type OriginalSource } from './report-evidence.js';
 import { PersonalBackground, backgroundAction } from './personal-background.js';
 import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './personal-document.js';
 import { checkedImage, inspectImage, visionConfigured } from './personal-vision.js';
 import { PersonalMessages } from './personal-messages.js';
 import { PersonalRoutines } from './personal-routines.js';
 import { PersonalHome } from './personal-home.js';
-import { publicWebUrl } from './deepseek-web.js';
-import { officialEvidence } from './official-evidence.js';
+import { publicWebUrl, fetchOfficial } from './deepseek-web.js';
+import { articlePublication, officialEvidence } from './official-evidence.js';
 import { parseLinkRequest } from './link-question.js';
 import { officialSearchKey, publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import { parsePracticeStart } from './practice-mode.js';
@@ -181,21 +181,22 @@ function verifiedHeadline(evidence: readonly { title: string; url: string; date:
   return { text, sources };
 }
 async function officialAnswer(query:string,key:string,signal:AbortSignal,url?:string,previous='',previousPublication?:string):Promise<SearchResult> {
-  const idsByUrl=new Map<string,number>();
+  const citedRows=new Map<string,{id:number,publication?:string}>();
   const executor=new SearchExecutor({grounding:true,domains:[],apiKey:key,fetch:searchFetch,priorPublicAnswer:previous,
     async evidenceProvider(question,deadline) {
       const rows=await officialEvidence(question,key,deadline,report,url);
-      for(const row of rows)idsByUrl.set(row.url,row.id);
+      for(const row of rows)citedRows.set(row.url,row);
       return rows;
     },
     validationAudit: event => report('deepseek_answer_'+event.phase+'_'+event.codes.join('_'))});
   const result=await executor.run(query,signal,persona);
   const quotes=result.grounding?.claims.flatMap(claim=>claim.evidence)??[];
   result.sources=result.sources.map(source=>{
-    const sourceId=idsByUrl.get(source.url);
-    const cited=new Set(quotes.filter(q=>q.source_id===sourceId).map(q=>q.quote));
-    const published=source.date ?? (source.url===url ? previousPublication??null : null);
-    return reportSource(source.title,source.url,published,[...cited].join('\n'));
+    const row=citedRows.get(source.url);
+    const cited=new Set(quotes.filter(q=>q.source_id===row?.id).map(q=>q.quote));
+    const published=row?.publication ?? (source.url===url ? previousPublication??null : null);
+    return {...reportSource(source.title,source.url,published,[...cited].join('\n')),
+      date:published??source.date,...(source.date?{search_index_date:source.date}:{})};
   });
   return result;
 }
@@ -651,6 +652,26 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   const place=await nearby(raw,signal,admin.tools().search && !tempSessions.isExternalSearchBlocked(room) && !noWeb.test(raw),currentNow);
   if(place)return {...await direct(place.text,'search',place.sources),skipPersist:true};
+  const dateKind=reportDateKind(raw);
+  const needsArticleDate=(source:OriginalSource)=>source.search_index_date && !source.published_at &&
+    (dateKind==='published_at' || (dateKind==='event_date' && !source.event_date && source.quote));
+  if(priorReports.some(needsArticleDate) &&
+      admin.tools().search && !tempSessions.isExternalSearchBlocked(room) && !noWeb.test(raw)){
+    const key=officialSearchKey();
+    if(key){
+      onSearch?.();
+      const deadline=AbortSignal.any([signal,AbortSignal.timeout(4500)]);
+      await Promise.all(priorReports.map(async (source:OriginalSource)=>{
+        if(!needsArticleDate(source))return;
+        try{
+          const page=await fetchOfficial(source.url,key,deadline);
+          const date=articlePublication(page.content);
+          if(date) Object.assign(source,reportSource(source.title,source.url,date,source.quote));
+          report('deepseek_fetch_content');
+        }catch{signal.throwIfAborted();}
+      }));
+    }
+  }
   const reportReply=reports.answer(raw,priorReports);
   if(reportReply) return direct(reportReply.text,'search',reportReply.sources);
   if(bg){

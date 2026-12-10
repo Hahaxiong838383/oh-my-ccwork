@@ -2,6 +2,7 @@ import type {SearchResult} from './p003/tools/search-tasks.js';
 
 export type OriginalSource = SearchResult['sources'][number] & {
   published_at?:string;
+  search_index_date?:string;
   event_date?:string;
   sampled_at?:string;
   quote?:string;
@@ -20,6 +21,18 @@ function eventDate(sentence:string) {
   return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0,10)===iso ? iso : undefined;
 }
 
+// A dispatch can give its year in the article header and its month/day in the lead.
+function sameDayDispatch(sentence:string) {
+  const dispatch=/^(?:新华社|中新社|本报)[\p{Script=Han}·]{0,16}(\d{1,2})月(\d{1,2})日电\s*(.+)$/u.exec(sentence);
+  if(!dispatch) return;
+  const [,month,day,lead]=dispatch;
+  if(/去年|前年|往年|年前|当年|曾于|计划|拟于|预计|将于|有望|预定|20\d{2}年/u.test(lead))return;
+  const dates=[...lead.matchAll(/(\d{1,2})月(\d{1,2})日/gu)];
+  if(dates.length!==1 || +dates[0][1]!==+month || +dates[0][2]!==+day ||
+      !/建成开通|正式通车|正式开幕|成功发射|正式启动|正式投运/u.test(lead)) return;
+  return month.padStart(2,'0')+'-'+day.padStart(2,'0');
+}
+
 export function reportSource(title:string,url:string,published:string|null,body?:string):OriginalSource {
   const source:OriginalSource={title,url,date:published,...(published?{published_at:published}:{})};
   if(!body) return source;
@@ -30,11 +43,24 @@ export function reportSource(title:string,url:string,published:string|null,body?
   if(event?.date && event.date<=latest){
     source.event_date=event.date;
     source.quote=event.text.slice(0,180);
+  } else if(!candidates.length){
+    const dispatches=sentences.filter(s=>sameDayDispatch(s));
+    if(dispatches.length===1 && dispatches[0].length<=180){
+      source.quote=dispatches[0];
+      if(published && published.slice(5,10)===sameDayDispatch(dispatches[0]))
+        source.event_date=published.slice(0,10);
+    }
   }
   return source;
 }
 
 const displayDate=(v:string)=>v.slice(0,10).replace(/^(\d{4})-(\d{2})-(\d{2})$/u,(_,y,m,d)=>y+'年'+Number(m)+'月'+Number(d)+'日');
+
+export function reportDateKind(raw:string) {
+    const q=raw.replace(/[，。？！,.!?\s]/gu,'');
+    if(!/^(?:那|那么)?(?:这个事件|这件事|这条新闻|这篇报道|这条报道|这份行情|它)?(?:是)?(?:什么时候|哪天|哪一天)(?:发生|发布|发稿|采样|收盘)(?:的|呢|啊)?$/u.test(q)) return;
+    return /发布|发稿/u.test(q)?'published_at':/采样|收盘/u.test(q)?'sampled_at':'event_date';
+}
 
 export class ReportFollowups {
   private rooms=new Map<string,{at:number,sources:OriginalSource[],text:string}>();
@@ -50,13 +76,16 @@ export class ReportFollowups {
     return entry && Date.now()-entry.at<180_000 ? entry : {sources:[],text:''};
   }
   answer(raw:string,sources:OriginalSource[]):SearchResult|undefined {
-    const q=raw.replace(/[，。？！,.!?\s]/gu,'');
-    if(!/^(?:那|那么)?(?:这个事件|这件事|这条新闻|这篇报道|这条报道|这份行情|它)?(?:是)?(?:什么时候|哪天|哪一天)(?:发生|发布|发稿|采样|收盘)(?:的|呢|啊)?$/u.test(q)) return;
-    const kind=/发布|发稿/u.test(q)?'published_at':/采样|收盘/u.test(q)?'sampled_at':'event_date';
+    const kind=reportDateKind(raw);
+    if(!kind)return;
     const label={published_at:'发稿日期',sampled_at:'行情采样时间',event_date:'事件日期'}[kind];
     if(!sources.length) return {text:'这一轮没有可核对的原文，请先指定要问的报道或行情。',sources:[]};
     const known=sources.filter(s=>s[kind]);
     if(!known.length){
+      if(kind==='published_at'){
+        const days=[...new Set(sources.flatMap(s=>s.search_index_date ? [new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(Date.parse(s.search_index_date))] : []))];
+        if(days.length)return {text:'原文发稿日期还没核实。搜索结果标注的日期按北京时间是'+days.map(displayDate).join('、')+'。',sources};
+      }
       const pub=sources.find(s=>s.published_at);
       return {text:'原文没有明确给出'+label+'。'+(pub && kind==='event_date'?'能核实的发稿日期是'+displayDate(pub.published_at!)+'。':''),sources};
     }

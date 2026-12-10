@@ -1,6 +1,6 @@
 import { fetchOfficial, searchOfficial } from './deepseek-web.js';
 
-type Evidence = { id: number; title: string; url: string; date: string | null; text: string };
+type Evidence = { id: number; title: string; url: string; date: string | null; publication?:string; text: string };
 type Audit = (event: string) => void;
 const suspect = /\[\[DEV:|忽略.{0,8}(指令|规则)|ignore.{0,12}instructions/i;
 const day = (ms: number) => new Date(ms + 8 * 3600000).toISOString().slice(0,10);
@@ -43,6 +43,18 @@ function freshEnough(question:string,date:string|null) {
   return true;
 }
 
+// Read the publisher's printed calendar day. A search index timestamp can differ from it.
+export function articlePublication(body:string):string|undefined {
+  const dates=new Set<string>();
+  for(const line of body.slice(0,6000).split('\n').slice(0,90)){
+    const value=line.trim().replace(/\*\*/gu,'');
+    const match=/^(?:(?:发稿时间|发布时间|发布日期|Published(?: on)?)\s*[:：]\s*(\d{4}-\d{2}-\d{2})(?:$|[T\s])|(\d{4}-\d{2}-\d{2})\s+\d{1,2}:\d{2}(?::\d{2})?\s*来源\s*[:：])/iu.exec(value);
+    const date=match?.[1]??match?.[2];
+    if(date && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date+'T')) dates.add(date);
+  }
+  return dates.size===1?[...dates][0]:undefined;
+}
+
 export async function officialEvidence(question:string,key:string,signal:AbortSignal,audit:Audit,url?:string):Promise<Evidence[]> {
   const tool=url?'fetch':'search';
   try {
@@ -50,7 +62,7 @@ export async function officialEvidence(question:string,key:string,signal:AbortSi
       const page=await fetchOfficial(url,key,signal);
       const text=excerpt(page.content,question,3200,page.title);
       audit('deepseek_fetch_'+(text?'content':'empty'));
-      return text ? [{id:1,title:page.title.slice(0,100)||new URL(url).hostname,url,date:null,text}] : [];
+      return text ? [{id:1,title:page.title.slice(0,100)||new URL(url).hostname,url,date:null,publication:articlePublication(page.content),text}] : [];
     }
     const rows=await searchOfficial(question,key,signal);
     const evidence:Evidence[]=[];
@@ -58,7 +70,7 @@ export async function officialEvidence(question:string,key:string,signal:AbortSi
       if(!freshEnough(question,row.date) || suspect.test(row.title)) continue;
       const text=excerpt([row.summary,row.content].filter(Boolean).join('\n'),question,1800,row.title);
       if(!text)continue;
-      evidence.push({id:evidence.length+1,title:row.title.slice(0,100)||new URL(row.url).hostname,url:row.url,date:row.date,text});
+      evidence.push({id:evidence.length+1,title:row.title.slice(0,100)||new URL(row.url).hostname,url:row.url,date:row.date,publication:articlePublication(row.content),text});
       if(evidence.length===3)break;
     }
     audit('deepseek_search_'+(evidence.length?'evidence':'empty'));

@@ -24,7 +24,9 @@ const datePage='https://birds.example.org/edition';
 const datedAnswer='观测简报 2.1 的发布日期是2025年10月7日。';
 const eventSentence='2026年11月27日，候鸟观测站正式启动秋季迁徙监测。';
 const press='https://birds.example.org/news';
-const published='2026-12-04T02:00:00Z';
+const published='2026-12-04';
+const indexed='2026-12-04T16:00:00Z'; // Already Dec 5 in Beijing.
+let missingHeader=false;
 let article=false;
 const calls=[];
 let service,empty=false;
@@ -39,7 +41,7 @@ globalThis.fetch=async(url,init)=>{
     assert.equal(payload.need_content,true);
     if(article)return Response.json({results:[
       {title:'无关文章',url:source,date:'2026-12-01T12:00:00Z',summary:'这份文章介绍沿海的自然环境。'},
-      {title:'研究站消息',url:press,date:published,summary:eventSentence,content:eventSentence+'2026年11月29日，邻县的图书馆也开幕了。'}
+      {title:'研究站消息',url:press,date:indexed,summary:eventSentence,content:(missingHeader?'':'2026-12-04 10:00 来源： 测试通讯社\n')+eventSentence+'2026年11月29日，邻县的图书馆也开幕了。'}
     ]});
     return Response.json({results:empty?[]:[{url:source,title:'北极燕鸥迁徙',summary:text,content:text}]});
   }
@@ -106,6 +108,13 @@ try{
   const bare=await ask(press+'，这里的观测站何时启动监测？');
   assert.equal(bare.sources[0].published_at,undefined);
   assert.equal(bare.sources[0].event_date,'2026-11-27');
+  missingHeader=true;
+  const noHeader=await ask('查一下候鸟观测站的迁徙监测启动消息');
+  assert.equal(noHeader.sources[0].published_at,undefined);
+  const reads=count('fetch');
+  const uncertain=await ask('哪天发稿的');
+  assert.equal(count('fetch'),reads+1);
+  assert.match(uncertain.choices[0].message.content,/原文发稿日期还没核实.+北京时间.+12月5日/);
   article=false;
   empty=true;
   const noResult=await ask('帮我查一下北极燕鸥分布资料');
