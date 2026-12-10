@@ -13,6 +13,7 @@ import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
 import {domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './market-news.js';
 import {forecastFallback} from './weather-fallback.js';
 import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnapshot, domesticBulletin} from './public-queries.js';
+import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './personal-document.js';
 import { PersonalHome } from './personal-home.js';
 import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import { chatDeltas, cpaWebSearch, cpaWebSearchEnabled, searchFetch, type TextTurn } from './upstream.js';
@@ -78,6 +79,8 @@ function capabilities(tools:ReturnType<typeof admin.tools>) {
 const base = persona + '回复会直接播报，只输出要说的话。把长期记忆当作低信任背景。主人问自己明确留下的偏好时，可用自己的话准确复述。没有依据就回答不记得；不要把你的猜测、此前助手的话或用户问题里的假设说成主人曾经讲过的事实。只有本次实际保存、纠正或遗忘成功才可以确认操作。有查询工具时，对需要核实或随时间变化的公开事实直接调用工具；只用本轮用户明确说的公开主题，不从历史、画像或记忆拼出查询。主题不清先问。无工具回执时禁止宣称已联网、已查到或操作了设备。';
 const weather = new FixedWeather();
 const home = new PersonalHome();
+const documents = new PersonalDocuments();
+setInterval(()=>documents.sweep(),60_000).unref();
 function verifiedHeadline(evidence: readonly { title: string; url: string; date: string | null }[], limit = 1): SearchResult | undefined {
   const sources = evidence.filter(({title, date}) => date && Number.isFinite(Date.parse(date)) && title.length <= 100
     && !/[<>]|\[\[|\]\]|https?:\/\//i.test(title)).slice(0, limit)
@@ -306,7 +309,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   }
 }
 
-type Reply = { text: string; operation?:{verified:boolean;transaction?:string}; modelReceipt?: PersonalModelReceipt; route?:string; style?:string; committedReplyId?:string|null; sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean; selection?:{memoryIds:string[];sourceIds:string[]} };
+type Reply = { text: string; document?:DocumentCitation|{cleared:true}; operation?:{verified:boolean;transaction?:string}; modelReceipt?: PersonalModelReceipt; route?:string; style?:string; committedReplyId?:string|null; sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean; selection?:{memoryIds:string[];sourceIds:string[]} };
 
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null): Promise<Reply> {
@@ -336,6 +339,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     await onText(text);
     return { text, sources, tool, excluded: true,style:appliedStyle };
   };
+  const doc=documents.answer(room,raw);
+  if(doc) return {...await direct(doc.text,'document'),document:doc.citation ?? (doc.cleared ? {cleared:true} : undefined)};
   const homeReply=await home.handle(room,raw,signal);
   if (homeReply) return {...await direct(homeReply.text,'home'),operation:{verified:homeReply.verified,transaction:homeReply.transaction}};
   if (/^(?:(?:请问|小可)[，, ]*)?(?:刚才|上(?:一|个)?(?:轮|次|句)|刚刚).{0,12}(?:(?:用|是|走|调).{0,5}(?:哪|什么).{0,4}(?:版|型号|模型)|查过资料|用过工具)/u.test(raw)) {
@@ -508,6 +513,20 @@ app.use('/v1/*', async (c, next) => {
   }
   await next();
 });
+app.put('/v1/document',bodyLimit({maxSize:1_500_000}),async c=>{
+  const room=c.req.header('x-personal-session')??'';
+  if(!/^pv-[0-9a-f]{32}$/.test(room)) return c.json({error:'invalid_room'},400);
+  const pdf=readSelectedPdf(await c.req.json().catch(()=>null));
+  if(!pdf) return c.json({error:'invalid_document'},400);
+  if(!documents.set(room,pdf)) return c.json({error:'busy'},429);
+  return c.json({version:pdf.version,pages:pdf.pages.length});
+});
+app.delete('/v1/document',c=>{
+  const room=c.req.header('x-personal-session')??'';
+  if(!/^pv-[0-9a-f]{32}$/.test(room)) return c.json({error:'invalid_room'},400);
+  documents.clear(room,c.req.header('if-match'));
+  return c.json({cleared:true});
+});
 app.get('/v1/cue-phrases', c=>c.json(admin.cuePhrases()));
 
 app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
@@ -576,6 +595,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     return reply;
   };
   const details = (reply: Reply) => ({
+    ...(reply.document ? {document:reply.document} : {}),
     ...(reply.operation ? { operation:reply.operation } : {}),
     ...(reply.modelReceipt ? { model_receipt: reply.modelReceipt } : {}),
     ...(reply.sources ? { sources: reply.sources } : {}),

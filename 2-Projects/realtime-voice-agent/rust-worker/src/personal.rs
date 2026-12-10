@@ -101,6 +101,8 @@ fn device_identity(identity: &str) -> bool {
 
 #[derive(Serialize, Debug)]
 pub struct Metadata {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document: Option<Value>,
     tool: Option<String>,
     sources: Vec<Source>,
 }
@@ -156,7 +158,9 @@ impl Metadata {
         while serde_json::to_vec(&sources).is_ok_and(|payload| payload.len() > 6500) {
             sources.pop();
         }
-        (tool.is_some() || !sources.is_empty()).then(|| Self {
+        let document=crate::personal_pdf::citation(&value["document"]);
+        (tool.is_some() || !sources.is_empty() || document.is_some()).then(|| Self {
+            document,
             tool: tool.map(str::to_owned),
             sources,
         })
@@ -191,6 +195,9 @@ struct Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Action {
     Hello,
+    DocumentChunk {index:usize,total:usize,chunk:String},
+    DocumentCommit,
+    DocumentClear,
     Text { text: String, store: bool },
     Cancel,
 }
@@ -274,6 +281,8 @@ async fn serve(
     let mut user_msg = Value::Null;
     let mut last_text: Option<Instant> = None;
     let mut last_hello: Option<Instant> = None;
+    let mut upload=crate::personal_pdf::PdfUpload::default();
+    let mut selected_pdf:Option<String>=None;
     loop {
         tokio::select! {
             biased;
@@ -292,6 +301,20 @@ async fn serve(
                             last_hello = Some(Instant::now());
                             let voice = lp.identity().as_str() != RELAY && audio_configured();
                             let _ = send(&lp, &device, json!({"type":"ready", "id":id, "voice":voice})).await;
+                        }
+                        Action::DocumentChunk {index,total,chunk} => {
+                            if !upload.append(&id,index,total,chunk) {
+                                let _=send(&lp,&device,json!({"type":"document_result","id":id,"ok":false})).await;
+                            }
+                        }
+                        Action::DocumentCommit | Action::DocumentClear => {
+                            let clear=matches!(request.action,Action::DocumentClear);
+                            let payload=upload.take(&id);
+                            let receipt=if clear || payload.is_some() {
+                                crate::personal_pdf::select(&client,&config,payload.filter(|_|!clear),None).await
+                            }else{None};
+                            if let Some(value)=receipt.as_ref(){selected_pdf=value["version"].as_str().map(str::to_owned);}
+                            let _=send(&lp,&device,json!({"type":"document_result","id":id,"ok":receipt.is_some(),"document":receipt})).await;
                         }
                         Action::Cancel => {
                             if current.as_ref().is_some_and(|(running, sid, _)| running == &id && *sid == p.sid()) {
@@ -324,6 +347,10 @@ async fn serve(
                 Some(RoomEvent::ParticipantDisconnected(p)) => {
                     if p.identity().as_str() == device {
                         history.clear();
+                        upload=Default::default();
+                        if let Some(version)=selected_pdf.take(){
+                            let _=crate::personal_pdf::select(&client,&config,None,Some(&version)).await;
+                        }
                         if current.as_ref().is_some_and(|(_, sid, _)| *sid == p.sid()) { current.take(); }
                     }
                 }
@@ -349,6 +376,9 @@ async fn serve(
                 let _ = send(&lp, &device, frame).await;
             }
         }
+    }
+    if let Some(version)=selected_pdf {
+        let _=crate::personal_pdf::select(&client,&config,None,Some(&version)).await;
     }
 }
 
