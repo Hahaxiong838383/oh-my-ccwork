@@ -20,7 +20,7 @@ export function arkCapacity(){
  const settings=arkStore().settings(),policy=configStore.storagePolicy(),profile=configStore.storageProfile(),legacy=readArkLegacyLimit(configStore.getFlag('ark.scope-seed.v1')?.value);
  const fs=statfsSync(resolve(process.env.ARK_DB_PATH??'./data/ark.db'));
  const free=Number(fs.bavail)*Number(fs.bsize),diskOk=free>=4.5*1024**3;
- return {storage_policy_revision:policy.revision,validated_devices:profile.ark_devices||null,legacy_preserved_devices:legacy,current_devices:settings.enabled?settings.subjects.length:0,max_enabled_devices:diskOk?arkAdmissionLimit(policy,profile,settings.subjects.length,legacy):0,free_bytes:free,checked_at_ms:Date.now(),limiting_factors:[...(!diskOk?['cloud_disk']:[]),...(profile.ark_devices<policy.target_devices?['not_validated']:[])]};
+ return {storage_policy_revision:policy.revision,validated_devices:profile.ark_devices||null,legacy_preserved_devices:legacy,current_devices:settings.enabled?settings.subjects.length:0,max_enabled_devices:diskOk?arkAdmissionLimit(policy,profile,settings.subjects.length,legacy):0,free_bytes:free,checked_at_ms:Date.now(),limiting_factors:[...(!diskOk?['cloud_disk']:[]),...(Math.max(profile.ark_devices,policy.beta_admission_limit??0)<policy.target_devices?['not_validated']:[])]};
 }
 export function arkAuthorizedSubjects(){const a=arkStore();return a.settings().subjects.filter(sn=>{const i=arkService().identity(sn);return !!i&&!!a.grant(i);});}
 export function arkStore():ArkStore{

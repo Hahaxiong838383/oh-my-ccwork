@@ -6,11 +6,13 @@ NATIVE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 APP_DIR="$NATIVE_DIR/.build/app/NIOWarpApp.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
-APP_VERSION="${NIO_WARP_APP_VERSION:-0.5.1}"
-APP_BUILD="${NIO_WARP_APP_BUILD:-9}"
+APP_VERSION="${NIO_WARP_APP_VERSION:-2.0.0}"
+APP_BUILD="${NIO_WARP_APP_BUILD:-78}"
+RELEASE_CHANNEL="${NIO_WARP_RELEASE_CHANNEL:-rc.1}"
 
 cd "$NATIVE_DIR"
 swift build -c release
+SOURCE_DIGEST="$( { find Sources -type f \( -name '*.swift' -o -name '*.m' -o -name '*.h' \) -print; printf '%s\n' Package.swift config/default-warp-configuration.json; } | LC_ALL=C sort | while IFS= read -r source; do shasum -a 256 "$source"; done | shasum -a 256 | awk '{print $1}')"
 
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR"
@@ -37,8 +39,14 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
   <string>${APP_BUILD}</string>
+  <key>NIOWarpReleaseChannel</key>
+  <string>${RELEASE_CHANNEL}</string>
+  <key>NIOWarpSourceSHA256</key>
+  <string>${SOURCE_DIGEST}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
+  <key>LSUIElement</key>
+  <true/>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

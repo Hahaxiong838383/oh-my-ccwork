@@ -19,15 +19,44 @@
 
 业务站 `my.chenchuan.cc` 继续独立发版；其 502 **alone 通常不杀 Reality**（TLS 握手层仍可成功），但 dest 绑业务站会带来误判与偶发风险，故不再作 dest。
 
+## 2026-09-11 变更（限速 + admin + home-studio 直连）
+
+- 非 admin 通道（`443/10086/5443/6443/7443/8446/8447/9443`）共享 **5Mbps** HTB（脚本仍由 `dmit-limited-4mbit.service` 开机执行，2026-09-14 由 1Mbps 上调）：回国 **sport** + 中转去 ZGO `38.49.38.237:{8447,443}` + 中转去丽萨 `154.44.3.170:{8446,8444,8445}`。**Alex 专用** `gost-alex-lisa` `:11444 → 丽萨:11444` dest `r.chenchuan.cc`，独立 HTB `1:20` **10Mbps**（回国 sport + 落地 dport）。**不限**：SSH 22、admin 丽萨 `:11443`、admin ZGO `:11447`、菲律宾 `:8448`。u32 只匹配 IPv4 包；`ss` 里的 `[::ffff:x.x.x.x]` 是 IPv4 客户在双栈套接字上的显示，网上仍走 IPv4。真 IPv6 客户才会绕过（现网 0 条）。
+- 2026-09-11：DMIT `gost.service` `:8443 → 丽萨:8443` 已停用下线（备份 `/root/backup-gost-8443/`）。落地丽萨 `:8443` inbound 未动。
+- admin ZGO 新 inbound `:11447` dest `r.chenchuan.cc`（新 UUID/密钥）；DMIT `gost-admin-zgo` `:11447 → 38.49.38.237:11447`。参数 `/root/zgo-admin-r-chenchuan-params.json`。
+- admin 丽萨新 inbound `:11443` dest `r.chenchuan.cc`（新 UUID/密钥）；DMIT `gost-admin-lisa` `:11443 → 154.44.3.170:11443`。参数 `/root/lisa-admin-r-chenchuan-params.json`。
+- home-studio Xray：原 DMIT→丽萨规则改 balancer `lisa-direct-then-dmit`（直连 `美宅-Claude-GPT_mychenchuan`，fallback `新美宅-Claude-GPT`）；原 DMIT→ZGO 改 `zgo-direct-then-dmit`（直连 `Gemini专用-US2-VLESS-Reality-IP`，fallback `DMIT-Gemini-vps-chenchuan`）。备份 `config.json.bak-direct-fallback-20260911-101229`。
+
 ## 中转 DMIT（`lax-relay` / `64.186.235.107` / fqzz）
 
-既有 gost（勿删）：`gost` 8443、`gost-lisa2` 7443、`gost-lisa3` 5443、`gost-usvps2` 6443、`gost-us-vps` 等。
+
+- 非 admin 通道（`443/10086/5443/6443/7443/8446/8447/9443`）共享 **5Mbps** HTB（脚本仍由 `dmit-limited-4mbit.service` 开机执行，2026-09-14 由 1Mbps 上调）：回国 **sport** + 中转去 ZGO `38.49.38.237:{8447,443}` + 中转去丽萨 `154.44.3.170:{8446,8444,8445}`。**Alex 专用** `gost-alex-lisa` `:11444 → 丽萨:11444` dest `r.chenchuan.cc`，独立 HTB `1:20` **10Mbps**（回国 sport + 落地 dport）。**不限**：SSH 22、admin 丽萨 `:11443`、admin ZGO `:11447`、菲律宾 `:8448`。u32 只匹配 IPv4 包；`ss` 里的 `[::ffff:x.x.x.x]` 是 IPv4 客户在双栈套接字上的显示，网上仍走 IPv4。真 IPv6 客户才会绕过（现网 0 条）。
+- 2026-09-11：DMIT `gost.service` `:8443 → 丽萨:8443` 已停用下线（备份 `/root/backup-gost-8443/`）。落地丽萨 `:8443` inbound 未动。
+- admin ZGO 新 inbound `:11447` dest `r.chenchuan.cc`（新 UUID/密钥）；DMIT `gost-admin-zgo` `:11447 → 38.49.38.237:11447`。参数 `/root/zgo-admin-r-chenchuan-params.json`。
+- admin 丽萨新 inbound `:11443` dest `r.chenchuan.cc`（新 UUID/密钥）；DMIT `gost-admin-lisa` `:11443 → 154.44.3.170:11443`。参数 `/root/lisa-admin-r-chenchuan-params.json`。
+- home-studio Xray：`lisa-direct-then-dmit` 自 2026-10-12 起主用 admin `131.143.181.60:11443`（`admin-LISA-DMIT-11443`），探测失败才切 ZGO `38.49.38.237:11445` → 丽萨 `:11443`（`admin-LISA-via-ZGO-11445`，不进 Alex 10Mbps）。`zgo-direct-then-dmit`（Gemini/GitHub）未改。备份 `config.json.bak-admin-dmit-zgo-20261012-152256`。
+
+## 中转 DMIT（`lax-relay` / `131.143.181.60` / fqzz）
+
+2026-10-05 工单更换 IPv4：旧地址 `64.186.235.107` 已被中国防火墙封锁，不再使用。IPv6 未变。vless/vmess 只改服务器地址，端口和密钥不变。`alex.chenchuan.cc` 仍指向 ZGO，不要改成这个新 IP。
+
+既有 gost（勿删）：`gost-lisa2` 7443、`gost-lisa3` 5443、`gost-usvps2` 6443、`gost-us-vps` 等。`gost.service` `:8443` 已下线。
 
 | 新增 unit | 监听 | 目标 |
 |-----------|------|------|
 | `gost-lisa-r` | `:8446` | 丽萨 `154.44.3.170:8446` |
 | `gost-zgo-r` | `:8447` | ZGO `38.49.38.237:8447` |
 | `gost-ph-r` | `:8448` | 菲律宾 Makati `61.245.11.252:443` |
+| `gost-admin-lisa` | `:11443` | 丽萨 `154.44.3.170:11443`（admin，不限速） |
+| `gost-admin-zgo` | `:11447` | ZGO `38.49.38.237:11447`（admin，不限速） |
+| `gost-alex-lisa` | `:11444` | 丽萨 `154.44.3.170:11444`（Alex 专用，独立 10Mbps） |
+| `gost-alex-lisa` | `:11444` | 丽萨 `154.44.3.170:11444`（Alex 专用，独立 10Mbps；国内 IPv4 现不可达） |
+
+2026-10-03 国内入口改到 ZGO：`gemini-special` `38.49.38.237` 上同名 `gost-alex-lisa`，`:11444 → 154.44.3.170:11444`，ens3 class `1:20` 独立 10Mbps。客户端地址用灰云 `alex.chenchuan.cc`（A 记录直连 ZGO，不橙云）。丽萨 Reality 仍是原来的 Alex inbound，没有新 UUID。
+
+2026-10-12 home-studio 兜底：ZGO `gost-admin-lisa-via-zgo` `:11445 → 154.44.3.170:11443`，走默认不限速类，不进 Alex 的 `1:20`。只给 home-studio 的 `lisa-direct-then-dmit` 当备用。
+
+2026-11-03 **仅 home-studio 本机**（`/usr/local/etc/xray/config.json`，不进 git、禁止同步到公司 Mac Studio / Air / 电视 / 其他设备）：Anthropic、OpenAI、GitHub、Google、Gmail，以及同一条冲突规则里的 YouTube、Gemini，强制走 `lisa-direct-then-dmit`（主用 `admin-LISA-DMIT-11443`，失败再走 `admin-LISA-via-ZGO-11445`）。公司 Mac Studio 仍是单独的固定路由，不要套用这次改动。备份 `config.json.bak-lisa-domains-20261103-213038`。
 
 ## 落地丽萨（`lisa` / `154.44.3.170`，SSH 端口见本地 RTF）
 
@@ -37,6 +66,8 @@
 | 8444 | my.chenchuan.cc | 旧，保留 |
 | 8445 | api.hahaxiong.top | 旧，保留 |
 | **8446** | **r.chenchuan.cc** | **2026-07-12 新增** |
+| **11443** | **r.chenchuan.cc** | **admin，不限速** |
+| **11444** | **r.chenchuan.cc** | **Alex 专用，DMIT 独立 10Mbps** |
 
 参数指针：`/root/r-chenchuan-link-params.json`（服务器本地）。
 
@@ -56,7 +87,7 @@
 
 ```
 手机/电脑
-  → DMIT 64.186.235.107:<8446|8447|8448>
+  → DMIT 131.143.181.60:<8446|8447|8448>
   → 丽萨:8446、ZGO:8447 或菲律宾:443
   → Reality dest TLS: r.chenchuan.cc
   → 出口：住宅(丽萨) / 美国机房(ZGO) / 菲律宾机房(Makati)
@@ -87,7 +118,7 @@
 | **10086** | VMess WS | path 见服务器 params | 已验收 E2E |
 
 - 参数指针：服务器 `/root/ph-vps-proxy-params.json`；本机密钥目录 `Documents/陈川个人站/自建 vps 密钥/菲律宾-vps-proxy-params.env`（不进 git）。
-- DMIT 中转：`gost-ph-r.service`，监听 `64.186.235.107:8448`，转发到菲律宾 `:443`；`Restart=always`，随系统启动。
+- DMIT 中转：`gost-ph-r.service`，监听 `131.143.181.60:8448`，转发到菲律宾 `:443`；`Restart=always`，随系统启动。
 - 客户端导入：DMIT 中转 VLESS 链接保存在本机密钥 env 的 `VLESS_DMIT_LINK`，不写入 `~/xray/config.json`，不新增本地监听端口。
 - 性能：BBR+fq、`tcp_fastopen=3`、16MB buffer、1G swap、healthcheck 每 2min、`Restart=always`。
 - 2026-08-04 优化：修正网卡实际 qdisc 从 `pfifo_fast` 为 `fq`，由 `proxy-fq-qdisc.service` 开机持久化；TCP keepalive 调为 `120/30/4`；healthcheck 增加配置校验、dest TLS 与本地 Reality TLS 闭环。
@@ -99,3 +130,37 @@
 - 项目：`2-Projects/vps-proxy/`
 - 本机 xray 配置（分流规则）：`~/xray/config.json`（本地，非本仓）
 - 共享记忆：`0-System/memory-items.md` → `[project/代理-vps-proxy]`
+
+## 2026-10-03 · 国内 IPv4 回程异常后的恢复路径
+
+国内多个出口连 DMIT `64.186.235.107` 和丽萨 `154.44.3.170` 的 IPv4 TCP 超时。DMIT 收到 SYN 并发出 SYN-ACK，但收不到最终 ACK；外部出口可完整连接，原 VLESS 参数经其他可达入口仍能得到 OpenAI 401 与正确丽萨出口。不能只凭此判定是哪家运营商或哪条过滤规则丢包，也不要通过重启节点、轮换密钥掩盖路径问题。
+
+| 客户端 | 当前入口 | 丽萨出口链路 |
+|--------|----------|--------------|
+| Air Xray 的 `admin-dmit-LISA-不限速` | DMIT IPv6 `2605:52c0:2:c1a:e896:25ff:fe53:fea7:11443` | DMIT → 丽萨 `:11443` |
+| Air v2rayN 的 `admin-LISA-ZGO-12443` | ZGO IPv4 `38.49.38.237:12443`，兼容无 IPv6 网络 | ZGO → 丽萨 `:11443` |
+| Air Xray 的 `新美宅-Claude-GPT` | DMIT IPv6 `:7443` | DMIT → 丽萨 `:8444` |
+| home-studio 的 `lisa-direct-then-dmit`（历史标签名沿用） | 主用 DMIT IPv6 `:7443`，备用 ZGO IPv4 `38.49.38.237:12444`，两者探测均失败才直连 ZGO `:443` | 前两路到丽萨 `:8444`，最后一路出口是 ZGO |
+| Mini 的 `admin-dmit-LISA-不限速` | ZGO IPv4 `:12443` | ZGO → 丽萨 `:11443` |
+| Mini 的 `新美宅-Claude-GPT` | ZGO IPv4 `:12444` | ZGO → 丽萨 `:8444` |
+
+ZGO 上两个持久 systemd 服务 `zgo-lisa-admin-relay.service`、`zgo-lisa-legacy-relay.service` 使用 `socat` 裸 TCP 转发，分别监听 `:12443→154.44.3.170:11443`、`:12444→154.44.3.170:8444`；Reality 鉴权仍在丽萨端完成，转发端不保存节点密钥。服务以 `DynamicUser` 运行，已 enabled、active。**不经过 RackNerd**。Mini 和 dev198 的 DMIT→ZGO 旧 IPv4 出站也改为已有直连 ZGO 的 `:443`/`:11447`（保留原 VLESS 凭据与规则标签）；dev198 不配置丽萨出站。
+
+home-studio 的旧 `lisa-direct-then-dmit` 标签保留，以免改动三条现有业务规则。Xray 本机 `127.0.0.1:14990` 开启 RoutingService；三个仅监听 `127.0.0.1` 的 SOCKS 探针口 `:14881/:14882/:14883` 分别直测 DMIT IPv6→丽萨、ZGO→丽萨、直连 ZGO。`lisa-failover-controller.timer` 每 30 秒调用 `lisa-failover-controller.service`，对 `http://cp.cloudflare.com/generate_204` 做 HTTP 204 探测：主链**连续两次失败**才选次链，两条丽萨链均连续两次失败才选直连 ZGO；恢复时需连续两次成功，优先回主链。切换通过 Xray API `bo` 覆盖选择，无需重启 Xray；状态保存在 `/var/lib/xray-lisa-failover/state.json`（root 600，只有健康状态与标签，无密钥）。Xray 刚启动时默认主链，不会因探测结果尚未生成而提前落入 ZGO。已有 TCP 连接不会迁移。
+
+控制器源文件：本目录 `lisa-failover-controller.py`、`lisa-failover-controller.service`、`lisa-failover-controller.timer`；home-studio 分别部署在 `/usr/local/sbin/xray-lisa-failover`、`/etc/systemd/system/`。`burstObservatory` 原有的 30 秒/双样本探测继续服务其它均衡器，**不决定丽萨三级路由**。隔离 API 实测默认/主断/双断/主恢复，实际出站依次为 `新美宅-Claude-GPT`/丽萨、`美宅-Claude-GPT_mychenchuan`/丽萨、`Gemini专用-US2-VLESS-Reality-IP`/ZGO、再回主链；每步 OpenAI 无凭据请求均为 401。
+
+验收：Air、Mini、home-studio 的 OpenAI 无凭据请求均为预期 401，Air/home-studio 出口验证为丽萨；ZGO IPv4 `:12443` 已用原 VLESS 凭据验出 401 和丽萨出口。dev198 两条 ZGO 出站用隔离 SOCKS 分别验出 401。v2rayN 仅验数据库完整性与同凭据临时 Xray 闭环，未同时启动其 GUI/TUN，以免和常驻 Xray 抢系统代理。Air `typesafe.ai` 为 200、Gemini 模型列表为预期 403、个人 CPA 未认证模型列表为预期 401。`console.typesafe.ai` 当次返回 403，是站点层响应，**不能**据此声称注册流程已成功。
+
+回滚须**先恢复客户端配置，再停 ZGO 转发服务**，否则 Mini/home-studio 会立刻断线：
+
+- Air：`~/xray/config.json.bak-dmit-ipv6-20261003-003557`；v2rayN 变更前备份 `~/Library/Application Support/v2rayN/guiConfigs/guiNDB.db.bak-dmit-ipv6-20261003-003712`，改用 ZGO 前备份 `guiNDB.db.bak-lisa-zgo-20261003-005947`。
+- Mini：`~/xray/config.json.bak-zgo-lisa-20261003-004539`（丽萨出站改动前）及 `config.json.bak-zgo-direct-20261003-005450`（ZGO 出站改动前）。
+- home-studio：回退前先 `systemctl disable --now lisa-failover-controller.timer`，再恢复 `/usr/local/etc/xray/config.json.bak-three-tier-20261003-011300`（两层，ZGO→丽萨主用、DMIT IPv6 备用）并重启 xray。`config.json.bak-lisa-api-controller-20261003-012702` 仅供对照，它保留的旧 loopback 方案在刚启动时会过早直连 ZGO，不建议作为运行回滚点。若要完全拆除 ZGO 新入口，须恢复更早的 `config.json.bak-lisa-v6-zgo-20261003-005020` 或另行改路由。dev198：`~/.config/xray/config.json.bak-zgo-direct-20261003-005525`。
+- ZGO：客户端回退后执行 `systemctl disable --now zgo-lisa-admin-relay.service zgo-lisa-legacy-relay.service` 关闭两个新公网监听口。旧 DMIT `:8443` 已停用，不应作为回滚目标。
+
+## 2026-10-08 · Air 分流更新
+
+上节的 Air Xray `admin-dmit-LISA-不限速` 行仅记录 10-03 当时入口；10-08 起，原引用该标签的 4 条业务规则改走新出站 `admin-LISA-DMIT-11443`，入口 `131.143.181.60:11443`，仍由丽萨出网。旧出站保留但路由引用为 0。涉及 Proton、OpenAI/ChatGPT/Anthropic、后序 Google 规则及 TypeSafe；前序 Google 大规则优先于后序丽萨规则。回滚备份为 `~/xray/config.json.bak-admin-lisa-switch-20261008-075307`。
+
+同日当前 Wi-Fi 无全局 IPv6，原 `admin-dmit-ZGO-不限速` 的 DMIT IPv6 入口不可达。只把该出站的入口地址换为 ZGO IPv4 `38.49.38.237:11447`，端口、Reality 参数和路由规则均未改；标签沿用旧名，但物理路径已不经过 DMIT。Google、Accounts、Gemini、Notion 经此入口恢复 200，Google API 无凭据返回预期 403；OpenAI 经新丽萨出站无凭据 401，TypeSafe 200，个人 CPA 仍 Xray `direct`、无凭据 401。回滚备份为 `~/xray/config.json.bak-google-zgo-direct-20261008-080057`。两次修改均已通过 `xray run -test` 并重载 `com.xray.proxy`；原始配置和凭据不入 Git。

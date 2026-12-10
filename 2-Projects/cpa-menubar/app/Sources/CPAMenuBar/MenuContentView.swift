@@ -26,107 +26,49 @@ private enum DashboardTab: String, CaseIterable, Identifiable {
 
 struct MenuContentView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var presentation: MenuPresentation
     @State private var selectedTab: DashboardTab = .overview
     @State private var accountFilter: AccountListFilter = .all
     @State private var expandedAccountIDs: Set<String> = []
-    @State private var showTokenClearConfirmation = false
-    @State private var showSubscriptionPicker = false
-    @State private var resetAccount: Account?
-    @State private var removalAccount: Account?
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-
-            Divider()
-
-            if model.showSettings || !model.isConfigured {
-                ScrollView {
-                    settings
-                        .padding(16)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                tabPicker
+        ZStack {
+            VStack(spacing: 0) {
+                header
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-
+                    .padding(.vertical, 12)
                 Divider()
-
-                tabContent
+                if model.showSettings || !model.isConfigured {
+                    ScrollView {
+                        settings.padding(16)
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    tabPicker
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                    Divider()
+                    tabContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    footer
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                }
+            }
+            .disabled(presentation.overlay != nil)
+            .allowsHitTesting(presentation.overlay == nil)
+            .accessibilityHidden(presentation.overlay != nil)
 
-                Divider()
-
-                footer
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+            if let overlay = presentation.overlay {
+                MenuActionOverlay(model: model, presentation: presentation, overlay: overlay)
+                    .id(overlay.id)
+                    .zIndex(10)
             }
         }
-        .frame(width: 400, height: 560)
-        .alert("确认清除本机 Token？", isPresented: $showTokenClearConfirmation) {
-            Button("取消", role: .cancel) {}
-            Button("清除 Token", role: .destructive, action: model.clearToken)
-        } message: {
-            Text("清除后应用将立即断开 CPA，重新连接需要再次输入 Desktop Token。")
-        }
-        .confirmationDialog(
-            "使用 1 张重置卡？",
-            isPresented: Binding(
-                get: { resetAccount != nil },
-                set: { if !$0 { resetAccount = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("取消", role: .cancel) { resetAccount = nil }
-            Button("确认使用", role: .destructive) {
-                guard let account = resetAccount else { return }
-                resetAccount = nil
-                Task { await model.consumeResetCredit(for: account) }
-            }
-        } message: {
-            Text("这会消耗 1 张重置卡并重置该账号当前适用的短周期额度，操作不可撤销。")
-        }
-        .confirmationDialog(
-            "添加订阅",
-            isPresented: $showSubscriptionPicker,
-            titleVisibility: .visible
-        ) {
-            Button("Codex") { model.addCodexAuthorization() }
-            Button("xAI Grok") { model.startXAIAuthorization() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("选择要添加到 CPA 的 OAuth 订阅账号。")
-        }
-        .confirmationDialog(
-            "移除这个 CPA 账号？",
-            isPresented: Binding(
-                get: { removalAccount != nil },
-                set: { if !$0 { removalAccount = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("取消", role: .cancel) { removalAccount = nil }
-            Button("确认移除", role: .destructive) {
-                guard let account = removalAccount else { return }
-                removalAccount = nil
-                Task { await model.removeInvalidAccount(account) }
-            }
-        } message: {
-            if let account = removalAccount {
-                Text("将移除 \(account.emailMasked)（\(account.provider.uppercased())）。账号会立即停止参与 CPA 调度，凭据文件将进入可恢复隔离区。")
-            }
-        }
-        .sheet(
-            isPresented: Binding(
-                get: { model.xaiAuthorizationSession != nil },
-                set: { if !$0 { model.cancelXAIAuthorization() } }
-            )
-        ) {
-            xaiAuthorizationSheet
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onExitCommand { presentation.handleEscape() }
     }
 
     private var header: some View {
@@ -153,6 +95,12 @@ struct MenuContentView: View {
             .buttonStyle(.plain)
             .disabled(!model.isConfigured)
             .help(model.isConfigured ? "连接设置" : "请先完成连接设置")
+            Button { presentation.hide() } label: {
+                Image(systemName: "xmark").frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help("收起浮窗，保留授权进度")
+            .accessibilityLabel("收起浮窗")
         }
     }
 
@@ -372,6 +320,8 @@ struct MenuContentView: View {
 
     @ViewBuilder
     private var xaiOverview: some View {
+        let xaiAccounts = model.accounts.filter { $0.provider.lowercased() == "xai" }
+        let quotaPool = XAIQuotaPool(accounts: xaiAccounts)
         if let summary = model.summary, summary.xaiAccounts > 0 || summary.xaiUsage != nil {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
@@ -385,8 +335,8 @@ struct MenuContentView: View {
 
                 if let usage = summary.xaiUsage {
                     HStack(spacing: 8) {
-                        compactMetric("本月费用", value: UsageFormatting.usd(usage.officialSpendUSD))
-                        compactMetric("预付余额", value: usage.hasPrepaidCredit == true ? UsageFormatting.usd(usage.prepaidBalanceUSD) : "后付费")
+                        compactMetric("订阅池剩余", value: UsageFormatting.percent(quotaPool.averageRemainingPercent))
+                        compactMetric("已同步", value: "\(quotaPool.measuredAccounts)/\(quotaPool.totalAccounts)")
                         compactMetric("24h Token", value: UsageFormatting.integer(usage.totalTokens))
                     }
                 } else {
@@ -435,8 +385,8 @@ struct MenuContentView: View {
                                 isResetting: model.resettingAccountID == account.id,
                                 isRemoving: model.removingAccountID == account.id,
                                 onToggleExpanded: { toggleExpanded(account.id) },
-                                onRequestReset: { resetAccount = account },
-                                onRequestRemoval: { removalAccount = account }
+                                onRequestReset: { presentation.present(.resetCredit(account)) },
+                                onRequestRemoval: { presentation.present(.removeAccount(account)) }
                             )
                         }
                     }
@@ -455,7 +405,8 @@ struct MenuContentView: View {
                     XAIUsageCard(
                         usage: summary.xaiUsage,
                         status: summary.xaiUsageStatus,
-                        error: summary.xaiUsageError
+                        error: summary.xaiUsageError,
+                        quotaPool: XAIQuotaPool(accounts: xaiAccounts)
                     )
                 } else {
                     ContentUnavailableView("暂无 xAI 数据", systemImage: "bolt.horizontal.circle")
@@ -475,8 +426,9 @@ struct MenuContentView: View {
                     ForEach(xaiAccounts) { account in
                         XAIAccountUsageCard(
                             account: account,
+                            routeModelText: model.summary?.xaiUsage?.routeModelText,
                             isRemoving: model.removingAccountID == account.id,
-                            onRequestRemoval: { removalAccount = account }
+                            onRequestRemoval: { presentation.present(.removeAccount(account)) }
                         )
                     }
                 }
@@ -509,100 +461,22 @@ struct MenuContentView: View {
             .disabled(model.isRefreshing)
 
             Button {
-                showSubscriptionPicker = true
+                if model.xaiAuthorizationSession != nil || model.isStartingXAIAuthorization {
+                    presentation.present(.xaiAuthorization)
+                } else if model.isAuthorizing {
+                    presentation.present(.codexAuthorization)
+                } else {
+                    presentation.present(.subscriptions)
+                }
             } label: {
-                Label(model.isAuthorizationActive ? "等待授权" : "添加订阅", systemImage: "person.badge.plus")
+                Label(model.isAuthorizationActive || model.xaiAuthorizationSession != nil ? "继续授权" : "添加订阅", systemImage: "person.badge.plus")
             }
-            .disabled(model.isAuthorizationActive)
 
             Spacer()
+            Text(AppRelease.label).font(.caption2).foregroundStyle(.secondary)
             Button("退出") { NSApplication.shared.terminate(nil) }
         }
         .buttonStyle(.borderless)
-    }
-
-    @ViewBuilder
-    private var xaiAuthorizationSheet: some View {
-        if let session = model.xaiAuthorizationSession {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Label("添加 xAI Grok 订阅", systemImage: "bolt.horizontal.circle.fill")
-                        .font(.headline)
-                    Spacer()
-                    Button {
-                        model.cancelXAIAuthorization()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                }
-
-                Text("在已打开的 xAI 页面输入以下设备码。授权完成后，CPA 会自动刷新账号列表。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-
-                VStack(spacing: 8) {
-                    Text(session.userCode)
-                        .font(.title2.monospaced().bold())
-                        .textSelection(.enabled)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text("有效期剩余 \(UsageFormatting.duration(TimeInterval(session.remainingSeconds(at: context.date))))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(16)
-                .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-
-                Label(xaiAuthorizationStatusText(session), systemImage: xaiAuthorizationStatusSymbol(session.status))
-                    .font(.callout)
-                    .foregroundStyle(xaiAuthorizationStatusColor(session.status))
-
-                HStack {
-                    Button("复制设备码", action: model.copyXAIDeviceCode)
-                    Button("打开授权网页", action: model.openXAIVerificationPage)
-                    Spacer()
-                    if session.status.isTerminal {
-                        Button("重试", action: model.startXAIAuthorization)
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        Button("取消", role: .cancel, action: model.cancelXAIAuthorization)
-                    }
-                }
-            }
-            .padding(20)
-            .frame(width: 380)
-            .interactiveDismissDisabled(session.status == .pending)
-        }
-    }
-
-    private func xaiAuthorizationStatusText(_ session: XAIOAuthSession) -> String {
-        if let message = session.message, !message.isEmpty { return message }
-        return switch session.status {
-        case .pending: "等待 xAI 授权"
-        case .complete: "xAI 授权已完成"
-        case .declined: "xAI 授权已取消"
-        case .expired: "xAI 授权已过期"
-        case .error: "xAI 授权失败"
-        }
-    }
-
-    private func xaiAuthorizationStatusSymbol(_ status: XAIOAuthStatus) -> String {
-        switch status {
-        case .pending: "clock.arrow.circlepath"
-        case .complete: "checkmark.circle.fill"
-        case .declined, .expired, .error: "exclamationmark.triangle.fill"
-        }
-    }
-
-    private func xaiAuthorizationStatusColor(_ status: XAIOAuthStatus) -> Color {
-        switch status {
-        case .pending: .secondary
-        case .complete: .green
-        case .declined, .expired, .error: .orange
-        }
     }
 
     private var settings: some View {
@@ -628,7 +502,7 @@ struct MenuContentView: View {
                     .buttonStyle(.borderedProminent)
                 if model.isConfigured {
                     Button("清除本机 Token", role: .destructive) {
-                        showTokenClearConfirmation = true
+                        presentation.present(.clearToken)
                     }
                 }
                 Spacer()
@@ -718,18 +592,18 @@ private struct XAIUsageCard: View {
     let usage: XAIUsage?
     let status: String?
     let error: String?
+    let quotaPool: XAIQuotaPool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("xAI · 官方账单与 CPA 路由", systemImage: "bolt.horizontal.circle.fill")
+            Label("xAI 订阅池", systemImage: "bolt.horizontal.circle.fill")
                 .font(.subheadline.bold())
 
+            subscriptionPool
+
             if let usage {
-                officialBilling(usage)
-
                 Divider()
-
-                cpaRouterUsage(usage)
+                compactOperations(usage)
             } else {
                 Text(error ?? "暂时无法读取 xAI 用量")
                     .font(.caption)
@@ -746,87 +620,63 @@ private struct XAIUsageCard: View {
     }
 
     @ViewBuilder
-    private func officialBilling(_ usage: XAIUsage) -> some View {
+    private var subscriptionPool: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("xAI 官方 · 本月")
+                Text("平均剩余")
                     .font(.caption.bold())
                 Spacer()
-                if usage.hasOfficialBilling {
-                    Text("Management API")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Text(UsageFormatting.percent(quotaPool.averageRemainingPercent))
+                    .font(.title3.monospacedDigit().bold())
+                    .foregroundStyle(quotaColor(quotaPool.averageRemainingPercent))
             }
 
-            if usage.hasOfficialBilling {
-                HStack(spacing: 16) {
-                    metric("本月费用", value: UsageFormatting.usd(usage.officialSpendUSD))
-                    if usage.hasPrepaidCredit == true {
-                        metric("预付余额", value: UsageFormatting.usd(usage.prepaidBalanceUSD))
-                    } else if usage.hasPrepaidCredit == false {
-                        metric("计费方式", value: "后付费")
-                    }
-                }
+            if let remaining = quotaPool.averageRemainingPercent {
+                ProgressView(value: remaining, total: 100)
+                    .tint(quotaColor(remaining))
+                    .accessibilityLabel("xAI 订阅池平均剩余额度")
+                    .accessibilityValue(UsageFormatting.percent(remaining))
+            }
 
-                Text("统计至 \(UsageFormatting.timestamp(usage.officialPeriodEnd))")
+            HStack(spacing: 6) {
+                Text("\(quotaPool.measuredAccounts)/\(quotaPool.totalAccounts) 个账号已同步")
+                if let minimum = quotaPool.minimumRemainingPercent {
+                    Text("· 最低 \(UsageFormatting.percent(minimum))")
+                }
+                if let reset = quotaPool.earliestResetAt {
+                    Text("· 最近重置 \(UsageFormatting.dateTime(reset))")
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+
+            if quotaPool.inferredAccounts > 0 {
+                Text("\(quotaPool.inferredAccounts) 个账号暂无计量，按 100% 剩余纳入等权平均")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                if usage.officialLimitReached == true {
-                    Label("官方查询触达返回上限，结果可能不完整", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-                if let officialError = usage.officialError {
-                    Text(officialError)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-            } else {
-                Text(usage.officialError ?? "尚未配置 xAI Management Key，当前只显示 CPA 路由统计")
-                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
     }
 
     @ViewBuilder
-    private func cpaRouterUsage(_ usage: XAIUsage) -> some View {
+    private func compactOperations(_ usage: XAIUsage) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("CPA 路由 · 近 \(usage.windowHours) 小时")
+                Text("账单与路由")
                     .font(.caption.bold())
                 Spacer()
-                Text("非官方账单")
+                Text("额度以上方订阅池为准")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
 
+            HStack(spacing: 12) {
+                metric("API 本月", value: UsageFormatting.usd(usage.officialSpendUSD))
+                metric("CPA 请求", value: UsageFormatting.integer(usage.requests))
+                metric("24h Token", value: UsageFormatting.compactInteger(usage.totalTokens))
+            }
+
             if usage.hasCPARouterUsage {
-                HStack(spacing: 16) {
-                    metric("请求", value: UsageFormatting.integer(usage.requests))
-                    metric("成功率", value: UsageFormatting.percent(usage.successPercent))
-                    metric("Token", value: UsageFormatting.integer(usage.totalTokens))
-                }
-
-                if let remainingPercent = usage.todayBudgetRemainingPercent,
-                   let remainingTokens = usage.todayBudgetRemainingTokens {
-                    HStack(spacing: 8) {
-                        Text("路由预算")
-                            .font(.caption)
-                            .frame(width: 52, alignment: .leading)
-                        ProgressView(value: remainingPercent, total: 100)
-                            .tint(remainingPercent <= 10 ? .red : (remainingPercent <= 35 ? .orange : .cyan))
-                        Text(UsageFormatting.percent(remainingPercent))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Text("内部剩余 \(UsageFormatting.integer(remainingTokens)) / \(UsageFormatting.integer(usage.dailyTokenLimit)) · 已用 \(UsageFormatting.integer(usage.todayTokens))")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
                 Text("输入 \(UsageFormatting.integer(usage.inputTokens)) · 输出 \(UsageFormatting.integer(usage.outputTokens)) · 最近 \(UsageFormatting.timestamp(usage.lastRequestAt))")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -848,10 +698,18 @@ private struct XAIUsageCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    private func quotaColor(_ remaining: Double?) -> Color {
+        guard let remaining else { return .secondary }
+        if remaining <= 10 { return .red }
+        if remaining <= 35 { return .orange }
+        return .cyan
+    }
 }
 
 private struct XAIAccountUsageCard: View {
     let account: Account
+    let routeModelText: String?
     let isRemoving: Bool
     let onRequestRemoval: () -> Void
 
@@ -872,6 +730,14 @@ private struct XAIAccountUsageCard: View {
                     .foregroundStyle(statusColor)
             }
 
+            if !account.disabled {
+                Text("Smart API 文本路由 \(routeModelText ?? "暂时无法读取")")
+                    .font(.caption)
+                    .foregroundStyle(routeModelText == nil ? Color.secondary : .blue)
+                    .textSelection(.enabled)
+                    .help("当前 Smart API 配置的上游文本模型；不代表 CPA Direct 请求或历史调用使用的模型。")
+            }
+
             if let runtime = account.runtimeUsage, runtime.requests > 0 {
                 HStack(spacing: 14) {
                     metric("今日请求", UsageFormatting.integer(runtime.requests))
@@ -884,9 +750,10 @@ private struct XAIAccountUsageCard: View {
                     .foregroundStyle(.secondary)
 
                 if let topModel = runtime.topModel, !topModel.isEmpty {
-                    Text("主要模型 \(topModel)")
+                    Text("今日最多请求 \(topModel)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .help("今天请求中出现次数最多的模型标识，包含升级前记录；不是当前路由或上游实际响应型号。")
                 }
 
                 if runtime.errors > 0 {
@@ -905,12 +772,7 @@ private struct XAIAccountUsageCard: View {
 
             Divider()
 
-            HStack(spacing: 6) {
-                Image(systemName: "gauge.with.dots.needle.50percent")
-                Text("订阅剩余：xAI 未提供账号级官方额度")
-            }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+            xaiQuotaSection
 
             removalAction
         }
@@ -919,6 +781,81 @@ private struct XAIAccountUsageCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(account.disabled || !account.hasRefreshToken ? Color.orange.opacity(0.45) : Color.clear)
+        }
+    }
+
+    @ViewBuilder
+    private var xaiQuotaSection: some View {
+        if let quota = account.xaiQuota, quota.status == "ok" {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("官方周额度", systemImage: "gauge.with.dots.needle.50percent")
+                        .font(.caption2.bold())
+                    Spacer()
+                    Text(UsageFormatting.percent(quota.remainingPercent))
+                        .font(.caption2.monospacedDigit().bold())
+                }
+                if let remaining = quota.remainingPercent {
+                    ProgressView(value: remaining, total: 100)
+                        .tint(remaining <= 10 ? .red : (remaining <= 35 ? .orange : .cyan))
+                        .accessibilityLabel("\(account.emailMasked) xAI 周剩余额度")
+                        .accessibilityValue(UsageFormatting.percent(remaining))
+                }
+                HStack {
+                    Text(quota.usageInferred ? "本周暂无计量，按 0% 已用显示" : "本周已用 \(UsageFormatting.percent(quota.usedPercent))")
+                    Spacer()
+                    if let reset = quota.periodEnd {
+                        Text("重置 \(UsageFormatting.dateTime(reset))")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+                if !quota.productUsage.isEmpty {
+                    Text(quota.productUsage.map { "\(productName($0.product)) \(UsageFormatting.percent($0.usedPercent))" }.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let cap = quota.onDemandCapUSD, cap > 0 {
+                    Text("额外用量 \(UsageFormatting.compactUSD(quota.onDemandUsedUSD)) / \(UsageFormatting.compactUSD(cap))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("额外用量未开启")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Text("来源 xAI CLI Billing · 更新 \(UsageFormatting.timestamp(quota.updatedAt))")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        } else if let quota = account.xaiQuota {
+            Label(xaiQuotaErrorText(quota.error), systemImage: "exclamationmark.triangle.fill")
+                .font(.caption2)
+                .foregroundStyle(.orange)
+        } else {
+            Text("xAI 订阅额度暂时无法读取")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func productName(_ value: String) -> String {
+        switch value.lowercased() {
+        case "grokbuild": return "Build"
+        case "grokchat": return "Chat"
+        case "grokimagine": return "Imagine"
+        default: return value
+        }
+    }
+
+    private func xaiQuotaErrorText(_ value: String?) -> String {
+        switch value {
+        case "authorization_required": return "订阅额度授权已失效，等待自动刷新"
+        case "rate_limited": return "订阅额度接口暂时限流"
+        default: return "订阅额度暂时无法读取"
         }
     }
 
@@ -1119,7 +1056,7 @@ private struct AccountRow: View {
                 Button(isResetting ? "重置中…" : "使用重置卡", action: onRequestReset)
                     .font(.caption2)
                     .buttonStyle(.borderless)
-                    .disabled(isResetting || resetCredits.applicableAvailableCount <= 0)
+                    .disabled(isResetting || resetCredits.availableCount <= 0)
             }
         }
     }

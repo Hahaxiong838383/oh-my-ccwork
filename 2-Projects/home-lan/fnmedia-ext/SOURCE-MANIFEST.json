@@ -1,0 +1,199 @@
+{
+  "source_repository": "~/home-lan",
+  "source_commit": "6d18f17976beaca3902b84a902378d59d7a650cc",
+  "date": "2026-10-31",
+  "files": [
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/BUILD-MANIFEST.json",
+      "snapshot": "hardening/BUILD-MANIFEST.json",
+      "bytes": 494,
+      "sha256": "19b3dee71516b1975a2e38b456f6831104eba699d9fbf317d4583adec9ca0dbe"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/README.md",
+      "snapshot": "hardening/README.md",
+      "bytes": 7015,
+      "sha256": "a951d082fd25fb881f0c84def759b2c8ac690fadd626d1f4f23943ee075215b7"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/build.py",
+      "snapshot": "hardening/build.py",
+      "bytes": 2215,
+      "sha256": "30a1e20dda42461d5817db9ef804a9b331734b454930dacea823670ed2f6ae3c"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/crash-verification.json",
+      "snapshot": "hardening/crash-verification.json",
+      "bytes": 553,
+      "sha256": "8c618a9525fd9dfd110bf291fd02ba34fe10cbe7af4cd049de9229d7413a58d8"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/final-verification.json",
+      "snapshot": "hardening/final-verification.json",
+      "bytes": 1947,
+      "sha256": "c4b8359d8a2e8061c2d0a633fdd3860e6c2e4b28ebb122716a008417b54b1e69"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/hardening.patch",
+      "snapshot": "hardening/hardening.patch",
+      "bytes": 691287,
+      "sha256": "0fa62466b91a17f916b479689122fc9e26bb5c069cda57c2423c02d9bb813cf7"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/.gitignore",
+      "snapshot": "hardening/maintenance/.gitignore",
+      "bytes": 23,
+      "sha256": "6feaded4e28ea86e001a6751b4e3d960e8b7c31b9616ff9936b79297086e809b"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/README.md",
+      "snapshot": "hardening/maintenance/README.md",
+      "bytes": 1619,
+      "sha256": "4c3a400406809a8b339afc47022bc93413373fcb2044588f2ea8f01660614e6f"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/fnmedia-ext-maintenance.service.in",
+      "snapshot": "hardening/maintenance/fnmedia-ext-maintenance.service.in",
+      "bytes": 1776,
+      "sha256": "9c473f1642f811942cca093e8bcea308f11e3c69c7241baeed8d376f11b33b8d"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/fnmedia-ext-maintenance.timer",
+      "snapshot": "hardening/maintenance/fnmedia-ext-maintenance.timer",
+      "bytes": 708,
+      "sha256": "915f43a6c62aa7b4da7b7961ea184ea9a2b4972a1f2c031b1e8e6d9495d1cff5"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/local_upgrade.py",
+      "snapshot": "hardening/maintenance/local_upgrade.py",
+      "bytes": 5825,
+      "sha256": "996d9bc47685babe3b5f53ba2cd65a321e07f95f41eddc9482349e205e50def0"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/runner.py",
+      "snapshot": "hardening/maintenance/runner.py",
+      "bytes": 78387,
+      "sha256": "0a26b6ab8f9df3a4df81f28da0d6c432cebd964993c5f01554cc0e80101b0049"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/tests/README.md",
+      "snapshot": "hardening/maintenance/tests/README.md",
+      "bytes": 162,
+      "sha256": "be0b0a13d0d8d26dc6389168d14ac92cf0c67c0566ad066494309d2e54b268cb"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/tests/__init__.py",
+      "snapshot": "hardening/maintenance/tests/__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/tests/test_runner.py",
+      "snapshot": "hardening/maintenance/tests/test_runner.py",
+      "bytes": 43946,
+      "sha256": "493b9f5380a0333fd1793203c7af929345ad5807b7f16b960957c6a42e6f9182"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/tests/test_update_prepare.py",
+      "snapshot": "hardening/maintenance/tests/test_update_prepare.py",
+      "bytes": 29914,
+      "sha256": "a6e4fa1f124f87c0d1ee3db26ac014833e896870e04619018e7c30322689d1a0"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/maintenance/update_prepare.py",
+      "snapshot": "hardening/maintenance/update_prepare.py",
+      "bytes": 61322,
+      "sha256": "a20858e1382f340f1cbfcc079e8c168aa7a6aa142b68cf13d4a5dc42af51bb39"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/managed-content-live.json",
+      "snapshot": "hardening/managed-content-live.json",
+      "bytes": 854,
+      "sha256": "287cb21afe7e243a0b063311236452f0a8a2eefc9ab77c87f68b8ec34979335c"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/managed-crash-live.json",
+      "snapshot": "hardening/managed-crash-live.json",
+      "bytes": 420,
+      "sha256": "12d3c33a63edb02dc1d02815ad6c153b1d4464c5dffb71ee0d0429d93df850ee"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/managed-live-verification.json",
+      "snapshot": "hardening/managed-live-verification.json",
+      "bytes": 1124,
+      "sha256": "2a1592c656a8a5c15db5f30a20e7ec87126ec61e51deffee6c94ca551e02ef90"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/managed-payload-live.json",
+      "snapshot": "hardening/managed-payload-live.json",
+      "bytes": 55,
+      "sha256": "8ea15f5ae025d9480bd1e88cbc7151be45bbf36a0703cc3cc4f4f30ad9116829"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/managed-update-status.json",
+      "snapshot": "hardening/managed-update-status.json",
+      "bytes": 592,
+      "sha256": "c5f028372f606d01b19a2dc0b61d79104c65a87eead188122e3886239d31df5f"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/stopped-verification.json",
+      "snapshot": "hardening/stopped-verification.json",
+      "bytes": 1244,
+      "sha256": "8b2d85cecd9eaaf5f290c67ee4165dc461d5e949686c4be6b277f8d8644ebe19"
+    },
+    {
+      "source": "2-Projects/P01-家里局域网与飞牛/12-fnmedia-ext安装前评估.md",
+      "snapshot": "12-fnmedia-ext安装前评估.md",
+      "bytes": 7339,
+      "sha256": "e8ab8f06629d36754df40f99ada8a1fd474fa3a21d337fe2f7472d31ed9221f7"
+    },
+    {
+      "source": "2-Projects/P01-家里局域网与飞牛/13-fnmedia-ext加固部署与升级保护.md",
+      "snapshot": "13-fnmedia-ext加固部署与升级保护.md",
+      "bytes": 5829,
+      "sha256": "d0c1d84b437fc4b13a32742c1fd65f92df5f28d1832da8b044aa50f174ba042a"
+    },
+    {
+      "source": "2-Projects/P01-家里局域网与飞牛/14-fnmedia-ext自动更新与复连.md",
+      "snapshot": "14-fnmedia-ext自动更新与复连.md",
+      "bytes": 4010,
+      "sha256": "67a5ec4e6acb449e6cd95fb81f7dbc42d77efc901bc4ee755088de5d5937ad55"
+    },
+    {
+      "source": "2-Projects/P01-家里局域网与飞牛/15-fnmedia-ext播放超时修复.md",
+      "snapshot": "15-fnmedia-ext播放超时修复.md",
+      "bytes": 5728,
+      "sha256": "f18114d28df77218ddf2a9f2586ba187cdeeb790a6858181ed2c1425ffd25789"
+    },
+    {
+      "source": "2-Projects/P01-家里局域网与飞牛/16-fnmedia-ext播放卡顿诊断.md",
+      "snapshot": "16-fnmedia-ext播放卡顿诊断.md",
+      "bytes": 4535,
+      "sha256": "1f2edd19f170d5dc787ccddd8f731ac2aabf3f4972c2f7288bb5ebc0177da107"
+    },
+    {
+      "source": "2-Projects/P01-家里局域网与飞牛/17-fnmedia-ext播放稳定性方案.md",
+      "snapshot": "17-fnmedia-ext播放稳定性方案.md",
+      "bytes": 20159,
+      "sha256": "59c9fcb56dce2cdfacb000f1da4c1c4bf522a328e3a15ad01c6fccdcc15ed1e5"
+    },
+    {
+      "source": "2-Projects/P01-家里局域网与飞牛/18-fnmedia-ext播放稳定性实施与验收.md",
+      "snapshot": "18-fnmedia-ext播放稳定性实施与验收.md",
+      "bytes": 7543,
+      "sha256": "d040288f1f3953c1df763b37f9fac21a97d221782bcc01461d552169c9a92b1b"
+    },
+    {
+      "source": "4-Assets/Code/fnmedia-ext-hardening/stability-verification.json",
+      "snapshot": "hardening/stability-verification.json",
+      "bytes": 2012,
+      "sha256": "be54b6832e85c215c3d9f32aa7a2ec3ab69d635afd66358b7c5b0e1fcf342337"
+    },
+    {
+      "source": "2-Projects/P01-家里局域网与飞牛/19-fnmedia-ext播放优化复盘与后续计划.md",
+      "snapshot": "19-fnmedia-ext播放优化复盘与后续计划.md",
+      "bytes": 6549,
+      "sha256": "b4254955b832b6b535e4c284108ea2c79ae0d95399b1ac4ad167778fec7dcbd2"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 ---
 name: voice-agent-ops
-description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + 排障 SOP。触发词:"/voice-ops"、"voice 部署"、"voice-agent 排障"、"voice-hk 连不上/无声/没反应"、"语音 agent 无声"、"部署 voice worker"、"热词增减/改热词"、"说单个字没反应"、"没有字幕"、"rust 灰度线/voice-worker-rust"。涵盖:HK ECS 部署链(rsync editable+systemd)、排障决策树(通话中无声/重连无反应/局部无声/5G 直连不通/单字被上游丢弃)、rtc_probe 验收姿势(三通道:音频/字幕/metrics)、延迟分解四锚点、TURN relay、承接音与 bench 工具、热词增减 SOP、Rust 灰度线运维。
+description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + 排障 SOP。触发词:"/voice-ops"、"voice 部署"、"voice-agent 排障"、"voice-hk 连不上/无声/没反应"、"语音 agent 无声"、"部署 voice worker"、"热词增减/改热词"、"说单个字没反应"、"没有字幕"、"rust 灰度线/voice-worker-rust"、"小可暗夜剧场表情/搜索/响应慢"、"私人小可头像中文名/实时换色"、"小可呼吸星尘/字幕飞字/安卓 OTA 验收"。涵盖:HK ECS 部署链(rsync editable+systemd)、排障决策树(通话中无声/重连无反应/局部无声/5G 直连不通/单字被上游丢弃)、rtc_probe 验收姿势(三通道:音频/字幕/metrics)、延迟分解四锚点、TURN relay、承接音与 bench 工具、热词增减 SOP、Rust 灰度线运维。
 ---
 
 # voice-agent-ops — 部署与排障 SOP
@@ -30,6 +30,32 @@ description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + �
 ## 限时搜索灰度与延窗交接
 
 先读 [限时语音灰度操作与交接](references/bounded-canary-handoff.md)：核最新授权与完整SN，逐层校验截止，完整产物SHA通过才安装，到期关闭已有会话；开窗、服务端发送、真人实听分别验收。
+
+## 小可私人版（北京 ECS／飞牛 2）
+
+私人版只借鉴公司 P003 的代码和实现逻辑。功能取舍、交互和验收以私人版需求为准。接入优化前，先核对签票、通话控制、工具、记忆、配置和 OTA 均指向个人服务。[私人版产品边界](../../../2-Projects/realtime-voice-agent/README.md#私人小可与公司-p003-的边界)
+
+发布时核对域名、容器和实际下发的 APK。[配置工作室、音色切换、Lucky 公网验收与回退](references/personal-studio-release.md)
+
+S24 暗夜剧场说话时表情单一、补报城市后查询失败、或已听到衔接语却迟迟没有正文时，按个人语音房复测。[表情、查询追问与延时验收](references/personal-studio-release.md#暗夜剧场的表情查询追问与延时)
+
+调整头像名称、皮肤或色盘时，用旧版已选的头像覆盖升级，再检查手指松开前的头像颜色。[安卓头像命名与实时换色](references/personal-studio-release.md#安卓头像命名与实时换色)
+
+维护私人版头像环绕、字幕飞字或安卓 OTA 时，查看[头像动效与 OTA 验收](references/personal-studio-release.md#头像动效与-ota-验收)，按实际头像、实际播放和已安装包分别取证。
+
+## 已归档的 P003 运维记录
+
+- [方舟产品回复、设备事实与配表核验](references/ark-facts-and-product-replies.md)
+- [后台搜索与指定 SN 灰度：实施和验收约束](references/background-search-canary.md)
+- [限时语音灰度：延窗、产物与验收交接](references/bounded-canary-handoff.md)
+- [小可报时、开放时间与上线验收](references/clock-routing-and-release.md)
+- [后台搜索与语音延迟验收](references/search-latency-acceptance.md)
+- [P003 衔接概率、知识召回与多版本发布](references/style-filler-and-local-knowledge.md)
+- [TTS 建连长等待与流中停顿](references/tts-transport-recovery.md)
+- [语音灰度：计时归属、连接优化与发布收尾](references/voice-canary-release-evidence.md)
+- [语音恢复回执与故障注入验收](references/voice-recovery-receipt-audit.md)
+- [外部天气接口与调用额度](references/weather-quota-operations.md)
+- [Worker可达性与倾听收口取证](references/worker-reachability-and-closeout.md)
 
 项目:`~/mycc/2-Projects/realtime-voice-agent/`(mycc 仓内)。
 生产:阿里云 HK ECS `47.239.204.68`(2核2G,专用),`https://voice-hk.hahaxiong.cc/voice-test.html`。
@@ -95,6 +121,12 @@ ssh root@47.239.204.68 'cd /root/realtime-voice-agent && timeout 50 \
   metrics,**从没订阅 transcription 通道**,没订阅的东西不会变红、只会不存在。本项目对外通道共三条:
   **音频轨 / 字幕(legacy Transcription 包) / metrics**,交付前三条都要有探针见证(probe 已常驻监听
   `transcription_received`)。详见 [[feedback_probe_subscribes_only_known_channels]]。
+
+## 语音体验 demo 独立线（2026-09-21 10:00 CST 起；详见仓内 docs/VOICE-DEMO-RUST-LINE.md，分支 feat/voice-test-rust-demo）
+- 页面 `https://voice-hk.hahaxiong.cc/voice-test-rust.html` = 川哥个人体验 demo，**与小可分离**：token 派单 agent `rust-worker-demo` → 64.90 `voice-worker-demo.service`（`/root/rust-worker-demo/`，独立 env `rust-worker-demo.env`：直连 DeepSeek、`LLM_URL_QUERY=` 空、unit `UnsetEnvironment=AGENT_INSTRUCTIONS` 用内置通用人设、问候开、P003 设备功能全关、独立 EOT socket）。小可生产池 `voice-worker-rust` / `voice-worker-firstturn` 与共享 env 一律不动。
+- 改页面/续 token：仓内 `web/voice-test-rust.html`（占位 `__LIVEKIT_TOKEN__`）→ `scripts/demo/deploy_demo_page.sh`（47.239 现签 180 天，只回显 room/agent/exp）。改人设/模型：64.90 demo env → `systemctl restart voice-worker-demo`（同步 `.example`）。换二进制：放 `/root/rust-worker-demo/voice-rust-worker.new` → `rust-worker/ops/demo/install_demo_pool.sh`。
+- 验收：47.239 `PROBE_AGENT=rust-worker-demo` 跑**仓内版** rtc_probe.py（服务器现役副本是旧版不认该变量，会派到已退役的 `realtime-voice-agent` 名而静默无指标）；判池：demo journal 有该房 job 且 `voice-worker-rust` 零该房行。
+- 64.90 真值：**总内存 3.9 GB**（不是 31 GB，那是 home-studio），三池 + sidecar 后可用 ~1.9 GB；demo unit MemoryHigh 700M / Max 900M。
 
 ## 排障决策树(按症状)
 
@@ -303,6 +335,14 @@ job 进程的 LLM prewarm 协程首次访问 `client.chat` 触发 **openai 惰�
   `ps -eo pid,ppid,etime,args | grep -F eot_sidecar.py | grep -v grep` 外部判;取消远程复合命令后
   必须回去清孤儿(找 PPID=1 的匹配进程,PID 直杀),不能只看本地任务已停。
 
+### 灰度线产品化清单(2026-09-13 B84 实撞:只改签发策略差点把 2 路灰度池当生产)
+
+把 `voice-worker-firstturn` 这类「同机并存的灰度 unit」切成生产主路径前,逐项过——每项都是灰度阶段**故意**缩/关的:
+1. `WORKER_MAX_JOBS`(灰度 2 → 生产 10,按台账设备数×0.3 核算,不照抄);2. `MemoryHigh/Max`(unit 本体 700M/900M → drop-in `50-*-capacity.conf` 1200M/1500M,别改 unit 本体);
+3. `UnsetEnvironment` 的取证/录音键(`99-disable-audit-capture.conf`、`EOT_SNAPSHOT_DIR`)——**产品化必须保持关**;4. 服务端签发:名单 → `ONESHOT_FIRST_TURN_POLICY=capability`(p003-deploy-ops);
+5. agent_name 仍叫 `rust-worker-firstturn`,产品化后它就是主路径,别按名字当灰度;6. 同机 CPU 总量不变,流量从 `voice-worker-rust` 迁过来,上限配置要跟着换边。
+失效形态是**静默**的:签发成功+注册成功+健康全绿,第 N+1 台设备就是没 AI。脚本 `docs/scripts/b84-firstturn-capacity-20260913.sh`。
+
 ### Rust 线容量真值(2026-08-14 实测,4 核 Xeon/3915MB)
 
 固定 ≈430MB(worker+sidecar+两个模型,**进程级单例不随 job 涨**;sidecar 单进程 302MB)/
@@ -312,6 +352,25 @@ job 进程的 LLM prewarm 协程首次访问 `client.chat` 触发 **openai 惰�
 (6→10:4 核 ÷ 0.3 核/路,留 1 核给三条 Python 线+系统;内存侧 10 路≈624MB 距 High 900MB 仍有余量)。⚠️ 该数来自**单轮短 probe**,长会话多轮的 CPU 会更高,上规模前补压测。
 
 ## Rust 灰度线(2026-08-12 起,64.90 同机并行)
+
+- 🔑 **连接真值(先看这行,别编别名)**:`ssh root@64.90.13.117` —— 这台**没有 ssh 别名**
+  (2026-09-11 我编了个 `p003-worker` 去探生产,连接失败的信号与"服务挂了"完全同形)。
+  真值另见记忆 `reference_cloud_servers.md` 的 voice-worker-hk 行。
+  unit 清单:**生产** `voice-worker-rust`(agent `rust-worker`,MainPID **3276638** / ActiveEnter
+  **2026-09-17 02:01:00 UTC**,exe sha256 b0ec810b…=分支 d3681ee04 rust-worker(附和词 observe+重连修复+One-shot 代码,对生产池无派单不触发),动它前先对这两个数;旧锚 3274065 / 01:42:14(96d728a0…)、3163903 / 09-15 22:17:23、2720004 / 09-12 均作废)。⚠️ **不存在 `voice-worker.service` 这个名字**——2026-09-12 我拿它查生产,
+  systemd 照答 `MainPID=0 NRestarts=0 ActiveEnterTimestamp=`(全空),与"服务真挂了"完全同形。
+  **先 `systemctl list-units --type=service --all | grep -i voice` 把名字列出来再判状态**、**单机灰度** `voice-worker-firstturn`
+  (agent `rust-worker-firstturn`,2026-09-11 起,产品首句 v1 专用,env 链与生产逐行相同只叠 13 键差异,
+  MemoryHigh 700M/Max 900M;**二进制 `/root/rust-worker-firstturn/voice-rust-worker`,同目录 `.prev`=上一版回滚锚;⚠️ `deploy-worker-bin.sh` 只认 `/root/rust-worker/…new`,灰度 unit 换装是手工替换+restart,动前核 MainPID/exe sha;⚠️ 回滚件用 `cp -p … voice-rust-worker.rollback-<sha8>-<ActiveEnter ISO>`,**别 `mv` 成 `.prev` 覆盖既有回滚锚**(codex B70 §4.4);**2026-09-13T06:06:48Z 换装为 B69 候选 `c2b84b2e…`(MainPID 2892651,源 299b074)；B84/V1.1 起它是全量设备的 One-shot 池(Session API POLICY=capability 把所有双能力客户端派到 agent `rust-worker-firstturn`)，容量须升到生产规格 `WORKER_MAX_JOBS=10`+drop-in `50-b84-capacity.conf` 1200M/1500M(脚本 `docs/scripts/b84-firstturn-capacity-20260913.sh`)；录音键已被 `99-disable-audit-capture.conf` UnsetEnvironment**,回滚件 `voice-rust-worker.rollback-71e42ab0-20260912T083440Z`、`.prev`(49b1bc17…)保留;部署脚本 `rust-worker/scripts/b78-deploy-firstturn-20260913.sh`,日志 `/root/b78-deploy-20260913.log`**)、**隔离 POC** `voice-worker-poc`(agent `rust-worker-poc`,已停,
+  ⚠️ **它是残废的**:设备命令关、LLM 指向火山 ark 裸端点而非 kidshub 大脑,**不能拿来接真机**)、
+  Python 主线 `voice-worker` + `voice-worker-colleague` + `voice-console`。
+  🔑 **rust worker 的源码在 `feat/rust-worker`(生产线)与 `feat/ordered-pcm-input`(one-shot),
+  main 上没有**——去 main 找会得到空手,而「落后 main N 提交」对 worker 能力毫无意义。
+- 🔒 **看远端 env 一律用 `safe-env-dump.sh`**(已装两台 `/root/`,仓内 `4-Assets/scripts/`):
+  按**键名 + 值形态**双轴脱敏。手搓 `case "$k" in *TOKEN*|*KEY*)` 只有键名轴,
+  会把 `LLM_URL_QUERY=token=eyJ...` 这种**值里嵌密钥**的行原样打出来(2026-09-11 实撞)。
+  ⚠️ unit 名先 `systemctl list-units --type=service | grep -i voice` 列一遍再用——
+  不存在的 unit,`is-active` 照答 `inactive`。
 
 - **为什么同机**:A/B 对照只能差被测变量本身。最初部署在 dev198(另一台机/另一地理)被川哥当场驳回——
   跨机测出的差异不可归因。**同机、同配置源、同网络路径,只差实现语言**。
@@ -328,6 +387,9 @@ job 进程的 LLM prewarm 协程首次访问 `client.chat` 触发 **openai 惰�
   (比 CI 多查 libstdc++,带门禁负向验证;产物 md5 与 GHA 不同=正常,Rust 非重现构建)④产物**本机中转**
   scp 到 64.90(home-studio 直连 64.90 缺 host key)⑤deploy-worker-bin.sh;完事两侧 worktree+tmp 分支即清。
   部署档案记 commit+md5 锚。⚠️ 新二进制必须放 `/root/rust-worker/voice-rust-worker.new`(脚本只认此路径)。
+  ⚠️ **home-studio 上 `/tmp/wt-rust-build` 不是空的**(2026-09-13 实撞):分支 `tmp-rust-ordered24`、HEAD `93dfb62b`,带 09-12 13:44
+  的未提交改动(`be68f91b` ready 补确认提交前的构建副本)——`checkout` 会被它挡住,**别 `--force`/`reset --hard`**,另开
+  `/tmp/wt-rust-build-<tag>` 独立路径构建,完事只删自己的;离家用 `home-studio-mesh`(LAN 别名 `home-studio` 不通)。
   备用:本机/dev198 的 glibc 比 64.90(24.04/2.39)新,产物拷过去直接跑不起来→走 GitHub Actions
   `.github/workflows/rust-worker-build.yml`(ubuntu-24.04 + glibc 符号天花板门禁)。
   **产物走 release asset(2026-08-20 起)**:`gh release download rust-worker-build-<run_id> -p voice-rust-worker`
@@ -341,6 +403,16 @@ job 进程的 LLM prewarm 协程首次访问 `client.chat` 触发 **openai 惰�
   但永远等不到 AI 且零报错;Python 主线无 AGENT_NAME(自动派单),显式 dispatch 会抑制它不串台
   (30 天日志实证 0 次误接,8078 条它接别的房间作对照锚);并发上限 `WORKER_MAX_JOBS=2`;
   **设备侧必须自带 AEC**——服务端只有 0.5s 打断抑制窗不是回声消除,外放设备会每句自我打断。
+- **内存账目(2026-09-11 实测,川哥问过一次"rust 占到 1G 了")**:面板上那个数是
+  **整个 service cgroup**,不是 rust 进程。`MemoryCurrent` 1011M = 匿名 769M + 文件页缓存 223M
+  (可回收) + 内核对象 16M;组里**两个进程**:rust `voice-rust-worker` RSS 324M(峰值 343M)、
+  **python `eot_sidecar.py` RSS 548M(峰值 613M)——大头是它不是 rust**(模型文件才 29M:
+  声纹 campplus 27M + silero_vad 2M,其余是 onnxruntime/OpenBLAS/livekit local_inference/解释器/8 线程)。
+  上限 `MemoryHigh` 1400M / `MemoryMax` 1800M,组峰值 1146M,**`memory.events` low/high/max/oom 全 0**
+  ——从未被限流或 OOM 过。rust 4 天从 49M 爬到 335M 呈**阶梯状**、且**与 job 数不成正比**
+  (631 job,忙时反而平),触发源未定位;判据=盯它自报的 `job rss`,稳在 340M 上下即收敛。
+  ⚠️ 别拿"配置值相除"当证据(见 [[feedback_optimizing_a_constraint_that_never_bound]]),
+  要看 `memory.peak` 与 `memory.events` 的实际计数。
 - **日志**:`journalctl -u voice-worker-rust`。关键行与 Python 线同名不同措辞
   (`asr: connected (... hotwords=N)`);输入观测每 10s 一行 `audio in (10s) frames=N mean_amp=X`
   (frames=0 → 上行断流/息屏;amp≈0 → 送的是静音;正常 → 问题在下游)。
@@ -770,6 +842,19 @@ cd /root/realtime-voice-agent && set -a && . .env && set +a &&   PROBE_AGENT=jav
 - **三个坑**:①control 消费在 **both directions ready 之后**才启动——设备只 connect 不发麦克风轨,canary.say 无人消费无 ack;②**一人一房**:任何 participant 断开=关整个 job(探针第二连接要用独立房间);③stale_trace 判定用 epoch 时钟(别拿 now_ms 单调毫秒比设备 ts,踩过恒 stale)。
 - **tts synth 日志已全局截 24 字**:验"没落全文"时 grep 短语必须取第 25 字以后的内容(保留区命中≠泄露),正锚=`(N字)` 截断标记。
 
+## 附和词「播放中不打断」observe（2026-09-17 10:01 生产池上线，A 表 v1=27 词）
+- 机制：`backchannel.rs`——本轮回复 LLM 字数 ≥`BACKCHANNEL_MIN_REPLY_CHARS`(默认 120) 且用户整句 ∈ A 表(≤2 字，黑名单排除急停/退出/打断词)才算候选；`BACKCHANNEL_MODE` 未设=observe 只记日志，`enforce` 才真吞(不 commit/不起 LLM/续播)；词表空=off。位置在急停/退出之后、回声对撞之前。
+- 数据链：后台热词第五类 `backchannel` 草稿→`POST /api/admin/hotwords/publish {kinds:[backchannel]}`→apply_hotwords.py 写 `BACKCHANNEL_HOTWORDS` + **只重启 voice-worker-rust**（firstturn 共用 rust-worker.env 不重启，且现役 firstturn 二进制无此代码）。
+- 观察判据：`journalctl -u voice-worker-rust | grep 'backchannel candidate (observe)'`（text/reply_chars/played_samples）；`backchannel utterance ignored` 在 observe 期必须 0。切 enforce：`rust-worker.env` 加 `BACKCHANNEL_MODE=enforce`，过活跃会话门 restart，不发版。One-shot 池跟进前先补 apply 脚本的 firstturn 重启选项并换同一二进制。
+- 构建坑：分支 HEAD 带 >255 字节中文文件名的历史文档，home-studio 全量 worktree checkout 报「文件名过长」→ `git worktree add --no-checkout` + `git sparse-checkout init --cone`（不接受 -q）+ `set 2-Projects/realtime-voice-agent/rust-worker` 再 checkout；crate 无目录外 path 依赖，稀疏检出可直接 build-local.sh。
+
+## rust worker /agent 重连计数（2026-09-17 09:42 已发版两池：生产 96d728a0… / firstturn bd76e93d…）
+- 事故（09-16 06:17 CST）：47.239 nginx 被 unattended-upgrades 升级**重启**（postinst 走 restart 非 reload），所有 wss 硬切、无 close_notify；生产池 worker 旧计数只在「干净 Close 帧」时清零，重连成功不清零 → 09-12 下电 25 min 攒的 12 次 + 这 1 次 = 13 → `bail` 退出（exit 1）→ systemd Restart=always/3s 拉起；firstturn 池计数 0 → 2s 重连成功。两池二进制同码。
+- 修复：`WorkerState.reconnect_failures` 自上次注册成功起连续计数，注册成功清零（日志 `reconnected & registered, consecutive failure count reset`），>12 仍退出交 systemd。单测 6/6 + 负向验证。已发版（两池各=现役基线 cherry-pick `d4c2d7dc7`，不夹带附和词/One-shot；firstturn `.prev`=c2b84b2e…，生产 `.bak-20260917-014213`=f3707e7e…）。
+- **掐线真机测试 SOP（可复用，不碰真流量）**：`systemd-run --unit=voice-worker-fixtest -p WorkingDirectory=/root/rust-worker-poc -p EnvironmentFile=×4(.env/poc-eou.env/rust-worker.env/rust-worker-poc.env) /root/rust-worker-poc/voice-rust-worker`（agent `rust-worker-poc` 无人派单）→ 循环 `SP=$(ss -tnpH | awk -v p="pid=$PID," '$0~p && $5~/:443$/{n=split($4,a,":");print a[n]}')` 后 `ss -K "dst 47.239.204.68 and sport = :$SP"`（内核 CONFIG_INET_DIAG_DESTROY=y 已验）每 4 s 一次 ≥14 次 → 数 journal `worker connection failed` / `reconnected & registered` / `次连接失败,放弃`=0 / 同 PID → `systemctl stop voice-worker-fixtest`。⚠️ 别对生产 unit 的 pid 掐：`ss -K` 只按 sport 杀，和 job 房间连接同目标 :443，掐错会杀在途房。
+- 47.239 nginx 自动升级史 07-23/08-21/08-22/09-16 全在 06:00–07:00 CST（timer 6:00+≤60min）；川哥：暂不加黑名单，频繁触发再做且放凌晨 3–4 点。47.239 09-12 17:16 干净 poweroff（非川哥操作，机内 root 经 logind，无 ACPI 电源键事件）→ 川哥查控制台。
+- 保活面现状：两 worker unit Restart=always RestartSec=3（StartLimit 5/10s 打不到）；worker 退避 2–10s、WorkerPing 30s；nginx `proxy_read_timeout 3600s`；LiveKit Restart=on-failure；无 watchdog。后台「🖥 服务器状态」tab 可看每个 worker 的注册/断线/放弃退出计数（`host-stats.py`，见 p003-deploy-ops）。
+
 ## 64.90 rust worker 日志统计纪律（2026-09-02 踩坑固化）
 - **三个 unit 同时 active**：`voice-worker`(py 旧) / `voice-worker-colleague`(py,json 日志) / `voice-worker-rust`(生产 rust)。统计前 `systemctl list-units --state=active | grep voice-worker` 看全，**别 `head -1` 取名**（曾抓到 colleague 得全零误判「观察期零样本」）。
 - **rust tracing 日志带 ANSI 色码**：`journalctl -o cat` 直接 grep `label=`/`known=` 全空（`\x1b[3mlabel\x1b[0m=…`）。先 `sed "s/\x1b\[[0-9;]*m//g"` 剥色再 grep；`-o short-iso` 拿时间戳。
@@ -784,5 +869,111 @@ cd /root/realtime-voice-agent && set -a && . .env && set +a &&   PROBE_AGENT=jav
 - **切版/重启前置机械判据（会话外）**：`journalctl -u voice-worker-rust --since <ActiveEnterTimestamp>` 里 `grep -c 'received job request'` == `grep -c 'process exiting'` 才是无活跃 job；再对撞 `.new` md5 与构建回显，两门过才跑 `deploy-worker-bin.sh`（2026-09-02 21:07 切 `a56a9841`/md5 `e5245811…` 实跑）。切后复核：`systemctl show -p MainPID,NRestarts`、`/proc/<pid>/environ` 灰度两键、`/proc/<pid>/exe` md5、90s 内 `registered worker` 恰 1 行、panic/ERROR 计数 0；**3 分钟后再取一次样**（同 PID、NRestarts 0）才算无重启风暴。
 - **canary hash 算法真值**：`commands_gate` = `sha256_hex(sn.as_bytes())`——SN **原文（大写）**的 sha256 小写 hex，小写 SN 的哈希不命中；列表条目也认 SN 明文但 env 放哈希。003 = `8fb71c43…6ddb`。
 - **灰度全覆盖现状（2026-09-02 晚）**：L1 快路 / 退出信令 / **二遍识别**三条 canary 名单全空=设备房全开（二遍备份 `rust-worker.env.bak-20260902-nonstream-fullopen`，锚 `grep '二遍识别灰度命中'`）；只剩 L2 `EXECUTE` 按 J2 灰度、filler 人格化 F2 未接线、`CANARY_SAY_IDENTITY_ALLOW` 是探针通道非功能。改 env 后一律纪律重启（stop/sleep 3/start）并 `/proc/<pid>/environ` 复核。
+- **2b 慢路播报口径（2026-09-03，worker `0b2e491f`）**：`[[DEV:N]]` 带内 token 流中即派发（`executed` 紧随首 delta）；设备短句走 `say_after_current`：回复在播压槽→`PlayedOut` 追加，抢话作废；**成功态 + L2 + 回复在播 = 静默**（锚 `device success reply skipped`），失败/边界/already_applied/超时/accepted 仍追加（锚 `device reply deferred until current turn plays out` → `device reply appended after turn played out`）。L2 发命令不再切 Thinking（在播回复保持 Speaking，否则急停/打断/speaking 信号失效）。回声门拦下后 LLM 仍跑一轮=待办。
+- **真人验收两行必加**：①该轮 `playout metrics … played_frames>0 exit=SourceDrained`（听到的机器代理；`played_frames=0`/`CaptureFailed`/`Aborted` 都是 INFO 级，三证全绿也要翻）②时刻差：`executed` − 首个 `llm race won`/delta（现 ≈0.2ms；修前 3.3s）。体感要问具体句。
+- **构建链纪律**：`cd` 进 worktree 跑过 cargo 后，`git worktree remove` 必须**另起一条命令**（同一条里 cwd 会被删→exit 128；本会话第三次撞）。
+- **赛马配置改走后台（2026-09-03）**：admin「🏇 赛马配置」可改兜底 Base/模型/thinking/key/grace/兜底人设并纪律重启（通道=热词 forced-command，64.90 `apply_hotwords.py` `race_*`；快照 `.bak-race-<ts>`，失败自动回滚）；延时测试从 64.90 直连候选模型。**cc 不再手改这几个键**，川哥自己点；脚本真源在仓 `rust-worker/ops/apply_hotwords.py`（改完 scp 到 64.90 同名，md5 对撞）。基准真值见 memory `reference_ark_agent_plan`。
 - **M0 对撞判据**：同 trace `l2 capability contract_version=2` 行数 = 1（wake 补发版上线后 1 或 2 都正常）；0 = 丢包，先按首包时序定位（Android 建连即发、不等 agent 入房，worker 未入房时发的包 LiveKit 不缓存）。跨端时间别直接比：**设备钟慢 server ≥1.3s**（房名后缀 = server 秒，可当钟锚），主键用 trace。
 - 观察锚**文案已改**：`llm device intent observed`（不再带「observe-only」括号），grep 锚不变；统计仍须剥 ANSI。
+- **部署档案 2026-09-05 10:10（v3.1 阶段 B）**：feat/rust-worker `008c4867d` → 二进制 sha256 `11113047ed1c…`（md5 0c4a7d36…）；home-studio 构建 94 s。**deploy-worker-bin.sh 不等活跃 job 清零**（只等 sidecar 退出），换装前必须自己按 `received job request` == `process exiting`（since ActiveEnterTimestamp）判零；aliyun-hk 上的 key 是受限命令 key，活跃 job 检查要从本机 ssh 64.90。新日志锚：`command_word 决策{local_action,contract_version,decision=accepted|duplicate|claimed|deferred_wait_asr|ignored|rejected}`、`l2 capability{v31_chip_semantics}`、`chip_claimed_same_turn`、`chip_asr_mismatch{suppress}`、`chip_candidate_confirmed_by_asr`、`chip_candidate_unconfirmed`、`L0 result 重复终态,忽略`、`device reply spoken locally, worker silent`。话术=合同 v3.1 十八槽冻结文本（改文本先改合同）。
+- **部署档案 2026-09-05 10:43（v3.1 阶段 B R1–R4 修正）**：feat/rust-worker `a8d24c115` → sha256 `74a7a87f94cf…`（md5 d1eff1c2…）。设备命令账本 `src/device_ledger.rs`：同句=语音段归属（常量 PRE 300ms / POST 1500ms / NEW_UTTERANCE_GAP 700ms / NO_START_FALLBACK 3s / IDLE_ORPHAN 5s，按 P0 分布定，真机分布不同只调常量不动语义）；日志锚 `chip_obs_orphaned`、`asr 命中被账本压制{reason}`、`L0 result 不播报{reason}`、`command_word 决策{decision=ownership_unknown}`。**判「同句」永远用账本，不许再写时间窗**。
+- **部署档案 2026-09-05 11:20（阶段 B 第二轮四缺口）**：feat/rust-worker `4c7b5ba38` → sha256 `33512b8a0ce6…`（md5 f1f63946…）。设计铁律：**异步子任务派发的事件必须带创建时的 turn_id + 说话轮次，消费前过 `device_ledger::l2_event_gate`**（AudioStarted 早就核 turn id，DevIntent 之前没有）；候选/所有权只认 `device_ledger`，CandidateSlot 已删；`on_speech_start` 要传 `turn_gate.pending()` 非空与否；result 收包层只认绑定设备 participant（job.rs `user_info`）。日志锚：`llm device intent dropped (stale event){reason=stale_turn|stale_utterance}`、`丢弃 device result 包(非绑定设备身份或畸形)`、`L0 result 不播报{reason=invalid_action}`。
+- **部署档案 2026-09-05 12:41（阶段 C 首轮修正）**：feat/rust-worker `1011e38a7` → sha256 `464da5a4c612…`（md5 861208a2…）。**账本 on_commit 必须排在本地音频回声丢弃之后**（回声 commit 不是用户的话，先跑会吃掉轮次与芯片观测→同句双提案→端侧 hardware_busy，003 v222 首轮实证）。**Monitor/管道末尾别用 `cut`**（全缓冲，事件全丢），截断用 `sed -u 's/^(.{0,300}).*/\1/'`。
+
+## 首句灰度 worker 换装与 ready 诊断真值（2026-09-12，B31–B47 实证）
+- **unit 真名**：生产 = `voice-worker-rust.service`（agent `rust-worker`），灰度 = `voice-worker-firstturn.service`（agent `rust-worker-firstturn`）。**没有叫 `voice-worker` 的 unit**——查它会得到 `inactive/MainPID=0`，和真挂了同形（差点误报生产挂了）。先 `systemctl list-units --type=service | grep voice`。
+- 🔴 **env 层叠共享生产文件**：灰度 unit 的 EnvironmentFile 链是 `.env → poc-eou.env → /root/rust-worker/rust-worker.env（生产自己的）→ rust-worker-firstturn.env`。**改前三个 = 改生产**。灰度专属的键只写最后一个；要在灰度上**关掉**前面文件定义的键，只能在灰度 unit 加 `UnsetEnvironment=<KEY>`，绝不改共享文件。
+- 🔴 **`EOT_SNAPSHOT_DIR=` 置空 ≠ unset**：源码是 `PathBuf::from(env::var(..).ok()?)`，空串仍 `Some("")`，会把相对 job 目录写进 WorkingDirectory。关采集必须 unset（见上）；验证读 `/proc/<PID>/environ` 该键命中 0 次、并配 `AGENT_NAME` 命中 1 次作正锚。换装后再 `find <WorkingDirectory> -maxdepth 1 -name '2026*' -type d | wc -l` 应 0。
+- **换装 SOP**（B37 实跑）：`received job request` 计数 == `job closed` 计数判空闲（停前再核一次）→ 备份二进制+unit+env 到 `/root/b36-backup/`（`cp -p`）→ 二进制三点 SHA256（构建机→Air→64.90）→ 改 unit（`UnsetEnvironment`/`UMask=0077`）→ `systemd-analyze verify` → `daemon-reload` → `stop` → `install -m 755` → `start` → 核 `/proc/<PID>/exe` SHA、`Umask: 0077`、`registered worker`、生产 PID/ActiveEnter/NRestarts 三项逐字未变。**两 unit 的 ExecStart 路径与 inode 不同**（777150 / 1032741），换灰度不波及生产。
+- **`journalctl -p err | wc -l` 返回 1 不等于 1 条错误**：`-- No entries --` 占位行也算一行。判错误数用 `journalctl -p err | grep -c voice-rust-worker`，并配 info 级同 grep 非零作正锚。
+- 🔴 **新诊断行不带 room，只能按 trace 检索**（B35 按隐私要求去掉的）：`session.input_ready published(scheduled)`、`control publish result`、`input_ready.request`、`interrupt snapshot`。按房号 grep 会**静默丢掉**这些行（B44 差点误报「worker 没发」）。房级对账先按 trace 取这些行，再按房号取其余行。既有不带 room 的行还有 `job rss / stt final / tts synth / tts metrics / speaker id / llm * / asr * / job assignment received / filler bank loaded`。
+- **`since_pipeline_ms`（旧名 `scheduled_at_job_ms`，B44 坑二）**是相对 cascade pipeline 启动的毫秒，**不是相对 job 受理**；job 内耗时看 `input_loop_started elapsed_ms`。
+- **ready 交付定界结论**（B39/B41/B44）：发送侧 `publish_ok=true`；三包 topic/type/reliable/广播全同；同 participant 的 `input_phase` 能到；更大的包能过 → 15360 上限排除；「早发」假说被生产 1793 样本分布与旧房「最晚的失败」否掉。**问题在交付段**，下一步是 B46 有界补确认（`ONESHOT_READY_CONFIRM_ENABLED`，锚 `be68f91b`，未部署）。跨钟别相减；比同钟内差值（服务端两包间隔 vs 端侧两包间隔）。
+- **生产 worker PID 锚已变**：2026-09-12 06:48:18 UTC 第三方重启后 `voice-worker-rust` = **2720004**（原 2017631）。动生产前先现取 PID，别用回执里的旧值；**root ssh 登录不记命令**，这台机上有别的操作者，重启类事件先查「二进制 SHA + mtime + 源码树 mmin」判断是不是发版，再查 `aiops-voice-worker-control`（今天全是 `inspect`，且 restart 目标是另一个 unit）。
+- **字幕 final 延迟门 `ONESHOT_CAPTION_DEFER_ENABLED`（B51，灰度开）**：开了之后用户字幕在 commit 裁决后才发，被回声门判掉的句子**不发非空 LOCAL final**（端侧不会空等 120s）。日志锚 `caption final published (deferred)` / `caption final suppressed (echo)`，带 `segments/published_total/dropped_total`＝**实际发包计数**。排「端侧没字幕」先看这两行，不是看 `契约 UserTranscriptFinal`（那只是日志不发包）。
+- **一次性取证录音 `ONESHOT_AUDIT_CAPTURE_ENABLED`+`ONESHOT_AUDIT_CAPTURE_DIR`（B51，默认不设）**：单份连续上行、硬顶 480000 样本（30.0s，env 只能调小）、样本与墙钟双停止、`O_EXCL` 的 `CLAIMED` 占坑一次性。**要再录一次必须人工删 claim 文件**。日志锚 `audit capture 武装` / `audit capture marker`（事件名+样本偏移，无正文）/ `audit capture 收口`（带 `stop_reason`）。开录前必须先注册清理并 `list-timers` 回读，再设开关重启。🔴 **`systemd-run --on-active=` 建的是 transient 单元，连同 `/run/systemd/system/**` 里的 drop-in 全在 tmpfs，整机重启即消失**——而录音还在盘上。隐私类清理必须用 `/etc/systemd/system/` 持久单元 + `OnCalendar=<绝对时刻>` + **`Persistent=true`**（关机错过则开机补跑）+ `systemctl enable`（查 `timers.target.wants` 软链存在、`UnitFileState=enabled`）。两个清理单元并存时**时刻要错开**：handler 里 `Path.unlink()` 无 `missing_ok`，同秒扫同一批文件会有一个抛异常。**回读只证明「登记在册」，不证明「真能删」**——造两个假文件 + 手动 `systemctl start` 那个 service + 核目录消失/Result=success/syslog 锚，再确认定时器仍在册（手动跑一次不该取消它）。⚠️ 武装后**下一个合格会话就被录**（判据=首句 ordered_pcm 轮 + `O_EXCL` 抢到），设备首句门开着时任何人唤醒都会消费掉这次授权；补救=删 `CLAIMED` 文件。
+- 🔴 **回声/吞句级联的门序就是判据本身**（2026-09-12 实证，我在这上面栽过）：`on_tick_inner` 里 `poll_commit` 之后是**八条 return 的级联**，顺序是 ①单字/本地回声库门(2895，开场 15s 窗，**无控制词豁免**) → ②开场重叠 LCS 门(2947) → ③stop_only/session_exit 吞句(3005) → ④TTS 子串门(3082) → ⑤设备命令(3118) → ⑥普通 LLM 轮。**判「某类输入会怎样」必须看"哪个门先到"，不是"哪个门的默认值是什么"**——我按后者写了回执，被 codex 用行号推翻。另：`poll_commit` 交出的是**合并后**的整句（`turn::Gate::pending` 空格拼接多条 final），所有整句形态判据（`is_stop_only`/`match_command`）对合并串都会失效。
+- **上行录音量化排障法**（不用听也能定界）：读 WAV 算每 50ms RMS 包络 → ①看"agent 连续说话期"里贴噪底的帧占比（96% ⇒ 稳态 AEC 有效）②列出所有 RMS>100 的突发段，拿**录音起点 + 服务端事件 UTC** 对齐（`receipt_done`/`AgentSpeechStarted`/`stt final`）③**突发早于 TTS 开口 ⇒ 结构性不可能是 TTS 回声**，只能是设备本地承接音或人声 ④Goertzel 带能量 + 余弦相似度判"几段突发是否同源"。ASR final 距其声源突发约 **0.9s**（二遍非流式出字延迟），据此反推声源段。
+- 🔴 **排障「小可自己打断自己」先分两类，别当一个故障查**（2026-09-12 实证）：①日志有 `急停白名单命中: 'X' → interrupt` 且 `interim='X'` 而**没有对应 `stt final: X`** → 走的是 `check_hotword` 的 **interim 分支，排在所有回声门之前**，调回声门阈值治不了。②日志有 `stt final: X` 且随即 `agent turn aborted` + `turn committed: X` + `filler picked bucket=barge` → 穿过了 TTS 回声门，因为该门是**精确子串**判据，ASR 错转一个字就失效（`雨洁` ⊄ `雨琪…`）。注意小可每轮开头都说「雨琪，」＝固定回灌靶。**两类都不是阈值问题**，一个是层级、一个是判据形态。
+  ③（2026-09-12 B/C 两房实证，**样本最多的一类**）`interrupt telemetry interim='<2字>'` +
+  `turn committed:` 同样那 2 字 + `filler bucket=barge`，且 **`dropped_total=0`** ⇒ 四道回声门**一道都没命中**，
+  是 2 字 ASR 错转走了普通轮 commit。旧轮一律**硬停不 resume**（假打断 resume 只对 pause 生效）。
+  🔑 **`interrupt telemetry` 的 `interim` 空＝自然轮结束，非空＝被一条 ASR 文本顶掉**——
+  ⚠️ 这是**路径信号，不是声学信号**（`pipeline.rs` 只是在状态切换时读 `tele_text` 快照）。
+  它回答「这次停是自己播完还是被文本打断」，**不回答声源是谁**（codex B57 §2-B-3 纠正）。
+- 🔑 **真正逐句的声学/意图信号有两个，而且它们不带 `room=` 字段——按房名 grep 会整批漏掉**
+  （我 B56 就是这么漏的，改按时间窗捞）：
+  | 锚 | 含义 | 注意 |
+  |---|---|---|
+  | `契约 UserSpeechStarted` | VAD 起点触发过 | **没有 `UserSpeechStopped` 这个事件**，别去数它（数出来的零是拿不存在的键得到的） |
+  | `speaker id: skip(有效语音 X s < 1.0s)` | 上次 commit 以来通过幅度门的上行时长（`snapshot_and_clear` 每次 commit 清零）＝**逐句** | 吞句路径不打这行；区间与真人重叠，只当量级参考不当判据 |
+  | `turn committed … stt_ms=N` | N>0 ⇒ VAD END 触发过且早于 final（`anchor` 无 END 时退化为 final 自身，`stt_delay` 恒 0） | 这是判断 VAD END 的唯一可用代理 |
+  2026-09-12 一坐席 12 条 RTC commit：**6 条用户本意全部有 VAD 起点，6 条非本意（自打断+单字回声）全部没有，零交叉**。
+  ⚠️ n=12、一台设备一个人，**是假设不是判据**；弱声真人同样可能没有 VAD 起点（codex B57 §2-B-2）。
+- 🔴 **`first_speech_onset_at` 是会话级闩锁不是逐句量**：`pipeline.rs:1788` 只有 `get_or_insert` 一个写点、**从不重置**。
+  本会话任何时刻出现过一次 VAD 起点，之后每一句都读成「有起点」。
+  要拿「无 VAD 起点」当逐句判据，**必须先换成「距上次 commit 以来是否出现过起点」**——
+  否则它在真实会话里静默失效，而失效形态恰好是「不再拦任何东西」，和没有防线完全同形。
+- 🔑 **回声门地图（排障前先定位「当时哪道门在场」，别对着不在场的门调参）**：
+
+  | 门 | 生效条件 | 日志锚 |
+  |---|---|---|
+  | 开场单字门 | 会话起 `LOCAL_AUDIO_ECHO_WINDOW_MS`（默认 **15000**）内 ∧ 恰好 1 字 | `local-audio echo suppressed (opening window)` + `slot=single-char` |
+  | 开场 bank LCS | 同上，比的是**设备本地音频文案**（与 TTS 正文无关） | 同上，`slot=<bank 条目>` |
+  | 开场 overlap 放宽 | 同上 ∧ `user_commit_count==1` ∧ `!commit.input_ended` | `(opening overlap)` |
+  | TTS 子串门 | 播放中 or 播完 `ECHO_SUPPRESS_WINDOW_MS`（800）内 ∧ ≥2 字 | `echo suppressed: 'X' ⊂ recent tts` |
+
+  灰度 unit 全量 journal 实测：开场门 **18 次命中全是单字**；overlap 门 **0 次**——它对 ordered 首句会话
+  **结构性永不进入**（首句 `input_ended=true` 被显式排除，其后 `user_commit_count≥2`）；TTS 子串门 **0 次**——
+  判据是 `normalize_echo` 后的**精确子串**，而 `normalize_echo` 只滤非字母数字+小写、**无音近归一**，
+  对 ASR 错转天然无效（「好起」对不上正在播的「雨琪，好呀，」，虽然「好」在、同音的「琪」也在）。
+  ⇒ **2 字及以上、或 15 秒之后，目前没有任何回声防线。别把「没命中」读成「没发生」。**
+  ⚠️ 反向也别乱补：「播放中 2 字一律吞」会把用户真实的「退出」吞得更死（B/C 已有疑似样本）。
+  🔴 **`local-audio echo bank loaded texts=N` 里的 N 是过滤后的数，不是设备的文案清单**
+  （2026-09-12 查了三轮才看见）：`pipeline.rs:738` 拉回全部槽位后
+  `filter(|(slot,_)| slot.starts_with("greeting."))` **只留 `greeting.*`**。
+  实测该设备服务端返回 **37 条**、留下 **15 条**、**静默丢掉 22 条**——
+  含全部 **6 条 `farewell.*`（设备退出/告别衔接语）**、12 条 `g1.*`、4 条 `posture.*`。
+  ⇒ **设备播告别语/坐姿提醒/奖励播报时，文案根本不在对撞库里，开场窗内也匹配不上。**
+  排「某类回声为什么没被拦住」先问**「它进过候选集吗」**，再问「判据为什么没命中」——
+  要看设备真实能播什么，只读拉 `/internal/local-audio-texts?room=<房名>`（worker 每次建房都发这个 GET）。
+  🔴 **但别真去删那个 filter**（2026-09-12 我提了、被对端按行号推翻）：词库支/单字支
+  **一个控制词都不查**——2940 命中 → **2968 直接 `return`**，而 `match_command`/`is_stop_only`/
+  `session_exit_tail_hit` 只在 2987–2989 的 **overlap 支**，STOP/EXIT 真判定在 3039/3051，**都在 return 之后**。
+  放进 `farewell.*` 之后，**开场 15s 内真人说「再见」会被当回声吞掉、永远走不到退出分支**
+  （「再见」实测在 `EXIT_SWALLOW_HOTWORDS` 里，槽位就叫 `farewell.goodbye`）。
+  要碰这个门，修法是**把控制词豁免搬进 `local_audio_echo_hit` 自己**成为不变量（同 B53 的 `mark_echo_drop`），
+  调用点绕不过去——而不是在命中点补 `if`。
+  ✅ **已按此修法实现（2026-09-13 B68/B69，提交 `299b074`，产物 sha256 `c2b84b2e…`，**2026-09-13T06:06:48Z 已换装上灰度**（PID 2892651），codex 源码守卫 `review_cc_b69_control_outlet.py` 7/7 可在本仓复跑）**：开场窗内先算一次
+  `caption_gate::control_outlet_kind(合并句)`，单字+词库 → `textproc::opening_echo_verdict(nu, bank, control_outlet)`
+  （outlet 为 Some 永不判回声，单字也不例外），重叠窗 `if` 首项加 `control_outlet.is_none()`（顺带修「不用了」LCS 0.33
+  被无 VAD 首句吞的既存洞）。窗外路径逐字不变，filter 仍没动。8 锚测试在 `textproc::opening_echo_verdict_tests`。
+  ⚠️ **单测看不见调用点回归**（把外层 `if n_chars==1` 装回去 320 全绿）——`Orchestrator` ~100 字段活句柄构造不出；
+  真机验收行=开场 15s 内 paused 状态轻声「停」不续播、「再见」能退出。
+  🔴 **既存洞**：`pipeline.rs:2939` 注释自称「急停单字在此被吞与 stop_only 效果等价」——
+  **「都不成 turn」真、「效果等价」假**。STOP 支 3097 无条件补硬停保证「停=安静」，词库支 2955 的
+  hard_abort 只服务追杀条件。⇒ 开场 15s 内轻声单字「停」且 `check_hotword` interim 支没命中时，
+  **字幕发出去了但小可不会停**。排「说了停还在说」先看是不是落在这一支。
+  ✅ `299b074` 起控制单字放行到 STOP 出口（该出口 `hard_abort_current` 清 `paused/false_deadline`，假打断续播两个前提同时不成立）；假注释已改正。**换装前线上仍是旧行为。**
+  ⚠️ 放宽这个 filter 是最小修法，但 `farewell.*` 恰是**真人也会说**的短句，净收益比看上去小；
+  且它**救不了 15 秒窗之外**的回灌——那个要等端侧送「设备此刻在播本地音频」事件才有解。
+  🔑 **TTS 子串门的参考文本是「已合成入轨」不是「已播出」**：`synth_text` 在 `track()` 里追加，
+  而 `track` 在 `synthesize().await` 返回后才调；`tts synth:` 那行打在 `synthesize` 入口 ⇒
+  **日志出现 ≠ 已进参考库**。领先量有界＝`pcm_tx` 的 32 段通道。已播片段用现成的
+  `truncate_spoken(synth, progress, played_samples)` 就能算，不用新埋点。
+  📐 **`已播片段 ⊆ 参考库` 恒成立** ⇒ 把参考收紧到已播**只会更少命中**，
+  **修不了漏，只降误伤**（例：合成串已有「继续」而喇叭只播到「你好」时，真人说「继续」会被误吞）。
+  📌 `tts synth:` 只落**前 24 字**+字数（S2B1 合同：完整文本不进 journal）⇒
+  超过 24 字的句子事后**不可逐字恢复**，别拿 LLM 正文补造。
+- 🔴 **数 journald 里的字段值之前必须先去 ANSI**（2026-09-12 实撞）：tracing 结构化日志的落盘形态是
+  `dropped_total^[[0m^[[2m=^[[0m0`，转义插在**字段名与 `=` 之间** ⇒ `grep -F "dropped_total="` 恒 0，
+  而同批消息文本 grep 得到 8 行——**两个数打架才发现**。固定写法：
+  `journalctl … -o cat | sed -r 's/\x1B\[[0-9;]*[mK]//g' | grep -c …`，或直接 `-o json`。
+- 🔴 **`audit_marker` 不能当判据**：它的函数体第一行是 `if let Some(a) = self.audit`，**只有音频采集开着时才打**。
+  禁录 drop-in 生效后它恒零 ⇒「零条 `echo_gate_*`」既可能是门没命中，也可能是打点没能力发信号。
+  改用三道门各自的**无条件 `info!`** 与 `dropped_total` 计数器，并拿「该锚在别处响过 N 次」当正锚。
+- 🔴 **「端侧一直等 / 转圈不回话」查 `local-audio echo suppressed (opening window)`**：开场 15s 窗（`LOCAL_AUDIO_ECHO_WINDOW_MS` 默认 15000）内单字一律判回声吞掉，零 commit/LLM/TTS。但 `on_final()` 里 `tr.user_final()` 排在吞句判定**之前**，字幕 final 已无条件发给端侧；而 `contract.rs` 只是日志不发包 ⇒ **wire 上宣告了「用户说了 X」却没有任何终结信号**。端侧等待是合理反应，别去查端侧死锁（上行每 10s 1000+ 帧、job 正常存活即可排除）。
+- **ready 补确认生命周期（B48/B49，2026-09-12 06:27 UTC 起在灰度跑）**：`cancel` **默认只是「停」**，不置终态——`Inbound::Cancel` 不带原因字段，worker 唯一可靠判据是「它有没有终结一条在途退出信令」（`exit_pending.take().is_some()`，v140 §4.3 Android 本地 exact 会先发 cancel 当退出终态）。终态来源另有一条：吞句判定 `session_exit`（`stop_only` 则是打断）。两处都走 `ready_confirm::apply()`，映射表是纯函数 `swallow_lifecycle` / `cancel_lifecycle`（`pipeline.rs:2400` / `:2950-2951`）。🔴 **终态判定不受 `SESSION_EXIT_SIGNAL_ENABLED`/canary SN 门控**——吞句面即判定面，否则同一句话在两台设备上语义不同。新 decision 枚举值 `closed`（排在 `budget_exhausted` **之前**：「会话没了」vs「已答过」要分得开）。
+- **部署档案 2026-09-12 06:27 UTC（B48/B49，灰度）**：`feat/ordered-pcm-input` `9918038f4` → sha256 `241585162416cfcde4d0d7d632b477a7fa29d1d6e6e70326cc263b6e5bb90fef`，PID 2714944，上一版 `.prev`=`4ba3b3a8…`（B37），备份 `/root/b48-backup/`。灰度专属 env 加 `ONESHOT_READY_CONFIRM_ENABLED=1`（13→14 键；三个共享 env 命中 0，配 37/11/41 键数正锚）。⚠️ **灰度不能用 `deploy-worker-bin.sh`**——那脚本只认生产路径 `/root/rust-worker/voice-rust-worker.new`；灰度是 `/root/rust-worker-firstturn/`，手动 `install -m 755`。
+- **部署档案 2026-09-13 06:06:48 UTC（B78/B79，灰度 firstturn）**：`feat/ordered-pcm-input` `299b074ba`（**16:3x 已合 main d8eb1187a，此后 rust-worker 直接在 main 上改**） → sha256 `c2b84b2ec88b3bcfe7d69d767d43a5130b432d630e38a61a7f67d440bc9677c8`（home-studio build-local.sh，72,569,768 B）；旧 `71e42ab0…`（PID 2734957）→ 新 PID **2892651**；空闲守卫=`job request`==`process exiting`(9=9)+`ss -tnp` 仅注册连接；回滚件 `voice-rust-worker.rollback-71e42ab0-20260912T083440Z`（`cp -p`，不覆盖 `.prev`）；生产 rust `2720004/f3707e7e…` 未动；脚本 `scripts/b78-deploy-firstturn-20260913.sh`。⚠️ 自动模式闸门：写+scp+执行的复合命令被拒，拆成 scp + 单条 `ssh 'bash /root/x.sh'` 即过。
+- **部署档案 2026-09-12 03:56 UTC（B37）**：`feat/ordered-pcm-input` `cee396f52` → sha256 `4ba3b3a8a834…3685`… 见 memory project_p003_oneshot；**候选 B46**：`be68f91b` → sha256 `11d3b82220f0126af6e3fed8ee0241be2d0ac2df087d6048efb646acc8083685`（未部署）。

@@ -1,4 +1,22 @@
+> 2026-11-27 电视盒现状见[双网关断电开机验收](tv-gateway/README.md#11-月-27-日主备版本断电开机验收)。当前使用 IPv4，首选 Armbian，备用 TR3000。
+
+> 2026-10-30 历史状态：[启动与联网浮窗复盘](2026-10-30-电视启动与联网浮窗复盘.md)。电视 Rack 双栈已激活，完整就绪约45～47秒；浮窗实际软件重启验证成功显示2081ms后退出。最终版本物理拔电与SmartTube实播未验。下列是各时点记录。
+
+> 2026-10-30 [第二阶段启动优化已验](2026-10-30-电视启动40至50秒优化结果.md)：最终版本两次软件重启完整网络就绪46.60/45.07秒，双栈与两HY2真实载荷通过。
+
+> 2026-10-30 [启动延迟优化](2026-10-30-电视启动延迟优化.md)：已修复DNS检查抢锁误失败，授权重启后完整网络就绪204秒→77秒，双栈请求通过。
+
+> 2026-10-30 电视更新进度：[RackNerd新IP与IPv6兜底](2026-10-30-电视RackNerd新IP与IPv6兜底更新.md)已正式激活，新IPv4/IPv6生产代理端口与DNS验证通过，部署时直播保持；用户随后报告手动关机，新冷启动和SmartTube实播待验。
+
 # VPS API Proxy Hub
+
+[Hostinger VPS + 固定家宽出口部署 Claude Code（含部署流程图和运行架构图）](Hostinger-VPS与固定家宽出口部署Claude-Code.md)
+
+[Hostinger Claude 双端入口、线路实测与登录前交接（2026-11-26）](2026-11-26-Hostinger-Claude-远程开发交接.md)
+
+[Hostinger 开发机备份、恢复和容量保护部署说明](hostinger-protection/README.md)
+
+> 迁移当天历史入口（2026-10-29，电视状态已由顶部10-30记录更新）：[RackNerd迁移与双栈复盘](2026-10-29-RackNerd迁移与双栈复盘.md)。新节点已在家庭网络由交付URI重建客户端验证，手机蜂窝待验；电视仍使用ZGO原选路，Cloudflare维护搁置。下文是早期API服务部署记录；4000/4001等服务在2026-07-25盘点已不存在，不能作为当前运行清单。
 
 > 美国 VPS 上的多模型 API 代理服务，支持 Gemini + GPT-5.4（Codex），OpenAI 兼容接口，供 Agent 直接调用。
 
@@ -153,3 +171,7 @@ curl http://localhost:4000/health
 - VPS IP 和凭证信息存放在本地 `.secrets/vps-racknerd.env`（已 gitignore）
 - Codex CLI 的 `auth.json` 含敏感 token，仅存在 VPS 上
 - SSH 连接不稳定时加 `-o ProxyCommand=none` 绕过本地代理
+
+## 智慧生活电视控制调查
+
+2026-10-30：[分析、证据与后续配合步骤](smartlife-tv/README.md)。静态初查已完成，待用户解锁手机确认实际电视插件；未发送电视开关机命令。

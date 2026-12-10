@@ -24,6 +24,7 @@ output_levels: L1
 | 实现 | Vaultwarden，docker 容器 `vaultwarden`，`--restart unless-stopped` |
 | 镜像 | **`ghcr.io/dani-garcia/vaultwarden`**（docker hub 拉不动，见排障） |
 | 数据 | `~/.local/share/vaultwarden/data/db.sqlite3` |
+| Docker data-root | `/data/docker`（`/var/lib/docker` 是指向它的软链，2026-11-18 迁移；容器名/绑定挂载不变） |
 | 证书 | `~/.local/share/vaultwarden/ssl/cert.pem`（自签，SAN 含两 IP，2036 到期） |
 | 取用命令 | `vw`（`~/.local/bin/vw`，已封装证书信任 + session 读取） |
 | 解锁命令 | `~/.local/bin/vw-login`（**川哥自己跑**） |
@@ -66,6 +67,16 @@ GH_TOKEN=$(vw get password "GitHub token") gh repo list
 1. `vw sync` 了吗——川哥刚在网页加的，本地缓存还没有。
 2. `vw list items | jq -r '.[].name'` 确认**条目名**（空格、大小写必须完全一致）。
 3. 名字对但仍 `Not found` → **条目里那个字段是空的**。判据：`vw get item <id>` 的 `.login.password` 为 `null`，而 **name 能正常解出**（name 在 Bitwarden 里同样是加密的）⇒ 解密链路没问题，是川哥建了条目没填密码栏。让他去网页编辑 → 密码栏 → 保存。
+
+### 报 `More than one result was found` / 取到空值
+
+`vw get password "<名>"` 按**子串**匹配，不是精确匹配。库里同时有 `GitHub token` 和
+`GitHub token - 大权限` 时，取前者会撞两条，bw 拒绝并列出两个 id，命令替换得到空串——
+下游只看到「未认证」，看着像 token 坏了（2026-09-18 实测）。
+处置：先用 id 映射名字再按 id 取，且默认选**最小权限**那条：
+
+    for id in <列出的 id>; do echo "$id → $(vw get item "$id" | jq -r .name)"; done
+    GH_TOKEN=$(vw get item <精确匹配的 id> | jq -r .login.password | tr -d '[:space:]') gh api user --jq .login
 
 ### `status` 是 `locked` / 报未解锁
 
@@ -121,6 +132,15 @@ sg docker -c 'docker ps -a --filter name=vaultwarden'
 
 ## 条目命名规范
 
+### sudo — 条目名 `home-studio 的 sudo 密码`（2026-09-23 实测）
+
+**开发机有 sudo。** 我曾凭 ensurepip 报错里的「You may need to use sudo」就断言「开发机没有 sudo」，是没验证的结论。
+取用只走 stdin，printf 是 shell 内建、值不进 argv：
+
+    PW=$(vw get item bf551e03-735c-4483-93ed-f95cf4fb5274 | jq -r '.login.password // empty'); [ -n "$PW" ] || exit 1
+    printf '%s\n' "$PW" | sudo -S -p '' -v; unset PW      # 之后本轮 sudo 走缓存，sudo -n true 验证
+
+
 川哥在网页上建条目，名字要**简单、稳定、可预测**，我按名字找：`GitHub token`、`aliyun-key-id`、`aliyun-key-secret`、`cloudflare-token`。
 
 名字变了我就找不到——找不到时先 `vw list items` 看实际名字，别猜。
@@ -168,6 +188,15 @@ fine-grained PAT 会校验它。2026-08-22 我图省事写了 `username=x`，得
 已验证：`sts GetCallerIdentity`、`ecs DescribeInstances`、`swas-open list-instances`、
 `bssopenapi QueryAccountBill`。⚠️ 库里这把是**主账号 root AK**，权限无上限，
 只跑只读接口，日常应换 RAM 子账号最小权限 AK。
+
+### 阿里云中国主账号 — 条目名 `阿里云-中国（13911184569）`
+
+该条目保存的也是 AccessKey，不是阿里云网页账号密码：username 栏 = AK ID，password 栏 = AK Secret。已验证可调用 STS 与韩国轻量应用服务器 SWAS；库内是 root AK，必须按最小地域和最小动作使用。
+
+- 只处理韩国节点时，只调用 `swas-open` 的 `ap-northeast-2`，先用只读接口确认实例、状态和云助手能力；不得顺手枚举或操作香港地域。
+- Air/Home Studio 无网页界面或 SSH 不通时，可用 SWAS 云助手执行已授权的精确命令。先只读验证身份与 PM2 状态，再进行部署动作。
+- `run-command` 的结果在 `.InvocationResult.Output` 中以 Base64 返回；仅解码已约束的非敏感输出。不要输出完整 PM2 环境、完整实例清单或任何凭据。
+- 不要猜服务内部端口；端口探测失败不等于站点失败。优先经本机 Nginx HTTPS 回环和公网 URL 双重验证。
 
 ### 🔴 取到凭据之后、调第三方 CLI 之前——先 grep 记忆
 

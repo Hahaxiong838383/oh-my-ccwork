@@ -1,0 +1,436 @@
+{
+  "schema_version": 2,
+  "created": "2026-10-30",
+  "source_root": "~/home-lan/4-Assets/Code",
+  "source_commit": "c15f0b693f919caa0ee2870102cc722d22f21445",
+  "mode_note": "git_mode preserves executable bit; clone permissions depend on umask",
+  "files": [
+    {
+      "path": "video-proxy-boot/BUILD-DEPENDENCIES.sha256",
+      "sha256": "ec5d3a34ef9550bba79da0f03261b6d68b503632fa560b956fe74ba458e38022",
+      "bytes": 830,
+      "git_mode": "100644"
+    },
+    {
+      "path": "video-proxy-boot/README.md",
+      "sha256": "05e38a5ba9bdf1017d2106124e397a10296b764a96b333caaa65fecec9399e6e",
+      "bytes": 9122,
+      "git_mode": "100644"
+    },
+    {
+      "path": "video-proxy-boot/VideoDnsCache.java",
+      "sha256": "ef0e2a4793259fe99ae0e3c654b2b24042d6a821be846b9c8cb96f09419d6c66",
+      "bytes": 3292,
+      "git_mode": "100644"
+    },
+    {
+      "path": "video-proxy-boot/build.sh",
+      "sha256": "bc1d3a1ffab5ac323b88d9305ca09b0985f577ccaabe33010fff260269f88f20",
+      "bytes": 1430,
+      "git_mode": "100755"
+    },
+    {
+      "path": "video-proxy-boot/rollback-boot-clock.sh",
+      "sha256": "28194fe64addf8674cdd4e650be85770fdeed6c16f9332fa1046128f99e1d88b",
+      "bytes": 1171,
+      "git_mode": "100755"
+    },
+    {
+      "path": "video-proxy-boot/test-mark-overwrite.c",
+      "sha256": "e0b7a47627949b6ba02ca71d62916a6522248a907215dc578136163be67be59c",
+      "bytes": 4414,
+      "git_mode": "100644"
+    },
+    {
+      "path": "video-proxy-boot/test-net.sh",
+      "sha256": "4271762a092dc995348f00270d2d9f4648635de0bff916775de3c28917dc5bed",
+      "bytes": 736,
+      "git_mode": "100755"
+    },
+    {
+      "path": "video-proxy-boot/test-video-boot-net.c",
+      "sha256": "551d35b6810274103ade765be3d159250257ce14bb16d4dd8e35b12bf0286b53",
+      "bytes": 10912,
+      "git_mode": "100644"
+    },
+    {
+      "path": "video-proxy-boot/test_boot_flow.py",
+      "sha256": "240fa0284378dba80f46670ce007b9765d8648cfd6a3e4abfd60b0ce7e66711a",
+      "bytes": 30663,
+      "git_mode": "100644"
+    },
+    {
+      "path": "video-proxy-boot/test_dns_cache.py",
+      "sha256": "4ba2146657dbf9da69a1c3b9f75b2eda5f14ad90a620504ed85a5355243656c3",
+      "bytes": 6367,
+      "git_mode": "100644"
+    },
+    {
+      "path": "video-proxy-boot/video-boot-net.c",
+      "sha256": "926e9eb6a5a66d155bd3274a3179d1c4d716af63a9a6da683aafb9d4d3158952",
+      "bytes": 17727,
+      "git_mode": "100644"
+    },
+    {
+      "path": "video-proxy-boot/video-boot-start.sh",
+      "sha256": "3618e009afee53863abd752e763749b1aa07c746a43ad9b5013e8d9efdd17693",
+      "bytes": 7385,
+      "git_mode": "100755"
+    },
+    {
+      "path": "video-proxy-boot/video-proxy.sh",
+      "sha256": "fba318fd39f6b369ac08536bed5fe22be611b28897a8184a271ef224bd0beeca",
+      "bytes": 481,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/.gitignore",
+      "sha256": "d6ae9cd4b0336630aad4d7286d6e445b68ea5831a737c319759642a02feb8a07",
+      "bytes": 59,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/GUARD-DESIGN.md",
+      "sha256": "28ac880d079df8c7091650ed3905fd7bf4e93266e225af2e50af6b701be50951",
+      "bytes": 6899,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/GuardTest.java",
+      "sha256": "5af84d3c345f997d1e0259815390cf3147ed7494fc51abfac7b04a2afa50efb8",
+      "bytes": 25477,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/README.md",
+      "sha256": "44082d4fe99c7209ee1242660d184e1014404d192f671d9e93839559be8e128d",
+      "bytes": 28862,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/TransportTest.java",
+      "sha256": "96f7e385be82ef1165fee8f00ca15d7e04d64deb271ad91b57eb867bb66fc6ca",
+      "bytes": 8173,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/YoutubeFailover.java",
+      "sha256": "0abfc3afe160c246a7e82d273f3c6cc3b01109b7d1fde683b8f580e4bb7f5432",
+      "bytes": 46333,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/activate-rack-dualstack.sh",
+      "sha256": "2ffea8042b853c82c85aacee601b563e4cc6a5308b0139d404b7c5b5948b3657",
+      "bytes": 11993,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/amend_rack_dualstack.py",
+      "sha256": "0d96882fba82f7068ad25b087057da43f7b71e24aa876fc8737d496d0b45086e",
+      "bytes": 3841,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/build-proc-scan.sh",
+      "sha256": "02ae1465e676b124a67395e23480f6a7c55512ca892303c63642c8ff29d00d69",
+      "bytes": 500,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/build.sh",
+      "sha256": "7facce488b403efb7a9027ab8e73e17fd8f98f41a50caec02914908e10b8cc21",
+      "bytes": 965,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/config.example.json",
+      "sha256": "cea230dc5fa7e30e5ad9b4275c052a306a004d59f428dd56d9d5a4b8c0414424",
+      "bytes": 1459,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/dns-upgrade-apply.sh",
+      "sha256": "3d2e3f5358415690591e5697372f11836c9ba1365035a8857d610f11b96ba2a4",
+      "bytes": 11395,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/generate.py",
+      "sha256": "2bea175cc46caf6c63992112ee9baa21970c77e3c5c238da080f6461ea38e50f",
+      "bytes": 12136,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/guard-run.sh",
+      "sha256": "3643c93e8ad8c79a50604326adc24325f7e503f83ac702f492db01c9184e7ea4",
+      "bytes": 1033,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/install_dns_wiring.py",
+      "sha256": "2e9f1be03a2e3eec47eabbf8493ad57d149abc08ad0255ff1da46200b1e934ed",
+      "bytes": 4934,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/ip-identity-test/IpIdentityTest.java",
+      "sha256": "dc1e720839ba3d08d7487e9d63b0178384ee145e7558ca96f9f15e530ddfc2df",
+      "bytes": 5119,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/ip-identity-test/README.md",
+      "sha256": "3b7140dfcc8a8dc14655954f04cf085b14893ca263f5ea65cf1b96176d6e7fb1",
+      "bytes": 2502,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/ip-identity-test/run.sh",
+      "sha256": "f3f440272dae3f7613c9b367e8f8f7bbc2f9903132490d039fb8a6d069adb488",
+      "bytes": 1679,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/service.sh",
+      "sha256": "302dba7ed75bfdca562863f837fd2be002d8a2f1e90ed4eac33ba8c1735cb3c0",
+      "bytes": 2261,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/stage_boot_fast.py",
+      "sha256": "bf0145ef3103ad8f2eee382d02b520a218a6fc9935cb17e568e41bf19922eaa2",
+      "bytes": 10995,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/stage_dns_upgrade.py",
+      "sha256": "8e61cdf84e5d4e87d6131707311303add98c1d16b387302e6d30ba63d923fd13",
+      "bytes": 6679,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/stage_rack_dualstack.py",
+      "sha256": "1afd6f4f58aabb1fd19a11dcdf9f5961ccff66cc2872ee42521a433ce54750d1",
+      "bytes": 10600,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/stage_release.py",
+      "sha256": "60f70cdabe470ef315d48563b83c3cb03ef9ff00e06b9916682bb0a7f2560e1f",
+      "bytes": 6605,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/test.sh",
+      "sha256": "1fdd1b6371d27d28decdfc1ccceaac2e1371bc0de0752397394c618819446e98",
+      "bytes": 2412,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/test_activation_recovery.py",
+      "sha256": "7c3d6e9d93a34c468cf2df5733e1cffc5ab8c2118545edc31fd5c1722d161cba",
+      "bytes": 5969,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_boot_fast_stage.py",
+      "sha256": "66a5e14eb26577959abe04c23a4f36cd7f3ad2d26cc7e2499582c74a793d5dd9",
+      "bytes": 4261,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_dns_guard.py",
+      "sha256": "6ffcc334829877af12ac5b18ee7b1adba07a7cdec8076a730f574ee353947657",
+      "bytes": 19896,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_dns_persistence.py",
+      "sha256": "c435219f3682440338d51dca0174ddd7066713af03885ba049dc4e2150f87f9c",
+      "bytes": 15362,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_dns_upgrade_apply.py",
+      "sha256": "70bec1cc4ab726b17cceefd404a4349fdeffd5b426c12b03b211907b4562662c",
+      "bytes": 32710,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_dns_wiring.py",
+      "sha256": "c7442e228757c8c21f3c90137685dd5d6d9aa6a1c537dc5c97557d16262189a6",
+      "bytes": 5427,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_integration.py",
+      "sha256": "ca1fab0a23ccbc4a67500a61b835ab54432874d03c2d4b2c4f66ca72b9fdc644",
+      "bytes": 3942,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_proc_scan.py",
+      "sha256": "87b2a248c65ef6021949c3ef6156753f3588a1718db25560442c87c6da4d64f8",
+      "bytes": 9011,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_rack_dualstack.py",
+      "sha256": "31c72c52bf7e40b99c9d82799e06d545f4ab0688c3a6f70b30f8513fc781d8b2",
+      "bytes": 4189,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_runtime.py",
+      "sha256": "1ee07e0d78914aeb10341d53699b212d084cbf0e85eeb175b4c864231ca1120b",
+      "bytes": 21978,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/test_socks_chain.py",
+      "sha256": "585317ba0a5bc62167ff24ba129baef160a47014e1414f59a3b59357748b28dd",
+      "bytes": 11207,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/video-boot-start.next.sh",
+      "sha256": "809ff3b1c3e1fcab87c68d01f870100f5117cd3324214139f86ced1aa7dd1e91",
+      "bytes": 9166,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/video-dns-guard.sh",
+      "sha256": "1d6095450accfb5b1dd4fd64d45e6bce87a9cff418b9242cb68e6541f7aeb5a4",
+      "bytes": 6230,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/video-dns-post-fs-data.sh",
+      "sha256": "fdaa9f12954f2a51ab3d8dfac43cac24009ddbdeb96cf03eb18daef84ff3594c",
+      "bytes": 750,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/video-dns-service-entry.sh",
+      "sha256": "98b513bcabe46a67a67d4e14577ea3d042d4cb62c96314156d8c1274eba92c46",
+      "bytes": 492,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/video-dns-service-start.sh",
+      "sha256": "e042094305886955b2564572e671143c341acfae9ec1ccf86013b11121bfb1f1",
+      "bytes": 1024,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/video-proc-scan.c",
+      "sha256": "d010562017e026cb76611bdd35ad81f98edd2854b8acea011bc279de3b40d1ed",
+      "bytes": 3821,
+      "git_mode": "100644"
+    },
+    {
+      "path": "youtube-failover/worker-safe-check.sh",
+      "sha256": "0bf2bdc7912105db7920e642e0e200106f6183954f09ec2544a97c3f1a13f3ba",
+      "bytes": 375,
+      "git_mode": "100755"
+    },
+    {
+      "path": "youtube-failover/workerctl.sh",
+      "sha256": "a8edfc2e78e23703707659e1d0af7ba29ee7a55d6a61388e5b75f1bae482b0b7",
+      "bytes": 11684,
+      "git_mode": "100755"
+    },
+    {
+      "path": "tv-network-status/98-tv-network-status.sh",
+      "sha256": "fbd3e590230c15c0ce81f685e0427f710fcccaa7aac71e8e9e45663cec7b801d",
+      "bytes": 240,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/ACCEPTANCE-20261030-REBOOT.json",
+      "sha256": "a7c5f7133cc0949d32ba8312bf0b4b6055088f3b5f972d37a7d7a0e2cdcf7945",
+      "bytes": 1688,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/ACCEPTANCE-20261030.json",
+      "sha256": "bd0d1271fe62ac96508a03d080bb77da907c1c4844e5419a96d1802acea77e86",
+      "bytes": 2174,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/AndroidManifest.xml",
+      "sha256": "e3b56c50c6808a64d586b13cf9b3fb8fbdc661e319f7d4b25c2197534d884af3",
+      "bytes": 624,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/README.md",
+      "sha256": "5a89ddcc33c78a40886ef6024d8cb5801662aba375a9b5759551911d5df92de0",
+      "bytes": 4368,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/build.sh",
+      "sha256": "8863590c91971dfd0af708893d86a9988c4e07f422c71656d679bff7c8daa811",
+      "bytes": 1866,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/deploy.py",
+      "sha256": "fd16f0f84bd97080c6631049f1770884f3ff1b9c0f7aa025b1d36f0d6b52a75a",
+      "bytes": 4054,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/signing.py",
+      "sha256": "823f4d201ccfb0ada63e794fd669e918c73cd614af179796652b7b68cd516617",
+      "bytes": 2298,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/src/cn/hahaxiong/tvnetstatus/StatusModel.java",
+      "sha256": "f4a3ee71d2ff4a748e0e5ba65f7b8a298ad2d7e5510081a2e20599bc7975fdaf",
+      "bytes": 1865,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/src/cn/hahaxiong/tvnetstatus/StatusService.java",
+      "sha256": "0bba3ebdd49ae863bcad8eee774d212a06d08c1649590f0180706106b1134ce2",
+      "bytes": 10972,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/state.sh",
+      "sha256": "e0b17561569f1c03ad19a0d939be27da075b48736c922dfb3d9d17a24929092c",
+      "bytes": 1087,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/test/StatusModelTest.java",
+      "sha256": "e95facc8afcb00bab3f87f452ca5cfdde513c343e4a07609a1e1da95d65a48b6",
+      "bytes": 2298,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/test/device_watcher.py",
+      "sha256": "57a76b023466a0753003c0b74effe046f960c4de92c26646da1c883880ae640b",
+      "bytes": 3429,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/test/test_source.py",
+      "sha256": "cb8b555c73521b87c216d27ffd162d02aae4bfa018c072066f6e697f5dde6322",
+      "bytes": 2715,
+      "git_mode": "100644"
+    },
+    {
+      "path": "tv-network-status/watch.sh",
+      "sha256": "bed7650850ee3f9b00119943f9af7ffc5f0f37826222c1007c82c95393fccc05",
+      "bytes": 3238,
+      "git_mode": "100644"
+    }
+  ],
+  "release_status": "Native process scans active; final software reboots 46.60s and 45.07s; sixteen-file transaction; physical power loss and SmartTube playback pending"
+}

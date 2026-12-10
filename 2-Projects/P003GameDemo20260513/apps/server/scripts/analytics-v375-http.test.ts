@@ -9,7 +9,7 @@ const sn='BJP00326010199999999',other='BJP00326010199999998',devices=[{sn,status
 const registry=new DatabaseSync(join(dir,'devices.db'));
 registry.exec(`CREATE TABLE device_registry(sn TEXT PRIMARY KEY,status TEXT,binding_policy TEXT DEFAULT 'legacy',binding_version INTEGER DEFAULT 0,parent_account_id TEXT);CREATE TABLE device_binding_state(sn TEXT PRIMARY KEY,binding_policy TEXT,binding_version INTEGER);CREATE TABLE device_credential_revocation(sn TEXT PRIMARY KEY,not_before_sec INTEGER);`);
 for(const d of devices)registry.prepare('INSERT INTO device_registry(sn,status) VALUES (?,?)').run(d.sn,d.status);
-config.saveAnalyticsPolicy({expected_revision:0,enabled:true,subjects:[sn],hour:23},[sn,other],'synthetic-admin');
+config.saveAnalyticsPolicy({expected_revision:0,enabled:true,subjects:[sn],hour:23},[sn,other],'synthetic-admin',{revision:config.storagePolicy().revision,limit:14,checked_at_ms:Date.now()});
 const control=join(dir,'control.json');writeFileSync(control,'{"enabled":true}',{mode:0o600});
 const store=new AnalyticsStore(join(dir,'analytics.db'));let writer=new AnalyticsWriter(store.path);
 const reader=new AnalyticsDeviceReader({devicesPath:join(dir,'devices.db'),configPath:join(dir,'config.db'),deviceKeySecret:'synthetic-hmac-key',envAllow:[]});

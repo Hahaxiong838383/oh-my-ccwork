@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gemini 4 产品设计工作流"
+  short_description: "用显式锁定的 Gemini 4 模型完成产品设计、离线原型评审、截图验收与真实框架落地"
+  default_prompt: "使用 $gemini4-design，先查 agy models 并在任务级锁定实际可用的 Gemini 4 模型，结合真实产品素材输出可操作设计方案、离线评审原型与实际模型回执。"

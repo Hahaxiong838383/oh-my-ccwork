@@ -1,6 +1,6 @@
 ---
 name: xray
-description: Xray 代理管理。管理 Xray 代理引擎：启动/停止/切换/状态检查/分流测试。触发词："/xray"、"代理状态"、"网络不通"
+description: Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Claude 的 SSH 入口、固定 ISP 出口、回显测速与部署验收，手机节点排障、VPS 迁移与双栈接入，Android 电视盒后台测试、X96 静态 IPv4 冷启动、DIYP 直播、SmartTube 卡顿与更新转圈、YouTube DNS、启动提速与联网浮窗，网关 TUN 分流、双网关冗余、多出口择优、IPv6 出口与证书续期，以及 X 平台定向路由（ZGO）与 DSH 进程局部代理核验。Netflix 登录、遥控适配和 DRM 不在此技能范围内。
 ---
 
 # xray（多引擎入口）

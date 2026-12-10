@@ -14,9 +14,11 @@ description: 家↔公司 EasyTier 异地组网（chuan-mesh）的部署、排�
 
 ## 一、拓扑真值（改动前先对照，不要凭记忆）
 
+节点表用于定位，NAT、peer、connector 与线路状态仍须现查。已有 VIP/身份与远端 peer 的节点先验证真实访问，不重复安装或重新分配地址。Web 服务接入和白屏诊断另读 [Mesh Web 验收](references/mesh-web-access.md)。
+
 | 节点 | 虚拟 IP | 位置 | 角色 | NAT |
 |---|---|---|---|---|
-| hk-relay | `10.10.10.1` | 野草云 HK `207.57.124.191` | 发现 + 中继兜底 + 控制台 | PortRestricted |
+| hk-relay | `10.10.10.1` | 野草云 HK `85.189.55.23` | 发现 + 中继兜底 + 控制台 | PortRestricted |
 | mini | `10.10.10.11` | 公司有线 `.66` | 公司子网网关（主） | **Symmetric** |
 | studio | `10.10.10.12` | 公司有线 `.177` | 算力 | **Symmetric** |
 | dev198 | `10.10.10.13` | 公司有线 `.233` | 公司子网网关（备） | **Symmetric** |
@@ -24,13 +26,26 @@ description: 家↔公司 EasyTier 异地组网（chuan-mesh）的部署、排�
 | fnos2 | `10.10.10.22` | 家有线 `.115` | 飞牛2号，家侧子网网关（备），Docker 部署 | PortRestricted |
 | home-studio | `10.10.10.23` | 家有线 `.133` | **家侧主力开发机**（非网关，刻意不配 proxy_network） | PortRestricted |
 | maxtkf-server | `10.10.10.24` | 家有线 `.77` | Windows 11 普通节点，SYSTEM 开机任务（非网关） | PortRestricted |
+| tr3000 | `10.10.10.40` | 家 LAN `.254`（OpenWrt 25.12，WiFi 关闭） | 备用代理网关宿主（U 盘上跑 musl sing-box，见 §十） | — |
 | air | `10.10.10.31` | 移动 | 笔记本 | PortRestricted |
 
 **子网映射**（末位不变只换前缀）：公司 `192.168.61.X`→`10.10.61.X`，家 `192.168.1.X`→`10.10.1.X`
-**上游通道**（每节点 2 条）：`tcp://207.57.124.191:443` · `udp://…:22`
-⚠️ ~~第三条 `udp://…:11010`~~ **2026-08-20 已从所有节点删除**——野草云面板永久封该端口，
+**上游通道**（每节点 2 条）：`tcp://85.189.55.23:443` · `udp://…:22`
+**未装 EasyTier、走子网代理**（真值 `common.sh` 的 `ET_PROXY_DEVICES`，生成进 `10.10.10.1:8080`）：
+
+| 设备 | 原地址 | 组网内 |
+|---|---|---|
+| 飞牛 NAS 1 号 | `192.168.1.43:5666` / HTTPS `5667` | `http://10.10.1.43:5666` |
+| 极空间 | `192.168.1.23:5055` | `http://10.10.1.23:5055` |
+| 家里路由器 | `192.168.1.1` | `http://10.10.1.1` |
+| 家里 ASUS 路由 | `192.168.1.2` | `http://10.10.1.2` |
+| QNAP | `192.168.61.18:5000` / HTTPS `5001` | `http://10.10.61.18:5000` |
+
+飞牛 2 号已装 EasyTier（`10.10.10.22` / `.115`），不要和 1 号搞混。以后给飞牛 1 号装节点用 `fnos1` / `10.10.10.26`，**不要用 `.23`**（已被 home-studio 占用）。
+**上游通道**（每节点固定 2 条）：`tcp://85.189.55.23:443` · `udp://…:22`。中继另外已听备用 `tcp://85.189.55.23:8443`、`wss://85.189.55.23:8444/`（2026-10-13 面板放行后家里测通），**不要默认写进所有节点**。
+⚠️ ~~第三条 `udp://…:11010`~~ **2026-08-20 已从所有节点删除；2026-10-19 Mini 仍发现残留并定向移除**——野草云面板永久封该端口，
 该 connector 永远停在 `Connecting`，四天在 linux-lan 上刷了 4121 行 WARN，
-把真实故障信号淹没、排查僵死事故时带偏一轮。**别再加回来。**
+把真实故障信号淹没、排查僵死事故时带偏一轮。**别再给 hk-relay 加回来。** home-studio 自己的 `tcp/udp 11010` 是另一回事：2026-10-14 路由器已把公网 `120.244.92.170:11010` 转到 `192.168.1.133`，从 hk-relay 测 TCP 约 45ms 通。不要把这个地址写成 `85.189.55.23:11010`，也不要用代理出口 `154.44.3.170`。组网内国内出口是 `gost-mesh-exit.service`，只听 `10.10.10.23:7890`（HTTP+SOCKS5，用户 `grokbox`，密码在 `~/.config/gost/mesh-exit.auth`）。2026-10-14 11010 曾出现 connect 后立刻 remove；重启 `easytier-mesh` 再重启 gost 后 grok-box 回到 p2p。若日志只剩 `192.168.1.119:11010` Host unreachable，那是 linux-lan，不是 grok-box。
 **两个内网界面**：`10.10.10.1:11211` 控制台 · `10.10.10.1:8080` 速查页（均公网不可达）
 **SSH 入口**：既有 Unix 节点用 `*-mesh` 别名；Windows 节点用 `ssh Administrator@10.10.10.24`
 
@@ -153,7 +168,7 @@ curl -s -o /dev/null --max-time 15 --noproxy '*' \
 
 ### 4.3 「端口不通」——先查供应商面板，别只看机内
 
-**野草云面板侧有客户不可关闭的防火墙**，白名单仅 `tcp22/udp22/tcp80/tcp443/tcp8888/icmp`。
+**野草云面板侧有客户不可关闭的防火墙**。白名单含 `tcp22/udp22/tcp80/tcp443/tcp8888/icmp`，2026-10-13 起另有入站 **TCP 8443、8444**（放行前从家里是超时，放行后约 44ms 通）。
 机内 `iptables -S` 全 ACCEPT、`ufw` inactive，**拦你的那层在机器里看不见**。
 非白名单端口被**静默丢弃**（timeout 而非 RST），症状与 NAT 打洞失败**完全同形**。
 
@@ -172,8 +187,10 @@ ssh dev198-mesh 'for p in 5000 8080 443 80; do curl -s -o /dev/null -w "$p %{htt
 
 两条路径结果**一致** ⇒ 子网代理没坏，是端口找错了。
 
-**已知真值：QNAP 管理口是 5000（HTTPS 5001），不是 8080。**
-8080 上另有服务，返回 19 字节 Go 默认 `404 page not found`——极易被误判成组网故障。
+**已知真值：**
+- QNAP 管理口是 **5000**（HTTPS 5001），不是 8080。8080 上另有服务，返回 19 字节 Go 默认 `404 page not found`——极易被误判成组网故障。
+- 飞牛 1 号管理口是 **5666**（HTTPS 5667），80/443 会跳过去。
+- 极空间管理口是 **5055**，没有 SSH。
 
 ### 4.5 「控制台设备列表是空的」
 
@@ -189,12 +206,31 @@ ssh dev198-mesh 'for p in 5000 8080 443 80; do curl -s -o /dev/null -w "$p %{htt
 
 ### 4.7 「网页打不开/白屏，但 curl 200、SSH 正常」
 
-1. **别信可达性绿灯**，直接按 §3.4 打一次 ≥1MB 的流——大概率是吞吐塌陷不是服务挂了
-2. 塌了 → §3.4 的多源三角定位病灶在哪一跳；办公室出口晚高峰 QoS 是第一嫌疑
-3. 应急绕行（当晚就要用时）：`ssh -f -N -o ProxyCommand='nc -x 127.0.0.1:10808 %h %p' -L 21211:10.10.10.1:11211 ycy-relay`
+1. 首页200不能证明应用可用。按 §3.4 实测浏览器实际加载的 ≥1MB 资源，并检查失败请求、控制台与登录状态。
+2. 资源吞吐确实低 → §3.4 多源/多路径定位；资源和WS正常但面板崩溃 → 查应用异常与安全上下文，不先改网络。HTTP私网地址缺少 `crypto.randomUUID` 的已证实例见 [Mesh Web 验收](references/mesh-web-access.md)。
+3. 已证实吞吐故障时的应急绕行（明确要求直连的服务不默认采用）：`ssh -f -N -o ProxyCommand='nc -x 127.0.0.1:10808 %h %p' -L 21211:10.10.10.1:11211 ycy-relay`
    → 开 `http://127.0.0.1:21211/#/h/aHR0cDovLzEyNy4wLjAuMToyMTIxMQ==`（走 xray 美国优化线，实测 402KB/s）
 4. 长效：确认 air/home-studio 的 KCP/QUIC 代理还开着（§八，`easytier-cli proxy` 验证）——
    2026-08-25 开启后控制台原地址 1.5s 直开，隧道不再需要
+
+### 4.7 公网 IP 换了
+
+虚拟 IP `10.10.10.1` 不变。hk-relay 的 listeners 是 `0.0.0.0`，不用为了公网地址重启它。要改的是各节点 peer 里写死的公网地址、`common.sh` 的 `VPS_HOST`、Kuma id 17 的探测地址。
+
+1. 先证明新地址是同一台：主机名、原有公钥能登录、`10.10.10.1` 还在、443/udp22/80/8888 仍在听。SSH 主机密钥会变，更新 `known_hosts`。
+2. 只替换公网 IP。不要把 `udp://<公网>:11010` 带过去；局域网的 `11010` 留下。
+3. 改 Kuma 只动监控 17 并只重启 `ops-uptime-kuma`。RackNerd 上的 sing-box 是家里电视出口，不要重启。
+4. 验收看 `easytier-cli connector`：新地址的 `tcp/443` 与 `udp/22` 都是 Connected，且别的节点 peer 表里有 `hk-relay`。
+5. Tailscale 自建 DERP 的域名解析和 policy 里的 `IPv4` 是两处，见 `tailscale-tailnet-ops`。
+
+**macOS `connect` 返回 `EADDRNOTAVAIL`，同时 ping 通：** 先数 `TIME_WAIT` 和临时端口范围。卡住的条目超过范围时，把 `net.inet.ip.portrange.first`/`hifirst` 降到卡住端口之下，再重启 EasyTier。清路由和重启网卡不解决。2026-11-12 Mini 上 30155 条对 16384 个端口。
+1. 先证明新地址是同一台：主机名、原有公钥能登录、`10.10.10.1` 还在、443/udp22/80/8888 仍在听。供应商重启后 SSH 主机密钥会变，`known_hosts` 按新密钥更新。
+2. 只替换公网 IP。不要把 `udp://<公网>:11010` 带过去，面板仍丢这个端口；局域网的 `11010` 留下。换 IP 时用整文件覆盖，容易把旁边的局域网 peer 一起删掉。
+3. 改 Kuma 只动监控 17 并只重启 `ops-uptime-kuma`。RackNerd 上的 sing-box 是家里电视出口，不要重启。
+4. 验收看 `easytier-cli connector`：新地址的 `tcp/443` 与 `udp/22` 都是 Connected，且别的节点 peer 表里有 `hk-relay`。进程 active、配置里已经是新 IP，都不够。
+5. Tailscale 自建 DERP 的域名解析和 policy 里的 `IPv4` 是两处，见 `tailscale-tailnet-ops`。
+
+**macOS `connect` 返回 `EADDRNOTAVAIL`，同时 ping 通：** 先数 `TIME_WAIT` 和临时端口范围（`net.inet.ip.portrange.last - first + 1`）。卡住的 `TIME_WAIT` 超过这个范围时，把 `first`/`hifirst` 降到卡住端口之下，再重启 EasyTier。这时 `bind_device`、清路由、重启网卡都不解决。该 sysctl 重启后恢复默认；重启也会清掉卡住的连接。2026-11-12 Mini 上 30155 条 `TIME_WAIT` 对 16384 个端口，放宽到 `32768` 后 `tcp/443` 变为 ESTABLISHED。
 
 ## 五、平台差异坑（macOS / Linux / Windows）
 
@@ -216,8 +252,11 @@ ssh dev198-mesh 'for p in 5000 8080 443 80; do curl -s -o /dev/null -w "$p %{htt
 
 ## 六、扩容：加一台机器
 
+先核对现有配置、VIP、至少一个远端 peer 和真实业务访问；若节点已在网内，本次只补缺失服务入口，不重复跑新节点部署。
+
 1. `nodes/<名字>.toml` 照抄同类节点（**必须含 `[network_identity]` 段**，漏了会静默加入名为 `default` 的空密钥网）
 2. `common.sh` 的 `ET_NODES` 加一行：`名字|ssh别名|虚拟IP|平台|sudo方式`
+2. `common.sh` 的 `ET_NODES` 加一行：`名字|ssh别名|虚拟IP|平台|sudo方式`。只走子网代理、不装 EasyTier 的设备加 `ET_PROXY_DEVICES`，不要手改 `web/index.html`
 3. Linux/macOS 跑 `./scripts/deploy-node.sh <名字>`；Windows 用原生二进制 + SYSTEM 开机任务
 4. 必须断言：进程、VIP、网络身份非空、至少一个远端 peer；Windows 再从其他节点真实 SSH Mesh IP
 5. Unix 节点给 `~/.ssh/config` 加 `<名字>-mesh` 别名
@@ -229,6 +268,55 @@ ssh dev198-mesh 'for p in 5000 8080 443 80; do curl -s -o /dev/null -w "$p %{htt
    **宁可页面难看，不可页面撒谎**（它就当场抓出 fnos2 缺别名，补完发现 host key 也没收录）。
 
 虚拟 IP 别撞：`.1` 中继 / `.11-.19` 公司 / `.21-.29` 家 / `.31-.39` 移动。
+
+### 6.1 无网络栈的机器：装不了客户端时走 SSH L3 桥接（2026-11-20 云沙箱实战）
+
+**触发场景**：给云沙箱（Simular box、部分托管容器）加组网，`deploy-node.sh` 全套跑不下来。
+
+**先做 3 条探测，别急着装二进制**——90% 的「装不上」是被误诊成配置问题：
+
+```bash
+ip -brief addr show; ip route show            # 只有 lo + 169.254.x/32、无默认路由 = 无网络栈
+timeout 5 bash -c 'cat < /dev/null > /dev/tcp/1.1.1.1/443' && echo raw-OK || echo raw-BLOCKED
+ss -lntp | grep -E '3128|1080'                # 本地 HTTP CONNECT / SOCKS 代理
+```
+
+三条命中「无默认路由 + 裸连 unreachable + 只有本地代理」⇒ **EasyTier / tailscaled 都装不进去**：
+两者都要 raw socket，且**都不支持经 HTTP 代理出站**。别浪费时间编译、别怀疑密钥。
+
+**唯一可行通路**（前提：`/dev/net/tun` 存在且 `ip tuntap add` 成功，`sudo` 有 CAP_NET_ADMIN）：
+
+```
+机器(tun0 10.10.200.2/32) --HTTP CONNECT 代理--> 中继:22 --ssh -w 0:200--> tun200 10.10.200.1
+                                                                            | MASQUERADE 出 easytier0
+                                                                            v 10.10.10.0/24
+```
+
+- 隧道网段固定取 `10.10.200.0/30`，**不要塞进 `10.10.10.0/24`**（EasyTier 是 L3 点对点，凭空给它一个 /24 里的地址不会生效，只会制造"地址有了但谁也连不上"的假象）
+- 中继侧必须同时配四样：`tun200` 对端 IP、`net.ipv4.ip_forward=1`、`POSTROUTING -s 10.10.200.0/30 -o easytier0 -j MASQUERADE`、`FORWARD` 双向 ACCEPT
+- 反向（mesh → 机器）**不要指望 tun 方向**（实测 L3 前向通、反向 ICMP/TCP 均不通），用 `ssh -R 中继IP:端口:127.0.0.1:端口` 做应用层映射，实测可靠
+- 需要 tailscale 网段/家里内网时，再叠一条 `ssh -D 127.0.0.1:1085 用户@10.10.10.<家节点>`，用 `nc -X 5 -x 127.0.0.1:1085` 走它
+
+**这个方案的定位要说清**：机器**不会**出现在 EasyTier 设备列表里，mesh 侧看到的源 IP 是中继的 `10.10.10.1`。它是「借道接入」，不是「成为节点」。要真节点只能让它能直连 UDP——物理不可能时别硬凑。
+
+**四个必踩的坑**：
+
+| 症状 | 真因 | 修法 |
+|---|---|---|
+| `swapon failed: Invalid argument` | 根 fs 是 overlayfs | `losetup` 把文件变 block device 再 swapon |
+| `modprobe zram` → `Module not found` | 镜像裁掉了内核模块树 | `apt install linux-modules-extra-$(uname -r)`（apt 包跨镜像保留） |
+| 机器内 `ssh` 内网报 `SOCKSv5 Host unreachable` | 镜像全局 `ssh_config.d/*.conf` 强制 `ProxyCommand nc -X 5` | 显式 `-o ProxyCommand=none` |
+| 隧道重连后对端 tun 消失、IP 全丢 | **`ssh -w` 会话结束时 sshd 会删掉服务端 tunN 设备** | 桥接脚本每次执行都重建对端 tun 地址 + NAT（幂等） |
+
+**改 sshd_config 前先验末尾换行**——`printf '\nPermitTunnel ...'` 若文件尾无 `\n` 会拼进上一条变成
+`PubkeyAuthentication noPermitTunnel point-to-point`，**sshd 直接起不来**（本次实战把中继 SSH 打死，
+靠已建立的连接才救回）。必查：`tail -c 1 /etc/ssh/sshd_config | od -c` 应见 `\n`，改完先 `sshd -t` 再 reload。
+
+**临时性机器的收尾**：一旦机器下线，中继侧要回滚 4 处——`PermitTunnel`、`GatewayPorts`、
+MASQUERADE/FORWARD 规则、`ip_forward`。改前备份 `sshd_config.bak.<ts>`，并把回滚清单写进记忆，
+否则半年后没人知道那条 NAT 是谁加的。
+
+实例存档：`~/.claude/projects/-home-hahaxiong83-mycc/memory/project_box_cloud_mesh_bridge.md`
 
 ---
 
@@ -343,7 +431,7 @@ flag 名以 `easytier-core --help` 为准别猜）。控制台 UI **改不了**�
 
 | Kuma id | 名称 | 类型 |
 |---|---|---|
-| 17 | EasyTier 中继端口 野草云HK | port `207.57.124.191:443` |
+| 17 | EasyTier 中继端口 野草云HK | port `85.189.55.23:443` |
 | 18 | EasyTier 组网探针 家侧linux-lan | push，**interval 900s** / retries 2 |
 
 ### 判读表（单看一条会误判，必须两条一起看）
@@ -429,3 +517,60 @@ ET_EXPECT_PEERS="hk-relay mini studio dev198 fnos2 home-studio ZZ_ALERT_DRILL_ZZ
 ✅ **但这条链路已整体实证**：2026-08-17 首次接入时跑完整演练，川哥人工确认手机收到 **3 条飞书**
 （cc 直发的演练标记 + Kuma 的 DOWN + Kuma 的 recovery）。⇒ `push → Kuma → 飞书` 是活的，
 **别因为"日志里查不到"就判它不可信、更别另起炉灶重造**。收口方式只有一个：重跑演练 + 人工确认。
+
+## 十、把 mesh 节点当备用代理网关（2026-11-21 · TR3000 实例）
+
+主网关（Armbian `192.168.1.19`）之外想再加一层冗余时，可以选一台**算力够、有 USB 接口**的 mesh
+节点做备用网关，把 sing-box 二进制和配置放在 U 盘上跑，不占 overlay。
+
+### 10.1 extroot 在本类机型上不可行（血的教训）
+
+TR3000 的 `kmod-usb-storage` 装在 overlay 里；把 overlay 迁到 U 盘后形成死锁：
+**挂载 U 盘 → 需要 USB 驱动 → 驱动在 U 盘上 → 永远挂不上**，路由器直接起不来（SSH/ARP 全无），
+只能拔 U 盘 + 断电才恢复。
+
+**结论：U 盘只做数据盘**。`/etc/config/fstab` 里挂 `/mnt/usb`，挂不上就跳过，绝不要把 `target` 设成 `/overlay`。
+
+### 10.2 二进制必须是 musl 版
+
+GitHub 官方 `sing-box-*-linux-arm64` 是 glibc 动态链接，OpenWrt 上执行报 `not found`。
+正确做法是从 OpenWrt 包提取：
+
+```sh
+apk fetch sing-box                     # 或直接下 sing-box-<ver>-r1.apk
+mkdir x && cd x && apk extract --allow-untrusted ../sing-box-<ver>-r1.apk
+./usr/bin/sing-box version             # 看 tags 里有没有 with_quic
+```
+
+`sing-box-tiny` 无 `with_quic`（跑不了 hy2）；要 hy2 必须用完整包（42.4M）。
+
+### 10.3 配置差异（相对主网关）
+
+| 项 | 值 | 原因 |
+|---|---|---|
+| TUN 地址 | `172.20.0.1/30` | 避免与主网关 `172.19.0.1/30` 冲突 |
+| TUN 名 | 自动变 `tun1` | EasyTier 已占 `tun0` |
+| MTU | **1280** | 1400 在 Reality/hy2 上丢大包，表现为 TLS 握手失败 |
+| `route_exclude_address` | `10.10.10.0/24`、`192.168.1.0/24`、本 TUN 段 | 否则 EasyTier 自己的流量被卷进代理，隧道抖动 |
+| socks / clash | 1081 / 9091 | 避开主网关的 1080 / 9090 |
+
+### 10.4 OpenWrt 侧三件必做
+
+1. **防火墙 zone**：新建 `tun` zone（`device tun1`、`masq=1`、`mtu_fix=1`）+ `forwarding lan→tun`。
+   不加这条，局域网 ping 得通、TCP 也连得上（那是路由器本机），但**转发流量全被 fw4 丢掉**。
+2. **DNS**：`dnsmasq` 加 `list interface 'lan'` + `noresolv=1` + `server=8.8.8.8`（本机查询会被
+   sing-box 的 `hijack-dns` 解析）。默认 dnsmasq 只监听回环/隧道地址，LAN 地址要显式加。
+3. **自启**：init 脚本里直接 exec 会撞上"U 盘还没挂载"。用包装脚本最多等 90 秒再 exec，
+   `procd_set_param respawn 3600 5 5` 兜住崩溃。
+
+### 10.5 客户端回退判据必须是功能健康
+
+主网关**进程**挂了但主机还在，`ping` 照样通 → 只按可达性判断永远不会切。正确判据：
+
+```sh
+健康 = 当前网关 ping 通 && busybox nc -w 4 142.250.0.1 443 成功
+连续 2 次不健康 → 切另一条；每 10 秒一轮
+```
+
+用 Google IP 当探针：国内直连该地址必失败，能通就说明代理链真的在工作。实测切换 **18 秒**，
+备用路径同样能播 4K（12 Mbps）。

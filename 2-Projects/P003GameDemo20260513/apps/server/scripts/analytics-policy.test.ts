@@ -11,7 +11,9 @@ const {configStore}=await import('../src/config-store.js');
 const a='BJP00326070803800006',b='BJP00326081002000026';
 try{
   configStore.setValue(a,'posture.reminder_cooldown_sec',1234);
-  const first=configStore.saveAnalyticsPolicy({expected_revision:0,enabled:true,subjects:[a,b],hour:23},[a,b],'test');
+  const gate=()=>({revision:configStore.storagePolicy().revision,limit:14,checked_at_ms:Date.now()});
+  assert.throws(()=>configStore.saveAnalyticsPolicy({expected_revision:0,enabled:true,subjects:[a,b],hour:23},[a,b],'test'),/CAPACITY_LIMIT/);
+  const first=configStore.saveAnalyticsPolicy({expected_revision:0,enabled:true,subjects:[a,b],hour:23},[a,b],'test',gate());
   assert.equal(first.revision,1);assert.equal(configStore.getEffectiveBool(b,'analytics.event_upload_enabled'),true);
   assert.equal(configStore.getEffectiveBool('future','analytics.event_upload_enabled'),false);
   assert.equal(configStore.getEffective(a,'posture.reminder_cooldown_sec'),1234);
@@ -22,7 +24,7 @@ try{
   assert.equal(next.subjects.length,2);assert.equal(configStore.getEffectiveBool(a,'analytics.event_upload_enabled'),false);
   const db=new DatabaseSync(process.env.CONFIG_DB_PATH);
   db.exec("CREATE TRIGGER reject_policy BEFORE UPDATE ON runtime_flag BEGIN SELECT RAISE(ABORT,'failure'); END");
-  assert.throws(()=>configStore.saveAnalyticsPolicy({expected_revision:2,enabled:true,subjects:[a],hour:0},[a,b],'test'));
+  assert.throws(()=>configStore.saveAnalyticsPolicy({expected_revision:2,enabled:true,subjects:[a],hour:0},[a,b],'test',gate()));
   assert.equal(configStore.getEffective(b,'analytics.daily_upload_hour_cst'),23);assert.equal(configStore.analyticsPolicy()?.revision,2);
   db.exec('DROP TRIGGER reject_policy');db.prepare('UPDATE runtime_flag SET value=? WHERE key=?').run('{}',UPLOAD_POLICY_KEY);db.close();
   assert.throws(()=>configStore.analyticsPolicy(),/ANALYTICS_POLICY_INVALID/);

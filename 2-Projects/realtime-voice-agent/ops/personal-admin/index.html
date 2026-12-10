@@ -1,0 +1,1350 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="glass">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小可 · 私人管理后台</title>
+<style>
+:root{color-scheme:light;--ink:#202338;--muted:#536079;--line:#d3daea;--violet:#5245a8;--pale:#edeafd;--good:#1e6453;--surface:#fffffff5}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 8% 0%,#dedbfa 0,transparent 44%),radial-gradient(ellipse at 97% 4%,#d8eae7 0,transparent 42%),#f0f2f8;color:var(--ink);font:16px/1.55 system-ui,"Noto Sans CJK SC",sans-serif}
+header{background:var(--surface);border-bottom:1px solid var(--line)}.bar,main{max-width:1230px;margin:auto;padding:0 clamp(16px,4vw,54px)}.bar,.spread,.actions,.identity,.pair{display:flex;align-items:center;gap:12px}.bar,.spread{justify-content:space-between}.bar{min-height:68px}.identity{font-size:19px;font-weight:750}.mark{display:flex;align-items:center;justify-content:center;gap:3px;width:36px;height:36px;background:var(--violet);border-radius:10px}.mark i{width:3px;height:10px;background:white;border-radius:3px}.mark i:nth-child(2){height:20px}.mark i:nth-child(3){height:14px}
+main{padding-top:28px;padding-bottom:48px}h1,h2,h3,p{margin:0}h1{font-size:clamp(29px,4vw,39px);line-height:1.25;letter-spacing:-.03em;margin-bottom:8px}h2{font-size:21px}h3{font-size:17px}p,small,.muted{color:var(--muted)}small{font-size:14px}
+.card,.runtime{border:1px solid var(--line);border-radius:17px;background:var(--surface);padding:clamp(16px,2.4vw,28px)}.runtime{margin:20px 0;display:grid;grid-template-columns:1.65fr 1fr 1fr;gap:18px}.runtime>div+div{border-left:1px solid var(--line);padding-left:20px}.runtime h3{margin-bottom:5px}.status{font-size:17px;font-weight:650}.slots{display:inline-flex;gap:4px}.slots i{border:1px solid #6b738b;width:20px;height:11px;background:#fff;border-radius:3px}.slots i.used{background:var(--violet);border-color:var(--violet)}.bad{color:#8b4717}
+.workspace{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(295px,1fr);gap:18px;align-items:start}.editor{padding:0;overflow:hidden}.inside{padding:clamp(17px,2.4vw,28px)}.tabs{display:flex;flex-wrap:wrap;background:#f8f8fd;border-bottom:1px solid var(--line);gap:3px;padding:0 12px}.tabs button{background:none;color:var(--muted);border:0;border-radius:0;padding:14px 12px}.tabs button[aria-pressed=true]{box-shadow:inset 0 -3px var(--violet);color:var(--violet)}.sub{margin:5px 0 17px}.active{background:#e9f4ef;color:#245e4e;padding:12px 14px;border-radius:9px;margin:15px 0}.readout{background:#f3f4fa;padding:12px 14px;border-radius:9px;margin-top:15px}.actions{flex-wrap:wrap;margin-top:14px}.bar .actions{margin:0}button,a.action{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:1px solid transparent;border-radius:8px;padding:8px 14px;background:var(--violet);color:white;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}button.light,a.action{background:white;border-color:var(--line);color:#403869}button:disabled{opacity:.52;cursor:default}a{color:#443198}:focus-visible{outline:3px solid #117b71;outline-offset:2px}
+label{display:block;font-size:15px;font-weight:600;margin:12px 0 5px}input,select,textarea{width:100%;padding:10px 12px;font:inherit;color:var(--ink);background:#fff;border:1px solid #9aa5bc;border-radius:8px}textarea{resize:vertical}audio{display:block;width:100%;margin-top:15px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}.diff{white-space:pre-line;color:var(--muted);overflow-wrap:anywhere;margin:8px 0}.meta{margin-top:17px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}#login{max-width:440px;margin:8vh auto}#msg:not(:empty){position:sticky;bottom:10px;z-index:2;background:#fff0d6;color:#583a14;padding:10px 14px;border-radius:9px;border:1px solid #d9bd8d;margin-top:12px}#sources{padding-left:22px;overflow-wrap:anywhere}#reply{white-space:pre-wrap;overflow-wrap:anywhere}#clock{min-height:22px}.subtle{font-size:14px;color:var(--muted)}[hidden]{display:none!important}
+.dev-note{background:#f5f4fd;border:1px solid #d8d4f4;color:#3d356b;padding:11px 14px;border-radius:10px;font-size:14px;margin:12px 0}.dev-list{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 16px}.dev-item{background:#fff;border:1px solid var(--line);color:var(--ink);text-align:left;padding:10px 13px;border-radius:11px;display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:170px;max-width:100%;font-weight:500}.dev-item[aria-pressed=true]{border-color:var(--violet);background:var(--pale)}.dev-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:700}.dev-box{border:1px solid var(--line);border-radius:12px;padding:14px;background:#fafbfe;margin-top:14px}.dev-confirm{display:grid;gap:10px;margin-top:14px}.dev-confirm-row{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:#fff;display:flex;flex-direction:column;gap:5px;overflow-wrap:anywhere}.dev-confirm-row.ok{border-color:#98cfb9;background:#eff9f4}.dev-confirm-row.wait{border-color:#e2bd80;background:#fff8eb}.dev-confirm-row.idle{border-color:var(--line);background:#f7f8fc}.dev-confirm-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.pill{display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:2px 9px;border-radius:999px;line-height:1.45}.pill.ok{background:#daf1e7;color:#1b5b4b}.pill.wait{background:#ffe8bf;color:#834314}.pill.idle{background:#e7ebf5;color:#4a556f}.swatch{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid #00000033;flex:0 0 auto}.dev-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}.dev-fact{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0;overflow-wrap:anywhere}.dev-fact small{display:block;margin-bottom:2px}.dev-val{font-weight:650;display:flex;align-items:center;gap:7px;flex-wrap:wrap}.dev-color-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:8px}#devAccentPicker{width:52px;height:44px;padding:3px;flex:0 0 auto;cursor:pointer}#devAccentHex{width:124px;flex:0 0 auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;text-transform:uppercase}.dev-events{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:7px}.dev-events li{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;padding:8px 10px;background:#fff;border:1px solid var(--line);border-radius:8px;font-size:14px;overflow-wrap:anywhere}.dev-ev-kind{font-weight:600;color:var(--ink)}.dev-ev-ts{color:var(--muted);font-size:13px}
+@media(max-width:790px){.workspace{grid-template-columns:1fr}.runtime{gap:9px}.runtime>div+div{padding-left:10px}}@media(max-width:560px){.bar{min-height:60px}.identity{font-size:16px}.bar .actions{gap:6px}.bar button,.bar .action{font-size:14px;padding:7px 9px}.runtime{grid-template-columns:1fr 1fr}.runtime>div:first-child{grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:9px}.runtime>div:nth-child(2){padding-left:0;border:0}.tabs button{padding:12px 9px}.tabs{padding:0 4px}.spread{flex-wrap:wrap}.meta{font-size:13px}.dev-facts{grid-template-columns:1fr}.dev-item{width:100%}}
+:root{--ink:#222639;--muted:#536075;--line:#d9dfea;--violet:#5144a4;--surface:#fff}
+body{background:#f2f4f8}header{background:#fff}.bar,main{max-width:1500px;padding-inline:clamp(16px,3.6vw,54px)}main{padding-top:24px}.console-head h1{font-size:clamp(25px,3vw,34px);margin:0}.runtime{margin:17px 0 20px;gap:16px;padding:17px 22px}.runtime h3{font-size:13px;color:var(--muted)}.runtime small{font-size:12px}.workspace{grid-template-columns:205px minmax(0,1fr);gap:18px}.tabs{position:sticky;top:14px;display:grid;grid-template-columns:1fr;gap:2px;align-items:stretch;padding:12px;border:1px solid var(--line);border-radius:14px;background:#fff}.tabs button{justify-content:flex-start;border-radius:7px;padding:8px 11px;min-height:40px;text-align:start;font-size:14px}.tabs button[aria-pressed=true]{box-shadow:none;color:#403582;background:var(--pale);font-weight:700}.tab-group{font-size:12px;color:var(--muted);padding:12px 11px 4px}.tab-group:first-child{padding-top:3px}.mobile-nav{display:none}.workspace>.editor{min-width:0;overflow:visible}.inside{min-width:0}.inside>.spread{gap:10px}.inside>h3,.inside>.records,.inside>.metric-grid,.inside>.fact-list{margin-top:18px}.inside>.fact-list+.fact-list{margin-top:0}.inside h3{font-size:16px}.inside .subtle{margin-top:5px}.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.metric{padding:13px 15px;background:#f7f8fc;border:1px solid #e1e4f0;border-radius:11px;min-width:0;overflow-wrap:anywhere}.metric small{display:block;color:var(--muted);font-size:13px}.metric strong{display:block;font-size:22px;font-variant-numeric:tabular-nums;margin-top:3px}.fact-list{margin-top:5px!important}.fact-line{display:grid;grid-template-columns:minmax(110px,31%) minmax(0,1fr);gap:12px;padding:8px 2px;border-bottom:1px solid #e7eaf1;font-size:14px}.fact-line>span:first-child{color:var(--muted)}.fact-line>span:last-child{overflow-wrap:anywhere;white-space:pre-line}.control-block{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:end;margin:14px 0 20px;padding:14px 16px;background:#f7f8fc;border:1px solid var(--line);border-radius:11px}.control-block>label,.control-block>h3,.control-block>p,.control-block>#toolSwitches{grid-column:1/-1}.control-block label{margin:0}.control-block button{justify-self:start}.choice-line{display:flex;align-items:center;gap:8px;font-weight:500;padding:6px 0}.choice-line input{width:19px;height:19px;accent-color:var(--violet)}.records{display:grid;gap:10px}.record{padding:13px 15px;border:1px solid var(--line);border-radius:10px;min-width:0;overflow-wrap:anywhere}.record h4{font-size:15px;margin:0}.record p{margin:3px 0;white-space:pre-wrap}.record .actions{margin-top:6px}.record button,.pager button{font-size:14px;padding:5px 11px;min-height:36px}.danger-link{color:#973840!important}.empty{font-size:14px;color:var(--muted);padding:8px 0}.pager{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:12px}.pager span{font-size:14px;color:var(--muted)}.traits{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:12px 0}.traits progress{width:100%;accent-color:var(--violet)}.trait{padding:9px 12px;background:#f8f8fc;border-radius:9px}.trait strong,.trait small{display:block}.trait small{font-size:12px}.inline-edit{display:grid;gap:6px}.meta{padding-top:4px}
+@media(max-width:850px){.workspace{grid-template-columns:minmax(0,1fr)}.tabs{display:none}.mobile-nav{display:flex;align-items:center;gap:12px;margin:0}.mobile-nav label{flex-shrink:0;margin:0;font-size:14px}.mobile-nav select{max-width:400px}.workspace>.editor{width:100%}}
+@media(max-width:560px){.bar,main{padding-inline:14px}.bar .identity{font-size:15px}.runtime{padding:13px 15px}.runtime>div:first-child{padding-bottom:7px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.control-block{grid-template-columns:1fr}.control-block button{min-height:42px}.workspace{gap:11px}.fact-line{grid-template-columns:minmax(85px,34%) minmax(0,1fr)}.inside>.spread h2{font-size:19px}.inside>.spread button{min-height:36px;font-size:13px}.inside{padding:15px}}
+.table-scroll{overflow:auto}table.activity-grid{width:100%;border-collapse:collapse;text-align:left;font-size:14px}.activity-grid td,.activity-grid th{padding:7px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.activity-grid th{color:var(--muted);font-weight:550}.control-block#transcript{display:block}#transcript>.records{margin-top:10px}.turn-text{white-space:pre-wrap;overflow-wrap:anywhere}.turn-role{font-size:13px;font-weight:650;color:var(--violet)}#cueForm{margin-bottom:24px}
+/* Owner workspace */
+:root{--ink:#1c2930;--muted:#53666c;--line:#d9e3df;--violet:#12624e;--pale:#e2f2eb;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+body{background:#eef2ef;font-family:"Inter","Noto Sans CJK SC",system-ui,sans-serif}header{border-bottom-color:#d6e0da}.bar{min-height:60px}.mark{border-radius:10px;background:#173e35}.mark i{background:#baf4cb}.runtime{background:#f9fbf9;box-shadow:none}.status:not(.bad)::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#518173;margin-right:8px}.status.bad::before{content:"";background:#aa6d35;display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:8px}
+.tabs{background:#19332d;border-color:#19332d;padding:14px 10px;box-shadow:none}.tabs button{color:#dae5df;padding:9px 14px;font-weight:500}.tabs button:hover{background:#244139}.tabs button[aria-pressed=true]{background:#b9e6c9;color:#163e30}.tabs .tab-group{color:#a6bcae;padding-left:14px;font-size:12px}.tabs button[aria-pressed=true]::after{content:"";width:6px;height:6px;background:#287253;border-radius:50%;margin-left:auto}
+button.light,a.action{color:#294c42}.workspace{grid-template-columns:188px minmax(0,1fr)}.workspace>.editor{box-shadow:0 2px 8px #233c2906}.inside h2{font-size:clamp(21px,2vw,28px);letter-spacing:-.025em}.console-head h1{font-size:clamp(23px,2.6vw,32px)}
+.mem-title,.mem-filters,.mem-toolbar,.mem-tabs,.mem-meta,.mem-head,.mem-chart-key{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mem-title,.mem-toolbar,.mem-head{justify-content:space-between}.mem-title button,.mem-tabs button,.mem-state,.mem-label{font-size:14px}.mem-title p{font-size:14px}.mem-title .actions{margin-top:0}.mem-tabs{gap:20px;border-bottom:1px solid var(--line);margin-top:15px}.mem-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--muted);padding:10px 2px;font-weight:600}.mem-tabs button[aria-pressed=true]{border-color:var(--violet);color:var(--violet)}
+.mem-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:18px 0}.mem-counts button{position:relative;display:flex;align-items:flex-start;flex-direction:column;gap:6px;text-align:left;overflow:hidden;min-width:0;background:#f8faf8;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.mem-counts button:hover{border-color:#81a99b}.mem-counts button[aria-pressed=true]{background:#e9f5ee;border-color:#6da48e}.mem-counts strong,.mem-stat strong{font:600 26px/1.1 var(--mono);font-variant-numeric:tabular-nums}.mem-counts small{font-size:13px;color:var(--muted);font-weight:600}.mem-counts button::after{content:"";position:absolute;right:12px;top:15px;width:7px;height:7px;background:#538d74;border-radius:50%}.mem-counts [data-state=pending]::after{background:#bb8737}.mem-counts [data-state=conflict]::after{background:#b56545}.mem-status[data-state=conflict]{color:#98512d}.mem-counts [data-state=inactive]::after{background:#98a3a0}
+.mem-toolbar{margin-bottom:12px}.mem-filters{flex-wrap:nowrap;width:min(100%,540px)}.mem-filters input,.mem-filters select{min-width:0;border-color:#b7c7bf}.mem-filters select{width:124px;flex:0 0 108px;max-width:40%}.mem-work{display:grid;grid-template-columns:minmax(225px,.85fr) minmax(270px,1.25fr);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-height:330px}.mem-list{min-width:0;background:#fbfcfa;border-right:1px solid var(--line)}.mem-list .empty,.mem-list> .pager{margin:12px}.mem-list .pager:empty{display:none}.mem-work .mem-results{display:grid;align-content:start}.mem-choice{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;min-width:0;align-items:center;justify-content:stretch;text-align:left;padding:12px 15px;border:0;border-bottom:1px solid #e1e8e2;border-radius:0;background:transparent;color:var(--ink)}.mem-choice[aria-pressed=true]{background:#eaf3ed;box-shadow:inset 3px 0 #327d5d}.mem-choice:hover{background:#eff5f0}.mem-choice strong,.mem-choice small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mem-choice strong{font-size:15px;font-weight:650}.mem-choice small{grid-row:2;grid-column:1/-1;font-size:13px;font-weight:400}.mem-label{display:inline-flex;align-items:center;font-size:12px;line-height:1.6;padding:1px 7px;border-radius:5px;background:#edf0e9;color:#50635b;justify-self:start}.mem-detail{min-width:0;padding:17px 19px;align-self:start;overflow-wrap:anywhere}.mem-detail h3{font-size:22px;margin:4px 0}.mem-detail h4,.mem-chart h4{font-size:14px;margin:16px 0 5px}.mem-detail blockquote,.mem-quote{margin:8px 0;padding:9px 13px;border-inline-start:3px solid #a9bfaa;background:#f3f6f2;color:#42564b;white-space:pre-wrap}.mem-detail .actions{margin-top:12px}.mem-detail .inline-edit{margin-top:10px}.mem-status{font-size:13px;color:#386343}.mem-status[data-state=pending]{color:#805f23}.mem-status[data-state=inactive]{color:#63716c}.mem-meta{font-size:13px;color:var(--muted)}.mem-detail .actions button,.mem-head button,.mem-trace button{font-size:14px;min-height:36px}.mem-link{background:transparent;padding:3px 1px;min-height:34px;border:0;color:#11624d;text-decoration:underline;text-underline-offset:3px;font-size:14px}.mem-back{display:none!important}.mem-form{background:#f4f7f2;border:1px solid var(--line);border-radius:10px;padding:15px;margin:12px 0}.mem-form form{margin-top:10px}.mem-form input,.mem-form select{max-width:100%}.mem-form .actions{margin-top:10px}.mem-chart{margin:14px 0;border:1px solid var(--line);border-radius:12px;padding:15px}.mem-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line);padding-bottom:14px;gap:12px}.mem-stat small,.mem-stat strong{display:block}.mem-stat small{margin-bottom:4px}.mem-bars{display:flex;align-items:flex-end;gap:4px;height:70px;margin-top:10px}.mem-bar{flex:1;min-width:0;position:relative;display:flex;flex-direction:column-reverse;gap:2px;min-height:4px;background:#dce9de;border-radius:3px 3px 0 0;overflow:hidden}.mem-bar.added{background:#477e60}.mem-bar.failed{background:#c58b49}.mem-chart-key{font-size:12px;color:var(--muted)}.mem-chart-key span:before{content:"";display:inline-block;width:8px;height:8px;background:#dce9de;margin-right:5px}.mem-chart-key span:nth-child(2):before{background:#477e60}.mem-chart-key span:nth-child(3):before{background:#c58b49}.mem-scroll-table{overflow:auto;max-width:100%}.mem-splitform{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mem-splitform label{min-width:0}.mem-trace{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}.mem-trace p{font-size:14px}.mem-detail .empty{padding:4px 0}.mem-detail>small,.mem-detail>.mem-link{display:block;width:fit-content}.mem-detail>.mem-link{margin-block:3px}.mem-help{color:var(--muted);font-size:13px;margin:6px 0}.mem-highlight{outline:2px solid #6ba784}.mem-selected{color:#167055}
+@media(max-width:850px){.workspace{grid-template-columns:minmax(0,1fr)}.bar{min-height:52px}.runtime{margin:10px 0}.mem-work{grid-template-columns:minmax(210px,.85fr) minmax(255px,1.2fr)}}
+@media(max-width:680px){.mem-work{display:block;min-height:0}.mem-choice{min-height:60px}.mem-list{border-right:none}.mem-detail{padding:13px 12px}.mem-work:not(.has-detail) .mem-detail,.mem-work.has-detail .mem-list{display:none}.mem-back:not([hidden]){display:inline-flex!important}.mem-counts{gap:6px;margin:10px 0}.mem-counts button{padding:9px 8px}.mem-counts button::after{top:12px;right:8px;width:5px;height:5px}.mem-counts strong{font-size:21px}.mem-title{align-items:flex-start}.mem-title .actions{gap:5px}.mem-title button{font-size:13px;padding:6px 10px;min-height:36px}.mem-stats{grid-template-columns:1fr 1fr}.mem-splitform{grid-template-columns:1fr;gap:0}.mem-form{padding:10px}.mem-filters{width:100%}.mem-detail h3{font-size:20px}.mem-tabs{margin-top:8px}.mem-detail button{min-height:42px}.mem-detail .mem-back{margin-bottom:8px}}
+#msg:not(:empty){position:fixed;right:clamp(14px,3.6vw,54px);bottom:15px;max-width:min(530px,calc(100vw - 28px));margin:0;padding:9px 15px;background:#183c32;color:#fff;border-radius:8px;box-shadow:0 3px 12px #142c261f;z-index:5;pointer-events:none}.mem-chart .mem-help{margin-block:9px 14px}
+.open-brain-map{font:inherit;color:inherit;text-decoration:underline;text-underline-offset:3px}.tabs .open-brain-map{padding:.6rem .8rem;display:block;text-decoration:none;font-weight:650}.open-brain-map:hover,.open-brain-map:focus-visible{text-decoration:underline}.cue-picker,.cue-head,.cue-secondary{display:flex;align-items:center;gap:12px}.cue-picker select,.cue-head>div{flex:1;min-width:0}.cue-picker button,.cue-secondary button{flex:none}#cueEditor{margin:16px 0 0;padding:0;border:0;min-width:0}.cue-head{align-items:flex-end}.cue-toggle{display:inline-flex;align-items:center;gap:8px;min-height:44px;white-space:nowrap;margin:0}.cue-toggle input{width:1.1rem;height:1.1rem;accent-color:var(--violet)}.cue-wait{max-width:10em}.cue-head+p,.cue-secondary{margin-top:12px}.cue-secondary,.cue-legacy{border-top:1px solid var(--line);padding-top:14px}.cue-legacy{margin-top:16px}.cue-legacy summary{cursor:pointer;color:var(--muted)}#cueForm small{font-weight:400}#cueState{overflow-wrap:anywhere}@media(max-width:560px){.cue-secondary{flex-wrap:wrap}.cue-picker{gap:6px}.cue-picker button{padding-inline:9px}}
+</style></head><body>
+<header><div class="bar"><div class="identity"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>小可私人管理</div><div class="actions" id="ownerLinks" hidden><a class="action" href="/talk/">打开对话 ↗</a><button class="light" id="logout">退出</button></div></div></header>
+<main>
+<section id="login" class="card"><h1>管理员登录</h1><form id="signin"><label for="pass">管理员口令</label><input id="pass" type="password" autocomplete="current-password" required><div class="actions"><button>登录工作室</button></div></form></section>
+<div id="panel" hidden>
+<div class="spread console-head"><h1>私人语音工作台</h1><button id="refresh" class="light">刷新服务状态</button></div>
+<section class="runtime" aria-label="运行总览" id="services"><div><h3>通话占用</h3><div class="pair"><span class="status" id="worker">读取中</span><span class="slots" id="slots" aria-hidden="true"></span></div><small id="clock"></small></div><div><h3>北京签票</h3><span class="status" id="ticket">读取中</span></div><div><h3>飞牛个人大脑</h3><span class="status" id="brain">读取中</span></div></section>
+<div class="workspace"><nav class="tabs" aria-label="工作区"><span class="tab-group">工作台</span><button type="button" data-view="overview" aria-pressed="true" aria-controls="overview">运行总览</button><button type="button" data-view="devices" aria-pressed="false" aria-controls="devices">手机设备</button><button type="button" data-view="operations" aria-pressed="false" aria-controls="operations">服务、版本与备份</button><span class="tab-group">个人大脑</span><a class="open-brain-map" href="/workbench">大脑运行工作台</a><button type="button" data-view="memories" aria-pressed="false" aria-controls="memories">记忆工作室</button><button type="button" data-view="growth" aria-pressed="false" aria-controls="growth">人格与风格</button><button type="button" data-view="activity" aria-pressed="false" aria-controls="activity">通话与记忆提取</button><button type="button" data-view="tools" aria-pressed="false" aria-controls="tools">工具与查询</button><button type="button" data-view="diagnostics" aria-pressed="false" aria-controls="diagnostics">试问诊断</button><span class="tab-group">语音配置</span><button type="button" data-view="providers" aria-pressed="false" aria-controls="providers">语音供应商</button><button type="button" data-view="voice" aria-pressed="false" aria-controls="voice">通话音色</button><button type="button" data-view="hotwords" aria-pressed="false" aria-controls="hotwords">热词管理</button><button type="button" data-view="filler" aria-pressed="false" aria-controls="filler">通话衔接语</button></nav><div class="mobile-nav"><label for="mobileView">工作区</label><select id="mobileView"><optgroup label="工作台"><option value="overview">运行总览</option><option value="devices">手机设备</option><option value="operations">服务、版本与备份</option></optgroup><optgroup label="个人大脑"><option value="whitebox">大脑运行工作台</option><option value="memories">记忆工作室</option><option value="growth">人格与风格</option><option value="activity">通话与记忆提取</option><option value="tools">工具与查询</option><option value="diagnostics">试问诊断</option></optgroup><optgroup label="语音配置"><option value="providers">语音供应商</option><option value="voice">通话音色</option><option value="hotwords">热词管理</option><option value="filler">通话衔接语</option></optgroup></select></div><section class="card editor"><section class="inside" id="overview">
+  <div class="spread"><h2>运行总览</h2><button class="light" data-reload>刷新总览</button></div>
+  <div id="overviewSummary" class="metric-grid"></div><p><a class="open-brain-map" href="/workbench">查看大脑运行图与本轮证据 →</a></p>
+  <h3>当前通话配置</h3><div id="overviewProviders" class="fact-list"></div>
+  <h3>手机同步</h3><div id="overviewDevices" class="fact-list"></div>
+  <h3>私人语音链路</h3><div id="overviewRuntime" class="fact-list"></div>
+</section>
+<section class="inside" id="memories" hidden>
+  <div class="mem-title"><h2>记忆工作室</h2><div class="actions"><button class="light" data-reload>刷新</button><button id="startMemory" aria-expanded="false" aria-controls="newMemoryBox">新增记忆</button></div></div>
+  <div id="newMemoryBox" class="mem-form" hidden><label for="memoryMode">录入方式</label><select id="memoryMode"><option value="text">用一句话记住</option><option value="fact">个人事实</option><option value="preference">个人偏好</option><option value="name">称呼</option></select><form id="newMemory"><div id="sentenceFields"><label for="memoryText">主人原话</label><input id="memoryText" placeholder="例如，记住，我喜欢喝茶" maxlength="180" required></div><div id="structuredFields" hidden></div><div class="actions"><button type="submit">记住这条</button><button type="button" id="cancelAddMemory" class="light">取消</button></div></form></div>
+  <div class="mem-tabs" role="group" aria-label="记忆视图"><button type="button" id="memoryTab" aria-pressed="true">记忆库</button><button type="button" id="extractTab" aria-pressed="false">提取分析</button><button type="button" id="previewTab" aria-pressed="false">选取预览</button></div>
+  <section id="memoryLibrary"><div id="memCounters" class="mem-counts"></div>
+    <div class="mem-toolbar"><div class="mem-filters"><input type="search" id="memorySearch" aria-label="搜索记忆" placeholder="搜索主题、内容或原话" maxlength="80"><select id="memoryKind" aria-label="筛选记忆类别"><option value="">全部类别</option></select></div></div>
+    <div id="memWork" class="mem-work"><div class="mem-list"><div id="memoryRows" class="mem-results" aria-live="polite"></div><div id="memoryPager" class="pager"></div></div><aside class="mem-detail" aria-label="记忆详情"><button type="button" id="memoryBack" class="light mem-back">返回列表</button><div id="memDetail" aria-live="polite"></div></aside></div>
+  </section>
+  <section id="memoryPreview" hidden><form class="mem-form" id="probeMemory"><label for="previewQuestion">模拟主人说一句话</label><input id="previewQuestion" maxlength="300" required placeholder="例如，周末想喝点什么？"><div class="actions"><button type="submit">预览选取结果</button></div><p class="mem-help">使用当前记忆在本地模拟选取，不计入真实通话回执。</p></form><div id="previewResults" class="records" aria-live="polite"></div></section>
+  <section id="memoryExtractions" hidden><div class="mem-chart"><div class="mem-head"><h3>抽取流水</h3><small>当前留存记录汇总</small></div><div id="extractService" class="mem-help"></div><div id="extractStats" class="mem-stats"></div><div id="extractChart"></div></div><div id="extractRows" class="records"></div><div id="extractPager" class="pager"></div></section>
+</section>
+<section class="inside" id="growth" hidden>
+  <div class="spread"><h2>人格成长与说话风格</h2><button class="light" data-reload>刷新成长记录</button></div>
+  <form id="styleForm" class="control-block"><label for="styleChoice">长期说话风格</label><select id="styleChoice" disabled></select><button type="submit" id="saveStyle" disabled>保存长期风格</button><p class="subtle">“只这一次”的语音指令只影响当次回答。</p></form>
+  <h3>关系状态</h3><div id="relationFacts" class="fact-list"></div>
+  <h3>人格特质</h3><div id="traitList" class="traits"></div>
+  <h3>每日特质对照</h3><div id="snapshotCompare"></div><h3>成长依据</h3><div id="growthRows" class="records"></div><div id="growthPager" class="pager"></div>
+</section>
+<section class="inside" id="tools" hidden>
+  <div class="spread"><h2>工具与查询</h2><button class="light" data-reload>刷新工具状态</button></div>
+  <form id="toolForm" class="control-block"><h3>可调用的工具</h3><div id="toolSwitches"></div><button type="submit" id="saveTools" disabled>应用工具设置</button></form>
+  <h3>最近通话时序</h3><p class="mem-help">判停和识别定稿从用户停说起算。其余时间从 Worker 开始答复起算，各阶段可能重叠。首音记录 Worker 发出音频的时刻。</p><div id="turnTiming" class="table-scroll" aria-live="polite"></div>
+  <h3>搜索任务记录</h3><div id="queryStats" class="metric-grid"></div>
+  <div id="searchRows" class="records"></div><div id="searchPager" class="pager"></div><h3>工具调用记录</h3><p class="subtle">最近七天的已提交语音答复，最多保留 1000 条。无来源也可能是澄清问题。</p><div id="historyRows" class="records"></div><div id="historyPager" class="pager"></div>
+</section>
+<section class="inside" id="operations" hidden>
+  <div class="spread"><h2>服务、版本与备份</h2><button class="light" data-reload>刷新采样</button></div>
+  <p class="subtle" id="opsTime" role="status"></p>
+  <h3>个人大脑</h3><p class="subtle">以下为大脑读取的供应商配置；具体通话的采集和合成由 Worker 执行。</p><div id="opsBrain" class="fact-list"></div>
+  <h3>本地语音服务</h3><div id="opsSpeech" class="fact-list"></div>
+  <h3>手机更新通道</h3><div id="opsOta" class="fact-list"></div>
+  <h3>备份验证</h3><div id="opsBackup" class="fact-list"></div>
+</section>
+<section class="inside" id="activity" hidden>
+  <div class="spread"><h2>通话与记忆提取</h2><button class="light" data-reload>刷新活动</button></div>
+  <div id="extractionFacts" class="fact-list"></div>
+  <h3>近七天活动</h3><div id="activityDays" class="table-scroll"></div>
+  <h3>通话记录</h3><div id="activityRows" class="records"></div><div id="activityPager" class="pager"></div>
+  <section id="transcript" class="control-block" hidden><div class="spread"><h3>通话文字记录</h3><button type="button" class="light" id="hideTranscript">收起原文</button></div><div id="turnRows" class="records"></div><div id="turnPager" class="pager"></div></section>
+</section>
+
+<div class="inside" id="voice" hidden><h2>通话音色</h2><p class="subtle" id="voiceCloud">正在确认通话音色来源</p><div id="actual" class="active" role="status">正在读取合成服务</div><label for="voiceChoice">备选音色</label><select id="voiceChoice" disabled></select><p class="subtle" id="voiceDesc"></p><audio id="sample" controls hidden></audio><div class="actions"><button id="preview" class="light" disabled>试听样音</button><button id="apply" disabled>应用到通话</button><button class="light" id="reloadVoice">重读音色</button></div><p class="subtle" id="voiceHint"></p></div>
+<div class="inside" id="providers" hidden><h2>语音供应商</h2><p class="sub">未选择时分别沿用个人 CPA、飞牛中文识别和飞牛五音色。密钥只写入，不回显；编辑时留空会保留原密钥。</p><div id="providerLive" class="active" role="status">正在读取供应商</div><p id="providerRevision" class="subtle" role="status">正在读取配置修订</p><div class="grid" id="activePicks"></div><div class="actions" id="providerList"></div><h3 id="providerFormTitle">新增供应商</h3><label for="providerDriver">驱动</label><select id="providerDriver"></select><p class="subtle" id="providerNote"></p><label for="providerName">名称</label><input id="providerName" maxlength="40" autocomplete="off"><div id="providerFields"></div><div class="actions"><button id="saveProvider" type="button">保存供应商</button><button id="reloadProviders" class="light" type="button">重读供应商</button></div><p class="subtle" id="providerHint"></p></div>
+<div class="inside" id="devices" hidden>
+<div class="spread"><h2>手机设备</h2><button id="reloadDevices" class="light" type="button">刷新设备状态</button></div>
+<p class="sub">查看 S24 等私人手机端状态、调整强调色并触发远控指令，重点展示手机是否已确认执行。</p>
+<div class="dev-note">说明：对话模型、语音识别与通话音色已在「通话音色」「语音供应商」页独立配置，无需在手机端重复设置，修改后于下一通通话生效。</div>
+<div id="deviceSummary" class="active" role="status">正在读取手机设备</div>
+<div id="deviceList" class="dev-list" role="group" aria-label="手机设备列表"></div>
+<div id="deviceDetail" hidden>
+<div id="devConfirmBox" class="dev-confirm" aria-live="polite"></div>
+<div id="devFacts" class="dev-facts"></div>
+<div class="dev-box">
+<h3>修改手机强调色</h3>
+<div class="dev-color-row">
+<input id="devAccentPicker" type="color" value="#5245a8" aria-label="选择强调色">
+<input id="devAccentHex" type="text" maxlength="7" placeholder="#RRGGBB" spellcheck="false" autocomplete="off" aria-label="十六进制颜色">
+<button id="devSaveColor" type="button">下发颜色</button>
+<button id="devResetColor" type="button" class="light" hidden>放弃修改</button>
+</div>
+<p class="subtle" id="devColorHint"></p>
+</div>
+<div class="dev-box">
+<h3>远控指令</h3>
+<p class="subtle">下发后请观察上方“手机已确认执行 / 待手机确认”状态与确认时间。</p>
+<div class="actions">
+<button id="devSyncLogs" type="button" class="light">回传日志</button>
+<button id="devCheckUpdate" type="button" class="light">检查更新</button>
+</div>
+<div id="devCommandBox" class="readout"></div>
+</div>
+<div class="dev-box">
+<details id="deviceHistory"><summary>设备诊断统计</summary><label for="diagDays">统计周期</label><select id="diagDays"><option value="1">最近 1 天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option></select><div class="actions"><button type="button" class="light" id="reloadDeviceHistory">刷新诊断</button></div><p id="diagHeadline" class="subtle" role="status"></p><h3>日志回传</h3><p class="muted">按批次首次接收时间归入所选周期，含该批次后续重投。</p><div id="diagUploads" class="fact-list"></div><h3>事件分类</h3><div id="diagCounts" class="fact-list"></div><h3>最近事件明细（最多 60 条）</h3><ul id="diagEvents" class="dev-events"></ul></details></div><div class="dev-box"><h3>最后技术事件</h3>
+<ul id="devEvents" class="dev-events"></ul>
+</div>
+</div>
+</div>
+<div class="inside" id="hotwords" hidden><h2>热词管理</h2><div id="privateWordsPanel"></div><p class="sub">编辑词表后可查看私人通话支持的发布范围。私人语音保留内置打断指令。</p><label for="kind">词表</label><select id="kind"><option value="asr">语音识别</option><option value="interrupt">打断</option><option value="exit">退出</option><option value="device_asr">设备指令</option><option value="backchannel">播放中附和</option></select><label for="words">每行一个词</label><textarea id="words" rows="5"></textarea><p class="diff" id="diff"></p><div class="actions"><button id="saveWords">保存草稿</button><small id="edited"></small></div></div>
+<div class="inside" id="filler" hidden><div class="spread"><h2>通话衔接语</h2><button id="reloadCues" type="button" class="light">重读场景</button></div>
+<label for="cueScene">对话场景</label><div class="cue-picker"><select id="cueScene" disabled></select><button type="button" id="newCueScene" class="light" disabled>新建场景</button></div>
+<form id="cueForm"><fieldset id="cueEditor" disabled><div class="cue-head"><div><label for="cueName">场景名称</label><input id="cueName" maxlength="32" required autocomplete="off"></div>
+<label class="cue-toggle" for="cueEnabled"><input type="checkbox" id="cueEnabled">启用场景</label></div>
+<p id="cueMatch" class="subtle"></p><div id="cueKeywordBox"><label for="cueKeywords">场景热词 <small>每行一个</small></label><textarea id="cueKeywords" rows="3" placeholder="例如，聊剧本" aria-describedby="cueMatch"></textarea></div>
+<label for="cuePhrases">衔接短语 <small>每行一句</small></label><textarea id="cuePhrases" rows="5" placeholder="我来想一想。" aria-describedby="cuePhraseHint"></textarea>
+<p id="cuePhraseHint" class="subtle">每句 6–40 字，末尾用句号、问号或叹号。每个场景最多 12 句。</p>
+<div class="actions"><button id="cueListen" class="light" type="button">试听光标所在行</button><small>使用飞牛当前本地音色，可试听未保存的短语。</small></div>
+<audio id="cueAudio" controls hidden aria-label="衔接短语试听"></audio><p id="cuePreviewState" class="subtle" role="status"></p>
+<label for="cueWait">等多久再说衔接语（毫秒）</label><input id="cueWait" class="cue-wait" type="number" min="100" max="3000" step="1" required>
+<p class="subtle">正文先准备好时，小可直接回答。</p></fieldset>
+<div class="actions"><button id="saveCues" type="submit" disabled>保存并应用到通话</button><span id="cueState" class="subtle" role="status"></span></div>
+</form><div class="cue-secondary"><p class="subtle">场景热词匹配已识别的原话。需要改善人名、专有词的语音识别时，可另行配置识别热词。</p><button type="button" class="light" id="cueToWords">打开热词管理</button></div>
+<details class="cue-legacy"><summary>历史风格概率草稿</summary><p class="subtle">仅保存在后台，私人通话使用上面的场景设置。</p><div class="grid" id="probs"></div><div class="actions"><button id="saveProbs">保存概率草稿</button></div></details></div>
+<section class="inside" id="diagnostics" hidden><h2>试问个人大脑</h2><p class="sub">可接着上一句追问，验证回答、工具和搜索来源。约 30 分钟无操作后上下文过期。试问与手机通话独立，不写入个人记忆。</p>
+<div class="records" id="testTurns" aria-label="本页试问记录"></div>
+<form id="diagnose"><label for="question">测试问题</label><input id="question" placeholder="例如，北京现在几点？" maxlength="600" required><div class="actions"><button id="ask">发送试问</button><button id="resetTest" type="button" class="light">新试问</button></div></form><p id="testStatus" class="subtle" role="status"></p></section></section></div>
+<div class="meta"><small id="build"></small><a href="/api/design" target="_blank" rel="noopener">查看设计预览</a></div></div><p id="msg" role="status"></p></main>
+<script>
+const el=id=>document.getElementById(id);
+let settings, slots, catalog, providers, editingKind='asr', edits={}, sampleUrl, interval, voiceBusy=false, refreshing=false, providerBusy=false, providerEditing=null;
+let deviceList=null, selectedDevice=null, deviceBusy=false, devicesRefreshing=false, deviceFetchSeq=0, deviceLastRead=0, deviceColorDrafts={};
+const HEX_COLOR=/^#[0-9a-fA-F]{6}$/;
+const PHASE_LABELS={idle:'空闲',ready:'就绪',connecting:'连接中',connected:'已连接',listening:'聆听中',thinking:'思考中',speaking:'播报中',muted:'已静音',reconnecting:'重连中',ended:'已结束',disconnected:'已断开',error:'异常'};
+const ACTION_LABELS={sync_logs:'回传日志',check_update:'检查更新'};
+function showOwner(active){
+  el('login').hidden=active;el('panel').hidden=!active;el('ownerLinks').hidden=!active;
+  if(!active){++viewSequence;++testSequence;setTestBusy(false);closeTranscript();resetMemoryView();memoryMode('library');savedBrain=null;latestOps=null;resetCueEditor();
+    for(const id of ["turnTiming","privateWordsPanel","memoryRows","growthRows","searchRows","activityRows","overviewSummary","overviewDevices","overviewProviders","relationFacts","traitList","testTurns","testStatus"])el(id).replaceChildren();el("memoryText").value="";el("question").value="";
+    clearInterval(interval);clearSample();deviceList=null;selectedDevice=null;deviceColorDrafts={};deviceFetchSeq++}
+}
+function clearSample(){
+  const audio=el('sample');audio.pause();audio.removeAttribute('src');audio.load();audio.hidden=true;
+  if(sampleUrl)URL.revokeObjectURL(sampleUrl);sampleUrl=null;
+}
+async function api(path,method='GET',body,signal){
+  const r=await fetch('/api/'+path,{method,signal,headers:{'Content-Type':'application/json','X-Voice-Admin':'1'},
+    body:body===undefined?undefined:JSON.stringify(body)});
+  if(!r.ok){if(r.status===401)showOwner(false);const err=await r.json().catch(()=>({}));throw Object.assign(Error(err.error||'请求失败'),{status:r.status})}
+  return path==='voices/preview'||path==='cue-preview'?r.blob():r.json();
+}
+function handle(fn){return async e=>{e.preventDefault();el('msg').textContent='';try{await fn()}catch(err){el('msg').textContent=err.message}}}
+function status(s){
+  slots=s.slots;el('worker').textContent=s.worker;el('ticket').textContent=s.ticket;el('brain').textContent=s.brain;
+  ['worker','ticket','brain'].forEach(id=>el(id).classList.toggle('bad',id==='worker'?slots.jobs===null:s[id]!=='在线'));
+  el('slots').replaceChildren();
+  if(slots.capacity!==null)for(let i=0;i<Math.min(slots.capacity,12);i++){const slot=document.createElement('i');if(i<slots.jobs)slot.className='used';el('slots').append(slot)}
+  const time=slots.at||s.sampledAt;
+  el('clock').textContent=time?(slots.at?'Worker 心跳 ':'后台读取 ')+new Date(time).toLocaleTimeString():'等待重新采样';
+  if(s.build)el('build').textContent='后台版本 '+s.build;
+  voiceControls();cloudVoice();providerControls();
+}
+async function refresh(){
+  if(refreshing)return;refreshing=true;
+  try{status(await api('status'))}catch(err){status({slots:{jobs:null,capacity:null},worker:'占用未知',brain:'状态未知',ticket:'状态未知'});throw err}
+  finally{refreshing=false}
+}
+function voiceControls(){
+  const selected=catalog?.voices.find(v=>v.id===el('voiceChoice').value);
+  el('preview').disabled=!selected||voiceBusy;el('voiceChoice').disabled=!catalog||voiceBusy;
+  el('apply').disabled=!selected||voiceBusy||selected.id===catalog?.active||slots?.jobs!==0;
+  el('reloadVoice').disabled=voiceBusy;el('voiceDesc').textContent=selected?.description||'';
+  el('voiceHint').textContent=slots?.jobs===0?'在空闲时切换；试听只播放样音。':'通话占用或状态未知，空闲后可切换。';
+}
+async function readVoices(preferred){
+  try{const data=await api('voices');catalog=data;el('voiceChoice').replaceChildren();
+    for(const v of data.voices)el('voiceChoice').add(new Option(v.name,v.id));
+    el('voiceChoice').value=data.voices.some(v=>v.id===preferred)?preferred:data.active;
+    el('actual').textContent='合成服务正在使用　'+data.voices.find(v=>v.id===data.active).name;
+  }catch(err){catalog=null;el('voiceChoice').replaceChildren();el('actual').textContent=err.message;clearSample()}
+  finally{voiceControls()}
+}
+async function voiceAction(fn){voiceBusy=true;voiceControls();try{await fn()}finally{voiceBusy=false;voiceControls()}}
+el('voiceChoice').onchange=()=>{clearSample();voiceControls()};
+el('reloadVoice').onclick=handle(()=>voiceAction(async()=>{clearSample();await readVoices()}));
+el('preview').onclick=handle(()=>voiceAction(async()=>{
+  clearSample();const blob=await api('voices/preview','POST',{id:el('voiceChoice').value});
+  sampleUrl=URL.createObjectURL(blob);el('sample').src=sampleUrl;el('sample').hidden=false;
+  await el('sample').play().catch(()=>{el('msg').textContent='样音已就绪，点播放即可试听'});
+}));
+function cloudVoice(){
+  const node=el('voiceCloud');if(!node)return;
+  const id=providers?.active?.tts,profile=providers?.profiles?.find(item=>item.id===id);
+  if(!providers){node.textContent='正在确认通话音色来源';return}
+  if(id&&!profile){node.textContent='已选云端音色不在列表中。飞牛五音色仍可在空闲时调整。';return}
+  if(!profile){node.textContent='当前通话使用飞牛本地音色。云端合成未启用。';return}
+  const mark=profile.config.VOLC_TTS_SPEAKER||profile.config.XFYUN_TTS_VCN||profile.driver;
+  node.textContent='当前通话使用云端音色「'+profile.name+'」（'+mark+'）。下面的飞牛五音色只在切回内置后生效。';
+}
+function providerControls(){
+  if(!el('saveProvider'))return;
+  const idle=slots?.jobs===0;
+  for(const kind of ['llm','asr','tts']){
+    const button=el('use-'+kind),choice=el('pick-'+kind);if(!button||!choice)continue;
+    button.disabled=!providers||providerBusy||!idle||(choice.value||null)===(providers.active[kind]||null);
+    choice.disabled=!providers||providerBusy;
+  }
+  const selected=providerEditing&&providers&&Object.values(providers.active).includes(providerEditing);
+  el('saveProvider').disabled=providerBusy||!providers||(Boolean(selected)&&!idle);
+  el('providerDriver').disabled=providerBusy||Boolean(providerEditing);
+  el('reloadProviders').disabled=providerBusy;
+  el('providerHint').textContent=idle?'切换已选项和修改已选配置只在空闲时写入。新增或修改未选项不受通话影响。':'通话占用或状态未知。空闲后才能切换，或修改当前已选配置。';
+}
+function addProviderField(field,value,secret,present){
+  const label=document.createElement('label'),input=field.options?document.createElement('select'):document.createElement('input');
+  input.id=(secret?'s-':'f-')+field.key;label.htmlFor=input.id;label.textContent=field.label+(field.required?'':'（可选）');
+  if(field.options){for(const option of field.options)input.add(new Option(option.label,option.value));input.value=field.options.some(option=>option.value===value)?value:''}
+  else{input.autocomplete=secret?'new-password':'off';input.spellcheck=false;if(secret)input.type='password';input.value=secret?'':value;if(secret&&present)input.placeholder='已保存，留空则保留'}
+  label.append(input);el('providerFields').append(label);
+}
+function renderProviderForm(fillName){
+  if(!providers?.fields)return;
+  const profile=providers.profiles.find(item=>item.id===providerEditing)||null;
+  const driver=profile?.driver||el('providerDriver').value;
+  if(providers.fields[driver])el('providerDriver').value=driver;
+  const spec=providers.fields[el('providerDriver').value];if(!spec)return;
+  el('providerFormTitle').textContent=profile?'编辑供应商':'新增供应商';
+  el('providerNote').textContent=spec.note;
+  if(fillName)el('providerName').value=profile?.name||'';
+  el('providerFields').replaceChildren();
+  for(const field of spec.config)addProviderField(field,profile?.config?.[field.key]||'',false,false);
+  for(const field of spec.secrets)addProviderField(field,'',true,Boolean(profile?.secrets?.[field.key]));
+  providerControls();
+}
+function renderProviders(){
+  const driver=el('providerDriver'),previous=driver.value;driver.replaceChildren();
+  for(const [id,spec] of Object.entries(providers.fields))driver.add(new Option(spec.label,id));
+  if(providers.fields[previous])driver.value=previous;
+  driver.onchange=()=>{if(!providerEditing)renderProviderForm(false)};
+  const names={llm:'对话模型',asr:'语音识别',tts:'语音合成'};
+  el('activePicks').replaceChildren();
+  for(const kind of ['llm','asr','tts']){
+    const wrap=document.createElement('div'),label=document.createElement('label'),select=document.createElement('select'),button=document.createElement('button');
+    select.id='pick-'+kind;label.htmlFor=select.id;label.textContent=names[kind];button.id='use-'+kind;button.type='button';button.className='light';button.textContent='应用到通话';
+    select.add(new Option('内置：'+providers.fallback[kind],''));
+    for(const profile of providers.profiles.filter(item=>item.kind===kind))select.add(new Option(profile.name,profile.id));
+    select.value=providers.profiles.some(item=>item.id===providers.active[kind])?providers.active[kind]:'';
+    select.onchange=providerControls;
+    button.onclick=handle(()=>providerAction(async()=>{
+      const id=select.value||null;
+      providers=await api('providers/active/'+kind,'PUT',{revision:providers.revision,id});
+      renderProviders();await loadCurrentView();el('msg').textContent=id?'已切换，之后的新通话使用所选供应商':'已切回内置：'+providers.fallback[kind];
+    }));
+    label.append(select);wrap.append(label,button);el('activePicks').append(wrap);
+  }
+  el('providerList').replaceChildren();
+  for(const profile of providers.profiles){
+    const button=document.createElement('button'),spec=providers.fields[profile.driver];
+    const mark=profile.config.VOLC_TTS_SPEAKER||profile.config.XFYUN_TTS_VCN||profile.config.DEEPSEEK_MODEL||profile.config.VOLC_ASR_RESOURCE_ID||'';
+    button.type='button';button.className='light';button.textContent=profile.name+' · '+(spec?.label||profile.driver)+(mark?' · '+mark:'');
+    button.onclick=()=>{providerEditing=profile.id;renderProviderForm(true)};
+    el('providerList').append(button);
+  }
+  const create=document.createElement('button');create.type='button';create.className='light';create.textContent='新增供应商';
+  create.onclick=()=>{providerEditing=null;renderProviderForm(true)};el('providerList').append(create);
+  const parts=['llm','asr','tts'].map(kind=>{
+    const id=providers.active[kind],profile=providers.profiles.find(item=>item.id===id);
+    if(!id)return '内置 '+providers.fallback[kind];
+    if(!profile)return '已选配置不在列表中';
+    const mark=profile.config.VOLC_TTS_SPEAKER||profile.config.XFYUN_TTS_VCN||profile.config.DEEPSEEK_MODEL||'';
+    return (providers.fields[profile.driver]?.label||profile.driver)+'「'+profile.name+'」'+(mark?' '+mark:'');
+  });
+  el('providerLive').textContent='后台已选择　'+parts.join(' · ');
+  showProviderRevision();
+  renderProviderForm(!providerEditing);cloudVoice();providerControls();observedSections();
+}
+async function providerAction(fn){providerBusy=true;providerControls();try{await fn()}finally{providerBusy=false;providerControls()}}
+async function readProviders(){
+  try{providers=await api('providers');providerEditing=null;renderProviders()}
+  catch(error){providers=null;showProviderRevision();el('providerLive').textContent=error.message;el('voiceCloud').textContent='供应商状态暂时无法读取';throw error}
+}
+el('saveProvider').onclick=handle(()=>providerAction(async()=>{
+  const spec=providers.fields[el('providerDriver').value],config={},secrets={};
+  for(const field of spec.config)config[field.key]=el('f-'+field.key).value;
+  for(const field of spec.secrets){const value=el('s-'+field.key).value;if(value)secrets[field.key]=value}
+  const body={revision:providers.revision,kind:spec.kind,driver:el('providerDriver').value,name:el('providerName').value,config,secrets};
+  providers=await api(providerEditing?'providers/'+encodeURIComponent(providerEditing):'providers',providerEditing?'PUT':'POST',body);
+  providerEditing=null;renderProviders();await loadCurrentView();el('msg').textContent='供应商已保存。密钥不会回显。';
+}));
+el('reloadProviders').onclick=handle(()=>providerAction(async()=>{await readProviders();await loadCurrentView();}));
+function epochToMs(ts){return ts>1e12?ts:ts*1000}
+function fmtEpoch(ts){return ts&&ts>0?new Date(epochToMs(ts)).toLocaleString('zh-CN',{hour12:false}):'—'}
+function fmtRel(ts){
+  if(!ts||ts<=0)return '';
+  const sec=Math.floor((Date.now()-epochToMs(ts))/1000);
+  if(sec<15)return '刚刚';
+  if(sec<60)return sec+' 秒前';
+  if(sec<3600)return Math.floor(sec/60)+' 分钟前';
+  if(sec<86400)return Math.floor(sec/3600)+' 小时前';
+  return Math.floor(sec/86400)+' 天前';
+}
+function fmtPhase(phase,hasRealtime){
+  if(!phase)return hasRealtime?'未上报':'尚无实时状态';
+  const label=PHASE_LABELS[phase];
+  return label?label+'（'+phase+'）':phase;
+}
+function fmtAction(action){return ACTION_LABELS[action]||action}
+function makePill(text,kind){
+  const span=document.createElement('span');
+  span.className='pill '+kind;
+  span.textContent=text;
+  return span;
+}
+function makeSwatch(color){
+  const span=document.createElement('span');
+  span.className='swatch';
+  if(color&&HEX_COLOR.test(color))span.style.backgroundColor=color;
+  return span;
+}
+function colorSyncInfo(d){
+  const hasRev=d.revision!==null&&d.appliedRevision!==null;
+  if(!d.lastSeen){
+    if(hasRev&&d.appliedRevision<d.revision)return {kind:'wait',badge:'待手机确认',detail:'后台已写入选色修订 #'+d.revision+'，设备尚无实时状态（待安装新版本或联网上报）'};
+    return {kind:'idle',badge:'尚无实时状态',detail:'当前仅来自旧诊断记录或设备尚未上线，尚无手机端实时回执'};
+  }
+  if(hasRev&&d.appliedRevision<d.revision){
+    return {kind:'wait',badge:'待手机确认',detail:'后台目标修订 #'+d.revision+'（'+(d.accent||'—')+'），手机当前已应用 #'+d.appliedRevision+'，等待手机确认执行'};
+  }
+  if(hasRev&&d.revision>0){
+    return {kind:'ok',badge:'手机已确认执行',detail:'手机已应用选色 '+(d.accent||'—')+'（修订 #'+d.appliedRevision+'/'+d.revision+'）'};
+  }
+  if(hasRev){
+    return {kind:'ok',badge:'已同步',detail:'当前选色 '+(d.accent||'未设置')+'（修订 #'+d.appliedRevision+'/'+d.revision+'，尚无新修改）'};
+  }
+  return {kind:'idle',badge:'待上报修订',detail:'当前选色 '+(d.accent||'未上报')};
+}
+function commandSyncInfo(d){
+  const cmd=d.command;
+  if(!cmd)return {kind:'idle',badge:'无待执行指令',detail:'当前没有未确认或最近下发的远控指令'};
+  const title=fmtAction(cmd.action)+(cmd.id?' · #'+cmd.id:'');
+  if(cmd.status==='acked'){
+    return {kind:'ok',badge:'手机已确认执行',detail:title+' · 下发 '+fmtEpoch(cmd.createdAt)+' · 确认 '+fmtEpoch(cmd.ackedAt)};
+  }
+  return {kind:'wait',badge:'待手机确认',detail:title+' · 下发 '+fmtEpoch(cmd.createdAt)+' · 等待手机执行并回传确认'};
+}
+function currentDevice(){return deviceList?.find(d=>d.device===selectedDevice)||null}
+function syncColorInputs(d,force){
+  const hasDraft=Object.hasOwn(deviceColorDrafts,d.device);
+  const focused=document.activeElement===el('devAccentPicker')||document.activeElement===el('devAccentHex');
+  if(force||(!hasDraft&&!focused)){
+    const val=hasDraft?deviceColorDrafts[d.device]:(d.accent||'#5245A8');
+    el('devAccentHex').value=val;
+    if(HEX_COLOR.test(val))el('devAccentPicker').value=val.toLowerCase();
+  }
+  updateDeviceControls(d);
+}
+function updateDeviceControls(d){
+  const target=d||currentDevice();
+  el('reloadDevices').disabled=deviceBusy||devicesRefreshing;
+  if(!target)return;
+  const raw=el('devAccentHex').value.trim();
+  const valid=HEX_COLOR.test(raw);
+  const normalized=valid?raw.toUpperCase():'';
+  const hasDraft=Object.hasOwn(deviceColorDrafts,target.device);
+  const sameServer=valid&&Boolean(target.accent)&&normalized===target.accent.toUpperCase();
+  el('devSaveColor').disabled=deviceBusy||!valid||(sameServer&&!hasDraft);
+  el('devResetColor').hidden=!hasDraft;
+  el('devResetColor').disabled=deviceBusy;
+  el('devSyncLogs').disabled=deviceBusy;
+  el('devCheckUpdate').disabled=deviceBusy;
+  if(!valid)el('devColorHint').textContent='请输入 6 位十六进制颜色，例如 #5245A8。';
+  else if(hasDraft)el('devColorHint').textContent='编辑中（未下发）：定时刷新会保留当前选色，不会覆盖。';
+  else el('devColorHint').textContent=colorSyncInfo(target).detail;
+}
+function addFact(container,label,valueNodeOrText){
+  const card=document.createElement('div');card.className='dev-fact';
+  const title=document.createElement('small');title.textContent=label;
+  const val=document.createElement('div');val.className='dev-val';
+  if(typeof valueNodeOrText==='string')val.textContent=valueNodeOrText;
+  else val.append(...(Array.isArray(valueNodeOrText)?valueNodeOrText:[valueNodeOrText]));
+  card.append(title,val);container.append(card);
+}
+function renderDeviceDetail(d,forceColor){
+  el('deviceDetail').hidden=!d;
+  if(!d)return;
+  const hasRealtime=d.lastSeen>0;
+  const cInfo=colorSyncInfo(d),cmdInfo=commandSyncInfo(d);
+  el('devConfirmBox').replaceChildren();
+  for(const row of [{label:'选色配置执行确认',info:cInfo},{label:'远控指令执行确认',info:cmdInfo}]){
+    const box=document.createElement('div');box.className='dev-confirm-row '+row.info.kind;
+    const top=document.createElement('div');top.className='dev-confirm-top';
+    const name=document.createElement('strong');name.textContent=row.label;
+    top.append(name,makePill(row.info.badge,row.info.kind));
+    const desc=document.createElement('small');desc.textContent=row.info.detail;
+    box.append(top,desc);el('devConfirmBox').append(box);
+  }
+  el('devFacts').replaceChildren();
+  addFact(el('devFacts'),'设备标识',d.device);
+  addFact(el('devFacts'),'App 版本',d.versionCode!==null&&d.versionCode!==''?'versionCode '+d.versionCode:'未知（旧诊断记录）');
+  addFact(el('devFacts'),'最近在线 / 最后上报',hasRealtime?fmtEpoch(d.lastSeen)+'（'+fmtRel(d.lastSeen)+'）':'尚无实时状态（可能未安装新版本）');
+  if(releaseComparison(d))addFact(el('devFacts'),'发布通道版本',releaseComparison(d));
+  addFact(el('devFacts'),'最新通话阶段',fmtPhase(d.phase,hasRealtime));
+  addFact(el('devFacts'),'静音状态',d.muted===true?'已静音':d.muted===false?'未静音':hasRealtime?'未上报':'尚无实时状态');
+  const accentNodes=[];
+  if(d.accent)accentNodes.push(makeSwatch(d.accent));
+  const revText=d.revision!==null||d.appliedRevision!==null?' · 修订 '+(d.appliedRevision??'—')+'/'+(d.revision??'—'):'';
+  accentNodes.push(document.createTextNode((d.accent||'未设置')+revText));
+  addFact(el('devFacts'),'当前选色与修订',accentNodes);
+  el('devCommandBox').replaceChildren();
+  if(!d.command){
+    el('devCommandBox').textContent='当前暂无下发指令。点击上方按钮后可跟踪手机确认状态。';
+  }else{
+    const top=document.createElement('div');top.className='dev-confirm-top';
+    const title=document.createElement('strong');title.textContent=fmtAction(d.command.action)+(d.command.id?'（#'+d.command.id+'）':'');
+    top.append(title,makePill(d.command.status==='acked'?'已确认':'未确认',d.command.status==='acked'?'ok':'wait'));
+    const meta=document.createElement('small');
+    meta.textContent='下发时间：'+fmtEpoch(d.command.createdAt)+' · 手机确认：'+(d.command.status==='acked'?fmtEpoch(d.command.ackedAt):'等待手机确认');
+    el('devCommandBox').append(top,meta);
+  }
+  el('devEvents').replaceChildren();
+  const events=[...(d.events||[])].sort((a,b)=>(b.ts||0)-(a.ts||0));
+  if(!events.length){
+    const li=document.createElement('li');li.className='subtle';li.textContent='暂无技术事件记录';el('devEvents').append(li);
+  }else{
+    for(const ev of events){
+      const li=document.createElement('li');
+      const kind=document.createElement('span');kind.className='dev-ev-kind';kind.textContent=ev.kind;
+      const ts=document.createElement('span');ts.className='dev-ev-ts';
+      ts.textContent=ev.ts>0?fmtEpoch(ev.ts)+'（'+fmtRel(ev.ts)+'）':'时间未知';
+      li.append(kind,ts);el('devEvents').append(li);
+    }
+  }
+  if(currentView==="devices"&&el("deviceHistory").open&&diagnosticsDevice!==d.device)readDeviceDiagnostics();
+  syncColorInputs(d,forceColor);
+}
+function renderDevices(forceColor){
+  el('deviceList').replaceChildren();
+  if(!deviceList){el('deviceDetail').hidden=true;updateDeviceControls(null);return}
+  if(!deviceList.length){
+    selectedDevice=null;
+    el('deviceSummary').textContent='暂未发现手机设备 · 最近读取 '+new Date(deviceLastRead||Date.now()).toLocaleTimeString('zh-CN',{hour12:false});
+    el('deviceDetail').hidden=true;updateDeviceControls(null);return;
+  }
+  if(!selectedDevice||!deviceList.some(d=>d.device===selectedDevice)){
+    selectedDevice=deviceList[0].device;
+    forceColor=true;
+  }
+  const pendingCount=deviceList.filter(d=>{
+    const colorPending=d.revision!==null&&d.appliedRevision!==null&&d.appliedRevision<d.revision;
+    const cmdPending=Boolean(d.command&&d.command.status!=='acked');
+    return colorPending||cmdPending;
+  }).length;
+  el('deviceSummary').textContent='已发现 '+deviceList.length+' 台设备'+(pendingCount?' · '+pendingCount+' 台有待手机确认项':' · 当前无待确认操作')+' · 读取 '+new Date(deviceLastRead||Date.now()).toLocaleTimeString('zh-CN',{hour12:false});
+  for(const d of deviceList){
+    const btn=document.createElement('button');btn.type='button';btn.className='dev-item';
+    btn.setAttribute('aria-pressed',String(d.device===selectedDevice));
+    const head=document.createElement('div');head.className='dev-head';
+    if(d.accent)head.append(makeSwatch(d.accent));
+    const title=document.createElement('span');title.textContent=d.device;head.append(title);
+    const hasPending=(d.revision!==null&&d.appliedRevision!==null&&d.appliedRevision<d.revision)||Boolean(d.command&&d.command.status!=='acked');
+    if(!d.lastSeen)head.append(makePill('尚无实时状态','idle'));
+    else if(hasPending)head.append(makePill('待手机确认','wait'));
+    else head.append(makePill('已确认同步','ok'));
+    const sub=document.createElement('small');
+    const ver=d.versionCode!==null&&d.versionCode!==''?'vCode '+d.versionCode:'旧诊断记录';
+    const seen=d.lastSeen>0?'上报 '+fmtRel(d.lastSeen):'尚无实时上报';
+    sub.textContent=ver+' · '+seen;
+    btn.append(head,sub);
+    btn.onclick=()=>{selectedDevice=d.device;renderDevices(true)};
+    el('deviceList').append(btn);
+  }
+  renderDeviceDetail(currentDevice(),forceColor);
+}
+async function readDevices(opts={}){
+  if(devicesRefreshing&&!opts.force)return;
+  const seq=++deviceFetchSeq;
+  devicesRefreshing=true;updateDeviceControls();
+  try{
+    const data=await api('devices');
+    if(seq!==deviceFetchSeq)return;
+    deviceList=Array.isArray(data.devices)?data.devices:[];
+    deviceLastRead=Date.now();
+    renderDevices(Boolean(opts.forceColor));observedSections();
+  }catch(err){
+    if(seq!==deviceFetchSeq)return;
+    if(err.message==='请登录')throw err;
+    el('deviceSummary').textContent=err.message||'暂时无法读取手机设备';
+    if(!opts.silent)throw err;
+  }finally{if(seq===deviceFetchSeq){devicesRefreshing=false;updateDeviceControls()}}
+}
+async function deviceAction(fn){deviceBusy=true;updateDeviceControls();try{await fn()}finally{deviceBusy=false;updateDeviceControls()}}
+el('devAccentPicker').oninput=()=>{
+  const d=currentDevice();if(!d)return;
+  const val=el('devAccentPicker').value.toUpperCase();
+  el('devAccentHex').value=val;
+  deviceColorDrafts[d.device]=val;
+  updateDeviceControls(d);
+};
+el('devAccentHex').oninput=()=>{
+  const d=currentDevice();if(!d)return;
+  const val=el('devAccentHex').value.trim();
+  deviceColorDrafts[d.device]=val;
+  if(HEX_COLOR.test(val))el('devAccentPicker').value=val.toLowerCase();
+  updateDeviceControls(d);
+};
+el('devResetColor').onclick=()=>{
+  const d=currentDevice();if(!d)return;
+  delete deviceColorDrafts[d.device];
+  syncColorInputs(d,true);
+};
+el('devSaveColor').onclick=handle(()=>deviceAction(async()=>{
+  const d=currentDevice();if(!d)throw Error('请先选择手机设备');
+  const raw=el('devAccentHex').value.trim();
+  if(!HEX_COLOR.test(raw))throw Error('颜色须为 #RRGGBB 格式');
+  const accent=raw.toUpperCase();
+  await api('devices/'+encodeURIComponent(d.device)+'/color','POST',{accent});
+  if((deviceColorDrafts[d.device]||'').trim().toUpperCase()===accent)delete deviceColorDrafts[d.device];
+  await readDevices({force:true,forceColor:true});
+  el('msg').textContent='颜色已下发，请查看手机确认状态';
+}));
+async function triggerDeviceCommand(action,label){
+  const d=currentDevice();if(!d)throw Error('请先选择手机设备');
+  await api('devices/'+encodeURIComponent(d.device)+'/command','POST',{action});
+  await readDevices({force:true});
+  el('msg').textContent='已下发「'+label+'」指令，等待手机确认执行';
+}
+el('devSyncLogs').onclick=handle(()=>deviceAction(()=>triggerDeviceCommand('sync_logs','回传日志')));
+el('devCheckUpdate').onclick=handle(()=>deviceAction(()=>triggerDeviceCommand('check_update','检查更新')));
+el('reloadDevices').onclick=handle(()=>readDevices({force:true}));
+el('apply').onclick=handle(()=>voiceAction(async()=>{
+  const id=el('voiceChoice').value;
+  try{await api('voices/active','PUT',{id,previous:catalog.active});await readVoices(id);
+    if(catalog?.active!==id)throw Error('未取得当前音色，请重读');el('msg').textContent='合成服务已确认使用所选音色'}
+  catch(err){await readVoices(id);throw err}
+}));
+function words(){return el('words').value.split('\n').map(s=>s.trim()).filter(Boolean)}
+function showDiff(){
+  const before=settings.drafts[editingKind]?.words||[],after=words();
+  const added=after.filter(w=>!before.includes(w)),removed=before.filter(w=>!after.includes(w));
+  el('diff').textContent=[added.length?'新增　'+added.join('、'):'',removed.length?'移除　'+removed.join('、'):''].filter(Boolean).join('\n');
+}
+function showDraft(){
+  const d=settings.drafts[editingKind];el('words').value=edits[editingKind]??(d?.words||[]).join('\n');
+  el('edited').textContent=d?'已写入后台 · '+new Date(d.created_at).toLocaleString():'尚无已保存草稿';showDiff();
+}
+el('words').oninput=()=>{edits[editingKind]=el('words').value;showDiff()};
+el('kind').onchange=()=>{editingKind=el('kind').value;showDraft()};
+el('saveWords').onclick=handle(async()=>{
+  const kind=editingKind,raw=el('words').value;
+  const saved=await api('drafts/'+kind,'PUT',{words:words(),previous:settings.drafts[kind]?.id??null});
+  settings.drafts[kind]=saved;if(edits[kind]===raw)delete edits[kind];if(editingKind===kind)showDraft();
+  el('msg').textContent='热词草稿已保存';window.refreshPrivateWords?.();
+});
+el('saveProbs').onclick=handle(async()=>{
+  const probabilities={};for(const k of Object.keys(settings.probabilities)){const v=el('p-'+k).valueAsNumber;
+    if(!Number.isFinite(v)||v<0||v>100)throw Error('请填写 0 到 100 的数字');probabilities[k]=v/100}
+  await api('probabilities','PUT',{probabilities});el('msg').textContent='衔接短语概率草稿已保存';
+});
+let testSequence=0;
+function setTestBusy(busy){
+  for(const id of ['ask','resetTest','question'])el(id).disabled=busy;
+}
+el('diagnose').onsubmit=handle(async()=>{
+  const question=el('question').value.trim();
+  if(!question||el('ask').disabled)return;
+  const seq=++testSequence;setTestBusy(true);el('testStatus').textContent='小可正在回答…';
+  try{
+    const r=await api('diagnostics/chat','POST',{question});
+    if(seq!==testSequence)return;
+    const turn=node('article',null,'record');
+    turn.append(node('h4',question),node('p',r.text));
+    if(r.tool)turn.append(node('small','调用工具　'+labelFor(toolActivityNames,r.tool)));
+    if(Array.isArray(r.sources)&&r.sources.length){
+      const links=node('ul');
+      for(const src of r.sources){
+        if(!/^https?:\/\//i.test(src.url))continue;
+        const li=node('li'),link=node('a',src.title||src.url);link.href=src.url;link.target='_blank';link.rel='noopener noreferrer';li.append(link);links.append(li);
+      }
+      turn.append(links);
+    }
+    const turns=el('testTurns');turns.append(turn);if(turns.children.length>20)turns.firstElementChild.remove();
+    el('question').value='';el('testStatus').textContent='已回复，可以继续追问。';
+  }catch(err){if(seq===testSequence)el('testStatus').textContent=err.message;}
+  finally{if(seq===testSequence)setTestBusy(false);}
+});
+el('resetTest').onclick=handle(async()=>{
+  if(el('resetTest').disabled)return;
+  const seq=++testSequence;setTestBusy(true);
+  try{
+    await api('diagnostics/reset','POST',{});
+    if(seq!==testSequence)return;
+    el('testTurns').replaceChildren();el('question').value='';el('testStatus').textContent='新试问已开始。';
+  }catch(err){if(seq===testSequence)el('testStatus').textContent=err.message;}
+  finally{if(seq===testSequence)setTestBusy(false);}
+});
+async function load(){
+  settings=await api('settings');
+  const params=new URLSearchParams(location.search);
+  if(params.get('next')==='workbench'){
+    const next=new URL('/workbench',location.origin);
+    for(const key of ['room','reply','module']){
+      const value=params.get(key);
+      if(value && /^[A-Za-z0-9_-]{1,128}$/.test(value))next.searchParams.set(key,value);
+    }
+    location.replace(next.href);return;
+  }
+  showOwner(true);status(settings);showDraft();openView('overview');
+  el('probs').replaceChildren();for(const [k,name] of Object.entries({default:'默认',chatty:'健谈',quiet:'安静',funny:'幽默'})){
+    const label=document.createElement('label');label.textContent=name+'（%）';const input=document.createElement('input');
+    input.type='number';input.min=0;input.max=100;input.step='any';input.id='p-'+k;input.value=+(100*settings.probabilities[k]).toFixed(4);label.append(input);el('probs').append(label)}
+  clearInterval(interval);interval=setInterval(()=>{if(!document.hidden){refresh().catch(()=>{});readDevices({silent:true}).catch(()=>{})}},5000);await readVoices();
+  try{await readProviders()}catch(error){if(error.message==='请登录')throw error;el('msg').textContent=error.message}
+  readDevices({silent:true}).catch(()=>{});
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!el('panel').hidden){refresh().catch(()=>{});readDevices({silent:true}).catch(()=>{})}});
+el('refresh').onclick=handle(async()=>{await Promise.all([refresh(),readDevices({silent:true})]);if(currentView==='overview'||currentView==='operations')await loadCurrentView();});
+el('signin').onsubmit=handle(async()=>{await api('login','POST',{password:el('pass').value});el('pass').value='';await load()});
+el('logout').onclick=handle(async()=>{await api('logout','POST');location.reload()});
+const styles={default:'默认',quiet:'安静',chatty:'健谈',funny:'幽默'};
+const toolNames={search:'联网搜索',weather:'天气查询',clock:'日期与时间'};
+const moduleNames={relation:'关系状态',style:'说话风格',trait:'人格特质',insight:'洞察',narrative:'叙事',concern:'关怀',profile:'个人画像',filler:'衔接语',local_audio:'本地音频'};
+const stateNames={answered:'有来源的回答',no_evidence:'缺少证据',failed:'失败',cancelled:'已取消',expired:'已过期',pending:'待执行',queued:'排队中',running:'执行中',succeeded:'已完成',completed:'已完成',error:'执行错误',verified:'已验证',ready:'已读取',unavailable:'暂时无法读取',unreported:'尚无回执',online:'在线',ok:'在线'};
+let currentView='overview', viewSequence=0, savedBrain=null, latestOps=null;
+const pageSize=20, offsets={memories:0,growth:0,search:0,history:0};
+const listIds={memories:['memoryRows','memoryPager'],growth:['growthRows','growthPager'],search:['searchRows','searchPager'],history:['historyRows','historyPager']};
+const hasValue=v=>v!==null&&v!==undefined&&v!=='';
+function labelFor(labels,v){return hasValue(v)?(Object.hasOwn(labels,v)?labels[v]:String(v)):'未上报'}
+function displayValue(v){
+  if (!hasValue(v))return '未上报';
+  if (typeof v==='boolean')return v?'是':'否';
+  if (typeof v==='object')return JSON.stringify(v);
+  return String(v);
+}
+function dateLabel(value){
+  if(!hasValue(value))return '未上报';
+  const d=new Date(typeof value==='number'?epochToMs(value):value);
+  return Number.isFinite(d.getTime())?d.toLocaleString('zh-CN',{hour12:false}):'未上报';
+}
+function node(tag,text,klass){
+  const n=document.createElement(tag);
+  if(hasValue(text))n.textContent=String(text);
+  if(klass)n.className=klass;
+  return n;
+}
+function empty(id,text){el(id).replaceChildren(node('p',text,'empty'))}
+function facts(id,rows){
+  el(id).replaceChildren(...rows.map(([key,value])=>{
+    const line=node('div',null,'fact-line');line.append(node('span',key),node('span',displayValue(value)));return line;
+  }));
+}
+function metrics(id,rows){
+  el(id).replaceChildren(...rows.map(([key,value])=>{
+    const cell=node('div',null,'metric');cell.append(node('small',key),node('strong',displayValue(value)));return cell;
+  }));
+}
+function actionButton(text,fn,danger=false){
+  const b=node('button',text,danger?'light danger-link':'light');b.type='button';
+  b.onclick=handle(async()=>{b.disabled=true;try{await fn()}finally{b.disabled=false}});
+  return b;
+}
+function observedSections(){
+  if(currentView!=='overview')return;
+  if(providers) {
+    const rows=['llm','asr','tts'].map((k,i)=>{
+      const id=providers.active[k],value=id?providers.profiles.find(row=>row.id===id)?.name:providers.fallback[k];
+      return [['对话模型','语音识别','语音合成'][i],value||'未能匹配当前选项'];
+    });
+    facts('overviewProviders',rows);
+  }else empty('overviewProviders','暂未读取到供应商选择。');
+  if(!deviceList)empty('overviewDevices', '设备状态暂未取得。');
+  else if(!deviceList.length)empty('overviewDevices','暂无已上报的手机。');
+  else facts('overviewDevices',deviceList.map(d=>[d.device,[fmtPhase(d.phase,Boolean(d.lastSeen)),d.lastSeen?'上报于 '+fmtEpoch(d.lastSeen):'暂无实时上报',releaseComparison(d)].filter(Boolean).join(' · ')]));
+}
+function releaseComparison(d){
+  if(!latestOps?.ota||latestOps.ota.state!=='ready'||!Number.isSafeInteger(latestOps.ota.versionCode)||!d.versionCode)return '';
+  const code=Number(d.versionCode);if(!Number.isSafeInteger(code))return '';
+  return code===latestOps.ota.versionCode?'与发布版本一致':code<latestOps.ota.versionCode?'有新版 '+latestOps.ota.versionName:'设备版本高于发布通道';
+}
+function overviewBrain(s){
+  metrics('overviewSummary',[['长期记忆条目',s.memoryCount],['成长事件',s.growthCount],['长期风格',labelFor(styles,s.style)],['搜索任务',s.searchStats?.total]]);
+}
+function showProviderRevision(){
+  const saved=providers?.revision,live=latestOps?.brain?.revision;
+  const received=latestOps?.brain?.state==='ready'&&Number.isSafeInteger(live);
+  const same=Number.isSafeInteger(saved)&&received&&saved===live;
+  const info=Number.isSafeInteger(saved)?'后台修订 '+saved:'后台修订未读取';
+  const checked=received?'大脑读取 '+live:'大脑读取修订未知';
+  const note=same?'大脑已读到该修订':received&&Number.isSafeInteger(saved)?'读取修订有差异，请重读核对':'尚未确认同步';
+  el('providerRevision').textContent=info+' · '+checked+' · '+note+(latestOps?.sampledAt?'（采样 '+dateLabel(latestOps.sampledAt)+'）':'');
+}
+function renderOperations(s){
+  latestOps=s;showProviderRevision();
+  const brain=s.brain||{},speech=s.speech||{},ota=s.ota||{},backup=s.backup||{};
+  if(currentView==='overview'){
+    facts('overviewRuntime',[['本地语音',labelFor(stateNames,speech.state)],['最新 Android 版',ota.state==='ready'?ota.versionName:labelFor(stateNames,ota.state)],['最近备份校验',backup.state==='verified'?dateLabel(backup.verifiedAt):labelFor(stateNames,backup.state)]]);
+    observedSections();return;
+  }
+  if(currentView!=='operations')return;
+  el('opsTime').textContent='采样时间　'+dateLabel(s.sampledAt);
+  facts('opsBrain',[['读取状态',labelFor(stateNames,brain.state)],['构建版本',brain.build],['供应商配置状态',brain.providerState],['读取的配置修订',brain.revision],['对话模型',brain.llmModel],['模型驱动 / 配置', [brain.activeLlm,brain.llmProfile].filter(hasValue).join(' / ')],['识别驱动 / 配置',[brain.activeAsr,brain.asrProfile].filter(hasValue).join(' / ')],['合成驱动 / 配置',[brain.activeTts,brain.ttsProfile].filter(hasValue).join(' / ')]]);
+  facts('opsSpeech',[['读取状态',labelFor(stateNames,speech.state)],['识别模型',speech.asrModel],['合成模型',speech.ttsModel],['本地音色',speech.voice],['输出采样率',Number.isFinite(speech.outputRate)?speech.outputRate+' Hz':null],['原生采样率',Number.isFinite(speech.nativeRate)?speech.nativeRate+' Hz':null]]);
+  facts('opsOta',[['更新清单',labelFor(stateNames,ota.state)],['发布版本',ota.versionName],['版本号',ota.versionCode],['发布时间',dateLabel(ota.publishedAt)],['安装包大小',Number.isFinite(ota.size)?ota.size.toLocaleString()+' 字节':null],['SHA-256',ota.sha256],['版本说明',ota.notes]]);
+  if(ota.state==='ready'&&typeof ota.url==='string'){
+    const u=new URL(ota.url,location.origin);
+    if(u.protocol==='https:'&&u.origin==='https://pa.hahaxiong.cc:8666'&&/^\/mobile\/night\/xiaoke-night-[0-9]+\.apk$/.test(u.pathname)){
+      const a=node('a','下载此版本 APK','action');a.href=u.href;el('opsOta').append(a);
+    }
+  }
+  facts('opsBackup',[['最近成功备份',labelFor(stateNames,backup.state)],['备份采集时间',dateLabel(backup.capturedAt)],['恢复核验时间',dateLabel(backup.verifiedAt)],['已校验数据库',backup.databaseCount],['归档大小',Number.isFinite(backup.archiveBytes)?backup.archiveBytes.toLocaleString()+' 字节':null]]);
+}
+function applyBrainControls(s){
+  savedBrain=s;
+  if(currentView==='overview'){overviewBrain(s);return;}
+  if(currentView==='growth'){
+    const combo=el('styleChoice');combo.replaceChildren(...Object.entries(styles).map(([id,name])=>new Option(name,id)));
+    combo.value=s.style;combo.disabled=!combo.value;el('saveStyle').disabled=true;
+    const rel=s.relationship;
+    if(rel)facts('relationFacts',[['关系阶段',rel.tier],['相识天数',rel.daysKnown],['互动会话数',rel.sessionCount],['重逢感（0–1）',Number.isFinite(rel.miss)?Number(rel.miss.toFixed(2)):null],['相处气氛（0–1）',Number.isFinite(rel.mood)?Number(rel.mood.toFixed(2)):'暂无足够样本']]);
+    else empty('relationFacts','还没有足够的互动记录。');
+    el('traitList').replaceChildren();
+    for(const tr of s.traits||[]){
+      const item=node('div',null,'trait');item.append(node('strong',tr.label||tr.key));
+      if(Number.isFinite(tr.value)&&tr.value>=0&&tr.value<=1){
+        const bar=document.createElement('progress');bar.max=1;bar.value=tr.value;bar.setAttribute('aria-label',tr.label||tr.key);item.append(bar);
+      }
+      item.append(node('small','当前 '+displayValue(tr.value)+' · 基线 '+displayValue(tr.baseline)));el('traitList').append(item);
+    }
+    if(!el('traitList').children.length)empty('traitList','尚无特质采样。');
+  }
+  if(currentView==='tools'){
+    const toggles=el('toolSwitches');toggles.replaceChildren();el('saveTools').disabled=true;
+    for(const [key,title] of Object.entries(toolNames)){
+      const label=node('label',null,'choice-line'), input=document.createElement('input');
+      input.type='checkbox';input.dataset.tool=key;input.checked=s.tools?.[key]===true;input.disabled=typeof s.tools?.[key]!=='boolean';
+      input.onchange=()=>{el('saveTools').disabled=![...toggles.querySelectorAll('input')].some(n=>!n.disabled&&n.checked!==s.tools[n.dataset.tool]);};
+      label.append(input,document.createTextNode(title));toggles.append(label);
+    }
+    const st=s.searchStats||{};metrics('queryStats',[['现存任务',st.total],['有依据的回答',st.answered],['缺少依据',st.noEvidence],['失败',st.failed]]);
+  }
+}
+const kinds={name:'称呼',fact:'事实',preference:'偏好',interest:'兴趣',like:'喜好',dislike:'不喜欢',profile:'画像',nickname:'称呼',memory:'记忆',promise:'约定','assistant-promise':'小可的约定',event:'事件',emotion:'情绪',relation:'关系',concern:'关心事项',rule:'长期规则'};
+const states={verified:'已确认',pending:'待核验',conflict:'疑似冲突',inactive:'已失效'};
+let memorySection='library', memoryState='verified', memoryPick=null, memoryJump=null, turnJump=null, detailSequence=0, extractStart=0, searchTimer;
+const libraryActive=seq=>seq===viewSequence&&currentView==='memories'&&!el('panel').hidden;
+function resetMemoryView(){
+  memoryPick=memoryJump=turnJump=null;memoryState='verified';offsets.memories=extractStart=0;++detailSequence;clearTimeout(searchTimer);
+  for(const id of ['memDetail','memCounters','extractService','extractRows','extractStats','extractChart','snapshotCompare','structuredFields','previewResults'])el(id).replaceChildren();
+  el('memoryMode').value='text';el('memoryMode').onchange();el('previewQuestion').value='';el('memorySearch').value='';el('memoryKind').replaceChildren(new Option('全部类别',''));
+  el('newMemoryBox').hidden=true;el('startMemory').setAttribute('aria-expanded','false');el('memWork').classList.remove('has-detail');
+}
+function memoryMode(to) {
+  memorySection=to;
+  const library=to==='library';
+  el('memoryTab').setAttribute('aria-pressed',String(library));el('extractTab').setAttribute('aria-pressed',String(to==='extract'));el('previewTab').setAttribute('aria-pressed',String(to==='preview'));
+  el('memoryLibrary').hidden=!library;el('memoryExtractions').hidden=to!=='extract';el('memoryPreview').hidden=to!=='preview';
+}
+function setPager(id,offset,total,count,step,go){
+  const box=el(id);box.replaceChildren();if(total<=step)return;
+  const prev=actionButton('上一页',()=>go(Math.max(0,offset-step))), next=actionButton('下一页',()=>go(offset+step));
+  prev.disabled=offset===0;next.disabled=offset+count>=total;
+  box.append(node('span',String(offset+1)+'–'+(offset+count)+' / '+total),prev,next);
+}
+function linkButton(label,fn){
+  const b=actionButton(label,fn);b.className='mem-link';return b;
+}
+function setPick(id,open){
+  memoryPick=id;el('memWork').classList.toggle('has-detail',Boolean(open));
+  for(const b of el('memoryRows').querySelectorAll('[data-memory]'))b.setAttribute('aria-pressed',String(b.dataset.memory===id));
+}
+function filtersChanged(){
+  memoryJump=null;setPick(null,false);offsets.memories=0;++detailSequence;
+  return loadCurrentView();
+}
+function showCounts(data){
+  el('memCounters').replaceChildren(...Object.entries(states).map(([key,name])=>{
+    const b=node('button');b.type='button';b.dataset.state=key;b.setAttribute('aria-pressed',String(memoryState===key));
+    const count=data?.[key==='conflict'?'conflicts':key];b.append(node('small',name),node('strong',Number.isSafeInteger(count)?count:'—'));
+    b.onclick=()=>{memoryState=key;filtersChanged();};return b;
+  }));
+}
+function memoryChoice(item){
+  const row=node('button',null,'mem-choice record');row.type='button';row.dataset.memory=item.id;
+  row.append(node('strong',item.proposed?.topic||item.topic||labelFor(kinds,item.kind)),node('span',labelFor(kinds,item.kind),'mem-label'),node('small',item.value));
+  row.setAttribute('aria-pressed',String(memoryPick===item.id));row.onclick=()=>{setPick(item.id,true);readMemoryDetail(item.id,viewSequence);};return row;
+}
+async function readMemoryList(seq){
+  const q=el('memorySearch').value.trim(),kind=el('memoryKind').value,start=offsets.memories;
+  const query=new URLSearchParams({state:memoryState,offset:String(start),limit:String(pageSize)});
+  if(q)query.set('q',q);if(kind)query.set('kind',kind);
+  el('memoryPager').replaceChildren();empty('memoryRows','读取记忆…');empty('memDetail','读入详情…');
+  try {
+    const data=await api('brain/memories?'+query);
+    if(!libraryActive(seq))return;
+    if(!Array.isArray(data.items)||!Number.isSafeInteger(data.total)||!data.counts||!Array.isArray(data.kinds))throw Error('记忆列表返回不完整');
+    if(!data.items.length&&start>=data.total&&start>0){offsets.memories=Math.max(0,Math.floor((data.total-1)/pageSize)*pageSize);return readMemoryList(seq);}
+    showCounts(data.counts);el('memoryKind').replaceChildren(new Option('全部类别',''),...[...new Set([...data.kinds,...(kind?[kind]:[])])].map(k=>new Option(labelFor(kinds,k),k)));el('memoryKind').value=kind;
+    el('memoryRows').replaceChildren(...data.items.map(memoryChoice));
+    const direct=memoryJump;memoryJump=null;
+    const picked=direct||data.items.find(i=>i.id===memoryPick)?.id||data.items[0]?.id;
+    if(!data.items.length)empty('memoryRows',q||kind?'没有匹配的条目。':'暂无'+states[memoryState]+'的记忆。');
+    setPager('memoryPager',start,data.total,data.items.length,pageSize,off=>{offsets.memories=off;setPick(null,false);return loadCurrentView();});
+    setPick(picked,!!picked&&(!!direct||el('memWork').classList.contains('has-detail')));
+    if(picked)await readMemoryDetail(picked,seq);else empty('memDetail','选择一条记忆查看原话、使用记录和操作。');
+  }catch(e){if(libraryActive(seq)){showCounts(null);empty('memoryRows',e.message);empty('memDetail','暂时无法加载详情。');}}
+}
+function fieldPair(form,labelText,field){
+  const label=node('label',labelText);label.append(field);form.append(label);field.setAttribute('aria-label',labelText);field.required=true;return field;
+}
+function structuredFields(container,kind,item={}){
+  container.replaceChildren();let topic=null;
+  if(kind!=='name'){
+    topic=fieldPair(container,'主题',node('input'));topic.maxLength=50;topic.value=item.topic||'';topic.placeholder=kind==='preference'?'例如，红茶':'例如，书签';
+  }
+  const value=fieldPair(container,kind==='name'?'希望怎么称呼你':'内容',node(kind==='preference'?'select':'input'));
+  if(kind==='preference')for(const x of ['喜欢','不喜欢'])value.add(new Option(x,x));else value.maxLength=50;
+  if(item.value&&(kind!=='preference'||['喜欢','不喜欢'].includes(item.value)))value.value=item.value;
+  return ()=>({kind,topic:kind==='name'?'称呼':topic.value.trim(),value:value.value.trim()});
+}
+function memoryForm(parent,item,approve){
+  const form=node('form',null,'mem-form');const fields=node('div',null,'mem-splitform');
+  let read;
+  if(approve){
+    const kind=fieldPair(form,'确认类型',node('select'));
+    const candidate=item.proposed||item;
+    for(const k of ['fact','preference','name'])kind.add(new Option(kinds[k],k));if(['fact','preference','name'].includes(candidate.kind))kind.value=candidate.kind;
+    if(item.conflict)kind.disabled=true;
+    const refresh=()=>{read=structuredFields(fields,kind.value,{...candidate,topic:candidate.topic==='待核验条目'?'':candidate.topic});if(item.conflict)fields.querySelector('input').readOnly=true;};kind.onchange=refresh;refresh();
+  }else{
+    const input=fieldPair(fields,'纠正后的内容',node(item.kind==='preference'?'select':'input'));
+    if(item.kind==='preference')for(const x of ['喜欢','不喜欢'])input.add(new Option(x,x));else input.maxLength=50;
+    input.value=item.value;read=()=>({value:input.value.trim()});
+  }
+  const actions=node('div',null,'actions'),save=node('button',approve?'保存并确认':'保存纠正');save.type='submit';
+  const editStatus=node('p',null,'mem-status');editStatus.setAttribute('role','status');
+  actions.append(save,actionButton('取消',async()=>{form.remove();parent.hidden=false;}));form.append(fields,actions,editStatus);
+  parent.hidden=true;parent.after(form);form.querySelector('input,select')?.focus();
+  form.onsubmit=handle(async()=>{
+    save.disabled=true;
+    try{
+      const route='brain/memories/'+encodeURIComponent(item.id);
+      await api(route+(approve?'/review':''),approve?'POST':'PUT',{expected:item.value,...(approve?{action:'approve',expectedPeer:item.conflict?.id??null}:{}),...read()});
+      el('msg').textContent=approve?'已确认并重新读取记忆。':'已保存纠正。';memoryState='verified';setPick(null,false);await loadCurrentView();
+    }catch(e){
+      editStatus.replaceChildren(node('span',e.message+'　'),linkButton('重新读取此条',()=>readMemoryDetail(item.id,viewSequence)));throw e;
+    }finally{save.disabled=false;}
+  });
+}
+function toTurn(session,id){
+  if(!session||!id)return;
+  turnJump={session,id};openView('activity');
+}
+async function readMemoryDetail(id,seq){
+  const n=++detailSequence;
+  try{
+    const data=await api('brain/memories/'+encodeURIComponent(id));
+    if(n!==detailSequence||!libraryActive(seq)||memorySection!=='library')return;
+    const item=data.item;if(!item)throw Error('缺少条目详情');
+    const panel=el('memDetail'),meta=node('div',null,'mem-meta'),badge=node('strong',labelFor(states,item.state),'mem-status');
+    badge.dataset.state=item.state;meta.append(badge,node('span',labelFor(kinds,item.kind),'mem-label'));
+    panel.replaceChildren(meta,node('h3',item.topic||labelFor(kinds,item.kind)),node('p',item.value),node('small','更新于 '+dateLabel(item.updatedAt)));
+    if(item.conflict){
+      const pair=node('div',null,'mem-form');pair.append(node('strong','同一主题出现不同偏好'),node('p','当前已确认　'+item.conflict.topic+' · '+item.conflict.value),node('p','本次待核验　'+(item.proposed?.value||item.value)),linkButton('查看原有条目',()=>toMemory(item.conflict.id)));panel.append(pair);
+    }
+    const actions=node('div',null,'actions');panel.append(actions);
+    if(item.editable)actions.append(actionButton('纠正',async()=>memoryForm(actions,item,false)));
+    if(item.canApprove)actions.append(actionButton(item.conflict?'采用或改写新值':'确认或改写',async()=>memoryForm(actions,item,true)));
+    async function change(op,label){
+      if(!window.confirm(label+'「'+(item.topic||item.value)+'」？'))return;
+      const route='brain/memories/'+encodeURIComponent(id);
+      await api(route+(op==='forget'?'':'/review'),op==='forget'?'DELETE':'POST',{expected:item.value,...(op==='forget'?{}:{action:op,expectedPeer:item.conflict?.id??null})});
+      el('msg').textContent='已'+label+'，已重新读取记忆。';setPick(null,false);await loadCurrentView();
+    }
+    if(item.canResolve)actions.append(actionButton('标记已兑现',()=>change('resolve','标记已兑现')));
+    if(item.state==='pending'&&item.manageable)actions.append(actionButton(item.conflict?'保留原值':'忽略该条',()=>change('ignore',item.conflict?'保留原值':'忽略'),true));
+    else if(item.manageable&&item.state!=='inactive')actions.append(actionButton('忘记',()=>change('forget','忘记'),true));
+    panel.append(node('h4','来源依据'));
+    if(data.sourceTurn){
+      panel.append(node('blockquote',data.sourceTurn.text),linkButton('查看来源通话',()=>toTurn(data.sourceTurn.session,data.sourceTurn.id)));
+    }else panel.append(node('blockquote',item.source||'历史记录未保留原话关联。'));
+    panel.append(node('h4','实际带入的回复'));
+    if(item.usageCount)panel.append(node('small','共 '+item.usageCount+' 次 · 最近 '+dateLabel(item.lastUsedAt)));
+    if(!Array.isArray(data.uses)||!data.uses.length)panel.append(node('p','暂无本版可回看的带入记录。','mem-help'));
+    else for(const use of data.uses)panel.append(linkButton(dateLabel(use.at)+' · 查看该轮',()=>toTurn(use.session,use.id)));
+    if(data.usageSince)panel.append(node('p','记录起于 '+dateLabel(data.usageSince),'mem-help'));
+  }catch(e){if(n===detailSequence&&libraryActive(seq))empty('memDetail',e.message);}
+}
+function toMemory(id){
+  memoryMode('library');memoryState='verified';memoryJump=id;offsets.memories=0;el('memorySearch').value='';el('memoryKind').value='';openView('memories');
+}
+function newBox(on){
+  el('newMemoryBox').hidden=!on;el('startMemory').setAttribute('aria-expanded',String(on));
+  if(on)el('memoryMode').focus();
+}
+let inputMemory=null;
+el('memoryMode').onchange=()=>{
+  const kind=el('memoryMode').value,free=kind==='text';
+  el('sentenceFields').hidden=!free;el('memoryText').required=free;el('structuredFields').hidden=free;el('structuredFields').replaceChildren();
+  inputMemory=free?null:structuredFields(el('structuredFields'),kind);
+};
+el('startMemory').onclick=()=>newBox(el('newMemoryBox').hidden);
+el('cancelAddMemory').onclick=()=>newBox(false);
+el('newMemory').onsubmit=handle(async()=>{
+  const submit=el('newMemory').querySelector('[type=submit]'),text=el('memoryText');submit.disabled=true;
+  try{
+    await api('brain/memories','POST',inputMemory?inputMemory():{text:text.value.trim()});
+    el('memoryMode').value='text';el('memoryMode').onchange();text.value='';newBox(false);memoryMode('library');
+    el('memorySearch').value='';el('memoryKind').value='';memoryState='verified';el('msg').textContent='已写入长期记忆。';await filtersChanged();
+  }finally{submit.disabled=false;}
+});
+el('memoryBack').onclick=()=>{el('memWork').classList.remove('has-detail');el('memoryRows').querySelector('[aria-pressed=true]')?.focus();};
+el('memorySearch').oninput=()=>{++viewSequence;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(currentView==='memories')filtersChanged();},180);};
+el('memoryKind').onchange=filtersChanged;
+el('memoryTab').onclick=()=>{memoryMode('library');loadCurrentView();};
+el('extractTab').onclick=()=>{memoryMode('extract');loadCurrentView();};
+el('previewTab').onclick=()=>{memoryMode('preview');loadCurrentView();};
+el('probeMemory').onsubmit=handle(async()=>{
+  const seq=viewSequence,b=el('probeMemory').querySelector('button');b.disabled=true;
+  try{
+    const data=await api('brain/memory-preview','POST',{text:el('previewQuestion').value.trim()});
+    if(!libraryActive(seq)||memorySection!=='preview')return;
+    if(!Array.isArray(data.items)||data.state!=='preview')throw Error('预览结果不完整');
+    el('previewResults').replaceChildren(...data.items.map(x=>{
+      const entry=node('article',null,'record');entry.append(node('h4',x.topic),node('p',x.value),node('small',x.reason));if(x.id)entry.append(linkButton('查看条目',()=>toMemory(x.id)));return entry;
+    }));
+    if(!data.items.length)empty('previewResults','没有匹配的长期记忆。');
+  }catch(e){if(libraryActive(seq))empty('previewResults',e.message);}finally{b.disabled=false;}
+});
+async function readExtractions(seq){
+  const start=extractStart;
+  el('extractRows').replaceChildren();el('extractService').replaceChildren();el('extractPager').replaceChildren();el('extractChart').replaceChildren();empty('extractStats','读取抽取流水…');
+  try{
+    const data=await api('brain/extractions?offset='+start+'&limit=12');
+    if(!libraryActive(seq)||memorySection!=='extract')return;
+    if(!data.summary||!Array.isArray(data.items))throw Error('抽取流水不完整。');
+    const s=data.summary,svc=data.service,service=el('extractService');
+    if(svc){
+      const provider=labelFor({deepseek:'DeepSeek',personal:'私人模型配置'},svc.provider);
+      service.append(node('p',provider+' · '+(svc.configured?'已配置':'缺少模型配置')+' · 排队 '+(Number.isSafeInteger(svc.pending)?svc.pending+' 轮':'未上报')));
+      if(svc.lastAt)service.append(node('p','最后运行 '+dateLabel(svc.lastAt)+' · '+(svc.lastOk?'成功':'失败')));
+      if(svc.lastFailure)service.append(node('p','最近失败　'+dateLabel(svc.lastFailure.at)+' · '+svc.lastFailure.reason));
+    }else empty('extractService','抽取服务状态未上报。');
+    el('extractStats').replaceChildren(...[['抽取轮次',s.runs],['失败轮次',s.failed],['候选条目',s.candidates],['新增条目',s.added]].map(([key,value])=>{
+      const stat=node('div',null,'mem-stat');stat.append(node('small',key),node('strong',Number.isSafeInteger(value)?value:'—'));return stat;
+    }));
+    const chart=el('extractChart');
+    if(data.items.length){
+      const bars=node('div',null,'mem-bars');bars.setAttribute('aria-hidden','true');
+      const ceiling=Math.max(1,...data.items.map(r=>r.candidates||0));
+      for(const r of [...data.items].reverse()){
+        const b=node('span',null,'mem-bar '+(!r.ok?'failed':r.added?'added':''));b.style.height=(8+90*(r.candidates||0)/ceiling)+'%';bars.append(b);
+      }
+      const key=node('div',null,'mem-chart-key');key.append(node('span','未新增'),node('span','有新增'),node('span','失败'));
+      chart.append(node('h4','本页各轮候选数 · 从早到晚'),bars,key,node('p','未新增可能来自去重或归并。每轮有记录的原因列在下方。','mem-help'));
+    }
+    el('extractRows').replaceChildren(...data.items.map(r=>{
+      const box=node('article',null,'record'),head=node('div',null,'mem-head');
+      head.append(node('strong',!r.ok?'抽取失败':r.added?'记忆已写入':'本轮未新增'),node('small',dateLabel(r.at)));
+      box.append(head,node('p','候选 '+displayValue(r.candidates)+' · 新增 '+displayValue(r.added)+' · 耗时 '+(Number.isFinite(r.llmMs)?r.llmMs+' ms':'未记录')));
+      if(r.note)box.append(node('p',r.note));
+      if(r.rejected&&(!Array.isArray(r.rejected)||r.rejected.length))box.append(node('small','原因　'+(Array.isArray(r.rejected)?r.rejected.join('、'):displayValue(r.rejected))));
+      if(r.sourceTurn)box.append(node('div',r.sourceTurn.text,'mem-quote'),linkButton('查看该轮原话',()=>toTurn(r.sourceTurn.session,r.sourceTurn.id)));
+      return box;
+    }));
+    if(!data.items.length)empty('extractRows','暂无抽取流水。');
+    setPager('extractPager',start,data.total,data.items.length,12,off=>{extractStart=off;return loadCurrentView();});
+  }catch(e){if(libraryActive(seq))empty('extractStats',e.message);}
+}
+async function readSnapshots(seq){
+  const box=el('snapshotCompare');empty('snapshotCompare','读取已保存的日期…');
+  try{
+    const data=await api('brain/growth/snapshots');if(seq!==viewSequence||currentView!=='growth')return;
+    if(!Array.isArray(data.items)||!Array.isArray(data.dimensions))throw Error('快照数据不完整。');
+    if(!data.items.length){empty('snapshotCompare','尚无每日快照。');return;}
+    const rows=[...data.items].sort((a,b)=>a.day.localeCompare(b.day));
+    const fields=node('div',null,'mem-splitform'),table=node('div',null,'mem-scroll-table');
+    function choose(caption,index){const select=fieldPair(fields,caption,node('select'));for(const r of rows)select.add(new Option(r.day,r.day));select.value=rows[index].day;return select;}
+    const from=choose('对照日',Math.max(0,rows.length-2)), to=choose('查看日',rows.length-1);
+    function draw(){
+      const a=rows.find(r=>r.day===from.value),b=rows.find(r=>r.day===to.value);
+      const grid=node('table',null,'activity-grid');const head=grid.createTHead().insertRow();
+      for(const label of ['维度',a.day,b.day,'变化'])head.append(node('th',label));
+      const body=grid.createTBody();
+      for(const dim of data.dimensions){
+        const av=a.traits?.[dim.key],bv=b.traits?.[dim.key];
+        const diff=a.day!==b.day&&Number.isFinite(av)&&Number.isFinite(bv)?Number((bv-av).toFixed(3)):null;
+        const tr=body.insertRow();for(const x of [dim.label,av??'—',bv??'—',diff===null?'—':(diff>0?'+':'')+diff])tr.append(node('td',x));
+      }
+      for(const [key,name] of [['tier','关系阶段'],['sessionCount','累计通话'],['daysKnown','相识天数'],['mood','相处气氛']]){
+        const av=a.relation?.[key],bv=b.relation?.[key],change=typeof av==='number'&&typeof bv==='number'&&a.day!==b.day?Number((bv-av).toFixed(3)):null;
+        const row=body.insertRow();for(const value of [name,av??'无采样',bv??'无采样',change===null?'—':(change>0?'+':'')+change])row.append(node('td',value));
+      }
+      table.replaceChildren(grid);
+    }
+    from.onchange=to.onchange=draw;box.replaceChildren(fields,table);
+    if(rows.length===1)box.append(node('p','目前只有一个日期的快照。','mem-help'));draw();
+  }catch(e){if(seq===viewSequence)empty('snapshotCompare',e.message);}
+}
+async function replyTrace(item,parent,seq){
+  const box=node('section',null,'mem-trace');parent.append(box);
+  const trigger=linkButton('查看本轮带入的记忆',async()=>{
+    if(box.dataset.loaded){details.hidden=!details.hidden;trigger.setAttribute('aria-expanded',String(!details.hidden));return;}
+    try{
+      const result=await api('brain/turns/'+encodeURIComponent(item.id)+'/memories');
+      if(transcriptSeq!==seq||!parent.isConnected)return;
+      if(!Array.isArray(result.items)||!['unknown','direct','model'].includes(result.state))throw Error('此轮回执不完整。');
+      details.replaceChildren();
+      if(result.state==='unknown')details.append(node('p','历史回复缺少选取回执，无法核实。'));
+      else if(!result.items.length)details.append(node('p',result.state==='direct'?'本轮直接答复，没有带入长期记忆。':'已核实，本轮未带入长期记忆。'));
+      else for(const entry of result.items){const row=node('p');row.append(node('strong',entry.topic||'记忆条目'),node('span','　'+(entry.value||'')));if(entry.reason)row.append(node('small',' · '+entry.reason));if(entry.id)row.append(linkButton('查看条目',()=>toMemory(entry.id)));details.append(row);}
+      box.dataset.loaded='1';details.hidden=false;trigger.setAttribute('aria-expanded','true');
+    }catch(e){details.hidden=false;details.textContent=e.message;}
+  });
+  const details=node('div');details.hidden=true;trigger.setAttribute('aria-expanded','false');box.append(trigger,details);
+}
+function growthRow(item){
+  const row=node('article',null,'record');
+  row.append(node('h4',[labelFor(moduleNames,item.module),item.dimension].filter(hasValue).join(' · ')),node('p',item.reason||'未记录归因'));
+  const lines=[];
+  if(hasValue(item.from)||hasValue(item.to))lines.push(displayValue(item.from)+' → '+displayValue(item.to));
+  if(hasValue(item.rule))lines.push('规则 '+displayValue(item.rule));
+  if(hasValue(item.source))lines.push('来源 '+displayValue(item.source));
+  lines.push(dateLabel(item.at));row.append(node('small',lines.join(' · ')));
+  if(item.revertible){
+    const actions=node('div',null,'actions');actions.append(actionButton('撤回这次学习',async()=>{
+      if(!window.confirm('撤回这条反馈对后续回答的影响？'))return;
+      await api('brain/growth/'+encodeURIComponent(item.id)+'/revoke','POST',{});el('msg').textContent='已撤回这次学习';await loadCurrentView();
+    },true));row.append(actions);
+  }else if(item.revokeReason)row.append(node('p',item.revokeReason,'subtle'));
+  return row;
+}
+function searchRow(item){
+  const row=node('article',null,'record');row.append(node('h4',labelFor(stateNames,item.outcome||item.status)));
+  const values=[dateLabel(item.at),'任务 #'+displayValue(item.id),'来源 '+displayValue(item.sourceCount)];
+  if(Number.isFinite(item.durationMs))values.push('耗时 '+(item.durationMs/1000).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 秒');
+  if(item.status&&item.outcome)values.push('执行状态 '+labelFor(stateNames,item.status));
+  if(item.failure)values.push('原因 '+item.failure);
+  row.append(node('small',values.join(' · ')));return row;
+}
+async function readList(type,sequence){
+  const [listId,pagerId]=listIds[type],start=offsets[type];el(pagerId).replaceChildren();
+  const render={growth:growthRow,search:searchRow,history:toolHistoryRow}[type];
+  empty(listId,'读取中…');
+  try{
+    const data=await api('brain/'+(type==='history'?'tools/history':type)+'?offset='+start+'&limit='+pageSize);
+    if(sequence!==viewSequence||el('panel').hidden)return;
+    if(!Array.isArray(data.items)||!Number.isSafeInteger(data.total))throw Error('列表返回不完整，请刷新。');
+    if(!data.items.length&&data.total>0&&start>=data.total){offsets[type]=Math.floor((data.total-1)/pageSize)*pageSize;return readList(type,sequence);}
+    el(listId).replaceChildren(...data.items.map(render));
+    if(!data.items.length){empty(listId,{memories:'暂无长期记忆。',growth:'暂无成长记录。',search:'暂无搜索任务记录。',history:'本版尚未收到已提交的工具答复。'}[type]);return;}
+    const change=delta=>{offsets[type]=Math.max(0,start+delta);return readList(type,sequence)};
+    const prev=actionButton('上一页',()=>change(-pageSize)),next=actionButton('下一页',()=>change(pageSize));prev.disabled=start===0;next.disabled=start+data.items.length>=data.total;
+    el(pagerId).append(node('span','第 '+(start+1)+'–'+(start+data.items.length)+' 条，共 '+data.total+' 条'),prev,next);
+  }catch(error){if(sequence===viewSequence)empty(listId,error.message);}
+}
+function renderTiming(data){
+  if(!Array.isArray(data.items)){empty('turnTiming','时序采样不完整。');return;}
+  if(!data.items.length){empty('turnTiming','尚无可回看的通话时序。');return;}
+  const table=node('table',null,'activity-grid');const heading=table.createTHead().insertRow();
+  for(const col of ['房间 / 轮次','时间','判停','识别定稿','可合成文本','首音发出','衔接语后首音'])heading.append(node('th',col));
+  const body=table.createTBody();
+  for(const r of data.items){
+    const row=body.insertRow();row.append(node('td',r.room+' / '+r.turn),node('td',dateLabel(r.at)));
+    for(const key of ['commit','asr_final','speakable','first_audio','post_filler_audio'])row.append(node('td',Number.isFinite(r[key])?r[key]+' ms':'—'));
+  }
+  el('turnTiming').replaceChildren(table);
+}
+async function loadCurrentView(){
+  if(el('panel').hidden)return;
+  const sequence=++viewSequence,view=currentView, jobs=[];
+  function request(path,success,failure){return api(path).then(value=>{if(sequence===viewSequence&&!el('panel').hidden)success(value);},error=>{if(sequence===viewSequence)failure(error.message);});}
+  if(['growth','tools','overview'].includes(view)){
+    savedBrain=null;el('saveStyle').disabled=true;el('styleChoice').disabled=true;el('saveTools').disabled=true;
+    jobs.push(request('brain/overview',applyBrainControls,message=>{
+      if(view==='overview')empty('overviewSummary',message);
+      if(view==='growth'){empty('traitList',message);empty('relationFacts',message);}
+      if(view==='tools'){empty('toolSwitches',message);empty('queryStats',message);}
+    }));
+  }
+  if(['operations','overview','providers'].includes(view)){
+    jobs.push(request('operations',renderOperations,message=>{latestOps=null;showProviderRevision();for(const id of view==='overview'?['overviewRuntime']:view==='operations'?['opsBrain','opsSpeech','opsOta','opsBackup']:[])empty(id,message);if(view==='operations')el('opsTime').textContent='';}));
+  }
+  if(view==='overview')observedSections();
+  const type={growth:'growth',tools:'search'}[view];
+  if(view==='memories'&&memorySection==='library')jobs.push(readMemoryList(sequence));
+  if(view==='memories'&&memorySection==='extract')jobs.push(readExtractions(sequence));
+  if(view==='growth')jobs.push(readSnapshots(sequence));
+  if(type)jobs.push(readList(type,sequence));
+  if(view==='tools'){
+    jobs.push(readList('history',sequence));
+    jobs.push(request('turn-timing',renderTiming,message=>empty('turnTiming',message)));
+  }
+  if(view==='activity')jobs.push(readActivity(sequence));
+  if(view==='filler')jobs.push(readCues());
+  await Promise.all(jobs);
+}
+function openView(name){
+  if(name==='whitebox'){location.assign('/workbench');return;}
+  const buttons=[...document.querySelectorAll('[data-view]')];
+  if(!buttons.some(b=>b.dataset.view===name))return;
+  if(currentView==='filler'&&name!=='filler')stopCuePreview();
+  if(currentView==='activity'&&name!=='activity')closeTranscript();
+  if(currentView==='devices'&&name!=='devices'){el('deviceHistory').open=false;diagnosticsDevice=null;++diagnosticsSeq;}
+  currentView=name;
+  buttons.forEach(b=>{const selected=b.dataset.view===name;el(b.dataset.view).hidden=!selected;b.setAttribute('aria-pressed',String(selected));});
+  el('mobileView').value=name;el('msg').textContent='';
+  if(name==='hotwords')window.refreshPrivateWords?.();
+  if(name==='devices')readDevices({silent:true}).catch(()=>{});
+  loadCurrentView().catch(error=>{el('msg').textContent=error.message;});
+}
+el('styleChoice').onchange=()=>{el('saveStyle').disabled=!savedBrain||el('styleChoice').value===savedBrain.style;};
+el('styleForm').onsubmit=handle(async()=>{
+  if(!savedBrain||el('saveStyle').disabled)return;
+  el('saveStyle').disabled=true;
+  try{await api('brain/style','PUT',{style:el('styleChoice').value,previous:savedBrain.style});el('msg').textContent='已保存长期说话风格';await loadCurrentView();}
+  finally{el('styleChoice').onchange();}
+});
+el('toolForm').onsubmit=handle(async()=>{
+  if(!savedBrain||el('saveTools').disabled)return;
+  const toggles=[...el('toolSwitches').querySelectorAll('input')];if(toggles.length!==3||toggles.some(n=>n.disabled))throw Error('工具状态不完整，请先刷新');
+  el('saveTools').disabled=true;
+  try{await api('brain/tools','PUT',{...Object.fromEntries(toggles.map(n=>[n.dataset.tool,n.checked])),previous:savedBrain.tools});el('msg').textContent='工具设置已保存';await loadCurrentView();}
+  catch(error){el('saveTools').disabled=false;throw error;}
+});
+el('mobileView').onchange=()=>openView(el('mobileView').value);
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>openView(b.dataset.view);
+for(const b of document.querySelectorAll('[data-reload]'))b.onclick=handle(async()=>{b.disabled=true;try{await loadCurrentView();}finally{b.disabled=false;}});
+let transcriptSeq=0;
+let cueLibrary=null, cueId='', cueDirty=false, cueBusy=false, cueStale=false, cueRequest=0;
+function setCueControls(){
+  const ready=!!cueLibrary&&!cueBusy;
+  el('cueEditor').disabled=!ready;el('cueScene').disabled=!ready;
+  el('newCueScene').disabled=!ready||cueLibrary.scenes.length>=32;
+  el('saveCues').disabled=!ready||!cueDirty||cueStale;
+  el('reloadCues').disabled=cueBusy;
+}
+function resetCueEditor(){
+  stopCuePreview();
+  ++cueRequest;cueLibrary=null;cueId='';cueDirty=false;cueBusy=false;cueStale=false;
+  el('cueForm').reset();el('cueScene').replaceChildren();el('cueState').textContent='';setCueControls();
+}
+function showCue(scene,isNew=false){
+  stopCuePreview();
+  cueId=scene.id;cueDirty=isNew;cueStale=false;
+  const options=cueLibrary.scenes.map(s=>new Option(s.name+(s.enabled?'':' · 已停用'),s.id));
+  if(isNew)options.push(new Option('新场景 · 未保存',cueId));
+  el('cueScene').replaceChildren(...options);el('cueScene').value=cueId;
+  el('cueName').value=scene.name;el('cueEnabled').checked=scene.enabled;
+  el('cueWait').value=scene.waitMs;el('cueKeywords').value=scene.keywords.join('\n');
+  el('cuePhrases').value=scene.phrases.join('\n');
+  const fixed=cueId==='chat'||cueId==='search';
+  el('cueKeywordBox').hidden=fixed;
+  el('cueMatch').textContent=cueId==='chat'?'没有命中专属场景时，用这个场景接话。':cueId==='search'?'实际开始联网查询时，用这个场景接话。':'原话命中多个热词时，优先用最长的热词；同长度优先自建场景。最多 32 个热词。';
+  el('cueState').textContent=isNew?'新场景尚未保存。':'当前修订 '+cueLibrary.revision;setCueControls();
+}
+function discardCue(){
+  return !cueDirty||confirm('当前场景的修改尚未保存。放弃这些修改？');
+}
+async function readCues(force=false){
+  if(cueBusy||(!force&&cueDirty))return;
+  const request=++cueRequest;cueBusy=true;setCueControls();el('cueState').textContent='正在读取场景…';
+  try{
+    const library=await api('brain/cue-scenes');
+    if(request!==cueRequest)return;
+    if(!Number.isSafeInteger(library.revision)||!Array.isArray(library.scenes)||!library.scenes.length)throw Error('场景配置不完整');
+    cueLibrary=library;
+    showCue(library.scenes.find(s=>s.id===cueId)||library.scenes[0]);
+  }catch(error){if(request===cueRequest)el('cueState').textContent=error.message;}
+  finally{if(request===cueRequest){cueBusy=false;setCueControls();}}
+}
+el('cueScene').onchange=()=>{
+  const selected=el('cueScene').value;
+  if(!discardCue()){el('cueScene').value=cueId;return;}
+  showCue(cueLibrary.scenes.find(s=>s.id===selected));
+};
+el('newCueScene').onclick=()=>{
+  if(!discardCue())return;
+  showCue({id:'scene-'+crypto.randomUUID(),name:'',enabled:true,waitMs:350,keywords:[],phrases:[]},true);
+  el('cueName').focus();
+};
+el('reloadCues').onclick=()=>{if(discardCue())void readCues(true);};
+el('cueToWords').onclick=()=>openView('hotwords');
+let cuePreviewUrl='',cuePreviewRequest=null;
+function stopCuePreview(){
+  if(cuePreviewRequest){cuePreviewRequest.abort();cuePreviewRequest=null;}
+  const audio=el('cueAudio');
+  if(cuePreviewUrl){
+    audio.pause();audio.removeAttribute('src');audio.load();
+    URL.revokeObjectURL(cuePreviewUrl);cuePreviewUrl='';
+  }
+  audio.hidden=true;el('cuePreviewState').textContent='';
+}
+el('cueListen').onclick=async()=>{
+  stopCuePreview();
+  const field=el('cuePhrases'), pos=field.selectionStart;
+  const line=field.value.slice(0,pos).split('\n').length;
+  const text=(field.value.split('\n')[line-1]||'').trim();
+  const status=el('cuePreviewState');
+  if(!text||text.length>40){status.textContent='请将光标放在一行 1–40 字的短语上。';field.focus();return;}
+  const request=new AbortController();cuePreviewRequest=request;
+  status.textContent='正在生成第 '+line+' 句的本地音色试听…';
+  try{
+    const wav=await api('cue-preview','POST',{text},request.signal);
+    if(request.signal.aborted)return;
+    if(!wav.size||!wav.type.startsWith('audio/'))throw Error('试听未返回音频，请重试。');
+    const audio=el('cueAudio');
+    cuePreviewUrl=URL.createObjectURL(wav);audio.src=cuePreviewUrl;audio.hidden=false;
+    try{await audio.play();}
+    catch(e){if(e.name!=='NotAllowedError')throw e;}
+    if(!request.signal.aborted)status.textContent='第 '+line+' 句 · '+text;
+  }catch(error){
+    if(!request.signal.aborted){stopCuePreview();status.textContent=error.message||'音频播放失败，请重试。';}
+  }
+};
+el('cueAudio').onerror=()=>{
+  if(!cuePreviewUrl||el('cueAudio').currentSrc!==cuePreviewUrl)return;
+  stopCuePreview();el('cuePreviewState').textContent='音频播放失败，请重试。';
+};
+window.addEventListener('pagehide',stopCuePreview);
+el('cueForm').oninput=event=>{
+  if(event.target===el('cuePhrases'))stopCuePreview();
+  cueDirty=true;if(!cueStale)el('cueState').textContent='有修改尚未保存。';
+  setCueControls();
+};
+window.addEventListener('beforeunload',event=>{if(cueDirty){event.preventDefault();event.returnValue='';}});
+el('cueForm').onsubmit=handle(async()=>{
+  if(!cueLibrary||cueBusy||cueStale||!cueDirty)return;
+  const lines=id=>el(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const scene={id:cueId,name:el('cueName').value.trim(),enabled:el('cueEnabled').checked,
+    waitMs:el('cueWait').valueAsNumber,keywords:lines('cueKeywords'),phrases:lines('cuePhrases')};
+  const previous=cueLibrary.scenes;
+  const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/gu,'');
+  const invalid=(field,message)=>{el('cueState').textContent=message;el(field).focus();};
+  if(!scene.name||/[<>]/u.test(scene.name))return invalid('cueName','请输入有效的场景名称。');
+  if(previous.some(s=>s.id!==cueId&&normalize(s.name)===normalize(scene.name)))return invalid('cueName','已有同名场景，请换个名称。');
+  if(scene.keywords.length>32||scene.keywords.some(s=>s.length>32||/[\p{Cc}<>]/u.test(s)))
+    return invalid('cueKeywords','每个热词最多 32 字，每个场景最多 32 个热词。');
+  if(new Set(scene.keywords.map(normalize)).size!==scene.keywords.length)return invalid('cueKeywords','热词有重复，请合并后保存。');
+  if(scene.phrases.length>12)return invalid('cuePhrases','每个场景最多 12 句衔接短语。');
+  const badLine=scene.phrases.findIndex(s=>s.length<6||s.length>40||!/^[^\p{Cc}<>。！？!?]+[。！？!?]$/u.test(s));
+  if(badLine!==-1)return invalid('cuePhrases','第 '+(badLine+1)+' 句须为 6–40 字，整句末尾使用句号、问号或叹号。');
+  const scenes=previous.some(s=>s.id===cueId)?previous.map(s=>s.id===cueId?scene:s):[...previous,scene];
+  const request=++cueRequest;cueBusy=true;setCueControls();
+  try{
+    const library=await api('brain/cue-scenes','PUT',{revision:cueLibrary.revision,scenes});
+    if(request!==cueRequest)return;
+    cueLibrary=library;
+    showCue(library.scenes.find(s=>s.id===cueId));el('cueState').textContent='已保存 · 修订 '+library.revision+'，下一轮回复生效。';
+  }catch(error){
+    if(request!==cueRequest)return;
+    cueStale=error.status===409;
+    el('cueState').textContent=cueStale?'另一处已保存新版本。你的输入仍在，可先复制，再重读场景核对。':error.message;
+  }finally{if(request===cueRequest){cueBusy=false;setCueControls();}}
+});
+function closeTranscript(){++transcriptSeq;el('transcript').hidden=true;el('turnRows').replaceChildren();el('turnPager').replaceChildren();}
+el('hideTranscript').onclick=closeTranscript;
+async function readTranscript(session,start=0,anchor=null){
+  const seq=++transcriptSeq;
+  const box=el('transcript');box.hidden=false;el('turnPager').replaceChildren();empty('turnRows','读取文字记录…');
+  try{
+    const data=await api('brain/conversations/'+encodeURIComponent(session)+'?offset='+start+'&limit=30'+(anchor?'&anchor='+encodeURIComponent(anchor):''));
+    if(seq!==transcriptSeq||currentView!=='activity'||el('panel').hidden)return;
+    if(!Array.isArray(data.items)||!Number.isSafeInteger(data.total))throw Error('本次通话返回不完整');
+    el('turnRows').replaceChildren(...data.items.map(m=>{
+      const article=node('article',null,'record'),who={user:'我',assistant:'小可'};
+      article.append(node('span',labelFor(who,m.role)+' · '+dateLabel(m.at),'turn-role'),node('p',m.text,'turn-text'));
+      if(m.role==='assistant')replyTrace(m,article,seq);if(m.id===anchor)article.classList.add('mem-highlight');return article;
+    }));
+    if(!data.items.length)empty('turnRows','没有可展示的通话文字。');
+    start=data.offset??start;
+    if(data.total>30){
+      const prev=actionButton('较前一页',()=>readTranscript(session,start-30)),next=actionButton('较后一页',()=>readTranscript(session,start+30));
+      prev.disabled=start===0;next.disabled=start+data.items.length>=data.total;
+      el('turnPager').append(node('span','共 '+data.total+' 条'),prev,next);
+    }
+    if(anchor){(box.querySelector('.mem-highlight')||box).scrollIntoView({block:'center'});}else if(start===0)box.scrollIntoView({block:'nearest'});
+  }catch(error){if(seq===transcriptSeq)empty('turnRows',error.message);}
+}
+async function readActivity(seq,start=0){
+  closeTranscript();el('activityPager').replaceChildren();empty('activityRows','读取通话记录…');
+  try{
+    const data=await api('brain/activity?offset='+start+'&limit='+pageSize);
+    if(seq!==viewSequence||el('panel').hidden)return;
+    if(!Array.isArray(data.items)||!Array.isArray(data.days)||!Number.isSafeInteger(data.total))throw Error('活动列表返回不完整');
+    const ex=data.extraction||{};facts('extractionFacts',[['记忆提取记录',ex.available?'已接入':'暂无记录'],['最后提取时间',dateLabel(ex.lastAt)],['最后提取状态',labelFor({ok:'成功',failed:'失败'},ex.lastStatus)]]);
+    const table=node('table',null,'activity-grid'),head=table.createTHead().insertRow();
+    for(const key of ['日期','对话轮次','成长事件','记忆提取'])head.append(node('th',key));
+    const body=table.createTBody();
+    for(const d of data.days){const row=body.insertRow();for(const v of [d.date,d.turns,d.growth,d.extractions])row.append(node('td',displayValue(v)));}
+    el('activityDays').replaceChildren(table);
+    el('activityRows').replaceChildren(...data.items.map(item=>{
+      const article=node('article',null,'record');article.append(node('h4',dateLabel(item.firstAt)+' · '+displayValue(item.messages)+' 条消息'),node('small','最后一条　'+dateLabel(item.lastAt)));
+      const actions=node('div',null,'actions');actions.append(actionButton('查看本通原文',()=>readTranscript(item.session)));article.append(actions);return article;
+    }));
+    if(turnJump){const target=turnJump;turnJump=null;await readTranscript(target.session,0,target.id);}
+    if(!data.items.length)empty('activityRows','暂无已保存的通话。');
+    if(data.total>pageSize){
+      const prev=actionButton('上一页',()=>readActivity(++viewSequence,start-pageSize)),next=actionButton('下一页',()=>readActivity(++viewSequence,start+pageSize));
+      prev.disabled=start===0;next.disabled=start+data.items.length>=data.total;el('activityPager').append(node('span','共 '+data.total+' 通'),prev,next);
+    }
+  }catch(error){if(seq===viewSequence){for(const id of ['extractionFacts','activityDays','activityRows'])empty(id,error.message);}}
+}
+
+let diagnosticsSeq=0,diagnosticsDevice=null;
+const technicalLabels={call_start:'开始通话',connected:'连接成功',mic_on:'开启麦克风',mic_off:'关闭麦克风',rx_audio:'收到音频',rx_caption:'收到字幕',tx_caption:'发送字幕',spoken_interrupt:'语音打断',cancel_ack:'收到打断回执',transport_error:'传输错误',call_end:'结束通话',paired:'设备配对',ota_check:'检查更新'};
+async function readDeviceDiagnostics(){
+  const target=selectedDevice,days=el('diagDays').value,seq=++diagnosticsSeq;
+  if(!target||!el('deviceHistory').open||currentView!=='devices')return;
+  diagnosticsDevice=target; el('diagHeadline').textContent='正在读取…';el('diagCounts').replaceChildren();el('diagUploads').replaceChildren();el('diagEvents').replaceChildren();
+  try{
+    const r=await api('devices/'+encodeURIComponent(target)+'/diagnostics?days='+days);
+    if(seq!==diagnosticsSeq||target!==selectedDevice||currentView!=='devices'||el('panel').hidden)return;
+    if(r.state!=='ready'||!Number.isSafeInteger(r.total)||!Array.isArray(r.recent)||!Array.isArray(r.counts))throw Error('设备诊断结果不完整');
+    el('diagHeadline').textContent='共 '+r.total+' 个事件 · '+dateLabel(r.from)+' 至 '+dateLabel(r.through)+'（按服务器接收时间）';
+    const u=r.uploads;
+    if(u&&['batches','submitted','inserted','repeats'].every(k=>Number.isSafeInteger(u[k])&&u[k]>=0)){
+      facts('diagUploads',[['投递批次（含重投）',u.batches],['提交事件',u.submitted],['新增入库',u.inserted],['重复事件',u.repeats],['最近新批次',u.lastAt?dateLabel(u.lastAt):'本周期无新批次']]);
+    }else{empty('diagUploads','当前采样未返回回传统计');}
+    facts('diagCounts',r.counts.map(v=>[labelFor(technicalLabels,v.kind),v.count]));
+    const items=r.recent.map(v=>{const li=node('li');li.append(node('span',labelFor(technicalLabels,v.kind),'dev-ev-kind'),node('span',dateLabel(v.at)+' · 接收 '+dateLabel(v.receivedAt)+' · 版本 '+displayValue(v.versionCode),'dev-ev-ts'));return li;});
+    el('diagEvents').replaceChildren(...items);
+  }catch(error){if(seq===diagnosticsSeq)el('diagHeadline').textContent=error.message;}
+}
+el('deviceHistory').ontoggle=()=>{if(el('deviceHistory').open)readDeviceDiagnostics();else{diagnosticsSeq++;diagnosticsDevice=null;}};
+el('diagDays').onchange=readDeviceDiagnostics;
+el('reloadDeviceHistory').onclick=handle(readDeviceDiagnostics);
+const toolActivityNames={...toolNames,search_cancel:'取消搜索',memory:'记忆召回',memory_action:'更新记忆',style:'调整风格',capabilities:'能力说明'};
+const toolOutcomes={with_sources:'有来源',without_sources:'未附来源',handled:'已处理'};
+function toolHistoryRow(item){
+  const row=node('article',null,'record');
+  row.append(node('h4',labelFor(toolActivityNames,item.tool)+' · '+labelFor(toolOutcomes,item.outcome)));
+  const vals=[dateLabel(item.at),'来源 '+displayValue(item.sourceCount)];
+  if(Number.isFinite(item.turnMs))vals.push('本轮耗时 '+(item.turnMs/1000).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 秒');
+  row.append(node('small',vals.join(' · ')));return row;
+}
+
+load().catch(err=>{if(err.message!=='请登录')el('msg').textContent=err.message});
+</script><script src="/assets/private-words.js" defer></script></body></html>

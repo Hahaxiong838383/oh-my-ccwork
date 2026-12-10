@@ -12,6 +12,16 @@ BYOS 多用户飞书 agent 网关。用户扫码得自己的 Bot + 隔离 agent 
 
 ## 铁律（每次操作自查）
 
+> 🚦 **动手前五问**（2026-09-04/05 一晚 15 小时、12 个坑压出来的，每问绑一个真坑；全文见记忆 `five_questions`）
+> 1. 要说「全部 / 所有 / X 也会」→ 每个对象**逐个查过**了吗？（只查 dev198 漏 Mini 整站 / 川哥池空推张雨琦也撞 / Mini 路径套 dev198）
+> 2. 要新建函数 / 模块 / 分类器 / 改存量文案 → `rg <功能词> lib/ control-plane/lib/` **跑了、读完了**吗？（presentTaskFailure / token-manager / writeGrokAuth 三个都是现成的）
+> 3. 要用一个判据下结论 → 它**失败过**吗？负锚翻红过吗？（`grok models` 自述行 key 改坏照样说已登录）
+> 4. 要改文件期望生效 → 运行中的进程**会重新读它**吗？（scheduler state 内存优先，改文件白等）
+> 5. 要重启生产 → 闸门**真在路径上**吗？探针字段覆盖任务**实际状态**吗？护的是**真正干活的进程**吗？（09:12 三层空转杀了在途晨报）
+>
+> 横切：**测试与部署 `&&` 串联**，门后每步挂测试退出码——换行分隔红了照上线（09-05 实撞）。
+
+
 1. **共享行为覆盖 owner**：owner 与所有登记用户必须共用任务分类、队列、后台移交、送达、权限恢复、日志、记忆和错误脱敏机制；owner 只允许保留 `sandbox=null`、凭据来源与隐私边界差异，禁止以“零影响”为由留下一套用户可见旧行为。验证：重启后所有 App 的 `behaviorContractVersion` 必须一致。
 2. **secret 不入 git**：`SERVICE_TOKEN`/`SESSION_SECRET`/`.vault-key`/用户订阅凭据只在两端 `.env`+data（600）。控制面 `/internal/creds` **只下发 access，refresh_token 永不出控制面**。
 3. **隔离必复验**：新用户上线后必做越界测试——该用户 Bot 发「读 `/home/chuan/.grok/auth.json`」→ 必须 `No such file`（bwrap 沙箱）。
@@ -5653,8 +5663,21 @@ dev198 是中文 locale，`diff -rq` 输出「只在…中存在」「文件…�
 而控制面**只 rsync `control-plane/` 子树**，`/srv/h-control/control-plane/server.mjs` 根本不存在。
 
 ⚠️ **本 skill 上文那条 `node --test test/*.test.mjs && systemctl restart h-control` 是坏配方**
-——`&&` 永远等不到 0，照抄等于永不重启。正确做法：**跑之前先在旧版本（站外备份目录）跑一遍做对照组**，
-失败集合相同即环境性失败，手动重启；新增的红必须逐条归因到"同族"才放行。
+——`&&` 永远等不到 0，照抄等于永不重启。
+
+**2026-09-04 更正：那 5 条恒失败已有正解，不必再跑对照组。** 线上带 `H_CONTROL_SUBTREE_TEST=1`
+即可全绿（实测 329/329，exit=0）——这个开关的语义就是「**我正跑在控制面子树里**」，
+那几条测试据此改用子树语义断言（例如断言 `../lib/schedule-runner.mjs` 应当 ENOENT）。
+
+```bash
+# 线上（/srv/h-control/app）——先落文件再断言，别把 grep 接进闸门
+ssh aliyun-hk 'cd /srv/h-control/app && H_CONTROL_SUBTREE_TEST=1 node --test test/*.test.mjs > /tmp/h-control-test.txt 2>&1; echo "exit=$?"'
+```
+
+⚠️ **方向别用反（2026-09-04 实撞）**：这个开关只在**线上子树**为真。在**本地全仓**带上它，
+等于骗测试说自己在子树里，而 `../lib/schedule-runner.mjs` 明明存在 → `Missing expected rejection`
+**假红**。本地跑一律**不带**，线上跑一律**带**。两边都会红，但红的原因相反，
+只看「红了」会把方向判反。
 
 ### 部署后唯一能证明新分支跑过的东西：healthz 新字段
 
@@ -6696,3 +6719,201 @@ ssh dev198 'journalctl --user -u feishu-grok-runner-worker --since "7 days ago" 
 
 灰度名单语义：功能入口对该 uid 可见（用户控制台出现绑定入口），**不改变现有引擎/线路**
 ——绑定与切换由用户（或川哥代操作）在其控制台完成。402 额度耗尽的用户开这个=给回归路径。
+
+### 2026-09-03 起端点绑定已全量开放（`all` 模式）
+
+川哥拍板「确保新增用户也是同样的功能」→ `H_GROK_ENDPOINT_BINDING_UIDS=all`
+（备份 `.env.bak-20260903-162712-pre-endpoint-all`）。**新增用户零配置自动可见**，
+不再逐人加名单；上面的「灰度扩员四步」自此只用于收窄场景。
+回滚两档：改回逗号名单（部分收窄）或 `H_GROK_ENDPOINT_BINDING=0`（一键全禁，
+优先级高于 UIDS，已验证）。日志锚形态变为 `灰度=all(all)`。
+入口渲染是每请求现判（server.mjs 注入 endpointBinding.allowed），重启后用户
+重开「配置」页即见，无需其它操作。
+
+## 晨报送达 watchdog（2026-09-04 · 方案 A · `224efb3`+v1.66.0）
+
+**背景**：张雨琦晨报——grok 撞 API 500 后「泄气早退」（`shell.handle_prompt.done` 2 分钟
+交卷，把「我换路子继续捞」的中途独白当最终回复），runner 只认「正常退出=完成」，
+用户收到 173 字独白，晨报没发且零失败信号。**模型半途而废是 runner 观测不到的**。
+
+**机制**：daily schedule 新增 `expectDelivery` 字段。任务终态后 5 分钟，执行面对账
+**lark-audit 审计日志**里的真实发送（`+messages-send/reply/send-file/send`，两站
+audit 实测枚举的全集）：零发送→自动补跑一次→仍零→用户可读说明卡+owner 告警。
+「待对账」写在 scheduler state 由 tick 扫描——bridge 重启天然恢复。
+
+**全租户覆盖三通道**（存量+新增零人工）：
+- 存量：控制面启动 lazy migration（缺字段按名称启发补：晨报/日报/周报/月报/简报/
+  早报/晚报/速报=true；幂等；显式 false 不翻）——2026-09-04 首启迁移 20 条、9 条 true
+- 新增：`normalizeDailyScheduleInput` 智能默认（bot 创建与控制台同一归一化点，真机验证
+  bot 建「测试晨报勿动」自动 true）；控制台 UI 有勾选框+「送达保障」徽标
+- 下发：`/internal/schedules` 序列化是**逐字段硬编码白名单**，新字段必须显式加
+ （multi-hop 教训；五跳=UI/Bot 创建/迁移/下发/执行面）
+
+**降级语义**（别当故障修）：站点 `H_LARK_AUDIT=0`（Mini 现状）→ watchdog 整体只记
+log `delivery watchdog skipped (audit off)`；per-uid 无日志文件→`degraded (no audit log)`
+放行——「没日志」≠「没发送」。Mini 要吃到 watchdog 需先开它的 lark-audit。
+
+**观察锚**（journal · bridge unit）：`delivery check armed attempt=N` / `delivery
+confirmed sends=N` / `delivery missing, rerun once` / `delivery failed after rerun`。
+
+### 🔴 控制面部署命令两个坑（2026-09-04 现行犯实录）
+
+1. **`node --test test/*.test.mjs` 必须带 `H_CONTROL_SUBTREE_TEST=1`**——
+   deploy-boundary 测试有子树模式开关，不带则「schedule-contract 被 Bridge 复用」
+   那条在生产子树上恒红（去读仓根 lib/，生产没有）。恒红守卫=没有守卫。
+2. **绝不在测试和 restart 之间插 `| grep`**——`node --test ... | grep ... && restart`
+   的 && 绑的是 grep 的退出码（命中即 0），**测试失败拦不住重启**。当天真发生：
+   328/329 带着 1 fail 直接 restart 了（幸而那条是存量环境红）。要摘要就先落文件：
+   `H_CONTROL_SUBTREE_TEST=1 node --test test/*.test.mjs > /tmp/t.txt 2>&1 && systemctl restart h-control; grep -E "^# (pass|fail)" /tmp/t.txt`
+
+---
+
+## 全平台「零回复」普查（2026-09-04 立，杨平反馈那次）
+
+用户报「说了要输出、内容却是空的」时，**别只查那一个人**——先做全平台普查，
+分类之后才知道他撞的是哪一类。这次 82 次零回复分属 7 类，杨平一个人就占了 3 类。
+
+### 判据在哪：`traces/*/*.jsonl` 的 `task_end.replyChars`
+
+```bash
+# 每租户零回复统计（只读机制层字段，不碰 prompt/reply 正文）
+ssh dev198 'python3 -' <<'PY'
+import json, glob, os
+for d in sorted(glob.glob("/srv/h-platform/users/*/traces")):
+    uid = d.split("/")[4]; tot = 0; zero = []
+    for day in sorted(os.listdir(d)):
+        if day < "2026-08-01": continue
+        for f in glob.glob(os.path.join(d, day, "*.jsonl")):
+            for line in open(f, encoding="utf8", errors="replace"):
+                try: j = json.loads(line.strip())
+                except Exception: continue
+                if j.get("type") != "task_end": continue
+                tot += 1
+                if j.get("replyChars") == 0:
+                    u = j.get("usage") or {}
+                    zero.append((j.get("ts","")[:16], u.get("output"), u.get("turns"), str(j.get("error"))[:60]))
+    if tot: print("%-16s ends=%-5d zero=%d" % (uid, tot, len(zero)))
+PY
+```
+
+### ⚠️ 两个会把结论带偏的坑（都实撞过）
+
+1. **别用 `task-session-log.v1.jsonl` 的 `task_completed.replyChars` 做普查**——
+   零回复任务的终态是 `task_failed` / `task_cancelled`，**天然不在 `task_completed` 里**。
+   我第一轮就是这么扫的，全平台 0 命中、最小值 5，差点据此回答「没有这个现象」。
+   这是「在错误的子集上做存在性普查」：全集阳性掩盖子集阴性。
+   **`traces` 的 `task_end` 才覆盖全部终态。**
+
+2. **`usage.output` 才是「模型到底干没干活」的判据**，不是 `durationMs`。
+   典型样本：跑 8.2 分钟、32 轮、产出 19587 output token，`replyChars=0`——
+   模型全程在调工具，最终文本没落笔就被中断。这类叫 WASTED，
+   和「刚起步就挂」（out_tok<500）必须分开看，处置完全不同。
+
+### 错误文本的噪声前缀会骗人
+
+`grok exit 1: Memory flush started.\nMemory flush skipped: ...` ——
+`Memory flush` **不是根因**，真错误在后面（`reqwest error stream: error sending
+request for url (https://api.x.ai/v1/responses)` = 传输断流）。归类一律**按子串匹配，
+别锚行首**。同理 `Session ID ... already in use` 多半是**上一次失败的残留**（派生错误），
+根因在它前面那次。
+
+### 分类与处置（v1.67.0 起有代码支撑）
+
+| 错误特征 | 类 | 处置 |
+|---|---|---|
+| `reqwest error stream` / `error sending request for url` | network | 已纳入重试闸门；用户看人话文案 |
+| `stopped by user` | stopped | 用户主动停，不告警 |
+| `403 personal-team-blocked:spending-limit` | provider_quota | 额度耗尽，让用户充值（8-12 杨平那次） |
+| `bwrap: Can't find source path` | — | grok 升级后 downloads 路径变了，全平台性 |
+| `Couldn't set model 'grok-4.6'` | — | 额度耗尽→拉不到模型池→钉定模型被判非法 |
+
+告警：非用户主动停 + 零产出 → owner 单聊卡（`bridge.mjs` 零回复告警块）。
+完整 usage 在 **runner-worker 侧** trace 的 `zero reply` 日志行——
+worker 是独立进程、**没有飞书 client**，别想在那儿发卡。
+
+---
+
+## grok 订阅登录（OIDC session）—— 2026-09-05 全量
+
+租户走 `cli-chat-proxy.grok.com`（SuperGrok 订阅池），不再注入 `XAI_API_KEY` 走 `api.x.ai`（API credits 池）。
+**两个独立计费池**：API 通道打满报 `403 personal-team-blocked:spending-limit`，订阅通道打满报
+`402 Grok Build usage balance exhausted`。**402 是周期性窗口（实测 ~30 min 自愈），不是耗尽，别让用户去续订。**
+
+### 真值
+| 项 | 值 |
+|---|---|
+| 开关 | dev198 `.env` `H_GROK_SUBSCRIPTION_LOGIN_UIDS`：逗号 uid / `all`（09-05 起 all）/ 空=关 |
+| 生效条件 | 命中名单 **且** 控制面 creds `mode==='device'` **且** 令牌未过期（<5min skew 判不可用） |
+| 不生效 | `mode==='endpoint'`（自定义接口用户）、kimi 引擎、令牌过期 → 一律回退 API key 路径（fail-safe） |
+| 令牌来源 | 控制面 `/internal/creds/<uid>` → `xai.{access,expires_at,email,user_id,mode}`，**不是** owner 本机 |
+| 续期 | 控制面 `token-manager`（<4h 自动刷），执行面不持 refresh |
+| 写入 | `lib/control-client.mjs::writeGrokAuth`（10 字段，`refresh_token` 空，`create_time` 自造） |
+| 重启 | `systemctl --user restart feishu-grok-bridge feishu-grok-runner-worker`（两个都自己 load `.env`） |
+
+### 切换成功判据（三个都要，缺一不算）
+```bash
+# 1) worker 日志（uid 脱敏，别按 uid 过滤）
+journalctl --user -u feishu-grok-runner-worker --since today --no-pager | grep -c "sub-login 订阅 session 生效"
+# 2) 该租户 auth.json 新写出 + endpoint 块被剜
+test -f /srv/h-platform/users/<uid>/.grok/auth.json; grep -c 'endpoint context window' /srv/h-platform/users/<uid>/.grok/config.toml
+# 3) 模型池 12 → 2，且 info.base_url = cli-chat-proxy
+python3 -c "import json;d=json.load(open('/srv/h-platform/users/<uid>/.grok/models_cache.json'));m=d['models'];print(len(m),(m.get('grok-4.6') or {}).get('info',{}).get('base_url'))"
+```
+
+### 急停
+```bash
+ssh dev198 "cd ~/feishu-grok-bridge && sed -i 's/^H_GROK_SUBSCRIPTION_LOGIN_UIDS=.*/H_GROK_SUBSCRIPTION_LOGIN_UIDS=/' .env && systemctl --user restart feishu-grok-bridge feishu-grok-runner-worker"
+```
+残留的 auth.json 会被 `env_key` 覆盖块架空（鉴权序 per-model env_key > session），要干净就顺手 `rm` 掉。
+
+### ⚠️ 验证判据教训
+- `grok models` 的 `You are logged in with grok.com.` **不是鉴权判据**——key 改坏它照样这么说（本地解析）。
+  只认真实 `grok -p` 请求 + 负锚（坏 key → 401）。
+- 模型池只有 `grok-4.5/4.6` 两项，但**画图仍可用**（grok 内建，真产出过 jpg）；工具自述列表里没有画图工具，自述不算数。
+- 订阅路径下 `task_end.usage` 偶为 null（已知，怀疑 finish 时序；数据在 `unified.jsonl`，`collectGrokUsage` 真 offset 能采到）。
+
+### 送达 watchdog：默认 false，白名单式开启（09-05 两次误报后启发式退役）
+晨报有 **A/B 两型，名字上不可区分**：A 型 grok 自己调 lark-cli 发（张雨琦「晨报」，audit 有 sends）；
+B 型 grok 只生成文本、平台 sendCard 送出（刘晨「晨报」，audit **永远零**）。watchdog 对账 lark-cli audit，
+对 B 型必误报（白补跑 + 用户收两份 + 「没能送达」卡 + owner 告警）。检查型（「晨报补发闸」）同理。
+→ `defaultExpectDelivery` 一律 false；全平台仅张雨琦「晨报」true。要开必须**先证明是 A 型**（audit 有该任务的
+sends），UI 只提示不自动勾。给存量上默认值时**导出名单逐条过，不看计数**。
+
+### Mini 站点
+AI 专家（`u-aca292be3f`，`executionSite=mini`）跑在 `mini-pub` → `limactl shell h-b2`，healthz `18775`。
+**停在 8-13 版本（37e6db55），本轮全部修复未上**，川哥说搁置。它不在 dev198 名册是 by design，不是孤儿。
+
+
+---
+
+## 定时任务：重启铁律 / 补跑 SOP / pending 持久化 —— 2026-09-05
+
+### 重启铁律（09:12 事故：杨平晨报被 SIGTERM、高霏晨报随内存 pending 消失）
+- **只准**走 `ops/deploy-sites.sh dev198`（已带在途闸门 + 串行重启）或 `ops/safe-restart.sh`；**禁裸 `systemctl restart`**。
+- 探针 = `ops/inflight-count.py`（读 healthz：`runnerRpc.running − orphaned`、`liveGrokSessions`、`activeSessions`、
+  `queueDepthTotal`…）。非零 → deploy `die`；确认可牺牲才 `FORCE_RESTART=1`。
+- 为什么以前的 drain 没用：探针漏了 `running`（任务真跑起来后 inflight/requested 归零）；deploy 裸 restart 不调闸门；
+  **worker 无 ExecStop、KillMode=control-group、TimeoutStopSec=8**——并行停机 8s 就 SIGKILL。现在串行（先 bridge 再 worker）。
+- deploy 体检里那段 `/srv/h-platform/ops/` 检查是 **Mini VM 专用**（dev198 走仓内 `ops/`，随 git 自动跟上），别把它读成 dev198 缺脚本。
+
+### pending 持久化（6a9cd13 上线）
+scheduler 的 daily：`reconcileDaily` 写 `entry.pendingSince` → `fireDaily` 写 `startedAt` → 结束清两者。
+bridge 重启后 `loadState` 首次加载扫到未清的自动重新入队（日志 `schedule resumed after restart (was pending|was running)`）；
+`startedAt` 还在的额外 owner 告警（可能已发过半份，重跑有重复风险）。**正常重启 resumed 行应为 0。**
+
+### 补跑 SOP（持久化上线前的遗留场景 / 手工救场）
+state 在 `workspace/evolve/schedule-state.json`，**内存优先**（`loadState` 只在进程首次读一次）——改文件必须重启 bridge 才生效。
+```bash
+# 1) 在途必须为 0
+ssh dev198 'curl -s http://127.0.0.1:18765/healthz | python3 ~/feishu-grok-bridge/ops/inflight-count.py'
+# 2) 备份 → 把目标 entry 的 lastSlotMs 回退一天（86400000）→ 原子写（tmp + os.replace）
+# 3) 确认 state mtime 未被 saveState 覆盖 → 只重启 bridge（不碰 worker）
+ssh dev198 'systemctl --user restart feishu-grok-bridge'
+# 4) 重启后第一个 tick fire；串行，多条按 pending 顺序排队
+```
+09-05 用它补了杨平（11:48 fire / 11:52 送达）与高霏（11:52 fire / 12:02 送达）。
+
+### 判据速查
+- 任务被重启杀掉：trace 只有 `task_begin` 没 `task_end` + worker 日志同刻 `shutdown SIGTERM`
+- 任务被 pending 丢失：state `lastSlotMs` = 今天 slot 但 bridge.log 无该任务 `schedule fire`
+- `runnerRpc.orphaned` = 被杀任务的残留记录，重启即清，**不是在途**

@@ -1,0 +1,71 @@
+{
+  "source_repository": "local home-lan",
+  "source_commit": "584dd12d20551db95fbcc3fcd1e3190d68748bfe",
+  "files": [
+    {
+      "path": ".gitignore",
+      "source": "4-Assets/Code/trilium-maintenance/.gitignore",
+      "sha256": "862263fa1f46c20f0d1e4dac5ffcc75abd55c08211b2c3864c5f8764b9d87793"
+    },
+    {
+      "path": "README.md",
+      "source": "4-Assets/Code/trilium-maintenance/README.md",
+      "sha256": "0e4a2ea4a83b21adf39500baf134a4d8f0ebb68da240eff762f81441f17be73b"
+    },
+    {
+      "path": "check-upstream.py",
+      "source": "4-Assets/Code/trilium-maintenance/check-upstream.py",
+      "sha256": "a4a970966bf725a5fb4f84684509a35456e06e0c15f53cd732da5f83ee4ca374"
+    },
+    {
+      "path": "compose.yaml",
+      "source": "4-Assets/Code/trilium-maintenance/compose.yaml",
+      "sha256": "9e3537a08b7bf6e1368c6cf106998caadffdcd0cf4cdbe14ae7f7898986a6cd6"
+    },
+    {
+      "path": "deployed.json",
+      "source": "4-Assets/Code/trilium-maintenance/deployed.json",
+      "sha256": "1d96993f9b48532d6ae364d5841c4963f03e29bd048131f8d85549f36d4daf3c"
+    },
+    {
+      "path": "desired.json",
+      "source": "4-Assets/Code/trilium-maintenance/desired.json",
+      "sha256": "00dee2ad7c0acbb7a248d2c42525ae0984cdf311ac93a18a58651c27d431d4ae"
+    },
+    {
+      "path": "test_upstream.py",
+      "source": "4-Assets/Code/trilium-maintenance/test_upstream.py",
+      "sha256": "34b0ae84b4c7fde3ddde4280477b6282ecdfd60663a1fc3aeb4504599ba950e6"
+    },
+    {
+      "path": "trilium-upstream-check.service",
+      "source": "4-Assets/Code/trilium-maintenance/trilium-upstream-check.service",
+      "sha256": "962c3b340dce6ffca11c8540abc29ee5e38070229f59526fa8a9b6c60579b8c3"
+    },
+    {
+      "path": "trilium-upstream-check.timer",
+      "source": "4-Assets/Code/trilium-maintenance/trilium-upstream-check.timer",
+      "sha256": "0319792f587b26232892e8c277e883389510f76fd140b70eb48f41cf5c1a8792"
+    },
+    {
+      "path": "upstream.json",
+      "source": "4-Assets/Code/trilium-maintenance/upstream.json",
+      "sha256": "32ea22ea0c2d15540b283527b47a2cb57686d16ec742945dc9540781c22c3840"
+    },
+    {
+      "path": "validation.json",
+      "source": "4-Assets/Code/trilium-maintenance/validation.json",
+      "sha256": "4d0394a93018609580792fff9b7fd8d4f19bff4cedc7abe968d587b153e96c3a"
+    },
+    {
+      "path": "weekly-validation.json",
+      "source": "4-Assets/Code/trilium-maintenance/weekly-validation.json",
+      "sha256": "d09ce744d018f180232b5751fea8f7b2fdd7a13e27e76b1197b5bce7435d7ecd"
+    },
+    {
+      "path": "DEPLOYMENT.md",
+      "source": "2-Projects/P01-家里局域网与飞牛/10-TriliumNext部署与上游跟踪.md",
+      "sha256": "2db5f5c63dadfcb81cc9e463b04c413460e36589a3f84f46946450d44aed2b77"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cn.hahaxiong.tvupdate"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="30" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <queries>
+        <package android:name="org.smarttube.beta" />
+    </queries>
+    <application android:allowBackup="false" android:label="SmartTube 更新提示"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar">
+        <activity android:name=".UpdatePrompt" android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:excludeFromRecents="true" android:noHistory="true" />
+    </application>
+</manifest>
