@@ -145,17 +145,16 @@ export class PersonalMessages {
         return say('当前没有可以在飞书去重时限内核对的未知投递。');
       return this.send(d,signal,request,true);
     }
-    if(d.status==='sent') return confirm?say('这版消息已经取得发送回执。',true,d.delivery):undefined;
+    if(confirm && (!confirm[1] || versionWord(confirm[1])!==d.version))
+      return say('请核对当前第'+d.version+'版，旧确认无效。');
+    if(d.status==='sent') return confirm?say('第'+d.version+'版消息已经取得发送回执。',true,d.delivery):undefined;
     if(d.status==='cancelled')return confirm?say('这份草稿已取消。'):undefined;
     if(cancel && ['authorizing','draft'].includes(d.status)){
       this.db.prepare("UPDATE personal_message_draft SET status='cancelled' WHERE id=? AND status IN ('draft','authorizing')").run(d.id);
       return say('已取消这份消息草稿。',true);
     }
     if(d.status!=='draft')return say('这条消息已进入投递流程，目前不能确认新的投递。');
-    if(confirm){
-      if(!confirm[1] || versionWord(confirm[1])!==d.version)return say('请核对当前第'+d.version+'版草稿，旧确认无效。');
-      return this.send(d,signal,request);
-    }
+    if(confirm)return this.send(d,signal,request);
     if(pick){
       const all=contacts(),name=pick[1],choices=all.filter(c=>c.name===name||c.label===name);
       if(choices.length!==1){

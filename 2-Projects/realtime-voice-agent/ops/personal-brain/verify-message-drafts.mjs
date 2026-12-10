@@ -37,7 +37,7 @@ try{
   const ask=async(q,session=r,keyId=randomUUID())=>{
     const res=await realFetch(base,{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json','x-personal-session':session,'x-personal-request-id':keyId},
       body:JSON.stringify({messages:[{role:'user',content:q}],store:true})});
-    assert.equal(res.status,200);const a=await res.json();return {text:a.choices[0].message.content,verified:a.operation?.verified};
+    assert.equal(res.status,200);const a=await res.json();return {text:a.choices[0].message.content,verified:a.operation?.verified,transaction:a.operation?.transaction};
   };
   const ver=t=>Number(t.match(/第(\d+)版/)[1]);
   assert.match((await ask('帮我拟一句我会晚到十分钟')).text,/草稿/);
@@ -47,7 +47,15 @@ try{
   assert.match((await ask('确认发送第'+chosen+'版')).text,/旧确认无效/);assert.equal(sends,0);
   assert.match((await ask('确认发送')).text,/核对当前/);assert.equal(sends,0);
   const ok=await ask('确认发送第'+latest+'版',r,'same-confirm');assert.equal(ok.verified,true);
-  await ask('确认发送第'+latest+'版',r,'same-confirm');
+  assert.ok(ok.transaction);
+  const repeat=await ask('确认发送第'+latest+'版',r,'same-confirm');
+  assert.equal(repeat.verified,true);assert.equal(repeat.transaction,ok.transaction);
+  for(const input of ['确认发送第'+chosen+'版','确认发送第99版','确认发送']){
+    const mismatch=await ask(input);
+    assert.equal(mismatch.verified,false,input);
+    assert.equal(mismatch.transaction,undefined,input);
+    assert.match(mismatch.text,/核对当前/);
+  }
   assert.equal(sends,1);assert.deepEqual([...items.values()].map(m=>[m.to,m.text]),[[two,'我会晚到二十分钟']]);
   assert.equal((await ask('查发送回执')).verified,true);assert.equal(readIds.length,1);assert.equal(sends,1);
   const next=await ask('拟一句请等一下');const c=ver((await ask('发给小陈甲端')).text);assert.ok(c>latest && ver(next.text)>latest);
