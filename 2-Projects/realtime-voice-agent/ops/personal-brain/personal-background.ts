@@ -84,11 +84,12 @@ export class PersonalBackground {
     job.state='playing';job.token=randomUUID();job.worker=worker;job.takenAt=this.now();
     return {id:job.id,token:job.token,text:job.result.text,sources:job.result.sources};
   }
-  receipt(room:string,id:string,token:string,outcome:Receipt) {
+  receipt(room:string,id:string,token:string,outcome:Receipt,onDelivered?:(result:SearchResult)=>void) {
     const j=this.jobs.get(id);
     if(!j || j.state!=='playing' || j.room!==room || j.token!==token) return false;
     j.state=outcome==='deferred'?'ready':outcome;
     delete j.token;
+    if(outcome==='completed' && j.result) onDelivered?.(j.result);
     return true;
   }
   // A Worker disconnect releases only its lease. Retiring the room releases all leases.

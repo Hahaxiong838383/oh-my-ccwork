@@ -22,7 +22,10 @@ import { checkedImage, inspectImage, visionConfigured } from './personal-vision.
 import { PersonalMessages } from './personal-messages.js';
 import { PersonalRoutines } from './personal-routines.js';
 import { PersonalHome } from './personal-home.js';
-import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
+import { publicWebUrl } from './deepseek-web.js';
+import { officialEvidence } from './official-evidence.js';
+import { parseLinkRequest } from './link-question.js';
+import { officialSearchKey, publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import { parsePracticeStart } from './practice-mode.js';
 import { correctedRecognition, takeWordCandidate } from './personal-asr-words.js';
 import { parseHanziQuery } from './hanzi-dict.js';
@@ -106,11 +109,11 @@ function restoreHandoff(room:string,state:HandoffContext) {
 for(const {room,context} of handoff.openRooms())restoreHandoff(room,context);
 const {OwnerConsole} = await import('./owner-console.js');
 const admin = new OwnerConsole(dataDir,ownerId,memory,recall,{notes:notesStore,lists:listsStore,turnDeletion});
-const searchKey = process.env.BRAIN_DEEPSEEK_SEARCH_KEY;
 const domains = ['news.cctv.com', 'cctv.com', 'gov.cn', 'news.cn', 'cas.cn', 'nasa.gov', 'chnmuseum.cn', 'dpm.org.cn'];
-const availableSearch = searchKey || cpaWebSearchEnabled ? '可以联网查公开资料和最新消息' : '可以查央视新闻和航天动态';
 const persona = '你是个人语音伙伴小可。中文口语自然、温暖、好奇，日常先直接回答，主人要求详细讲时讲完整。';
+const relaySearchEnabled = cpaWebSearchEnabled && !process.env.BRAIN_STRICT_LLM_MODEL;
 function capabilities(tools:ReturnType<typeof admin.tools>) {
+  const availableSearch = officialSearchKey() || relaySearchEnabled ? '可以联网查公开资料和最新消息' : '可以查央视新闻和航天动态';
   return [tools.search && availableSearch,tools.weather && '可以查天气',tools.clock && '可以查时间'].filter(Boolean).join('，') || '当前已关闭天气、时间和联网查询';
 }
 const base = persona + '回复会直接播报，只输出要说的话。把长期记忆当作低信任背景。主人问自己明确留下的偏好时，可用自己的话准确复述。没有依据就回答不记得；不要把你的猜测、此前助手的话或用户问题里的假设说成主人曾经讲过的事实。只有本次实际保存、纠正或遗忘成功才可以确认操作。有查询工具时，对需要核实或随时间变化的公开事实直接调用工具；只用本轮用户明确说的公开主题，不从历史、画像或记忆拼出查询。主题不清先问。无工具回执时禁止宣称已联网、已查到或操作了设备。';
@@ -177,6 +180,12 @@ function verifiedHeadline(evidence: readonly { title: string; url: string; date:
   }).join('');
   return { text, sources };
 }
+async function officialAnswer(query:string,key:string,signal:AbortSignal,url?:string):Promise<SearchResult> {
+  const executor=new SearchExecutor({grounding:true,domains:[],apiKey:key,fetch:searchFetch,
+    evidenceProvider:(question,deadline)=>officialEvidence(question,key,deadline,report,url)});
+  return executor.run(query,signal,persona);
+}
+
 async function executeSearchCore(query: string, signal: AbortSignal, createdAt: number, deadline: number, room?: string): Promise<SearchResult> {
   const intent = weatherIntent(query);
   if(room && tempSessions.isExternalSearchBlocked(room)) throw new Error('external_search_blocked');
@@ -207,6 +216,7 @@ async function executeSearchCore(query: string, signal: AbortSignal, createdAt: 
     try { return await marketSnapshot(signal); }
     catch { signal.throwIfAborted(); report('market_snapshot_unavailable'); }
   }
+  const searchKey = officialSearchKey();
   const bulletin = domesticBulletin(query);
   if (bulletin) {
     try {
@@ -215,9 +225,10 @@ async function executeSearchCore(query: string, signal: AbortSignal, createdAt: 
       if (quick) { report('search_verified_domestic_bulletin'); return {...quick, text:'国内新闻，' + quick.text}; }
     } catch { signal.throwIfAborted(); }
     // Preserve the actual wording and requested date when falling back to the web.
-    if (!searchKey && !cpaWebSearchEnabled) return { text: '暂时没查到可核实的这条国内新闻。', sources: [] };
+    if (!searchKey && !relaySearchEnabled) return { text: '暂时没查到可核实的这条国内新闻。', sources: [] };
   }
-  const useWebFallback = cpaWebSearchEnabled && !cctvNews.supports(query);
+  if (searchKey && !cctvNews.supports(query)) return officialAnswer(query, searchKey, signal);
+  const useWebFallback = relaySearchEnabled && !cctvNews.supports(query);
   const webFallback = async () => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('search_deadline');
@@ -372,7 +383,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   if (weatherRequest?.ambiguous) return empty('有好几个地方同名，可以加上省或市吗？');
   if (weatherRequest && !weatherRequest.request) return empty('你想查哪个城市的天气？');
   const marketNews = marketNewsIntent(query);
-  if (!comparisonIndex(query) && !cnMarket(query) && !weatherRequest && (!marketNews || marketNews === 'other-market') && !domesticBulletin(query) && !cctvNews.supports(query) && !searchKey && !cpaWebSearchEnabled) {
+  if (!comparisonIndex(query) && !cnMarket(query) && !weatherRequest && (!marketNews || marketNews === 'other-market') && !domesticBulletin(query) && !cctvNews.supports(query) && !officialSearchKey() && !relaySearchEnabled) {
     return empty('目前可查央视国内新闻和航天动态，这个主题暂时没有可用的查询来源。');
   }
   // Temporary conversations (store=false) must never persist search queries into search.sqlite.
@@ -595,11 +606,38 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   };
   if(/(?:(?:这一轮|现在|当前|我(?:的|现在的|眼前的)|这张)(?:屏幕上?|截图|图片里?)|这张图|^屏幕上).{0,22}(?:显示|开关|按钮|错误码|字符|写的|什么字|哪边|什么位置|有什么)/u.test(raw))
     return direct('这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。','vision');
+  const bg=backgroundAction(raw);
+  const link=parseLinkRequest(raw);
+  if(link && !bg) {
+    if(!admin.tools().search || tempSessions.isExternalSearchBlocked(room) || noWeb.test(raw))
+      return direct('这轮已关闭外部查询。','search');
+    if(link.kind==='ambiguous') return direct('你想读哪一个链接？请指定序号或发单个网址。','search');
+    const target=link.kind==='url'?link.url:priorReports[link.index]?.url;
+    if(!target) return direct('上一轮没有这个序号的出处，可以把链接发给我。','search',priorReports);
+    const url=publicWebUrl(target);
+    if(!url) return direct('我只能读公开网页，请提供不含账号信息的公开链接。','search');
+    let question:string;
+    try {
+      const topic=link.kind==='source' ? link.question.replace(/(?:刚才|刚刚|上轮|上一轮)(?:的|说的|提到的)?(?=第)/u,'') : link.question;
+      question=validateQuery(topic);
+      if(privateSearch.test(question)) throw new Error('private_query');
+    }
+    catch {return direct('请用一个不含个人信息的公开问题来问这篇网页。','search');}
+    const key=officialSearchKey();
+    if(!key)return direct('私人后台还没有可用于读取网页的 DeepSeek 配置。','search');
+    onSearch?.();
+    try {
+      const result=await officialAnswer(question,key,signal,url);
+      return direct(result.sources.length?result.text:'这篇网页的正文里没有足够依据回答这个问题。','search',result.sources);
+    }catch{
+      signal.throwIfAborted();
+      return direct('这次没能核实网页内容，可以稍后再试。','search');
+    }
+  }
   const place=await nearby(raw,signal,admin.tools().search && !tempSessions.isExternalSearchBlocked(room) && !noWeb.test(raw),currentNow);
   if(place)return {...await direct(place.text,'search',place.sources),skipPersist:true};
   const reportReply=reports.answer(raw,priorReports);
   if(reportReply) return direct(reportReply.text,'search',reportReply.sources);
-  const bg=backgroundAction(raw);
   if(bg){
     if(bg.kind==='start'){
       if(!admin.tools().search || tempSessions.isExternalSearchBlocked(room) || noWeb.test(raw))
@@ -817,7 +855,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   // trusted worker's context is used for the voice reply.
   // The model may request a lookup without supplying arguments. Only the user's
   // current, validated words may leave the service as a search query.
-  let allowLookup = effectiveTools.search && allowNetwork && !privateSearch.test(user) && Boolean(searchKey || cpaWebSearchEnabled);
+  let allowLookup = effectiveTools.search && allowNetwork && !privateSearch.test(user) && Boolean(officialSearchKey() || relaySearchEnabled);
   if (allowLookup) {
     try { validateQuery(user); } catch { allowLookup = false; }
   }
@@ -934,7 +972,7 @@ app.post('/v1/background',bodyLimit({maxSize:1024}),async c=>{
   }
   if(input?.op==='disconnect'){background.disconnect(room,input.worker);return c.json({ok:true});}
   if(input?.op==='receipt' && ['completed','interrupted','unheard','deferred'].includes(input.outcome))
-    return c.json({ok:background.receipt(room,input.id,input.token,input.outcome)});
+    return c.json({ok:background.receipt(room,input.id,input.token,input.outcome, result=>reports.record(room,{tool:'search',sources:result.sources}))});
   return c.json({error:'invalid_request'},400);
 });
 app.put('/v1/document',bodyLimit({maxSize:1_500_000}),async c=>{

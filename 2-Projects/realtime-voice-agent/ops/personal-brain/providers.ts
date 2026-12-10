@@ -240,6 +240,16 @@ export function publicProviderStatus(): ProviderHealth {
   return health;
 }
 
+export function officialSearchKey(): string | undefined {
+  if (process.env.BRAIN_DEEPSEEK_SEARCH_KEY) return process.env.BRAIN_DEEPSEEK_SEARCH_KEY;
+  try {
+    const llm = resolvePersonalLlm();
+    return llm.provider === 'deepseek' ? llm.apiKey : undefined;
+  } catch (error) {
+    if (!(error instanceof PersonalModelUnavailable)) throw error;
+  }
+}
+
 export function resolvePersonalLlm(): ResolvedLlm {
   const snap = load();
   const selected = snap.profiles.find((item) => item.id === snap.active.llm && item.driver === 'deepseek');

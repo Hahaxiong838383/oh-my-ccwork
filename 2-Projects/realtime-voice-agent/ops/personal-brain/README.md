@@ -41,7 +41,9 @@ NAS 配置文件在 `/vol1/1000/docker/personal-voice-runtime/private/brain.env`
 
 说「只这一次，简短点」会作用于同一通电话的下一条普通回答。也可以把要求和问题放在同一句。说「以后都简短点」会保存长期风格，挂断后重开仍生效。可即时切换简短、健谈、幽默或默认风格，每天的切换次数不限。临时对话不会更改长期档案。
 
-聊天、抽取和搜索摘要使用凭据库中的个人 CPA，实测模型为 `gpt-6.1-sol`。央视国内及航天新闻、百度天气和兼容城市的墨迹天气走原有来源。通用网页查询优先使用已配置的个人 `BRAIN_DEEPSEEK_SEARCH_KEY`，缺少该项或结果无可用来源时，在查询时限内请求个人 CPA 的 `/v1/responses` 内置 `web_search`。有主备时给 DeepSeek 最多 8 秒，整个搜索任务最长 20 秒。设置 `BRAIN_CPA_WEB_SEARCH=0` 可关闭通用后备。CPA 请求只带通过隐私检查的本轮公开查询和固定搜索指令，设置 `store:false`，不传画像、历史或记忆。有完成的搜索调用和通过格式检查的 HTTPS 引用时才返回结果，引用标题和链接来自 `url_citation`，缺少发布日期时返回 `null`。新闻摘要超时而正文已通过来源和日期核验时，直接播报带出处的原始标题。设备动作和真实播放回执仍需 worker 与设备端能力链路。
+普通公开问答和后台查询用 DeepSeek Search 取候选网页和正文，按回答实际采用的证据生成来源卡。发一个公开网址并提问，或紧接结果说「读一下第一条来源」，会用 DeepSeek Fetch 读取该页正文。后台任务播完后也可追读来源。没找到依据时会直接说明。当前手机通话继续用央视、证券行情和天气专用来源处理能直接回答的问题。
+
+两个网页接口共用私人后台当前选中的 DeepSeek 档案，也支持用独立的 `BRAIN_DEEPSEEK_SEARCH_KEY` 指定搜索凭据。锁定模型后，官方工具失败会返回无来源结果。只有未锁模型且没有 DeepSeek 搜索凭据的部署，才会按 `BRAIN_CPA_WEB_SEARCH` 设置尝试个人 CPA。临时通话跳过查询落库，通话禁网和后台关闭联网对搜索、读网页及后台查询一起生效。[DeepSeek 网页搜索与抓取](https://api-docs.deepseek.com/zh-cn/guides/search/)
 
 语音问「你先看看北京的天气怎么样」会取句中的完整站名查询；单问天气会追问城市，下一句「北京呢」沿用本轮要查的日期和指标。同名站点需要补充省市。普通国内新闻直接朗读央视的带日期标题，默认最多两条，说「来一条」时只读一条。问「今天股市有什么新闻」默认介绍 A 股，依次尝试证券时报、东方财富网，从符合日期的原报道读一句并返回原文链接。指定市场、公司或历史日期时保留原问题，交给通用查询。
 
@@ -51,7 +53,7 @@ NAS 配置文件在 `/vol1/1000/docker/personal-voice-runtime/private/brain.env`
 
 容器读取 `PERSONAL_PROVIDERS_FILE=/run/personal-providers/providers.json`。飞牛把 `/vol1/1000/docker/personal-voice-runtime/private/providers/` 整目录以只读方式挂到 `/run/personal-providers`，换文件时先写临时文件再在同一目录内改名。文件缺失、三个 `active` 都是 `null`，或文件通不过契约时，聊天、非流式答复和记忆抽取继续使用 `service.env` 里的个人 CPA。识别保持飞牛中文 ASR，合成保持飞牛五音色。校验失败时 `/health` 的 `providers.state` 为 `invalid`，进程不使用文件里的密钥。
 
-`active.llm` 只能指向 `driver=deepseek` 的档案。同一文件可以放多档模型，每档使用自己的 `DEEPSEEK_MODEL`。选定后，流式聊天、普通聊天、搜索规划里的 `chat/completions`，以及记忆抽取，都把该模型原样发给 `https://api.deepseek.com/v1/chat/completions`。深度模型档案不会因此去掉 `tools`。档案里的 `DEEPSEEK_API_KEY` 只进入这一个官方请求，不接受档案指定的地址。`/v1/responses` 的网页搜索仍用个人 CPA，请求保持 `store:false`。DeepSeek 的 `tools/search` 仍只使用原来的 `BRAIN_DEEPSEEK_SEARCH_KEY`。人格记忆仍由原来的提示词组装和抽取链路处理。
+`active.llm` 只能指向 `driver=deepseek` 的档案。同一文件可以放多档模型，每档使用自己的 `DEEPSEEK_MODEL`。选定后，流式聊天、普通聊天、搜索规划里的 `chat/completions`，以及记忆抽取，都把该模型原样发给 `https://api.deepseek.com/v1/chat/completions`。深度模型档案不会因此去掉 `tools`。档案密钥仅用于固定的 DeepSeek 官方聊天、网页搜索和网页抓取端点。
 
 `APP_ID`、访问令牌和 API key 放在 `secrets`。资源 ID、模型名、音色名、可选的官方 ASR 地址，以及 `VOLC_ASR_END_WINDOW_MS`、`VOLC_ASR_ENABLE_DDC` 放在 `config`。这些键都使用大写环境变量名。`/health` 只返回修订号、档案 ID、驱动和 DeepSeek 模型名。本服务不拨打 ASR 或 TTS，也不把语音密钥转发到其他地址。
 

@@ -210,5 +210,9 @@ before = "type Options = { toolAudit?"
 evidence = "      const evidence=await this.news.run(query,signal);"
 if text.count(before) != 1 or text.count(evidence) != 1:
     raise SystemExit('P003 verified public evidence hook moved')
-text = text.replace(before, "type Options = { onCctvEvidence?:(evidence:readonly Evidence[])=>void; toolAudit?")
+text = text.replace(before, "type Options = { evidenceProvider?:(query:string,signal:AbortSignal)=>Promise<Evidence[]>; onCctvEvidence?:(evidence:readonly Evidence[])=>void; toolAudit?")
+search_call = "this.searchInner(query, signal)"
+if text.count(search_call) != 1:
+    raise SystemExit('P003 search entry moved')
+text = text.replace(search_call, "this.opts.evidenceProvider ? this.opts.evidenceProvider(query, signal) : this.searchInner(query, signal)")
 path.write_text(text.replace(evidence, evidence + "\n      this.opts.onCctvEvidence?.(evidence);"))

@@ -1,0 +1,87 @@
+// Exercise private chat and background delivery with an isolated database and in-process provider.
+import assert from 'node:assert/strict';
+import dns from 'node:dns/promises';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {Server} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {pathToFileURL} from 'node:url';
+
+const dir=mkdtempSync(join(tmpdir(),'xiaoke-official-'));
+const key=randomBytes(32).toString('hex'), providerKey=randomUUID(), model='deepseek-v4-flash';
+const profileFile=join(dir,'providers.json');
+writeFileSync(profileFile,JSON.stringify({version:1,revision:1,active:{llm:'selected',tts:null,asr:null},
+  profiles:[{id:'selected',kind:'llm',driver:'deepseek',name:'test',config:{DEEPSEEK_MODEL:model},secrets:{DEEPSEEK_API_KEY:providerKey}}]}));
+Object.assign(process.env,{BRAIN_DATA_DIR:dir,BRAIN_OWNER_ID:'search-test',BRAIN_WORKER_KEY:key,
+  PERSONAL_PROVIDERS_FILE:profileFile,BRAIN_STRICT_LLM_MODEL:model,
+  BRAIN_CPA_WEB_SEARCH:'1',BRAIN_UPSTREAM_BASE_URL:'https://relay.invalid/v1',BRAIN_UPSTREAM_API_KEY:randomUUID(),BRAIN_UPSTREAM_MODEL:'unused'});
+delete process.env.BRAIN_DEEPSEEK_SEARCH_KEY;
+const realFetch=globalThis.fetch,lookup=dns.lookup,listen=Server.prototype.listen;
+const source='https://birds.example.org/tern',text='北极燕鸥每年往返于南北半球。';
+const calls=[];
+let service,empty=false;
+dns.lookup=async host=>{assert.equal(host,'birds.example.org');return [{address:'1.1.1.1',family:4}];};
+Server.prototype.listen=function(port,...args){service=this;return listen.call(this,0,'127.0.0.1',...args.slice(1));};
+globalThis.fetch=async(url,init)=>{
+  const target=new URL(url);calls.push(target.pathname);
+  assert.equal(target.origin,'https://api.deepseek.com');
+  assert.equal(new Headers(init.headers).get('authorization'),'Bearer '+providerKey);
+  const payload=JSON.parse(init.body);
+  if(target.pathname==='/v1/tools/search'){
+    assert.equal(payload.need_content,true);
+    return Response.json({results:empty?[]:[{url:source,title:'北极燕鸥迁徙',summary:text,content:text}]});
+  }
+  if(target.pathname==='/v1/tools/fetch'){
+    assert.deepEqual(payload,{url:source});
+    return Response.json({title:'北极燕鸥迁徙',content:text});
+  }
+  assert.equal(target.pathname,'/v1/chat/completions');
+  assert.equal(payload.model,model);
+  const facts=JSON.parse(payload.messages.at(-1).content).facts;
+  const fact=facts.find(f=>f.quote===text);
+  assert.ok(fact);
+  const content=JSON.stringify({abstain:false,claims:[{text,fact_ids:[fact.id]}]});
+  return new Response('data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+};
+try{
+  await import(pathToFileURL(resolve(process.argv[2])).href);
+  while(!service.listening)await sleep(5);
+  const room='pv-'+randomBytes(16).toString('hex'),worker=randomUUID();
+  const post=async(path,data)=>{
+    const response=await realFetch('http://127.0.0.1:'+service.address().port+'/v1/'+path,{method:'POST',
+      headers:{authorization:'Bearer '+key,'content-type':'application/json','x-personal-session':room},body:JSON.stringify(data)});
+    assert.equal(response.status,200);return response.json();
+  };
+  const ask=async content=>post('chat/completions',{messages:[{role:'user',content}],store:false});
+  const cited=result=>{assert.match(result.choices[0].message.content,/南北半球/);assert.equal(result.sources[0].url,source);};
+  const count=path=>calls.filter(p=>p==='/v1/tools/'+path).length;
+  assert.equal((await post('handoff',{op:'open'})).state,'open');
+  cited(await ask('帮我查一下北极燕鸥怎么迁徙'));
+  assert.equal(count('search'),1);
+  cited(await ask('读刚才的第一条来源的正文'));
+  assert.equal(count('fetch'),1);
+  cited(await ask('读一下这个网页，北极燕鸥怎么迁徙？ '+source));
+  assert.equal(count('fetch'),2);
+  const before=calls.length;
+  for(const query of ['不要联网，读一下 '+source,'读一下 https://nas.local/admin','读一下 '+source+'?token=sample'])
+    assert.equal((await ask(query)).sources?.length??0,0);
+  assert.equal(calls.length,before);
+  const started=await ask('后台查北极燕鸥迁徙资料');assert.match(started.choices[0].message.content,/任务号/);
+  let delivery;
+  for(let i=0;i<50 && !delivery;i++){delivery=(await post('background',{op:'take',worker})).delivery;if(!delivery)await sleep(50);}
+  assert.equal(delivery?.sources[0].url,source);
+  assert.equal((await post('background',{op:'receipt',worker,id:delivery.id,token:delivery.token,outcome:'completed'})).ok,true);
+  cited(await ask('读第一条来源的正文'));
+  assert.equal(count('fetch'),3);
+  empty=true;
+  const noResult=await ask('帮我查一下北极燕鸥分布资料');
+  assert.equal(noResult.sources?.length??0,0);
+  assert.ok(calls.every(path=>['/v1/tools/search','/v1/tools/fetch','/v1/chat/completions'].includes(path)));
+  console.log('PASS private profile, cited Search, selected URL and cited Fetch, background receipt, private/offline links, empty evidence');
+}finally{
+  globalThis.fetch=realFetch;dns.lookup=lookup;Server.prototype.listen=listen;
+  if(service?.listening){service.closeAllConnections();await new Promise(r=>service.close(r));}
+  rmSync(dir,{recursive:true,force:true});
+}
