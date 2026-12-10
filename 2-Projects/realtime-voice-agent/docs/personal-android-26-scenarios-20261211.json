@@ -1,0 +1,607 @@
+{
+  "scope": "private Android candidate, not distributed over OTA",
+  "sample": "2026-12-10T17:20:06+00:00",
+  "candidate": {
+    "package": "cc.hahaxiong.xiaoke.night",
+    "versionName": "V1.0.26",
+    "versionCode": 1000026,
+    "apkSha256": "284fabac97fbca23d4477ecd947ada5721aa13a64fcc7b08740e0c090034e181",
+    "signerCertSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f"
+  },
+  "source": "da802665807f1deadb58d299950c7f321722702c",
+  "published": {
+    "version": "V1.0.23",
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "registeredComponentsVerified": 13
+  },
+  "s24": {
+    "at": "2026-12-11T01:20:02+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "sincePreviousCheckpoint": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  },
+  "layout": {
+    "olderAndFixed": [
+      {
+        "geometry": "360dp-2.0",
+        "overlapBeforePx": 2520,
+        "overlapAfterPx": 0,
+        "otaWidthBeforeAndAfterDp": [
+          18.0,
+          127.0
+        ],
+        "avatarBoundsBeforePx": [
+          488,
+          490
+        ],
+        "avatarBoundsAfterPx": [
+          488,
+          488
+        ],
+        "avatarVerticalShiftPx": 46,
+        "dockTouchBoundsEqual": true,
+        "backgroundRgb": [
+          [
+            7,
+            24,
+            23
+          ],
+          [
+            7,
+            24,
+            23
+          ],
+          [
+            7,
+            24,
+            23
+          ]
+        ]
+      },
+      {
+        "geometry": "320dp-1.0",
+        "overlapBeforePx": 0,
+        "overlapAfterPx": 0,
+        "otaWidthBeforeAndAfterDp": [
+          29.0,
+          63.0
+        ],
+        "avatarBoundsBeforePx": [
+          476,
+          476
+        ],
+        "avatarBoundsAfterPx": [
+          476,
+          476
+        ],
+        "avatarVerticalShiftPx": 14,
+        "dockTouchBoundsEqual": true,
+        "backgroundRgb": [
+          [
+            7,
+            24,
+            23
+          ],
+          [
+            7,
+            24,
+            23
+          ],
+          [
+            7,
+            24,
+            23
+          ]
+        ]
+      }
+    ],
+    "signed": {
+      "ui": "signed26-360dp-2.0",
+      "screenWidthPx": 720,
+      "screenHeightPx": 1440,
+      "densityDpi": 320,
+      "fontScale": "2.0",
+      "rect": {
+        "ota-home": [
+          68,
+          84,
+          322,
+          180
+        ],
+        "btn-tools": [
+          378,
+          98,
+          524,
+          166
+        ],
+        "btn-service": [
+          538,
+          98,
+          684,
+          166
+        ],
+        "btn-forget": [
+          276,
+          188,
+          462,
+          256
+        ],
+        "btn-palette": [
+          476,
+          188,
+          684,
+          256
+        ],
+        "orb-canvas": [
+          116,
+          464,
+          604,
+          952
+        ],
+        "btn-call": [
+          472,
+          1288,
+          584,
+          1400
+        ],
+        "btn-text-start": [
+          136,
+          1288,
+          248,
+          1400
+        ],
+        "btn-mute": [
+          304,
+          1288,
+          416,
+          1400
+        ]
+      },
+      "overlapAreaPx": 0,
+      "actualClicks": {
+        "calendarLeft": {
+          "point": [
+            398,
+            132
+          ],
+          "panel": "tools-panel"
+        },
+        "calendarCenter": {
+          "point": [
+            451,
+            132
+          ],
+          "panel": "tools-panel"
+        },
+        "otaCenter": {
+          "point": [
+            195,
+            132
+          ],
+          "panel": "service-panel"
+        }
+      },
+      "installedApkSha256": "284fabac97fbca23d4477ecd947ada5721aa13a64fcc7b08740e0c090034e181",
+      "versionName": "V1.0.26",
+      "versionCode": 1000026,
+      "formalPackage": true,
+      "installedUpgradeFrom": "V1.0.25",
+      "panelAfterActualAppearanceTap": [
+        24,
+        274,
+        696,
+        1048
+      ],
+      "appearanceCloses": true,
+      "actualNativeFontScale": "2.0"
+    }
+  },
+  "notifications": {
+    "productionV23": {
+      "apk": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+      "fingerprint": "Android/sdk_phone64_x86_64/emu64x:14/UE1A.230829.036.A1/11228894:userdebug/test-keys",
+      "systemWallClock": "synthetic, Asia/Shanghai; only changed this network-isolated emulator",
+      "weeks": [
+        {
+          "localDate": "2026-12-11T20:00:00+08:00",
+          "trigger": 1796990400000,
+          "enqueue": 1796990400008,
+          "nextTrigger": 1797595200000,
+          "tag": "rem_14cf4b9753d7",
+          "channel": "night_reminders",
+          "beepEvents": 1
+        },
+        {
+          "localDate": "2026-12-18T20:00:00+08:00",
+          "trigger": 1797595200000,
+          "enqueue": 1797595200041,
+          "nextTrigger": 1798200000000,
+          "tag": "rem_14cf4b9753d7",
+          "channel": "night_reminders_silent",
+          "beepEvents": 0
+        }
+      ]
+    },
+    "v23Regression": {
+      "zeroPosts": true,
+      "pendingAppReminderCount": 0,
+      "itemStatus": "delivered",
+      "itemTrigger": 1798200000000,
+      "due": 1798200000000,
+      "priorDeliveredAt": 1797595200041
+    },
+    "signedUpgrade": {
+      "oldVersion": "1.0.23",
+      "oldSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+      "newVersion": "1.0.26",
+      "newSha256": "284fabac97fbca23d4477ecd947ada5721aa13a64fcc7b08740e0c090034e181",
+      "android": "Android/sdk_phone64_x86_64/emu64x:14/UE1A.230829.036.A1/11228894:userdebug/test-keys",
+      "syntheticClock": "Asia/Shanghai, emulator only",
+      "tag": "rem_527ed4641a54",
+      "oldRecordRetainedOnUpgrade": true,
+      "deniedOnDecember11": {
+        "enqueues": 0,
+        "status": "permission_denied",
+        "nextMs": 1797595200000
+      },
+      "regrantedOnDecember18": {
+        "enqueues": 1,
+        "audioServiceBeeps": 1,
+        "status": "delivered",
+        "enqueuedMs": 1797595200015,
+        "offsetFromDueMs": 15,
+        "nextMs": 1798200000000
+      }
+    },
+    "releaseWatch": {
+      "androidApi": 34,
+      "signedPublications": {
+        "A": "a7d43b5ee05e87189685772bafaa1008d72ca2ed5ac9746bac4c8bcde0859f55",
+        "B": "94140bafc9e1e726cb16fe51b56e3ea6315b1c581114bdc9cd24fb19c2f046e1"
+      },
+      "clientBuild": "1eef9342ce47320cd46601284e5ad56d1029a92c9f997875cceda6c14812a5f5",
+      "controlClientBuild": "305ebce4951c0415752e1cbd38283fd2ca2090dc032893dba4dfeaaf72045d39",
+      "source": "382c29ed",
+      "scope": "两个独立 UID 与合成配对，独占 Android 14；测试包仅使用固定回环 HTTPS 同步目的地与其单域测试 CA。实际 App 订阅 UI、原同步/通知实现及原发布服务。",
+      "clock": [
+        {
+          "deviceEpochMs": 1796923023311,
+          "hostBeforeMs": 1796923023295,
+          "hostAfterMs": 1796923023398
+        },
+        {
+          "deviceEpochMs": 1796923023407,
+          "hostBeforeMs": 1796923023398,
+          "hostAfterMs": 1796923023501
+        },
+        {
+          "deviceEpochMs": 1796923023516,
+          "hostBeforeMs": 1796923023501,
+          "hostAfterMs": 1796923023604
+        }
+      ],
+      "markers": {
+        "BPublished": 1796922872926,
+        "DndPublishedA": 1796922950594,
+        "unsubscribePublishedB": 1796923000559
+      },
+      "acceptedSyncEpochMs": {
+        "A_baseline_last_two": [
+          1796922838428,
+          1796922848579
+        ],
+        "B_first_two": [
+          1796922888909,
+          1796922899321
+        ],
+        "quiet_A_first_two": [
+          1796922959791,
+          1796922969819
+        ],
+        "unsubscribed_B_first_two": [
+          1796923009931,
+          1796923019964
+        ],
+        "otherDeviceAtBFirstTwo": [
+          1796922878090,
+          1796922888176
+        ]
+      },
+      "androidEnqueues": [
+        {
+          "ms": 1796922889179,
+          "role": "target",
+          "channel": "night_reminders"
+        },
+        {
+          "ms": 1796922959727,
+          "role": "target",
+          "channel": "night_reminders_silent"
+        }
+      ],
+      "androidAlerts": [
+        {
+          "ms": 1796922889394,
+          "role": "target",
+          "buzz": 0,
+          "beep": 1,
+          "blink": 0
+        }
+      ],
+      "firstBaselineNotificationCount": 0,
+      "otherDeviceNotificationCount": 0,
+      "afterUnsubscribeNotificationCount": 0,
+      "androidSetup": "One Android 14 AVD, two app UIDs, independently paired synthetic devices",
+      "clockSource": "Android/host wall clock. No clock settings or injected time in this test."
+    }
+  },
+  "vision": {
+    "published": {
+      "apk": "published V1.0.23",
+      "apkSha": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+      "turns": [
+        {
+          "item": "cancel",
+          "enabled": true,
+          "text": "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+          "attachmentCalls": 0,
+          "chunks": 0
+        },
+        {
+          "item": "screen-1.png",
+          "enabled": true,
+          "text": "开关在左边，右边的字符是 CRM27。",
+          "attachmentCalls": 1,
+          "chunks": 2
+        },
+        {
+          "item": "screen-2.png",
+          "enabled": true,
+          "text": "开关在右边，左边的字符是 YCE85。",
+          "attachmentCalls": 1,
+          "chunks": 2
+        },
+        {
+          "item": "plain",
+          "enabled": true,
+          "text": "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+          "attachmentCalls": 0,
+          "chunks": 0
+        },
+        {
+          "item": "screen-blurred.png",
+          "enabled": true,
+          "text": "字符或开关看不清，请放大截图或截取局部。",
+          "attachmentCalls": 1,
+          "chunks": 8
+        },
+        {
+          "item": "screen-1.png",
+          "enabled": false,
+          "text": "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+          "attachmentCalls": 0,
+          "chunks": 0
+        }
+      ],
+      "captions": [
+        "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+        "开关在左边，右边的字符是 CRM27。",
+        "开关在右边，左边的字符是 YCE85。",
+        "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+        "字符或开关看不清，请放大截图或截取局部。",
+        "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。"
+      ],
+      "calls": 3
+    },
+    "signedCandidate": {
+      "apk": "signed candidate V1.0.25",
+      "apkSha": "94140bafc9e1e726cb16fe51b56e3ea6315b1c581114bdc9cd24fb19c2f046e1",
+      "turns": [
+        {
+          "item": "cancel",
+          "enabled": true,
+          "text": "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+          "attachmentCalls": 0,
+          "chunks": 0
+        },
+        {
+          "item": "screen-1.png",
+          "enabled": true,
+          "text": "开关在左边，右边的字符是 CRM27。",
+          "attachmentCalls": 1,
+          "chunks": 2
+        },
+        {
+          "item": "screen-2.png",
+          "enabled": true,
+          "text": "开关在右边，左边的字符是 YCE85。",
+          "attachmentCalls": 1,
+          "chunks": 2
+        },
+        {
+          "item": "plain",
+          "enabled": true,
+          "text": "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+          "attachmentCalls": 0,
+          "chunks": 0
+        },
+        {
+          "item": "screen-blurred.png",
+          "enabled": true,
+          "text": "字符或开关看不清，请放大截图或截取局部。",
+          "attachmentCalls": 1,
+          "chunks": 8
+        },
+        {
+          "item": "screen-1.png",
+          "enabled": false,
+          "text": "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+          "attachmentCalls": 0,
+          "chunks": 0
+        }
+      ],
+      "captions": [
+        "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+        "开关在左边，右边的字符是 CRM27。",
+        "开关在右边，左边的字符是 YCE85。",
+        "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。",
+        "字符或开关看不清，请放大截图或截取局部。",
+        "这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。"
+      ],
+      "calls": 3
+    },
+    "liveConfig": {
+      "hasAcceptedModel": false,
+      "hasKeyFileSetting": false
+    }
+  },
+  "visionScope": "Real offline OCR and synthetic switch geometry. Device picker and general visual understanding on the paired device are unmeasured. No cloud image uploads.",
+  "pdf": {
+    "B": {
+      "version": "0e02d37ded7359e5a19c74a23da75f738ce811ad82c1ac3968bd57f5b9741273",
+      "pages": 5,
+      "citationPage": 5,
+      "seconds": 8,
+      "rawTargetPage": "使⽤说明\r\nB 版 · 第 5 ⻚\r\n⻓按复位键 8 秒。",
+      "answer": "第5页原文是：“⻓按复位键 8 秒。”",
+      "missingVoltageWithoutCitation": true,
+      "ocrVisiblePage": [
+        {
+          "text": "B版·第5页",
+          "confidence": 1.0,
+          "box": [
+            [
+              131.0,
+              444.0
+            ],
+            [
+              308.0,
+              446.0
+            ],
+            [
+              308.0,
+              479.0
+            ],
+            [
+              131.0,
+              477.0
+            ]
+          ]
+        },
+        {
+          "text": "长按复位键8秒。",
+          "confidence": 0.998,
+          "box": [
+            [
+              134.0,
+              511.0
+            ],
+            [
+              334.0,
+              511.0
+            ],
+            [
+              334.0,
+              543.0
+            ],
+            [
+              134.0,
+              543.0
+            ]
+          ]
+        }
+      ]
+    },
+    "A": {
+      "version": "d3e228e740649eb01018c30ad96c01aab07f21e277f1ececed88062a1de1df85",
+      "pages": 2,
+      "citationPage": 2,
+      "seconds": 3,
+      "rawTargetPage": "使⽤说明\r\nA 版 · 第 2 ⻚\r\n⻓按复位键 3 秒。",
+      "answer": "第2页原文是：“⻓按复位键 3 秒。”",
+      "missingVoltageWithoutCitation": true,
+      "ocrVisiblePage": [
+        {
+          "text": "A版·第2页",
+          "confidence": 1.0,
+          "box": [
+            [
+              132.0,
+              446.0
+            ],
+            [
+              306.0,
+              446.0
+            ],
+            [
+              306.0,
+              478.0
+            ],
+            [
+              132.0,
+              478.0
+            ]
+          ]
+        },
+        {
+          "text": "长按复位键3 秒。",
+          "confidence": 0.944,
+          "box": [
+            [
+              133.0,
+              510.0
+            ],
+            [
+              333.0,
+              510.0
+            ],
+            [
+              333.0,
+              542.0
+            ],
+            [
+              133.0,
+              542.0
+            ]
+          ]
+        }
+      ]
+    },
+    "cleared": true,
+    "scannedWithoutEvidence": true,
+    "replacementCancelledWithoutEvidence": true,
+    "method": "Android 15 system picker + Android PdfRenderer with the candidate native document class and APK JavaScript. An isolated QA Activity forwarded frames over loopback HTTP to the same Brain server.mjs used in production. A separate prior public RTC run verified the Worker and network transport. Pictures are Android dialog screenshots read independently with local OCR.",
+    "brainSha256": "f9e36a0b5b6b8ce2b51dcfa0a525b582a6372e72f0c0376a032bfb7240fa57f8"
+  },
+  "offline": {
+    "device": "Android 15 API 35 emulator, signed V1.0.23 → V1.0.26",
+    "airplaneMode": true,
+    "wifiAndMobileDataDisabled": true,
+    "localClockVisible": true,
+    "twoMinuteLocalReminder": "Entered in the schedule panel, appears as scheduled; independent Android AlarmManager dump contains RTC_WAKEUP and REMINDER_FIRE.",
+    "extraFinding": "Offline on startup, the update pane also displayed a failed update even though no user installation had been requested. Under investigation."
+  },
+  "regression": {
+    "apkChecks": 88,
+    "speechRtc": {
+      "activeRtpPackets": 115,
+      "mutedWindowMs": 2506,
+      "mutedRtpPackets": 0,
+      "mutedPlaybackPeaks": 0,
+      "mutedClockRecognized": false,
+      "finalVoiceWithAudio": true,
+      "tickets": 1
+    },
+    "otherBrowserChecks": [
+      "handset-scenarios",
+      "playback",
+      "ota-ui",
+      "avatar-halo",
+      "appearance-restore"
+    ]
+  },
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-android-26-document-reminders",
+  "visionEvidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-vision-382c29ed"
+}
