@@ -85,7 +85,7 @@
     }
 
     function start(id, x, y, target, at) {
-      const surface = !target.closest('button, input, label, #service-panel, #color-popover, .subtitles, .bottom-bar');
+      const surface = !target.closest('button, input, textarea, select, a, label, #service-panel, #tools-panel, #color-popover, #pause-banner, #image-preview, #mode-strip, #text-compose, .subtitles, .bottom-bar');
       press = { id, x, y, at, target, surface, dragged:false, family:app.dataset.avatar };
       if (surface) {
         win.clearTimeout(lookTimer);

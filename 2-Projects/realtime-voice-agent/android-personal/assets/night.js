@@ -98,6 +98,15 @@
   var replyWrapEl = document.getElementById('reply-wrap');
   var replyTextEl = document.getElementById('reply-text');
   var replyCursorEl = document.getElementById('reply-cursor');
+  var replySourcesEl = document.getElementById('reply-sources');
+  var sourcesHeadingEl = document.getElementById('sources-heading');
+  var sourcesListEl = document.getElementById('sources-list');
+  var actionFeedbackEl = document.getElementById('action-feedback');
+  var pauseBannerEl = document.getElementById('pause-banner');
+  var pauseReasonEl = document.getElementById('pause-reason');
+  var pauseHintEl = document.getElementById('pause-hint');
+  var btnResumeCallEl = document.getElementById('btn-resume-call');
+  var netBadgeEl = document.getElementById('net-badge');
 
   var panelPairEl = document.getElementById('panel-pair');
   var panelActiveEl = document.getElementById('panel-active');
@@ -105,13 +114,43 @@
   var pairFormEl = document.getElementById('pair-form');
   var pairInputEl = document.getElementById('pair-key');
   var btnCallEl = document.getElementById('btn-call');
+  var btnTextStartEl = document.getElementById('btn-text-start');
+  var btnMicEl = document.getElementById('btn-mic');
   var btnMuteEl = document.getElementById('btn-mute');
   var btnForgetEl = document.getElementById('btn-forget');
+  var modeStripEl = document.getElementById('mode-strip');
+  var btnBargeModeEl = document.getElementById('btn-barge-mode');
+  var btnInterruptEl = document.getElementById('btn-interrupt');
+  var btnNightModeEl = document.getElementById('btn-night-mode');
+  var btnLockCallEl = document.getElementById('btn-lock-call');
+  var imagePreviewEl = document.getElementById('image-preview');
+  var imagePreviewThumbEl = document.getElementById('image-preview-thumb');
+  var imagePreviewMetaEl = document.getElementById('image-preview-meta');
+  var imagePreviewNoteEl = document.getElementById('image-preview-note');
+  var btnImageClearEl = document.getElementById('btn-image-clear');
+  var textComposeEl = document.getElementById('text-compose');
+  var btnPickImageEl = document.getElementById('btn-pick-image');
+  var imageFileInputEl = document.getElementById('image-file-input');
+  var textInputEl = document.getElementById('text-input');
+  var btnTextSendEl = document.getElementById('btn-text-send');
+  var btnTextCancelEl = document.getElementById('btn-text-cancel');
 
   var btnPaletteEl = document.getElementById('btn-palette');
   var colorPopoverEl = document.getElementById('color-popover');
   var colorHexEl = document.getElementById('color-hex');
   var swatchEls = Array.prototype.slice.call(document.querySelectorAll('.swatch-dot'));
+
+  var TOOL_LABELS = {
+    search: '查询',
+    weather: '天气',
+    clock: '时间',
+    quote: '行情',
+    news: '资讯',
+    calendar: '日程',
+    reminder: '提醒',
+    vision: '识图',
+    search_cancel: '已取消查询'
+  };
 
   var currentState = {
     phase: 'idle',
@@ -119,9 +158,23 @@
     reply: '',
     status: '',
     muted: false,
+    micMuted: false,
     paired: false,
-    active: false
+    active: false,
+    sources: null,
+    bargeMode: 'natural',
+    nightMode: false,
+    lockScreenCall: false,
+    canInterrupt: false,
+    textPending: false,
+    textReady: false,
+    visionEnabled: true,
+    pendingImage: null,
+    paused: null,
+    actionFeedback: null,
+    offline: false
   };
+  var lastSourcesSig = '';
 
   var savedColor = readSavedColor();
   var committedColor = savedColor || DEFAULT_COLOR;
@@ -192,6 +245,80 @@
     else el.textContent = text;
   }
 
+  function sanitizeSourceUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    try {
+      var url = new URL(raw.trim());
+      if (url.protocol !== 'https:' || url.username || url.password) return null;
+      return url;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function renderSources(metadata) {
+    if (!replySourcesEl || !sourcesListEl || !sourcesHeadingEl) return false;
+    var sig = metadata ? JSON.stringify(metadata) : '';
+    if (sig === lastSourcesSig) return !replySourcesEl.hidden;
+    lastSourcesSig = sig;
+    sourcesListEl.textContent = '';
+    if (!metadata || typeof metadata !== 'object') {
+      replySourcesEl.hidden = true;
+      return false;
+    }
+    var label = Object.prototype.hasOwnProperty.call(TOOL_LABELS, metadata.tool) ? TOOL_LABELS[metadata.tool] : '';
+    var seen = new Set();
+    var rawItems = Array.isArray(metadata.sources) ? metadata.sources.slice(0, 5) : [];
+    for (var i = 0; i < rawItems.length; i++) {
+      var src = rawItems[i];
+      var parsed = sanitizeSourceUrl(src && src.url);
+      if (!parsed || seen.has(parsed.href)) continue;
+      seen.add(parsed.href);
+      var li = document.createElement('li');
+      li.className = 'source-card';
+      var link = document.createElement('a');
+      link.className = 'source-link';
+      link.href = parsed.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = typeof src.title === 'string' && src.title.trim() ? src.title.trim() : parsed.hostname;
+      (function (href, sourceItem) {
+        link.addEventListener('click', function (ev) {
+          if (global.NightDocuments && typeof global.NightDocuments.openSource === 'function' && global.NightDocuments.openSource(sourceItem)) {
+            ev.preventDefault();
+            return;
+          }
+          if (global.NightHost && typeof global.NightHost.openSourceUrl === 'function') {
+            ev.preventDefault();
+            global.NightHost.openSourceUrl(href);
+          }
+        });
+      })(parsed.href, src);
+      li.appendChild(link);
+      var metaParts = [];
+      if (typeof src.event_date === 'string' && src.event_date.trim()) metaParts.push('事件 ' + src.event_date.trim());
+      if (typeof src.sampled_at === 'string' && src.sampled_at.trim()) metaParts.push('采样 ' + src.sampled_at.trim());
+      else if (typeof src.published_at === 'string' && src.published_at.trim()) metaParts.push('发布 ' + src.published_at.trim());
+      else if (typeof src.date === 'string' && src.date.trim()) metaParts.push(src.date.trim());
+      if (metaParts.length) {
+        var meta = document.createElement('small');
+        meta.className = 'source-meta';
+        meta.textContent = metaParts.join(' · ');
+        li.appendChild(meta);
+      }
+      sourcesListEl.appendChild(li);
+    }
+    if (!sourcesListEl.children.length && !label) {
+      replySourcesEl.hidden = true;
+      return false;
+    }
+    sourcesHeadingEl.textContent = sourcesListEl.children.length
+      ? (label ? label + '来源' : '来源')
+      : label;
+    replySourcesEl.hidden = false;
+    return true;
+  }
+
   function applyStateToDom(prevState) {
     var s = currentState;
 
@@ -200,6 +327,13 @@
       appEl.dataset.paired = s.paired ? 'true' : 'false';
       appEl.dataset.active = s.active ? 'true' : 'false';
       appEl.dataset.muted = s.muted ? 'true' : 'false';
+      appEl.dataset.micMuted = s.micMuted ? 'true' : 'false';
+      appEl.dataset.night = s.nightMode ? 'true' : 'false';
+      appEl.dataset.bargeMode = s.bargeMode;
+    }
+
+    if (netBadgeEl) {
+      netBadgeEl.hidden = !s.offline;
     }
 
     // Pairing / Start / Active panels
@@ -223,6 +357,17 @@
         statusTextEl.textContent = '';
         statusBannerEl.classList.remove('is-error');
         statusBannerEl.hidden = true;
+      }
+    }
+
+    // Pause / resume banner (Scenario 16)
+    if (pauseBannerEl && pauseReasonEl && pauseHintEl) {
+      if (s.paused && s.active) {
+        pauseReasonEl.textContent = s.paused.title || '通话已暂停';
+        pauseHintEl.textContent = s.paused.hint || '点右侧按钮恢复通话';
+        pauseBannerEl.hidden = false;
+      } else {
+        pauseBannerEl.hidden = true;
       }
     }
 
@@ -254,18 +399,89 @@
       }
     }
 
+    var hasSources = renderSources(s.sources);
+    if (actionFeedbackEl) {
+      if (s.actionFeedback && s.actionFeedback.text) {
+        actionFeedbackEl.textContent = s.actionFeedback.text;
+        actionFeedbackEl.classList.toggle('is-error', s.actionFeedback.ok === false);
+        actionFeedbackEl.hidden = false;
+      } else {
+        actionFeedbackEl.textContent = '';
+        actionFeedbackEl.classList.remove('is-error');
+        actionFeedbackEl.hidden = true;
+      }
+    }
+
     if (replyCursorEl) {
       replyCursorEl.hidden = !(s.reply && s.active && isLiveReplyPhase(s.phase));
     }
 
     if (subtitlesEl) {
-      subtitlesEl.hidden = !(s.mine || s.reply);
+      subtitlesEl.hidden = !(s.mine || s.reply || hasSources || (s.actionFeedback && s.actionFeedback.text));
     }
 
-    if (subtitleChanged) {
+    if (subtitleChanged || hasSources) {
       scrollSubtitlesToEnd();
     }
 
+    // Mode strip, image preview, and same-room text composer
+    if (modeStripEl) modeStripEl.hidden = !s.active;
+    if (btnBargeModeEl) {
+      var isTap = s.bargeMode === 'tap';
+      btnBargeModeEl.textContent = isTap ? '点按打断' : '自然插话';
+      btnBargeModeEl.setAttribute('aria-pressed', String(isTap));
+      btnBargeModeEl.setAttribute('aria-label', isTap ? '当前点按才打断，点此切换自然插话' : '当前自然插话，点此切换点按打断');
+    }
+    if (btnInterruptEl) {
+      btnInterruptEl.disabled = !s.active || !s.canInterrupt;
+    }
+    if (btnNightModeEl) {
+      btnNightModeEl.setAttribute('aria-pressed', String(Boolean(s.nightMode)));
+    }
+    if (btnLockCallEl) {
+      btnLockCallEl.setAttribute('aria-pressed', String(Boolean(s.lockScreenCall)));
+    }
+
+    if (imagePreviewEl && imagePreviewThumbEl && imagePreviewMetaEl && imagePreviewNoteEl) {
+      if (s.active && s.pendingImage) {
+        if (imagePreviewThumbEl.src !== s.pendingImage.dataUrl) {
+          imagePreviewThumbEl.src = s.pendingImage.dataUrl || '';
+        }
+        imagePreviewMetaEl.textContent = s.pendingImage.label || '已选单张图片';
+        imagePreviewNoteEl.textContent = s.visionEnabled
+          ? '仅本轮附带此图，发送后自动清除'
+          : '当前未配置视觉能力，不会发送图片，可继续文字提问';
+        imagePreviewEl.hidden = false;
+      } else {
+        imagePreviewEl.hidden = true;
+        if (imagePreviewThumbEl.getAttribute('src')) imagePreviewThumbEl.removeAttribute('src');
+      }
+    }
+
+    if (textComposeEl) {
+      textComposeEl.hidden = !s.active;
+    }
+    if (btnPickImageEl) {
+      btnPickImageEl.disabled = !s.active || s.textPending;
+      btnPickImageEl.setAttribute('aria-label', s.visionEnabled ? '选择单张图片' : '当前未配置视觉能力，选图仅预览不上传');
+    }
+    if (btnTextSendEl) {
+      btnTextSendEl.disabled = !s.active || !s.textReady || s.textPending;
+    }
+    if (btnTextCancelEl) {
+      btnTextCancelEl.hidden = !s.active || !s.textPending;
+    }
+
+    if (btnTextStartEl) {
+      btnTextStartEl.hidden = s.active;
+      btnTextStartEl.disabled = s.active;
+    }
+    if (btnMicEl) {
+      btnMicEl.hidden = !s.active;
+      btnMicEl.disabled = !s.active;
+      btnMicEl.setAttribute('aria-pressed', String(Boolean(s.micMuted)));
+      btnMicEl.setAttribute('aria-label', s.micMuted ? '开启麦克风' : '关闭麦克风');
+    }
     if (btnCallEl) btnCallEl.setAttribute('aria-label', s.active ? (s.phase === 'connecting' ? '取消连接' : '挂断通话') : '开始通话');
     if (btnMuteEl) {
       btnMuteEl.disabled = !s.active;
@@ -311,11 +527,50 @@
     if ('muted' in state) {
       currentState.muted = Boolean(state.muted);
     }
+    if ('micMuted' in state) {
+      currentState.micMuted = Boolean(state.micMuted);
+    }
     if ('paired' in state) {
       currentState.paired = Boolean(state.paired);
     }
     if ('active' in state) {
       currentState.active = Boolean(state.active);
+    }
+    if ('sources' in state) {
+      currentState.sources = state.sources || null;
+    }
+    if ('bargeMode' in state) {
+      currentState.bargeMode = state.bargeMode === 'tap' ? 'tap' : 'natural';
+    }
+    if ('nightMode' in state) {
+      currentState.nightMode = Boolean(state.nightMode);
+    }
+    if ('lockScreenCall' in state) {
+      currentState.lockScreenCall = Boolean(state.lockScreenCall);
+    }
+    if ('canInterrupt' in state) {
+      currentState.canInterrupt = Boolean(state.canInterrupt);
+    }
+    if ('textPending' in state) {
+      currentState.textPending = Boolean(state.textPending);
+    }
+    if ('textReady' in state) {
+      currentState.textReady = Boolean(state.textReady);
+    }
+    if ('visionEnabled' in state) {
+      currentState.visionEnabled = Boolean(state.visionEnabled);
+    }
+    if ('pendingImage' in state) {
+      currentState.pendingImage = state.pendingImage || null;
+    }
+    if ('paused' in state) {
+      currentState.paused = state.paused || null;
+    }
+    if ('actionFeedback' in state) {
+      currentState.actionFeedback = state.actionFeedback || null;
+    }
+    if ('offline' in state) {
+      currentState.offline = Boolean(state.offline);
     }
 
     if ('level' in state && state.level !== undefined) {
@@ -334,6 +589,11 @@
   }
 
   const closeAppearance = () => {
+    const tools = document.getElementById('tools-panel');
+    if (tools && !tools.hidden) {
+      document.getElementById('tools-close')?.click();
+      return true;
+    }
     if (!colorPopoverEl || colorPopoverEl.hidden) return false;
     setPopoverOpen(false);
     btnPaletteEl.focus({preventScroll: true});
@@ -348,8 +608,10 @@
       e.stopPropagation();
       const open = colorPopoverEl && colorPopoverEl.hidden;
       const service = document.getElementById('service-panel');
+      const tools = document.getElementById('tools-panel');
       // The maintenance close button also bubbles to our outside-click handler.
       if (open && service && !service.hidden) document.getElementById('service-close').click();
+      if (open && tools && !tools.hidden) document.getElementById('tools-close').click();
       setPopoverOpen(open);
     });
   }
@@ -401,10 +663,86 @@
       callVoice(currentState.active ? 'stop' : 'start');
     });
   }
+  if (btnTextStartEl) {
+    btnTextStartEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      setPopoverOpen(false);
+      callVoice('startText');
+    });
+  }
+  if (btnMicEl) {
+    btnMicEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('toggleMic');
+    });
+  }
   if (btnMuteEl) {
     btnMuteEl.addEventListener('click', function (event) {
       event.stopPropagation();
       callVoice('mute');
+    });
+  }
+  if (btnBargeModeEl) {
+    btnBargeModeEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('setBargeMode', currentState.bargeMode === 'tap' ? 'natural' : 'tap');
+    });
+  }
+  if (btnInterruptEl) {
+    btnInterruptEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('interrupt', 'tap_interrupt');
+    });
+  }
+  if (btnNightModeEl) {
+    btnNightModeEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('setNightMode', !currentState.nightMode);
+    });
+  }
+  if (btnLockCallEl) {
+    btnLockCallEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('setLockScreenCall', !currentState.lockScreenCall);
+    });
+  }
+  if (btnResumeCallEl) {
+    btnResumeCallEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('resumePaused');
+    });
+  }
+  if (btnPickImageEl) {
+    btnPickImageEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('pickImage');
+    });
+  }
+  if (imageFileInputEl) {
+    imageFileInputEl.addEventListener('change', function () {
+      var file = imageFileInputEl.files && imageFileInputEl.files[0];
+      imageFileInputEl.value = '';
+      if (file) callVoice('handlePickedFile', file);
+    });
+  }
+  if (btnImageClearEl) {
+    btnImageClearEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('clearPendingImage');
+    });
+  }
+  if (textComposeEl) {
+    textComposeEl.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var text = textInputEl ? textInputEl.value.trim() : '';
+      if (!text && !currentState.pendingImage) return;
+      callVoice('sendText', text);
+    });
+  }
+  if (btnTextCancelEl) {
+    btnTextCancelEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      callVoice('cancelText');
     });
   }
 

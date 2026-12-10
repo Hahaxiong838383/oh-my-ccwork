@@ -14,6 +14,7 @@
     <header class="topbar">
       <div class="top-left">
         <span id="live-dot" class="live-dot" aria-hidden="true"></span>
+        <span id="net-badge" class="net-badge" role="status" hidden>离线</span>
         <button id="ota-home" class="ota-home" type="button" aria-controls="service-panel" aria-expanded="false" hidden>
           <span class="ota-home-row">
             <span class="ota-home-indicator" aria-hidden="true"></span>
@@ -24,6 +25,7 @@
       </div>
 
       <div class="top-actions">
+        <button id="btn-tools" class="top-pill top-pill-ghost" type="button" aria-controls="tools-panel" aria-expanded="false">日程</button>
         <button id="btn-service" class="top-pill top-pill-ghost" type="button" aria-controls="service-panel" aria-expanded="false">维护</button>
         <button id="btn-forget" class="top-pill top-pill-ghost" type="button" hidden>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -85,6 +87,69 @@
       <h2>通话诊断</h2><p id="diag-summary"></p><button id="diag-send" type="button">同步诊断记录</button>
       <small>仅回传通话事件、时间和版本。录音、字幕和设备密钥不随日志上传。</small>
     </section>
+
+    <section id="tools-panel" class="service-panel tools-panel" role="dialog" aria-label="提醒、日程与音频" hidden>
+      <div class="service-heading"><strong>提醒、日程与音频</strong><button id="tools-close" type="button">关闭</button></div>
+      <div class="tools-clock-bar">
+        <span id="local-clock" class="local-clock" aria-live="off"></span>
+        <span id="net-status-text" class="tools-meta"></span>
+      </div>
+      <p id="audio-route-text" class="tools-meta"></p>
+
+      <h2>通话与夜间控制</h2>
+      <div class="tools-toggles">
+        <label class="tools-toggle"><input id="opt-barge-tap" type="checkbox"><span>点按才打断（播报时防旁人/电视误打断）</span></label>
+        <label class="tools-toggle"><input id="opt-night-whisper" type="checkbox"><span>本次夜间低语（衰减 ≥6 dB + 短确认音）</span></label>
+        <label class="tools-toggle"><input id="opt-lock-call" type="checkbox"><span>锁屏持续通话（显式前台服务，默认切后台结束）</span></label>
+        <label class="tools-toggle"><input id="opt-large-text" type="checkbox"><span>大字字幕与大按钮</span></label>
+        <label class="tools-toggle"><input id="opt-dnd-quiet" type="checkbox"><span>勿扰时段只留静默通知</span></label>
+      </div>
+      <div class="tools-caps">
+        <label class="tools-slider" for="cap-speaker">扬声器音量上限 <span id="cap-speaker-val">100%</span>
+          <input id="cap-speaker" type="range" min="20" max="100" step="5" value="100">
+        </label>
+        <label class="tools-slider" for="cap-headset">耳机音量上限 <span id="cap-headset-val">100%</span>
+          <input id="cap-headset" type="range" min="20" max="100" step="5" value="100">
+        </label>
+      </div>
+
+      <h2>本机系统提醒（离线可用）</h2>
+      <p id="reminder-perm-status" class="tools-meta"></p>
+      <form id="reminder-form" class="tools-form">
+        <input id="reminder-title" type="text" placeholder="提醒内容（如：喝水 / 周五晚例会）" aria-label="提醒内容" maxlength="80">
+        <div class="tools-row">
+          <select id="reminder-kind" aria-label="提醒类型">
+            <option value="countdown">倒计时（分钟）</option>
+            <option value="weekly">每周重复</option>
+          </select>
+          <input id="reminder-minutes" type="number" min="1" max="1440" value="2" aria-label="倒计时分钟">
+          <select id="reminder-weekday" aria-label="星期几" hidden>
+            <option value="1">周一</option><option value="2">周二</option><option value="3">周三</option>
+            <option value="4">周四</option><option value="5" selected>周五</option><option value="6">周六</option><option value="7">周日</option>
+          </select>
+          <input id="reminder-time" type="time" value="20:00" aria-label="重复时间" hidden>
+          <button id="btn-reminder-add" type="submit">排入本机</button>
+        </div>
+      </form>
+      <ul id="reminder-list" class="tools-list" aria-label="本机提醒列表"></ul>
+
+      <h2>系统私人日历</h2>
+      <div class="tools-row">
+        <button id="btn-calendar-perm" type="button">授权并刷新日历</button>
+        <select id="calendar-select" aria-label="选择私人日历"></select>
+      </div>
+      <p id="calendar-perm-status" class="tools-meta"></p>
+      <form id="calendar-form" class="tools-form">
+        <input id="cal-event-id" type="hidden">
+        <input id="cal-title" type="text" placeholder="日程标题" aria-label="日程标题" maxlength="80">
+        <div class="tools-row">
+          <input id="cal-start" type="datetime-local" aria-label="开始时间">
+          <input id="cal-duration" type="number" min="5" max="480" value="30" aria-label="时长分钟">
+          <button id="btn-cal-save" type="submit">检查并保存</button>
+        </div>
+      </form>
+      <div id="calendar-feedback" class="tools-feedback" role="status" aria-live="polite" hidden></div>
+    </section>
     <section id="color-popover" class="appearance-sheet" role="dialog" aria-labelledby="btn-palette" hidden>
       <div class="appearance-heading">
         <div><h2>外观</h2><button id="wheel-back" type="button" hidden>‹ 选头像</button><p id="appearance-name" aria-live="polite"></p></div>
@@ -131,6 +196,14 @@
         <span id="status-text" class="status-text"></span>
       </div>
 
+      <div id="pause-banner" class="pause-banner" role="alert" hidden>
+        <div class="pause-copy">
+          <strong id="pause-reason"></strong>
+          <span id="pause-hint"></span>
+        </div>
+        <button id="btn-resume-call" class="pause-resume-btn" type="button">恢复通话</button>
+      </div>
+
       <div id="subtitles" class="subtitles">
         <p id="mine-wrap" class="sub-mine" hidden>
           <span class="sub-tag">主人</span>
@@ -140,6 +213,11 @@
           <span id="reply-text" class="sub-reply-text"></span>
           <span id="reply-cursor" class="live-cursor" aria-hidden="true" hidden></span>
         </p>
+        <div id="reply-sources" class="reply-sources" aria-label="参考来源" hidden>
+          <span id="sources-heading" class="sources-heading"></span>
+          <ul id="sources-list" class="sources-list"></ul>
+        </div>
+        <p id="action-feedback" class="action-feedback" role="status" hidden></p>
       </div>
     </section>
 
@@ -165,20 +243,63 @@
         </form>
       </section>
 
-      <section id="panel-active" class="call-controls" aria-label="通话控制" hidden>
-        <button id="btn-mute" class="call-action" type="button" aria-label="静音小可播报" aria-pressed="false" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M5.2 9H7.3L10.6 6.1Q12 5 12 6.8V17.2Q12 19 10.6 17.9L7.3 15H5.2Q4 15 4 13.8V10.2Q4 9 5.2 9Z"/>
-            <g class="sound-on"><path d="M15.3 9.4A4.2 4.2 0 0 1 15.3 14.6M17.8 6.9A7.7 7.7 0 0 1 17.8 17.1"/></g>
-            <path class="sound-off" d="M15.4 9.6L20.2 14.4M20.2 9.6L15.4 14.4"/>
-          </svg>
-        </button>
-        <button id="btn-call" class="call-action" type="button" aria-label="开始通话">
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <path class="call-start" d="M4.2 6.2Q4.2 4.2 6.2 4.2H7.8Q9.4 4.2 9.7 5.7L10.1 7.6Q10.3 8.8 9.4 9.6L9 10Q10.1 13.9 14 15L14.4 14.6Q15.2 13.7 16.4 13.9L18.3 14.3Q19.8 14.6 19.8 16.2V17.8Q19.8 19.8 17.8 19.8C10.2 19.8 4.2 13.8 4.2 6.2Z"/>
-            <path class="call-end" d="M3.4 11.4C7.6 7.8 16.4 7.8 20.6 11.4Q21.3 12.1 21.1 13.3L20.8 14.5Q20.5 15.6 19.3 15.6L17.2 15.4Q16.1 15.3 15.9 14.2L15.7 13Q12 11.8 8.3 13L8.1 14.2Q7.9 15.3 6.8 15.4L4.7 15.6Q3.5 15.6 3.2 14.5L2.9 13.3Q2.7 12.1 3.4 11.4Z"/>
-          </svg>
-        </button>
+      <section id="panel-active" class="active-dock" aria-label="通话控制" hidden>
+        <div id="mode-strip" class="mode-strip" role="group" aria-label="会话模式" hidden>
+          <button id="btn-barge-mode" class="mode-chip" type="button" aria-pressed="false">自然插话</button>
+          <button id="btn-interrupt" class="mode-chip mode-chip-warn" type="button" disabled>停一下</button>
+          <button id="btn-night-mode" class="mode-chip" type="button" aria-pressed="false">夜间低语</button>
+          <button id="btn-lock-call" class="mode-chip" type="button" aria-pressed="false">锁屏续聊</button>
+        </div>
+
+        <div id="image-preview" class="image-preview" role="region" aria-label="待发送图片预览" hidden>
+          <img id="image-preview-thumb" class="image-preview-thumb" alt="已选图片预览">
+          <div class="image-preview-info">
+            <span id="image-preview-meta" class="image-preview-meta"></span>
+            <span id="image-preview-note" class="image-preview-note">仅本轮附带此图，发送后自动清除</span>
+          </div>
+          <button id="btn-image-clear" class="mode-chip" type="button">取消选择</button>
+        </div>
+
+        <form id="text-compose" class="text-compose" aria-label="同房文字输入" hidden>
+          <button id="btn-pick-image" class="compose-icon-btn" type="button" aria-label="选择单张图片" title="选择单张图片">选图</button>
+          <input id="image-file-input" type="file" accept="image/*" hidden>
+          <input id="text-input" class="text-input" type="text" autocomplete="off" enterkeyhint="send" placeholder="输入文字继续同房对话…" aria-label="输入文字消息" maxlength="1000">
+          <button id="btn-text-send" class="compose-send-btn" type="submit">发送</button>
+          <button id="btn-text-cancel" class="compose-cancel-btn" type="button" hidden>停止</button>
+        </form>
+
+        <div class="call-controls">
+          <button id="btn-text-start" class="call-action call-action-text" type="button" aria-label="仅用文字开始对话" title="仅用文字">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H9l-4 4v-4.5A2.5 2.5 0 0 1 4 13.5v-8Z"/>
+              <path d="M8 8.5h8M8 12h5"/>
+            </svg>
+          </button>
+          <button id="btn-mic" class="call-action" type="button" aria-label="关闭麦克风" aria-pressed="false" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <g class="mic-on">
+                <rect x="9" y="3" width="6" height="11" rx="3"/>
+                <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>
+              </g>
+              <g class="mic-off">
+                <path d="M9 5.5V11a3 3 0 0 0 5.1 2.1M15 11V6a3 3 0 0 0-5.4-1.8M5.5 11.5a6.5 6.5 0 0 0 9.6 5.7M12 18v3M9 21h6M4 4l16 16"/>
+              </g>
+            </svg>
+          </button>
+          <button id="btn-mute" class="call-action" type="button" aria-label="静音小可播报" aria-pressed="false" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M5.2 9H7.3L10.6 6.1Q12 5 12 6.8V17.2Q12 19 10.6 17.9L7.3 15H5.2Q4 15 4 13.8V10.2Q4 9 5.2 9Z"/>
+              <g class="sound-on"><path d="M15.3 9.4A4.2 4.2 0 0 1 15.3 14.6M17.8 6.9A7.7 7.7 0 0 1 17.8 17.1"/></g>
+              <path class="sound-off" d="M15.4 9.6L20.2 14.4M20.2 9.6L15.4 14.4"/>
+            </svg>
+          </button>
+          <button id="btn-call" class="call-action" type="button" aria-label="开始通话">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path class="call-start" d="M4.2 6.2Q4.2 4.2 6.2 4.2H7.8Q9.4 4.2 9.7 5.7L10.1 7.6Q10.3 8.8 9.4 9.6L9 10Q10.1 13.9 14 15L14.4 14.6Q15.2 13.7 16.4 13.9L18.3 14.3Q19.8 14.6 19.8 16.2V17.8Q19.8 19.8 17.8 19.8C10.2 19.8 4.2 13.8 4.2 6.2Z"/>
+              <path class="call-end" d="M3.4 11.4C7.6 7.8 16.4 7.8 20.6 11.4Q21.3 12.1 21.1 13.3L20.8 14.5Q20.5 15.6 19.3 15.6L17.2 15.4Q16.1 15.3 15.9 14.2L15.7 13Q12 11.8 8.3 13L8.1 14.2Q7.9 15.3 6.8 15.4L4.7 15.6Q3.5 15.6 3.2 14.5L2.9 13.3Q2.7 12.1 3.4 11.4Z"/>
+            </svg>
+          </button>
+        </div>
       </section>
     </footer>
   </main>
@@ -193,6 +314,7 @@
   <script src="color-wheel.js"></script>
   <script src="stardust.js"></script>
   <script src="letter-field.js"></script>
+  <script src="handset-tools.js"></script>
   <script src="night.js"></script>
   <script src="session.js"></script>
 </body>
