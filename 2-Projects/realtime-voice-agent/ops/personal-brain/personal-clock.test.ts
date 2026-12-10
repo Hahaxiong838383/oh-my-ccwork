@@ -26,6 +26,22 @@ test('口语日期保留地点和记忆指令，跨日按实际时区',()=>{
     assert.equal(resolveClock(spokenClock(text).text),null,text);
   }
 });
+test('整句请求报当前时间；引用、将来动作和事件时间保留原意',()=>{
+  const now=Date.parse('2026-12-10T01:00:00Z');
+  for (const text of ['报时间','请帮我报个时间','报时间了','小可，麻烦你帮我报一下现在的时间。','你能不能给我报个时间吗？']) {
+    const parsed=spokenClock(text);
+    assert.equal(parsed.remember,false);
+    const clock=resolveClock(parsed.text,['上海的天气怎么样']);
+    assert.equal(clock?.kind,'clock',text);
+    assert.match(answerClock(clock!,now),/北京时间上午九点整/,text);
+  }
+  for (const text of ['我待会儿自己报时间','十分钟后提醒我报时间','不要报时间','他说“报时间”','把这句翻成英文：报时间',
+    '出发报时间','登机报时间','报时间是什么意思','登机时间是什么时候']) {
+    assert.deepEqual(spokenClock(text),{text,remember:false});
+    assert.equal(resolveClock(text,['上海的天气怎么样']),null,text);
+  }
+});
+
 test('首次互动要有明确关系指代或本轮承接',()=>{
   for (const q of ['我们是哪天认识的','我们第一次聊天是几号','咱们认识的第一天是哪天']) assert.ok(asksFirstContact(q,[]),q);
   const q='十来天的第一天是几号';
