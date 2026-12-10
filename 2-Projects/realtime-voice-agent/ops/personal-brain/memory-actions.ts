@@ -571,14 +571,14 @@ export class PersonalMemoryActions {
         WHERE m.account_id=? AND m.source!='personal-owner'`).all(this.owner) as {
           id:string; type:string; content:string; source:string; source_msg_id:string; created_at:number; source_ts:number|null;
         }[];
-      const isMasked = this.db.prepare('SELECT 1 FROM personal_history_mask WHERE account_id=? AND msg_id=?');
+      const isRetired = this.db.prepare('SELECT 1 FROM personal_whitebox_retired WHERE account_id=? AND msg_id=?');
       for (const item of items) {
-        const masked = item.source_msg_id && !!isMasked.get(this.owner, item.source_msg_id);
+        const retired = item.source_msg_id && !!isRetired.get(this.owner, item.source_msg_id);
         const ts = item.source_ts ?? item.created_at;
         const hitTombstone = tombstones.some(t => ts <= t.revoked_at && (
           item.content.includes(t.topic) || (t.value_text.length > 1 && item.content.includes(t.value_text))
         ));
-        if (masked || hitTombstone) {
+        if (retired || hitTombstone) {
           this.db.prepare('DELETE FROM memory_item WHERE id=? AND account_id=?').run(item.id, this.owner);
           purged++;
         }
@@ -587,8 +587,10 @@ export class PersonalMemoryActions {
       if (profile?.interests) {
         const interests = JSON.parse(profile.interests) as Interest[];
         const turnTs = this.db.prepare('SELECT ts FROM dialogs.conversation WHERE account_id=? AND id=?');
+        const activePref = this.db.prepare("SELECT 1 FROM personal_memory_fact WHERE account_id=? AND kind='preference' AND topic=? AND value='喜欢'");
         const keep = interests.filter(i => {
-          if (i.source_msg_id && isMasked.get(this.owner, i.source_msg_id)) return false;
+          if (activePref.get(this.owner, i.value)) return true;
+          if (i.source_msg_id && isRetired.get(this.owner, i.source_msg_id)) return false;
           const srcTs = i.source_msg_id ? Number(turnTs.get(this.owner, i.source_msg_id)?.ts ?? i.last_updated ?? 0) : Number(i.last_updated ?? 0);
           return !tombstones.some(t => t.kind === 'preference' && t.topic === i.value && srcTs <= t.revoked_at);
         });

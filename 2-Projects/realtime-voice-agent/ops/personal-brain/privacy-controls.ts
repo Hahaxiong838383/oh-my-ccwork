@@ -433,6 +433,18 @@ export class TurnDeletionService {
       }
 
       if (this.tableExists(this.db, 'personal_turn_recall')) {
+        // Mask downstream replies whose recall receipt cited the deleted source message.
+        if (this.tableExists(this.db, 'personal_history_mask') && this.tableExists(this.db, 'personal_whitebox_retired')) {
+          const cited = this.db.prepare('SELECT reply_msg_id,source_ids FROM personal_turn_recall WHERE account_id=?').all(this.owner) as {reply_msg_id:string; source_ids:string}[];
+          for (const row of cited) {
+            let sources: string[] = [];
+            try { sources = JSON.parse(row.source_ids) as string[]; } catch { /* ignore */ }
+            if (sources.some(sid => msgSet.has(sid))) {
+              this.db.prepare('INSERT OR IGNORE INTO personal_history_mask VALUES(?,?)').run(this.owner, row.reply_msg_id);
+              this.db.prepare('INSERT OR IGNORE INTO personal_whitebox_retired VALUES(?,?)').run(this.owner, row.reply_msg_id);
+            }
+          }
+        }
         const r = this.db.prepare(`DELETE FROM personal_turn_recall WHERE account_id=? AND reply_msg_id IN (${ph})`).run(this.owner, ...turn.messageIds);
         deleted.recallReceipts = Number(r.changes);
       }
