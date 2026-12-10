@@ -339,6 +339,9 @@ async function setupPage(browser, initOpts = {}) {
         ['SG_a6_0', '第一句已经播完。', true],
         ['SG_a6_1', '第二句正在播到一半。', false]
       ]);
+      emitWorkerData('personal.v1.output',{type:'playback_sentence_end',turn:6,idx:0});
+      // A truncated sentence can carry final=true; it is still the one that must replay.
+      emitAgentTranscript([['SG_a6_1', '第二句正在播到一半。', true]]);
       Voice.onNativeAudioEvent({ type:'route', route:'wired', headsetConnected:true });
       Voice.onNativeAudioEvent({ type:'route', route:'speaker', headsetConnected:false });
       const playback=document.querySelector('audio');
@@ -358,10 +361,22 @@ async function setupPage(browser, initOpts = {}) {
     assert.ok(!(await page.locator('#reply-text').textContent()).includes('第三句'), 'Scenario 16: sentence 3 suppressed while paused');
     // User explicitly taps Resume
     await page.locator('#btn-resume-call').click();
-    assert.ok(await page.locator('#pause-banner').isHidden());
+    assert.ok(await page.locator('#pause-banner').isVisible(), 'resume waits for the Worker');
     const resumeMsg = await page.evaluate(() => window.__test.sent.find(x => x.frame.type === 'playback_resume'));
-    assert.equal(resumeMsg.frame.last_confirmed_idx, 0, 'Scenario 16: bookmark preserves last confirmed sentence 0');
-    assert.equal(resumeMsg.frame.resume_from_idx, 1, 'Scenario 16: resumes from sentence 2 (idx 1)');
+    const pauseMsg = await page.evaluate(() => window.__test.sent.find(x => x.frame.type === 'playback_pause'));
+    assert.equal(resumeMsg.frame.pause_id, pauseMsg.frame.id);
+    assert.equal(resumeMsg.frame.last_confirmed_idx, 0, 'only the playout boundary confirmed sentence 1');
+    assert.equal(resumeMsg.frame.resume_from_idx, 1);
+    await page.evaluate(frame => {
+      const ack = {type:'playback_status',state:'resumed',turn:6,id:frame.id,pause_id:frame.pause_id,resume_from_idx:1};
+      window.emitWorkerData('personal.v1.output',{...ack,pause_id:'0'.repeat(32)});
+      window.emitWorkerData('personal.v1.output',{...ack,turn:5});
+      window.emitWorkerData('personal.v1.output',{...ack,id:'0'.repeat(32)});
+      window.__test.replayStillMuted = document.querySelector('audio').muted && document.querySelector('audio').paused;
+      window.emitWorkerData('personal.v1.output',ack);
+    },resumeMsg.frame);
+    assert.equal(await page.evaluate(()=>window.__test.replayStillMuted),true,'late and uncorrelated acknowledgements never open output');
+    await page.waitForFunction(()=>document.getElementById('pause-banner').hidden);
     // Duplicate sentence 1 must be ignored; sentence 2 continues
     await page.evaluate(() => {
       emitAgentTranscript([['SG_a6_0', '重复的第一句不该再出现。', false]]);
@@ -370,6 +385,21 @@ async function setupPage(browser, initOpts = {}) {
     const afterResume = await page.locator('#reply-text').textContent();
     assert.ok(!afterResume.includes('重复的第一句'), 'Scenario 16: confirmed sentence 1 never repeats');
     assert.ok(afterResume.includes('第二句从头接续播完'), 'Scenario 16: sentence 2 resumes cleanly');
+
+    // A legacy Worker which ignores the command must not leak delayed old audio.
+    await page.evaluate(() => {
+      emitWorkerData('state',{k:'speaking',speaking:true,turn:6});
+      Voice.onNativeAudioEvent({type:'interrupted',reason:'incoming_call'});
+    });
+    await page.locator('#btn-resume-call').click();
+    await page.waitForFunction(()=>document.getElementById('pause-hint').textContent.includes('无法接续'));
+    assert.equal(await page.evaluate(()=>document.querySelector('audio').muted),true);
+    await page.locator('#btn-resume-call').click();
+    await page.waitForFunction(()=>document.getElementById('pause-banner').hidden);
+    await page.evaluate(()=>emitWorkerData('state',{k:'speaking',speaking:true,turn:6}));
+    assert.equal(await page.evaluate(()=>document.querySelector('audio').muted),true,'stale voice after fallback stays silent');
+    await page.evaluate(()=>emitAgentTranscript([['SG_a7_0','新一轮回答。',false]]));
+    assert.equal(await page.evaluate(()=>document.querySelector('audio').muted),false,'a fresh turn can speak after fallback');
 
     // Scenario 16: Reconnect resends in-flight request with the EXACT SAME client_request_id
     await page.evaluate(() => { window.__test.sent.length = 0; });

@@ -645,6 +645,13 @@
       if (typeof f.barge_mode === 'string' && (f.barge_mode === 'tap' || f.barge_mode === 'natural')) {
         setBargeMode(f.barge_mode, false);
       }
+    } else if (topic === 'personal.v1.output' && fromWorker && s.peer?.sid === p.sid && f.type === 'playback_sentence_end') {
+      if (!s.paused && f.turn === s.turn && !s.cancelledTurns.has(f.turn) && f.turn > s.cancelWatermarkTurn &&
+          Number.isSafeInteger(f.idx) && f.idx >= 0 && f.idx <= 10000) {
+        s.lastConfirmedIdx = Math.max(s.lastConfirmedIdx, f.idx);
+      }
+    } else if (topic === 'personal.v1.output' && fromWorker && s.peer?.sid === p.sid && f.type === 'playback_status') {
+      handlePlaybackStatus(s, p, f);
     } else if (topic === 'personal.v1.output' && f.type === 'action_receipt' && fromWorker) {
       handleActionReceipt(s, f);
     } else if (topic === 'personal.v1.output' && fromWorker && ['reminder_sync', 'reminder_snooze', 'reminder_cancel', 'reminder_ack', 'subscription_update'].includes(f.type)) {
@@ -676,7 +683,7 @@
     } else if (topic === 'state' && fromWorker && f.k === 'speaking' && typeof f.speaking === 'boolean') {
       if (Number.isInteger(f.turn) && (s.cancelledTurns.has(f.turn) || f.turn <= s.cancelWatermarkTurn)) return;
       if (f.speaking && s.paused) return;
-      if (f.speaking && s.duckCancelled) {
+      if (f.speaking && s.duckCancelled && Number.isSafeInteger(f.turn) && f.turn > s.cancelWatermarkTurn) {
         s.duckCancelled = false;
         applyOutputVolume(s);
       }
@@ -773,7 +780,7 @@
         const prior = s.parts.get(idx);
         if (prior?.final && !it.final) continue;
         s.parts.set(idx, { text: it.text, final: it.final });
-        if (it.final && idx > s.lastConfirmedIdx) s.lastConfirmedIdx = idx;
+        // An interrupted prefix can also be marked final. Only a playout-boundary event advances the bookmark.
         const ordered = [...s.parts.keys()].sort((a, b) => a - b);
         // The worker emits SG_a<turn>_<index> at the played-sample boundary,
         // then sends final or retracts the same segment. Show its text immediately.
@@ -796,6 +803,7 @@
     window.NightTouchSound?.stop();
     window.NightLetters?.endCall();
     clearSpeech(s,true);session=null;mark('call_end');
+    clearTimeout(s.paused?.timer);
     clearInterval(s.poll);clearTimeout(s.deadline);clearTimeout(s.cancel?.timer);clearTimeout(s.textPending?.timer);
     for(const [id,req] of pendingNative)if(req.s===s)settleNative(id,{error:'已结束'});
     detach(s); clearPlaybackPrompt(s); stopMicMeter(s); void s.ctx?.close().catch(()=>{});
@@ -1289,7 +1297,22 @@
     reader.readAsDataURL(file);
   }
   function pauseCallForAudioInterrupt(s, reason) {
-    if (!valid(s) || !s.connected || s.paused?.reason === reason) return;
+    if (!valid(s) || !s.connected || (s.paused && !s.paused.resumeId)) return;
+    const previous = s.paused;
+    clearTimeout(previous?.timer);
+    const turn = previous ? previous.turn : (s.speaking || s.speechActive || s.audible || !s.workerDone ? s.turn : null);
+    const lastIdx = previous ? previous.lastConfirmedIdx : s.lastConfirmedIdx;
+    const titles = {
+      incoming_call: '来电中断，已停麦停播',
+      headset_disconnected: '耳机已断开，已停麦停播',
+      audio_focus_lost: '音频焦点被占用，已停麦停播',
+      file_picker: '选择文件期间已暂停通话声音'
+    };
+    const pause = s.paused = {
+      id: uid(), peerSid: s.peer?.sid, reason, turn, lastConfirmedIdx:lastIdx, resumeFromIdx:lastIdx+1,
+      title: titles[reason] || '通话已暂停',
+      hint: turn !== null ? '点恢复，从未播完的句子接着听' : '点恢复继续通话'
+    };
     window.NightTouchSound?.stop();
     const audio = s.output?.audio;
     if (audio) {
@@ -1302,82 +1325,95 @@
     s.speechActive = false;
     endSpeech(s);
     level(0);
-    if (s.micEnabled && !s.userMicMuted) {
-      void s.room.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+    if (!s.userMicMuted && s.micEnabled) {
+      s.micEnabled = false;
+      stopMicMeter(s);
+      s.pauseMic = suspendUserMic(s).catch(() => {
+        if (valid(s)) finish(s, '中断时未能关闭麦克风，通话已结束');
+      });
     }
-    const lastIdx = s.lastConfirmedIdx;
-    const resumeIdx = lastIdx + 1;
-    const titles = {
-      incoming_call: '来电中断，已停麦停播',
-      headset_disconnected: '耳机已断开，已停麦停播（不会外放）',
-      audio_focus_lost: '音频焦点被占用，已停麦停播',
-      file_picker: '选择文件期间已暂停通话声音'
-    };
-    const hint = s.turn !== null
-      ? (lastIdx >= 0 ? ('已播完第 ' + (lastIdx + 1) + ' 句，点恢复将从第 ' + (resumeIdx + 1) + ' 句接续') : '点恢复继续本轮对话')
-      : '点恢复重新开启麦克风与播报';
-    s.paused = {
-      reason,
-      turn: s.turn,
-      lastConfirmedIdx: lastIdx,
-      resumeFromIdx: resumeIdx,
-      title: titles[reason] || '通话已暂停',
-      hint
-    };
-    if (s.peer) {
+    if (s.peer && turn !== null) {
       send(s, s.peer, 'personal.v1.input', {
-        type: 'playback_pause',
-        id: uid(),
-        recipient: s.peer.identity,
-        reason,
-        turn: s.turn,
-        last_confirmed_idx: lastIdx,
-        resume_from_idx: resumeIdx
-      }).catch(() => {});
+        type:'playback_pause', id:pause.id, pause_id:pause.id, recipient:s.peer.identity,
+        reason, turn, last_confirmed_idx:lastIdx, resume_from_idx:pause.resumeFromIdx
+      }).catch(() => playbackUnavailable(s, pause));
     }
-    show({ paused: s.paused });
+    show({ paused:pause });
     refresh(s);
   }
-  async function resumePaused() {
-    const s = session;
-    if (!s || !s.paused) return;
-    const prev = s.paused;
-    s.paused = null;
-    if (prev.turn !== null) {
-      s.resumeFilter = { turn: prev.turn, minIdx: prev.resumeFromIdx };
+  function playbackUnavailable(s, pause) {
+    if (!valid(s) || s.paused !== pause) return;
+    clearTimeout(pause.timer);
+    pause.unavailable = true;
+    pause.resumeId = null;
+    pause.hint = '这段回答无法接续。点恢复继续对话。';
+    show({paused:pause});
+  }
+  function handlePlaybackStatus(s, peer, frame) {
+    const pause = s.paused;
+    if (!pause || peer.sid !== pause.peerSid || frame.pause_id !== pause.id || frame.turn !== pause.turn) return;
+    if (frame.state === 'unavailable' && (frame.id === pause.id || frame.id === pause.resumeId)) {
+      playbackUnavailable(s, pause);
+      return;
     }
+    if (frame.state !== 'resumed' || !pause.resumeId || frame.id !== pause.resumeId || pause.unavailable) return;
+    if (!Number.isSafeInteger(frame.resume_from_idx) || frame.resume_from_idx < 0 || frame.resume_from_idx > pause.resumeFromIdx) {
+      playbackUnavailable(s, pause);
+      return;
+    }
+    s.resumeFilter = {turn:pause.turn, minIdx:frame.resume_from_idx};
+    // Replay may resend a partial caption as a full sentence with the same segment id.
+    for (const idx of s.parts.keys()) if (idx >= frame.resume_from_idx) s.parts.delete(idx);
+    s.lastConfirmedIdx = frame.resume_from_idx - 1;
+    void leaveAudioPause(s, pause);
+  }
+  async function leaveAudioPause(s, pause) {
+    if (!valid(s) || s.paused !== pause) return;
+    clearTimeout(pause.timer);
+    s.paused = null;
     applyOutputVolume(s);
     const audio = s.output?.audio;
-    if (audio && !model.muted) {
-      void s.ctx.resume().catch(() => {});
-      audio.play().catch(() => { if (s.output?.audio === audio) promptPlayback(s); });
-    }
-    if (!s.userMicMuted && s.connected) {
-      try {
-        if (!await enableUserMic(s)) return;
+    if (audio && !model.muted) audio.play().catch(() => { if (s.output?.audio === audio && !s.paused) promptPlayback(s); });
+    show({paused:null});
+    refresh(s);
+    await s.pauseMic;
+    if (!valid(s) || s.paused || s.userMicMuted || !s.connected) return;
+    try {
+      if (await enableUserMic(s)) {
         host?.captureStarted?.(true);
         s.micEnabled = true;
-      } catch { /* ignore */ }
+        startMicMeter(s);
+        syncTapMicGate(s);
+      }
+    } catch {
+      if (valid(s)) finish(s, '麦克风恢复失败，通话已结束');
     }
-    if (s.peer) {
-      send(s, s.peer, 'personal.v1.input', {
-        type: 'playback_resume',
-        id: uid(),
-        recipient: s.peer.identity,
-        turn: prev.turn,
-        last_confirmed_idx: prev.lastConfirmedIdx,
-        resume_from_idx: prev.resumeFromIdx
-      }).catch(() => {});
+  }
+  function resumePaused() {
+    const s = session;
+    const pause = s?.paused;
+    if (!pause || pause.resumeId) return;
+    void s.ctx.resume().catch(() => {});
+    if (pause.turn === null || pause.unavailable || !s.peer || s.peer.sid !== pause.peerSid) {
+      if (pause.turn !== null) cancelActiveTurns(s, pause.turn);
+      void leaveAudioPause(s, pause);
+      return;
     }
-    show({ paused: null });
-    refresh(s);
+    pause.resumeId = uid();
+    pause.hint = '正在恢复本轮播报…';
+    show({paused:pause});
+    pause.timer = setTimeout(() => playbackUnavailable(s, pause), 4000);
+    send(s, s.peer, 'personal.v1.input', {
+      type:'playback_resume', id:pause.resumeId, pause_id:pause.id, recipient:s.peer.identity,
+      turn:pause.turn, last_confirmed_idx:pause.lastConfirmedIdx, resume_from_idx:pause.resumeFromIdx
+    }).catch(() => playbackUnavailable(s, pause));
   }
   function onNativeAudioEvent(ev) {
     if (!ev || typeof ev !== 'object') return;
     if (ev.type === 'route' && typeof ev.route === 'string') {
       const lostHeadset = audioRoute.headsetConnected && ev.headsetConnected === false;
       audioRoute = { route: ev.route, headsetConnected: Boolean(ev.headsetConnected) };
-      if (session && lostHeadset && !session.paused) {
+      if (session && lostHeadset && (!session.paused || session.paused.resumeId)) {
         pauseCallForAudioInterrupt(session, 'headset_disconnected');
       } else if (session) {
         applyOutputVolume(session);
