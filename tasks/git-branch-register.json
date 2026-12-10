@@ -443,12 +443,12 @@
     },
     "s24-night-server": {
       "scope": "personal-voice",
-      "source_commit": "47b0ea6099c54a8770c9abbf1ac87fc6c7870d3d",
-      "source_ref": "refs/heads/personal/s24-night-apk",
-      "maintainer_branch": "personal/s24-night-apk",
-      "sha256": "dc7fe8fcae07a59198e13f3066db4fb9e2890f59d32f0381f26af1aeb18a8f39",
+      "source_commit": "29ad10349d8aa2e6ee70b3a86792c0b051c7f702",
+      "source_ref": "refs/tags/release/personal-voice/device-sync-20261210",
+      "maintainer_branch": "personal/date-recall-20261210",
+      "sha256": "ce329196a76ed9af1d28eea6dca92fff487a1f81cfb808d0063077fa4d428fd1",
       "proof": {
-        "object": "ce33bae730ed3758689abbe92dfa4571d0d17e41:2-Projects/realtime-voice-agent/docs/personal-s24-device-link-release-20261127.json",
+        "object": "544cc6a0523b4285c5319a9ceead5ec58517f5e9:2-Projects/realtime-voice-agent/docs/personal-device-sync-release-20261210.json",
         "keys": [
           "deployments",
           "s24-night-server"
