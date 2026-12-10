@@ -31,11 +31,62 @@ function postJson(url: string, apiKey: string, body: object, signal: AbortSignal
   });
 }
 
-function requestChat(payload: object, signal: AbortSignal) {
-  const planned = planChat(payload as Record<string, unknown>, resolvePersonalLlm(), {
+export type ModelReceipt = {
+  provider: 'deepseek' | 'cpa';
+  profile: string | null;
+  requestedModel: string;
+  responseModel: string | null;
+};
+
+function prepareChat(payload: object) {
+  const llm = resolvePersonalLlm();
+  const planned = planChat(payload as Record<string, unknown>, llm, {
     url: `${upstreamBase}/chat/completions`, apiKey: providerKey, model,
   });
+  return { llm, planned };
+}
+
+function requestChat(payload: object, signal: AbortSignal) {
+  const { planned } = prepareChat(payload);
   return postJson(planned.url, planned.apiKey, planned.body, signal);
+}
+
+export async function chatCompletion(
+  system: string,
+  messages: TextTurn[],
+  signal: AbortSignal,
+  opts: { maxTokens?: number; quickConversation?: boolean } = {},
+): Promise<{ text: string; receipt: ModelReceipt }> {
+  const { llm, planned } = prepareChat({
+    stream: false,
+    max_tokens: opts.maxTokens ?? 1024,
+    ...(opts.quickConversation ? { thinking: { type: 'disabled' } } : {}),
+    messages: [{ role: 'system', content: system }, ...messages],
+  });
+  const response = await postJson(planned.url, planned.apiKey, planned.body, signal);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`chat_upstream_${response.status}`);
+  }
+  const raw = await response.json() as {
+    model?: unknown;
+    error?: unknown;
+    choices?: Array<{ message?: { content?: unknown } }>;
+  };
+  if (raw?.error) throw new Error('chat_upstream_error');
+  const content = raw?.choices?.[0]?.message?.content;
+  const text = typeof content === 'string' ? content.trim() : '';
+  if (!text) throw new Error('chat_empty');
+  const responseModel = typeof raw?.model === 'string' && raw.model.trim() ? raw.model.trim() : null;
+  return {
+    text,
+    receipt: {
+      provider: llm.provider,
+      profile: llm.provider === 'deepseek' ? llm.profile : null,
+      requestedModel: String(planned.body.model ?? ''),
+      responseModel,
+    },
+  };
 }
 
 function requestResponses(payload: object, signal: AbortSignal) {
@@ -131,13 +182,21 @@ const lookupTool = {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
 };
-export async function* chatDeltas(system: string, messages: TextTurn[], signal: AbortSignal, allowLookup: boolean, quickConversation = false): AsyncGenerator<ChatDelta> {
-  const response = await requestChat({
+export async function* chatDeltas(
+  system: string,
+  messages: TextTurn[],
+  signal: AbortSignal,
+  allowLookup: boolean,
+  quickConversation = false,
+  onReceipt?: (receipt: ModelReceipt) => void,
+): AsyncGenerator<ChatDelta> {
+  const { llm, planned } = prepareChat({
     stream: true, max_tokens: 2048,
     ...(quickConversation ? {thinking: {type: 'disabled'}} : {}),
     ...(allowLookup ? { tools: [lookupTool], tool_choice: 'auto' } : {}),
     messages: [{ role: 'system', content: system }, ...messages],
-  }, signal);
+  });
+  const response = await postJson(planned.url, planned.apiKey, planned.body, signal);
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new Error(`chat_upstream_${response.status}`);
@@ -146,6 +205,15 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
   let stopped = false;
   let functionName = '', args = '';
   let hasCall = false;
+  let responseModel: string | null = null;
+  const emitReceipt = () => {
+    onReceipt?.({
+      provider: llm.provider,
+      profile: llm.provider === 'deepseek' ? llm.profile : null,
+      requestedModel: String(planned.body.model ?? ''),
+      responseModel,
+    });
+  };
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   try {
     for (;;) {
@@ -158,10 +226,11 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
       for (const line of lines) {
         if (!line.startsWith('data:')) continue;
         const data = line.slice(5).trim();
-        if (data === '[DONE]' && stopped) return;
+        if (data === '[DONE]' && stopped) { emitReceipt(); return; }
         if (data === '[DONE]') throw new Error('chat_upstream_missing_stop');
         const event = JSON.parse(data);
         if (event.error) throw new Error('chat_upstream_error');
+        if (typeof event.model === 'string' && event.model.trim()) responseModel = event.model.trim();
         const choice = event.choices?.[0];
         for (const part of choice?.delta?.tool_calls ?? []) {
           if (!allowLookup || part.index !== 0 || (part.type && part.type !== 'function')) throw new Error('unexpected_chat_tool');
@@ -173,6 +242,7 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
         if (choice?.finish_reason === 'tool_calls') {
           if (!hasCall || functionName !== lookupTool.function.name || !/^\s*\{\s*\}\s*$/u.test(args)) throw new Error('invalid_chat_tool');
           signal.throwIfAborted();
+          emitReceipt();
           yield { search: true };
           return;
         }
@@ -188,4 +258,5 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
     reader.releaseLock();
   }
   if (!stopped) throw new Error('chat_upstream_interrupted');
+  emitReceipt();
 }

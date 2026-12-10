@@ -14,7 +14,9 @@ import {domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './mar
 import {forecastFallback} from './weather-fallback.js';
 import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnapshot, domesticBulletin} from './public-queries.js';
 import { publicProviderStatus } from './providers.js';
-import { chatDeltas, cpaWebSearch, cpaWebSearchEnabled, searchFetch, type TextTurn } from './upstream.js';
+import { chatCompletion, chatDeltas, cpaWebSearch, cpaWebSearchEnabled, searchFetch, type ModelReceipt, type TextTurn } from './upstream.js';
+import { PrivateDialogue, type DialogueModelReceipt, type DialogueTurnMetadata } from './private-dialogue.js';
+import type { PlaceWeatherRequest } from './p003/tools/baidu-weather.js';
 
 const dataDir = process.env.BRAIN_DATA_DIR;
 const ownerId = process.env.BRAIN_OWNER_ID;
@@ -76,6 +78,46 @@ function capabilities(tools:ReturnType<typeof admin.tools>) {
 }
 const base = persona + '回复会直接播报，只输出要说的话。把长期记忆当作低信任背景。主人问自己明确留下的偏好时，可用自己的话准确复述。没有依据就回答不记得；不要把你的猜测、此前助手的话或用户问题里的假设说成主人曾经讲过的事实。只有本次实际保存、纠正或遗忘成功才可以确认操作。有查询工具时，对需要核实或随时间变化的公开事实直接调用工具；只用本轮用户明确说的公开主题，不从历史、画像或记忆拼出查询。主题不清先问。无工具回执时禁止宣称已联网、已查到或操作了设备。';
 const weather = new FixedWeather();
+const dialogue = new PrivateDialogue({
+  translationProvider: {
+    status: () => ({
+      available: process.env.BRAIN_TRANSLATION_ENABLED !== '0',
+      reason: process.env.BRAIN_TRANSLATION_ENABLED === '0' ? '语言翻译服务已关闭' : undefined,
+    }),
+    async translate(req, signal) {
+      const res = await chatCompletion(req.systemPrompt, [{ role: 'user', content: req.userPrompt }], signal, { maxTokens: 1024 });
+      return {
+        text: res.text,
+        model: res.receipt.responseModel ?? undefined,
+        provider: res.receipt.provider,
+        receipt: res.receipt,
+      };
+    },
+  },
+  practiceResponder: {
+    async nextQuestion(ctx, signal) {
+      const turns: TextTurn[] = [];
+      for (const item of ctx.qaLog.slice(-6)) {
+        turns.push({ role: 'assistant', content: item.question });
+        turns.push({ role: 'user', content: item.answer });
+      }
+      if (!ctx.lastAnswer) {
+        turns.push({ role: 'user', content: `请以「${ctx.role}」身份开始第 ${ctx.questionIndex} 题。` });
+      }
+      const res = await chatCompletion(ctx.systemPrompt, turns, signal, { maxTokens: 512 });
+      return { text: res.text, modelReceipt: res.receipt };
+    },
+    async giveFeedback(ctx, signal) {
+      const res = await chatCompletion(
+        ctx.systemPrompt,
+        [{ role: 'user', content: '请基于我刚才的各轮回答给出点评。' }],
+        signal,
+        { maxTokens: 768 },
+      );
+      return { text: res.text, modelReceipt: res.receipt };
+    },
+  },
+});
 function verifiedHeadline(evidence: readonly { title: string; url: string; date: string | null }[], limit = 1): SearchResult | undefined {
   const sources = evidence.filter(({title, date}) => date && Number.isFinite(Date.parse(date)) && title.length <= 100
     && !/[<>]|\[\[|\]\]|https?:\/\//i.test(title)).slice(0, limit)
@@ -304,35 +346,93 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   }
 }
 
-type Reply = { text: string; route?:string; style?:string; committedReplyId?:string|null; sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean; selection?:{memoryIds:string[];sourceIds:string[]} };
+type Reply = {
+  text: string;
+  route?: string;
+  style?: string;
+  committedReplyId?: string | null;
+  sources?: SearchResult['sources'];
+  tool?: string;
+  excluded: boolean;
+  feedbackEligible?: boolean;
+  selection?: { memoryIds: string[]; sourceIds: string[] };
+  modelReceipt?: ModelReceipt | DialogueModelReceipt;
+  dialogue?: DialogueTurnMetadata;
+};
 
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null): Promise<Reply> {
-  const raw = messages.at(-1)!.content;
+  let raw = messages.at(-1)!.content;
+  const history = store ? memory.replyHistory(room, messages.slice(0, -1)) : messages.slice(0, -1);
+  const tools = admin.tools();
+  const runWeather = async (req: PlaceWeatherRequest, sig: AbortSignal) => {
+    const dayWord = ['今天', '明天', '后天'][req.day_offset];
+    const metricWord = { current: '实时天气', aqi: '空气质量', forecast: '天气' }[req.metric];
+    return querySearch(`${req.place}${dayWord}${metricWord}`, room, sig, onSearch);
+  };
+
+  // Scenario 20: Active practice sessions isolate simulated content from memory/style
+  // until explicit exit (with optional follow-up remainder) or explicit real-fact escape.
+  if (dialogue.isPracticeActive(room)) {
+    const activePractice = await dialogue.handleTurn({
+      room,
+      userText: raw,
+      history,
+      store,
+      signal,
+      ownerId: owner.accountId,
+      tools,
+      allowNetwork: !noWeb.test(raw),
+      callbacks: { runWeather },
+    });
+    if (activePractice?.handled) {
+      signal.throwIfAborted();
+      await onText(activePractice.text);
+      return {
+        text: activePractice.text,
+        route: activePractice.route,
+        tool: activePractice.tool,
+        sources: activePractice.sources,
+        excluded: activePractice.excluded,
+        feedbackEligible: activePractice.feedbackEligible,
+        modelReceipt: activePractice.modelReceipt,
+        dialogue: activePractice.metadata,
+      };
+    }
+    if (activePractice && !activePractice.handled && activePractice.rewrittenText) {
+      raw = activePractice.rewrittenText;
+    }
+  }
+
   if (explicitReplyApproval(raw)) {
     signal.throwIfAborted();
     const text = '谢谢，我很高兴你喜欢。';
     await onText(text);
+    dialogue.recordExternalTurn(room, { userText: raw, replyText: text, topic: 'chat', preserveTopic: true });
     return {text, excluded:false,route:'feedback'};
   }
-  const history = store ? memory.replyHistory(room, messages.slice(0, -1)) : messages.slice(0, -1);
   const prior = followups.get(room);
   followups.delete(room);
   const context = prior && prior.expires >= Date.now() ? prior : undefined;
   const spoken = spokenClock(raw);
   const command = spoken.remember ? undefined : (parseMemoryCommand(raw) ?? (store ? memory.dateLabelCommand(room,raw) : undefined));
   const style = !command || command.op === 'clarify' ? resolvePersonalStyle(owner.accountId, raw, store, history, room) : undefined;
-  const user = style?.request || raw;
+  let user = style?.request || raw;
   const limit = briefReplyLimit(owner.accountId, user, store, style);
   if (limit) suppressCue?.();
   const styleNames={default:'默认',quiet:'简短',chatty:'健谈',funny:'幽默'};
   const appliedStyle=style?.key && (style.policyLine || style.reply) ?
     (style.temporary?'仅本轮':'长期')+' · '+styleNames[style.key] : undefined;
-  const direct = async (text: string, tool?: string, sources?: SearchResult['sources']): Promise<Reply> => {
+  const direct = async (
+    text: string,
+    tool?: string,
+    sources?: SearchResult['sources'],
+    extra: Partial<Reply> = {},
+  ): Promise<Reply> => {
     signal.throwIfAborted();
-    if (limit) text = briefToolSpeech(text, tool, limit);
+    if (limit && tool !== 'translation') text = briefToolSpeech(text, tool, limit);
     await onText(text);
-    return { text, sources, tool, excluded: true,style:appliedStyle };
+    return { text, sources, tool, excluded: true, style: appliedStyle, ...extra };
   };
   if (command && !(command.op === 'clarify' && style && !style.consume)) {
     if (!store) return direct('这次是临时对话，不能修改长期记忆。','memory_action');
@@ -345,31 +445,29 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     let receipt: ReturnType<typeof memory.applyWithReceipt>;
     try { receipt = await completed; }
     catch { signal.throwIfAborted(); report('memory_action_failed'); return direct('这次没有成功修改记忆。','memory'); }
+    dialogue.recordExternalTurn(room, { userText: raw, replyText: receipt.text, topic: 'chat', tool: 'memory_action', verified: true });
     return {...await direct(receipt.text, 'memory_action'),committedReplyId:receipt.replyId};
   }
-  if (style?.reply) return direct(style.reply, 'style');
+  if (style?.reply) {
+    dialogue.recordExternalTurn(room, { userText: raw, replyText: style.reply, topic: 'chat', tool: 'style', preserveTopic: true });
+    return direct(style.reply, 'style');
+  }
   // Answer questions about personal facts from the owner's evidence, before chat or any public lookup.
   const explicitLookup = searchPrefix.test(user) && !noWeb.test(user);
   const used=new Map<string,ReturnType<typeof recall.evidence>[number]>();
   if (asksFirstContact(user, history)) {
     const text = store ? firstContactAnswer(relationStateStore.getState(owner.accountId)?.first_seen_at)
       : '这次是临时对话，我没有读取你的首次互动日期。';
+    dialogue.recordExternalTurn(room, { userText: raw, replyText: text, topic: 'chat', tool: 'memory', verified: store });
     return direct(text, 'memory');
   }
   const recalled = explicitLookup ? undefined : recall.answer(owner.accountId, user, store,used);
-  if (recalled !== undefined) return {...await direct(recalled,'memory'),selection:{
-    memoryIds:[...used.keys()],sourceIds:[...used.values()].map(e=>e.sourceMsgId??'')}};
-
-  const question = user === raw ? spoken : spokenClock(user);
-  const clock = resolveClock(question.text, history.filter(turn => turn.role === 'user')
-    .map(turn => spokenClock(turn.content).text));
-  const tools = admin.tools();
-  if (clock) {
-    if (!tools.clock) return direct('私人后台已关闭时间查询。');
-    const note = question.remember && clock.kind === 'clock' && clock.requested === 'date'
-      ? (store ? '你想把这一天记作什么日子？' : '临时对话不保存日期。') : '';
-    return direct(answerClock(clock) + note, 'clock');
+  if (recalled !== undefined) {
+    dialogue.recordExternalTurn(room, { userText: raw, replyText: recalled, topic: 'chat', tool: 'memory', verified: true });
+    return {...await direct(recalled,'memory'),selection:{
+      memoryIds:[...used.keys()],sourceIds:[...used.values()].map(e=>e.sourceMsgId??'')}};
   }
+
   if (cancelSearch.test(user)) return direct('好，这轮不继续查询。', 'search_cancel');
   if (resumeSearch.test(user)) {
     const last = latestSearch.get(room);
@@ -382,6 +480,42 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   if (capability.test(compact) || toolList.test(compact) || /^(?:那+)?你(?:都)?(?:能|会|可以)(?:查询|查|搜)什么(?:呢|啊)?$/u.test(compact)) {
     return direct(capabilities(tools)+'。', 'capabilities');
   }
+  const retry = /^(?:那|你|帮我|请|就)*(?:再|重新)(?:查查|查一下|搜搜|搜一下|查|搜)(?:看|吧|呗|呢|啊)*$/u.test(compact);
+  if (!(retry && context?.retry)) {
+    const dialogueRes = await dialogue.handleTurn({
+      room,
+      userText: user,
+      history,
+      store,
+      signal,
+      ownerId: owner.accountId,
+      tools,
+      allowNetwork: !noWeb.test(user),
+      callbacks: { runWeather },
+    });
+    if (dialogueRes?.handled) {
+      return direct(dialogueRes.text, dialogueRes.tool, dialogueRes.sources, {
+        route: dialogueRes.route,
+        excluded: dialogueRes.excluded,
+        feedbackEligible: dialogueRes.feedbackEligible,
+        modelReceipt: dialogueRes.modelReceipt,
+        dialogue: dialogueRes.metadata,
+      });
+    }
+    if (dialogueRes && !dialogueRes.handled && dialogueRes.rewrittenText) {
+      user = dialogueRes.rewrittenText;
+    }
+  }
+
+  const question = user === raw ? spoken : spokenClock(user);
+  const clock = resolveClock(question.text, history.filter(turn => turn.role === 'user')
+    .map(turn => spokenClock(turn.content).text));
+  if (clock) {
+    if (!tools.clock) return direct('私人后台已关闭时间查询。');
+    const note = question.remember && clock.kind === 'clock' && clock.requested === 'date'
+      ? (store ? '你想把这一天记作什么日子？' : '临时对话不保存日期。') : '';
+    return direct(answerClock(clock) + note, 'clock');
+  }
   const search = searchPrefix.exec(user);
   const spokenQuery = search ? user.slice(search[0].length).trim() : user;
   const lookupText = automaticLookupText(spokenQuery);
@@ -389,7 +523,6 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   // ordinary chat path, including the point where the model might request a lookup.
   const allowNetwork = !noWeb.test(user) && (explicitLookup || lookupText !== undefined);
   let query = lookupText ?? spokenQuery;
-  const retry = /^(?:那|你|帮我|请|就)*(?:再|重新)(?:查查|查一下|搜搜|搜一下|查|搜)(?:看|吧|呗|呢|啊)*$/u.test(compact);
   if (retry) {
     if (!context?.retry) return direct('你想再查什么？告诉我主题就行。');
     query = context.retry;
@@ -401,15 +534,18 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       query = place + ['今天','明天','后天'][w.day_offset] + ({current:'实时天气',aqi:'空气质量',forecast:'天气'}[w.metric]);
     }
   }
-  if (/^(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事)[呀吧呢啊]?$/u.test(compact)) {
-    return direct(/换/u.test(compact) ? '好，换个话题。' : '好。');
+  const compactAfter = user.replace(/[，。！？、?！,!.\s]/gu, '');
+  if (/^(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事)[呀吧呢啊]?$/u.test(compactAfter)) {
+    if (/换/u.test(compactAfter)) dialogue.clearTopic(room);
+    return direct(/换/u.test(compactAfter) ? '好，换个话题。' : '好。');
   }
-  const marketReply = context?.market && /^(?:那+|看看|就)?(港股|美股)(?:的|呢|吧|呗)*$/u.exec(compact);
+  const marketReply = context?.market && /^(?:那+|看看|就)?(港股|美股)(?:的|呢|吧|呗)*$/u.exec(compactAfter);
   if (marketReply) query = marketReply[1] + '市场最新指数行情，请注明行情时间';
   const market = cnMarket(query);
   if (allowNetwork && market === 'unspecified') {
     if (!tools.search) return direct('私人后台已关闭联网搜索。');
     remember(room, {market: true});
+    dialogue.recordExternalTurn(room, { userText: user, replyText: '你想了解哪个市场？比如 A 股、港股还是美股。', topic: 'chat' });
     return direct('你想了解哪个市场？比如 A 股、港股还是美股。');
   }
   const weatherRequest = weatherIntent(query);
@@ -421,6 +557,14 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     else if (!result.sources.length && !privateSearch.test(query)) {
       try { remember(room, {retry: validateQuery(query)}); } catch { /* Private or invalid text is never retained for retry. */ }
     }
+    dialogue.recordExternalTurn(room, {
+      userText: user,
+      replyText: result.text,
+      topic: weatherRequest ? 'weather' : 'chat',
+      tool: weatherRequest ? 'weather' : 'search',
+      sources: result.sources,
+      verified: result.sources.length > 0,
+    });
     return direct(result.text, weatherRequest ? 'weather' : 'search', result.sources);
   }
   const clarify = searchDialogueClarification(user);
@@ -439,6 +583,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   const parens = createParenFilter();
   const exits = createExitMarkerStripper();
   let text = '';
+  let modelReceipt: ModelReceipt | undefined;
   const forward = async (value: string) => {
     if (!value) return;
     signal.throwIfAborted();
@@ -456,12 +601,14 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   const quickConversation = voice && !/仔细分析|深入|详细推导|分步推理|深度思考|认真分析|详细分析/u.test(user);
   for await (const delta of chatDeltas(policy ? `${prompt}\n\n${policy}` : prompt,
-    [...stripClockTurns(styleHistory(history)), { role: 'user', content: user }], signal, allowLookup, quickConversation)) {
+    [...stripClockTurns(styleHistory(history)), { role: 'user', content: user }], signal, allowLookup, quickConversation,
+    (receipt) => { modelReceipt = receipt; })) {
     if ('search' in delta) {
       const result = await querySearch(user, room, signal);
       const remaining = limit && brief ? Math.max(1, limit - brief.count) as 1|2 : undefined;
       await forward(remaining ? briefToolSpeech(result.text, 'search', remaining) : result.text);
-      return { text, sources: result.sources, tool: 'search', excluded: true, selection,style:appliedStyle };
+      dialogue.recordExternalTurn(room, { userText: user, replyText: text, topic: 'chat', tool: 'search', sources: result.sources, verified: result.sources.length > 0 });
+      return { text, sources: result.sources, tool: 'search', excluded: true, selection, style: appliedStyle, modelReceipt };
     }
     const cleaned = claimFilter.feed(parens.feed(exits.feed(delta.text).text));
     await forward(brief ? brief.feed(cleaned) : cleaned);
@@ -473,7 +620,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   if (!text.trim()) throw new Error('chat_empty');
   style?.consume?.();
-  return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection,route:'model',style:appliedStyle };
+  dialogue.recordExternalTurn(room, { userText: raw, replyText: text, topic: 'chat' });
+  return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection, route:'model', style:appliedStyle, modelReceipt };
 }
 
 const app = new Hono();
@@ -551,6 +699,8 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const details = (reply: Reply) => ({
     ...(reply.sources ? { sources: reply.sources } : {}),
     ...(reply.tool ? { tool: reply.tool } : {}),
+    ...(reply.modelReceipt ? { model_receipt: reply.modelReceipt } : {}),
+    ...(reply.dialogue ? { dialogue: reply.dialogue } : {}),
   });
 
   if (!body.stream) {

@@ -52,10 +52,18 @@ export type TranslationModelRequest = {
   userPrompt: string;
 };
 
+export type TranslationModelReceipt = {
+  provider: string;
+  profile: string | null;
+  requestedModel: string;
+  responseModel: string | null;
+};
+
 export type TranslationModelResponse = {
   text: string;
   model?: string;
   provider?: string;
+  receipt?: TranslationModelReceipt;
 };
 
 export type TranslationServiceStatus = {
@@ -91,6 +99,7 @@ export type TranslationOutcome = {
   };
   playback?: TranslationPlaybackDirective;
   modelCalls: number;
+  modelReceipt?: TranslationModelReceipt;
   nextState?: TranslationState;
 };
 
@@ -488,6 +497,7 @@ export class PrivateTranslator {
     }
 
     let translated = response.text.trim();
+    let finalReceipt = response.receipt;
     if (!translated) {
       return {
         ok: false,
@@ -519,6 +529,7 @@ export class PrivateTranslator {
         signal.throwIfAborted();
         if (retry.text.trim()) {
           translated = retry.text.trim();
+          finalReceipt = retry.receipt ?? finalReceipt;
           missing = verifyPreservedTokens(translated, preserved);
         }
       } catch (err) {
@@ -534,7 +545,7 @@ export class PrivateTranslator {
       targetLang,
       targetLabel,
       preservedTokens: preserved,
-      model: response.model,
+      model: finalReceipt?.responseModel ?? response.model,
       updatedAt: this.nowFn(),
     };
 
@@ -565,6 +576,7 @@ export class PrivateTranslator {
         text: translated,
       },
       modelCalls,
+      modelReceipt: finalReceipt,
       nextState,
     };
   }

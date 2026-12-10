@@ -43,9 +43,18 @@ export type PracticeFeedbackContext = {
   systemPrompt: string;
 };
 
+export type PracticeModelReceipt = {
+  provider: string;
+  profile: string | null;
+  requestedModel: string;
+  responseModel: string | null;
+};
+
+export type PracticeReply = string | { text: string; modelReceipt?: PracticeModelReceipt };
+
 export type PracticeResponder = {
-  nextQuestion(ctx: PracticeQuestionContext, signal: AbortSignal): Promise<string>;
-  giveFeedback(ctx: PracticeFeedbackContext, signal: AbortSignal): Promise<string>;
+  nextQuestion(ctx: PracticeQuestionContext, signal: AbortSignal): Promise<PracticeReply>;
+  giveFeedback(ctx: PracticeFeedbackContext, signal: AbortSignal): Promise<PracticeReply>;
 };
 
 export type PracticeIntent =
@@ -63,6 +72,7 @@ export type PracticeOutcome = {
   simulated: boolean;
   session: PracticeSession | undefined;
   referencedRounds?: number[];
+  modelReceipt?: PracticeModelReceipt;
 };
 
 const START_PRACTICE_RE =
@@ -225,6 +235,10 @@ function stripPrematureCritique(reply: string, timing: FeedbackTiming): string {
   return (lines.join(' ') || reply).trim();
 }
 
+function unpackPracticeReply(reply: PracticeReply): { text: string; modelReceipt?: PracticeModelReceipt } {
+  return typeof reply === 'string' ? { text: reply } : reply;
+}
+
 export class PracticeController {
   private readonly responder: PracticeResponder;
   private readonly nowFn: () => number;
@@ -283,12 +297,12 @@ export class PracticeController {
         feedbackTiming: nextSession.feedbackTiming,
         qaLog: nextSession.qaLog,
       };
-      const rawQuestion = await this.responder.nextQuestion(
+      const rawQuestion = unpackPracticeReply(await this.responder.nextQuestion(
         { ...baseCtx, systemPrompt: buildQuestionSystemPrompt(baseCtx) },
         signal,
-      );
+      ));
       signal.throwIfAborted();
-      const text = stripPrematureCritique(rawQuestion, nextSession.feedbackTiming);
+      const text = stripPrematureCritique(rawQuestion.text, nextSession.feedbackTiming);
       nextSession.pendingQuestion = text;
       return {
         action: 'started',
@@ -296,6 +310,7 @@ export class PracticeController {
         excluded: true,
         simulated: true,
         session: nextSession,
+        modelReceipt: rawQuestion.modelReceipt,
       };
     }
 
@@ -310,23 +325,34 @@ export class PracticeController {
     }
 
     if (intent.kind === 'feedback') {
+      if (session.qaLog.length === 0) {
+        return {
+          action: 'feedback',
+          text: '刚才还没有收到你的作答记录，你可以先回答一两题，再让我点评。',
+          excluded: true,
+          simulated: true,
+          session,
+          referencedRounds: [],
+        };
+      }
       const baseCtx = {
         role: session.role,
         topic: session.topic,
         qaLog: session.qaLog,
       };
-      const feedback = await this.responder.giveFeedback(
+      const feedback = unpackPracticeReply(await this.responder.giveFeedback(
         { ...baseCtx, systemPrompt: buildFeedbackSystemPrompt(baseCtx) },
         signal,
-      );
+      ));
       signal.throwIfAborted();
       return {
         action: 'feedback',
-        text: feedback.trim(),
+        text: feedback.text.trim(),
         excluded: true,
         simulated: true,
         session,
         referencedRounds: session.qaLog.map((x) => x.questionIndex),
+        modelReceipt: feedback.modelReceipt,
       };
     }
 
@@ -348,12 +374,12 @@ export class PracticeController {
       qaLog: nextQaLog,
       lastAnswer: intent.text,
     };
-    const rawQuestion = await this.responder.nextQuestion(
+    const rawQuestion = unpackPracticeReply(await this.responder.nextQuestion(
       { ...baseCtx, systemPrompt: buildQuestionSystemPrompt(baseCtx) },
       signal,
-    );
+    ));
     signal.throwIfAborted();
-    const text = stripPrematureCritique(rawQuestion, session.feedbackTiming);
+    const text = stripPrematureCritique(rawQuestion.text, session.feedbackTiming);
     const updatedSession: PracticeSession = {
       ...session,
       currentQuestionIndex: nextIndex,
@@ -366,6 +392,7 @@ export class PracticeController {
       excluded: true,
       simulated: true,
       session: updatedSession,
+      modelReceipt: rawQuestion.modelReceipt,
     };
   }
 }

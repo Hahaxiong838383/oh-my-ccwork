@@ -683,7 +683,7 @@ export class HanziDictionary {
   async resolve(
     query: HanziQuery,
     signal: AbortSignal,
-    opts: { forceRefresh?: boolean } = {},
+    opts: { forceRefresh?: boolean; allowProvider?: boolean } = {},
   ): Promise<HanziAnswer> {
     signal.throwIfAborted();
     if (query.kind === 'homophone') {
@@ -699,6 +699,7 @@ export class HanziDictionary {
     }
 
     const { char, words, asked, requiredFields } = query;
+    const allowProvider = opts.allowProvider ?? true;
     let providerCalls = 0;
     let cacheHit = false;
     let entry = opts.forceRefresh ? undefined : this.getCached(char);
@@ -708,7 +709,7 @@ export class HanziDictionary {
 
     if (entry && hasAllRequired(entry)) {
       cacheHit = true;
-    } else {
+    } else if (allowProvider) {
       providerCalls += 1;
       const fresh = await this.provider.lookupChar(char, signal, requiredFields);
       signal.throwIfAborted();
@@ -716,6 +717,18 @@ export class HanziDictionary {
         entry = entry ? mergeHanziEntries(fresh, entry) : fresh;
         this.putCache(char, entry);
       }
+    } else if (!entry) {
+      return {
+        text: `当前已关闭联网查询，暂时无法在线查证「${char}」的字典资料。`,
+        char,
+        words,
+        asked,
+        verifiedFields: [],
+        missingFields: [...requiredFields],
+        sources: [],
+        cacheHit: false,
+        providerCalls: 0,
+      };
     }
 
     // Handle multi-word or context-word polyphone pronunciation.
@@ -737,7 +750,7 @@ export class HanziDictionary {
           extraSources.push(cachedW.item.source);
           continue;
         }
-        if (this.provider.lookupWord) {
+        if (allowProvider && this.provider.lookupWord) {
           providerCalls += 1;
           const found = await this.provider.lookupWord(word, char, signal);
           signal.throwIfAborted();

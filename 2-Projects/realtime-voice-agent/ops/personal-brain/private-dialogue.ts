@@ -148,6 +148,13 @@ export type DialogueCallbacks = {
   ) => Promise<string>;
 };
 
+export type DialogueModelReceipt = {
+  provider: string;
+  profile: string | null;
+  requestedModel: string;
+  responseModel: string | null;
+};
+
 export type DialogueTurnRequest = {
   room: string;
   userText: string;
@@ -157,6 +164,7 @@ export type DialogueTurnRequest = {
   now?: number;
   ownerId?: string;
   tools?: Partial<DialogueToolFlags>;
+  allowNetwork?: boolean;
   callbacks?: DialogueCallbacks;
 };
 
@@ -208,6 +216,7 @@ export type DialogueTurnResult =
       sources?: SearchResult['sources'];
       excluded: boolean;
       feedbackEligible?: boolean;
+      modelReceipt?: DialogueModelReceipt;
       metadata?: DialogueTurnMetadata;
     }
   | {
@@ -236,7 +245,7 @@ const CONFIRM_TTL_DEFAULT = 2 * 60_000;
 // --- Intent matchers for Scenarios 02, 03, 04, 05 ---
 
 const TOPIC_SWITCH_RE =
-  /^(?:小可[，,\s]*)?(?:咱们|我们|先|算了[，,\s]*)?(?:换个话题|换一个话题|聊点别的|说点别的|不说这个了|不聊这个了|先不聊这个|先不说这个|跳过这个话题)(?:吧|呗|啊|呀|好了|行吗)?(?:[，,。！!、:：\s]+(.*))?$/u;
+  /^(?:小可[，,\s]*)?(?:咱们|我们|先|算了[，,\s]*)?(?:换个话题|换一个话题|聊点别的|说点别的|不说这个了|不聊这个了|先不聊这个|先不说这个|跳过这个话题)(?:吧|呗|啊|呀|好了|行吗)?(?:[，,。！!、:：\s]+(.*))?$|^(?:小可[，,\s]*)?(?:没事)?换一个(?:吧|呗|啊|呀)?[。！？!?.\s]*$/u;
 
 const PICK_TOPIC_RE =
   /^(?:小可[，,\s]*)?(?:那)?你(?:来)?(?:挑个话题|选个话题|找个话题|定个话题)(?:吧|呗|啊|呀)?[。！？!?.\s]*$/u;
@@ -378,6 +387,15 @@ export class PrivateDialogue {
     this.rooms.delete(room);
   }
 
+  isPracticeActive(room: string): boolean {
+    return Boolean(this.rooms.get(room)?.practice?.active);
+  }
+
+  clearTopic(room: string): void {
+    const state = this.rooms.get(room);
+    if (state) this.clearTopicState(state);
+  }
+
   getWaitPreference(key = 'owner'): WaitPreference {
     return this.waitPrefs.get(key) ?? { mode: 'normal', pauseWindowMs: 900, updatedAt: 0 };
   }
@@ -429,6 +447,7 @@ export class PrivateDialogue {
       tool?: string;
       sources?: SearchResult['sources'];
       verified?: boolean;
+      preserveTopic?: boolean;
       now?: number;
     },
   ): void {
@@ -446,8 +465,12 @@ export class PrivateDialogue {
       verified: turn.verified ?? false,
       at: now,
     };
-    if (!state.currentTopic || topic !== 'chat') {
+    if (!turn.preserveTopic) {
       state.currentTopic = topic;
+      if (topic === 'chat') {
+        state.weatherSlot = undefined;
+        state.clockSlot = undefined;
+      }
     }
     if (EXPAND_OFFER_RE.test(turn.replyText)) {
       state.pendingConfirmation = {
@@ -463,7 +486,8 @@ export class PrivateDialogue {
 
   /**
    * Hydrate same-room trailing history when a room receives an existing message pair
-   * (e.g. a previous unverified LLM answer or an assistant offer like "要展开讲吗？").
+   * (e.g. a previous unverified LLM answer, weather/clock context after memory eviction,
+   * or an assistant offer like "要展开讲吗？").
    * Never leaks across rooms; never treats history as a verified fact source.
    */
   private hydrateFromHistory(state: RoomDialogueState, history: readonly TextTurn[] | undefined, now: number): void {
@@ -504,6 +528,65 @@ export class PrivateDialogue {
         };
         return;
       }
+
+      // Hydrate weather context from trailing history (including 1-step weather follow-up)
+      const hydratedWeather = this.inferWeatherSlotFromHistory(history, now);
+      if (hydratedWeather) {
+        state.currentTopic = 'weather';
+        state.weatherSlot = hydratedWeather.slot;
+        state.lastTurn = {
+          turnId: `hist-${randomUUID()}`,
+          userText: prevUser.content,
+          replyText: lastAssistant.content,
+          topic: 'weather',
+          verified: false,
+          weatherRequest: hydratedWeather.request,
+          at: now,
+        };
+        return;
+      }
+
+      // Hydrate clock context from trailing history
+      const prevClockParsed = spokenClock(prevUser.content);
+      const prevClock = resolveClock(prevClockParsed.text, []);
+      if (prevClock && prevClock.kind === 'clock') {
+        const place = prevClock.place_label === '北京时间' ? '北京' : prevClock.place_label;
+        state.currentTopic = 'clock';
+        state.clockSlot = {
+          place,
+          iana: prevClock.iana,
+          placeLabel: prevClock.place_label,
+          requested: prevClock.requested,
+          updatedAt: now,
+        };
+        state.lastTurn = {
+          turnId: `hist-${randomUUID()}`,
+          userText: prevUser.content,
+          replyText: lastAssistant.content,
+          topic: 'clock',
+          verified: false,
+          clockRequest: prevClock,
+          at: now,
+        };
+        return;
+      }
+
+      // Hydrate calculation context from trailing history
+      const prevCalc = resolveCalculation(prevUser.content, undefined, now);
+      if (prevCalc) {
+        state.currentTopic = 'calc';
+        state.calcSlot = prevCalc.nextState;
+        state.lastTurn = {
+          turnId: `hist-${randomUUID()}`,
+          userText: prevUser.content,
+          replyText: lastAssistant.content,
+          topic: 'calc',
+          verified: false,
+          at: now,
+        };
+        return;
+      }
+
       state.lastTurn = {
         turnId: `hist-${randomUUID()}`,
         userText: prevUser.content,
@@ -513,6 +596,79 @@ export class PrivateDialogue {
         at: now,
       };
     }
+  }
+
+  private inferWeatherSlotFromHistory(
+    history: readonly TextTurn[],
+    now: number,
+  ): { slot: WeatherSlot; request?: PlaceWeatherRequest } | undefined {
+    const prevUser = history.length >= 2 && history.at(-2)?.role === 'user' ? history.at(-2)!.content : undefined;
+    if (!prevUser) return undefined;
+
+    const parseWeather = (text: string) => {
+      if (WEATHER_NON_QUERY_GUARD.test(text.normalize('NFKC').trim())) return undefined;
+      const lookup = automaticLookupText(text);
+      if (lookup === undefined) return undefined;
+      return weatherIntent(lookup);
+    };
+
+    const direct = parseWeather(prevUser);
+    if (direct?.request) {
+      return {
+        slot: {
+          place: direct.request.place,
+          dayOffset: direct.request.day_offset as 0 | 1 | 2,
+          metric: direct.request.metric,
+          updatedAt: now,
+        },
+        request: direct.request,
+      };
+    }
+    if (direct?.target && !direct.unsupported && !direct.ambiguous) {
+      return {
+        slot: {
+          dayOffset: direct.target.day_offset as 0 | 1 | 2,
+          metric: direct.target.metric,
+          updatedAt: now,
+        },
+      };
+    }
+
+    // Check 1-step follow-up: e.g. [u0="北京明天天气", a0="...", u1="上海呢", a1="..."]
+    const earlierUser = history.length >= 4 && history.at(-4)?.role === 'user' ? history.at(-4)!.content : undefined;
+    if (!earlierUser) return undefined;
+    const base = parseWeather(earlierUser);
+    if (!base?.target || base.unsupported || base.ambiguous) return undefined;
+    const basePlace = base.request?.place;
+    const compact = prevUser.normalize('NFKC').replace(/[\s，。！？,.!?、]/gu, '');
+    const dateOnly = /^(?:那|换|换成)?(今天|明天|后天)(?:的)?(?:天气)?(?:呢|吧|吗|啊|呀)?$/u.exec(compact);
+    if (dateOnly && basePlace) {
+      const dayOffset: 0 | 1 | 2 = dateOnly[1] === '后天' ? 2 : dateOnly[1] === '明天' ? 1 : 0;
+      const metric = dayOffset > 0 && base.target.metric === 'current' ? 'forecast' : base.target.metric;
+      const request: PlaceWeatherRequest = { place: basePlace, day_offset: dayOffset, metric };
+      return { slot: { place: basePlace, dayOffset, metric, updatedAt: now }, request };
+    }
+    const placeFollow = followupPlace(prevUser) ?? (() => {
+      const p = normalizePlaceToken(prevUser);
+      return p && inspectWeatherPlace(p).status === 'unique' ? p : undefined;
+    })();
+    if (placeFollow) {
+      const request: PlaceWeatherRequest = {
+        place: placeFollow,
+        day_offset: base.target.day_offset,
+        metric: base.target.metric,
+      };
+      return {
+        slot: {
+          place: placeFollow,
+          dayOffset: base.target.day_offset as 0 | 1 | 2,
+          metric: base.target.metric,
+          updatedAt: now,
+        },
+        request,
+      };
+    }
+    return undefined;
   }
 
   private clearTopicState(state: RoomDialogueState): void {
@@ -557,7 +713,8 @@ export class PrivateDialogue {
   async handleTurn(req: DialogueTurnRequest): Promise<DialogueTurnResult | undefined> {
     const { room, signal, history = [], callbacks = {} } = req;
     const now = req.now ?? this.nowFn();
-    const waitKey = req.ownerId ?? room;
+    const waitKey = req.store === false ? room : (req.ownerId ?? room);
+    const allowNetwork = req.allowNetwork ?? true;
     const tools: DialogueToolFlags = {
       weather: req.tools?.weather ?? true,
       clock: req.tools?.clock ?? true,
@@ -622,6 +779,7 @@ export class PrivateDialogue {
           tool: 'practice',
           excluded: outcome.excluded,
           feedbackEligible: false,
+          modelReceipt: outcome.modelReceipt,
           metadata: {
             topic: outcome.session?.active ? 'practice' : 'chat',
             simulated: outcome.simulated,
@@ -843,7 +1001,7 @@ export class PrivateDialogue {
     }
 
     if (CHALLENGE_RE.test(effectiveText)) {
-      return this.handleChallenge(state, effectiveText, signal, now, tools, callbacks);
+      return this.handleChallenge(state, effectiveText, signal, now, tools, allowNetwork, callbacks);
     }
 
     // -----------------------------------------------------------------------
@@ -851,7 +1009,9 @@ export class PrivateDialogue {
     // -----------------------------------------------------------------------
     const hanziQuery = parseHanziQuery(effectiveText, state.hanziSlot);
     if (hanziQuery) {
-      const answer = await this.hanziDict.resolve(hanziQuery, signal);
+      const answer = await this.hanziDict.resolve(hanziQuery, signal, {
+        allowProvider: tools.search && allowNetwork,
+      });
       signal.throwIfAborted();
       if (hanziQuery.kind === 'char') {
         state.currentTopic = 'hanzi';
@@ -962,6 +1122,7 @@ export class PrivateDialogue {
         route: outcome.action === 'playback' ? 'translation_playback' : 'translation',
         tool: outcome.action === 'playback' ? 'translation_playback' : 'translation',
         excluded: true,
+        modelReceipt: outcome.modelReceipt,
         metadata: {
           topic: 'translation',
           toolExecuted: outcome.modelCalls > 0,
@@ -983,6 +1144,7 @@ export class PrivateDialogue {
       signal,
       now,
       tools,
+      allowNetwork,
       callbacks,
       { mergedFragment, exitedPractice },
     );
@@ -1010,6 +1172,7 @@ export class PrivateDialogue {
     signal: AbortSignal,
     now: number,
     tools: DialogueToolFlags,
+    allowNetwork: boolean,
     callbacks: DialogueCallbacks,
   ): Promise<DialogueTurnResult> {
     const disputed = state.lastTurn;
@@ -1025,7 +1188,10 @@ export class PrivateDialogue {
 
     if (disputed.topic === 'hanzi' && disputed.hanziQuery) {
       // Never trust disputed.replyText as a factual source; force a fresh dictionary verification.
-      const fresh = await this.hanziDict.resolve(disputed.hanziQuery, signal, { forceRefresh: true });
+      const fresh = await this.hanziDict.resolve(disputed.hanziQuery, signal, {
+        forceRefresh: true,
+        allowProvider: tools.search && allowNetwork,
+      });
       signal.throwIfAborted();
 
       const oldRadicals = detectRadicalsMentioned(disputed.replyText);
@@ -1082,8 +1248,15 @@ export class PrivateDialogue {
     }
 
     if (disputed.topic === 'weather' && disputed.weatherRequest && callbacks.runWeather) {
-      if (!tools.weather) {
-        return { handled: true, text: '私人后台已关闭天气查询。', route: 'reverify', excluded: true };
+      if (!tools.weather || !allowNetwork) {
+        return {
+          handled: true,
+          text: !tools.weather ? '私人后台已关闭天气查询。' : '当前不允许联网查询，无法重新核实天气预报。',
+          route: 'reverify',
+          tool: 'weather',
+          sources: [],
+          excluded: true,
+        };
       }
       const fresh = await callbacks.runWeather(disputed.weatherRequest, signal, now);
       signal.throwIfAborted();
@@ -1181,6 +1354,7 @@ export class PrivateDialogue {
     signal: AbortSignal,
     now: number,
     tools: DialogueToolFlags,
+    allowNetwork: boolean,
     callbacks: DialogueCallbacks,
     flags: { mergedFragment: boolean; exitedPractice: boolean },
   ): Promise<DialogueTurnResult | undefined> {
@@ -1190,7 +1364,7 @@ export class PrivateDialogue {
     };
 
     // 10a. Elliptical follow-up on active Weather topic (replace ONLY changed slot)
-    if (state.currentTopic === 'weather' && state.weatherSlot) {
+    if (allowNetwork && state.currentTopic === 'weather' && state.weatherSlot) {
       const slot = state.weatherSlot;
       const compact = text.normalize('NFKC').replace(/[\s，。！？,.!?、]/gu, '');
 
@@ -1205,6 +1379,7 @@ export class PrivateDialogue {
             text: '空气质量只支持查今天的实况，明天或后天可以查天气预报。',
             route: 'weather_clarify',
             tool: 'weather',
+            sources: [],
             excluded: true,
             metadata: { ...extraMeta, topic: 'weather', toolExecuted: false },
           };
@@ -1224,12 +1399,14 @@ export class PrivateDialogue {
         return this.executeWeather(state, { place: slot.place, day_offset: dayOffset, metric }, text, signal, now, tools, callbacks, extraMeta);
       }
 
-      // City-only follow-up: "上海呢", "换上海呢", "北京那边呢"
-      const placeCandidate = followupPlace(text) ?? (() => {
+      // City-only follow-up: "上海呢", "换上海呢", "北京那边呢", "就看看北京的呗"
+      const fromFollowup = followupPlace(text);
+      const fromNormalized = !fromFollowup ? (() => {
         const p = normalizePlaceToken(text);
         return p && inspectWeatherPlace(p).status === 'unique' ? p : undefined;
-      })();
-      if (placeCandidate && /^(?:那|换|换成|看看|查查)?[\u4e00-\u9fff]{2,12}(?:市)?(?:那边|那儿|那里)?(?:的)?(?:呢|吧|吗|啊|呀)?$/u.test(compact)) {
+      })() : undefined;
+      const placeCandidate = fromFollowup ?? fromNormalized;
+      if (placeCandidate && (fromFollowup || /^(?:那|换|换成|看看|查查)?[\u4e00-\u9fff]{2,12}(?:市)?(?:那边|那儿|那里)?(?:的)?(?:呢|吧|呗|吗|啊|呀)?$/u.test(compact))) {
         return this.executeWeather(
           state,
           { place: placeCandidate, day_offset: slot.dayOffset, metric: slot.metric },
@@ -1305,7 +1482,7 @@ export class PrivateDialogue {
     }
 
     // 10e. Direct Weather query (strictly guarding isolated weather words like "雨后散步很舒服" / "雨" / "下雪")
-    if (WEATHER_NON_QUERY_GUARD.test(text.normalize('NFKC').trim())) {
+    if (!allowNetwork || WEATHER_NON_QUERY_GUARD.test(text.normalize('NFKC').trim())) {
       return undefined;
     }
     const lookupText = automaticLookupText(text);
@@ -1321,6 +1498,7 @@ export class PrivateDialogue {
         text: '私人后台已关闭天气查询。',
         route: 'weather',
         tool: 'weather',
+        sources: [],
         excluded: true,
         metadata: { ...extraMeta, topic: 'weather', toolExecuted: false },
       };
@@ -1331,6 +1509,7 @@ export class PrivateDialogue {
         text: '可以查今天、明天或后天的天气预报，空气质量只支持今天的实况。你想查哪一种？',
         route: 'weather_clarify',
         tool: 'weather',
+        sources: [],
         excluded: true,
         metadata: { ...extraMeta, topic: 'weather', toolExecuted: false },
       };
@@ -1341,6 +1520,7 @@ export class PrivateDialogue {
         text: '有好几个地方同名，可以加上省或市吗？',
         route: 'weather_clarify',
         tool: 'weather',
+        sources: [],
         excluded: true,
         metadata: { ...extraMeta, topic: 'weather', toolExecuted: false },
       };
@@ -1372,6 +1552,7 @@ export class PrivateDialogue {
         text: '你想查哪个城市的天气？',
         route: 'weather_clarify',
         tool: 'weather',
+        sources: [],
         excluded: true,
         metadata: { ...extraMeta, topic: 'weather', toolExecuted: false },
       };
@@ -1396,6 +1577,7 @@ export class PrivateDialogue {
         text: '私人后台已关闭天气查询。',
         route: 'weather',
         tool: 'weather',
+        sources: [],
         excluded: true,
         metadata: { ...extraMeta, topic: 'weather', toolExecuted: false },
       };
