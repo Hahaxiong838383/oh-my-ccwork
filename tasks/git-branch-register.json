@@ -368,12 +368,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
-      "source_ref": "refs/tags/release/personal-voice/cue-speech-hold-20261211",
+      "source_commit": "c56ce15d2c72ec4b3c787e9be94ecb2bc01a207a",
+      "source_ref": "refs/tags/release/personal-voice/asr-literals-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+      "sha256": "61c6cb20ea0171bf030137783ca9f4278573d40349bf26c213785d0cb87baac7",
       "proof": {
-        "object": "c0c7e3f73596350daa8f59bf700d718e3206c2e3:2-Projects/realtime-voice-agent/docs/personal-cue-overlap-release-20261211.json",
+        "object": "42c71da54089ab7259863a67498f711af1c32cb2:2-Projects/realtime-voice-agent/docs/personal-asr-literal-release-20261211.json",
         "keys": [
           "deployments",
           "personal-worker"
