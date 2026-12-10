@@ -625,6 +625,58 @@ test('场景18: 350°F→改成375、复合时间2小时15分钟、公斤换升�
   assert.equal(resolveCalculation('我今天走了 3 公里很开心'), undefined);
 });
 
+test('场景18: 按完整的整数、小数和有符号操作数改值', () => {
+  for (const [question, revision, expression, value] of [
+    ['三乘以十三是多少', '把三改成五', '5*13', 65],
+    ['4.5*14.5', '把四点五改成六点五', '6.5*14.5', 94.25],
+    ['13-3', '把3改成5', '13-5', 8],
+    ['负三乘以十三', '把负3改成五', '5*13', 65],
+    ['3.0+(-3)', '把3改成5', '5+(-3)', 2],
+    ['1+(-.50)', '把负零点五改成二', '1+(2)', 3],
+    ['3.3+03', '改成5', '3.3+5', 8.3],
+    ['0.10000000000000001/0.1', '把0.1改成0.2', '0.10000000000000001/0.2', 0.5],
+    ['125乘以8加40', '换成60', '125*8+60', 1060],
+  ] as const) {
+    const initial = resolveCalculation(question);
+    assert.ok(initial, question);
+    const changed = resolveCalculation(revision, initial.nextState);
+    assert.deepEqual(changed?.args, { op: 'arithmetic', expression }, question);
+    assert.equal(changed?.value, value, question);
+  }
+  assert.equal(resolveCalculation('换成60'), undefined);
+  for (const question of ['30+13', '3.5+1.3', '-3*13']) {
+    const initial = resolveCalculation(question);
+    assert.ok(initial, question);
+    const clarification = resolveCalculation('把3改成5', initial.nextState);
+    assert.equal(clarification?.needsClarification, true, question);
+    assert.match(clarification.text, /没有.*3/);
+    assert.equal(clarification.value, undefined);
+    assert.deepEqual(clarification.args, initial.args);
+    assert.equal(clarification.nextState.result, initial.value);
+  }
+});
+
+test('场景18: 同值的操作数先问次序，越界再问，新算式清除待改项', () => {
+  const initial = resolveCalculation('3-3.0');
+  const ask = resolveCalculation('把3改成5', initial.nextState);
+  assert.match(ask.text, /2 个 3.*第几个/);
+  assert.equal(ask.value, undefined);
+  assert.equal(ask.needsClarification, true);
+  assert.equal(ask.nextState.expression, '3-3.0');
+  assert.equal(ask.nextState.result, 0);
+  const retry = resolveCalculation('第三个', ask.nextState);
+  assert.equal(retry.needsClarification, true);
+  assert.equal(retry.nextState.expression, '3-3.0');
+  for (const [answer, expression, value] of [['第一个', '5-3.0', 2], ['第二个', '3-5', -2]] as const) {
+    const done = resolveCalculation(answer, retry.nextState);
+    assert.deepEqual(done.args, { op: 'arithmetic', expression });
+    assert.equal(done.value, value);
+    assert.equal(resolveCalculation(answer, done.nextState), undefined);
+  }
+  const fresh = resolveCalculation('7+8', ask.nextState);
+  assert.equal(resolveCalculation('第二个', fresh.nextState), undefined);
+});
+
 // ============================================================================
 // Scenario 19: 双语、型号与原文对照
 // ============================================================================

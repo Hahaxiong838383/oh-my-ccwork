@@ -37,6 +37,7 @@ export type CalcState =
       expression: string;
       operands: number[];
       result: number;
+      pendingRevision?: { from: string; replacement: string };
       updatedAt: number;
     }
   | {
@@ -509,6 +510,38 @@ function parseSingleConversion(cleaned: string, raw: string, now: number): CalcR
   return runUnitConversion(value, from, to, raw, now);
 }
 
+// Keep the digits for comparison. Converting to Number would alias distinct long literals.
+function decimalKey(digits: string, negative: boolean): string {
+  const [integer, decimal = ''] = digits.split('.');
+  const whole = integer.replace(/^0+/, '') || '0';
+  const fraction = decimal.replace(/0+$/, '');
+  const magnitude = fraction ? `${whole}.${fraction}` : whole;
+  return negative && magnitude !== '0' ? '-' + magnitude : magnitude;
+}
+
+function spokenOperand(raw: string): string | undefined {
+  const signed = raw.replace(/^负/u, '-');
+  if (/^-?[\d.]+$/.test(signed)) return decimalKey(signed.replace(/^-/, ''), signed.startsWith('-'));
+  const number = parseNumberToken(raw);
+  return number?.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 21 });
+}
+
+// The expression has already passed the evaluator and has no whitespace. Signs following
+// a number, closing parenthesis or percent are binary operators, outside the operand.
+function operandSpans(expression: string) {
+  return Array.from(expression.matchAll(/[0-9.]+/g), (literal) => {
+    const end = literal.index + literal[0].length;
+    let start = literal.index;
+    let negative = false;
+    while (start > 0 && /[+-]/.test(expression[start - 1])) {
+      if (start > 1 && /[0-9.)%]/.test(expression[start - 2])) break;
+      if (expression[start - 1] === '-') negative = !negative;
+      start--;
+    }
+    return { key: decimalKey(literal[0], negative), start, end };
+  });
+}
+
 function parseArithmeticQuery(cleaned: string, now: number): CalcResult | undefined {
   // Require at least one operator (symbolic or spoken) and an arithmetic cue or pure expression.
   const stripped = cleaned
@@ -526,6 +559,7 @@ function parseArithmeticQuery(cleaned: string, now: number): CalcResult | undefi
     .replace(/除以|除/gu, '/')
     .replace(/加上|加/gu, '+')
     .replace(/减去|减/gu, '-')
+    .replace(/负/gu, '-')
     .replace(/×/gu, '*')
     .replace(/÷/gu, '/')
     .replace(/（/gu, '(')
@@ -556,9 +590,9 @@ function parseArithmeticQuery(cleaned: string, now: number): CalcResult | undefi
     return undefined;
   }
 
-  const operands = [...expr.matchAll(/\d+(?:\.\d+)?/g)].map((x) => Number(x[0]));
   const formatted = formatValue(result);
   const compactExpr = expr.replace(/\s+/g, '');
+  const operands = operandSpans(compactExpr).map((operand) => Number(operand.key));
   const approx = formatted.exact ? '' : '约 ';
   return {
     text: `${compactExpr} 等于${approx}${formatted.text}。`,
@@ -566,6 +600,45 @@ function parseArithmeticQuery(cleaned: string, now: number): CalcResult | undefi
     value: formatted.rounded,
     exact: formatted.exact,
     nextState: { kind: 'math', expression: compactExpr, operands, result: formatted.rounded, updatedAt: now },
+  };
+}
+
+function reviseArithmetic(cleaned: string, prior: Extract<CalcState, { kind: 'math' }>, now: number): CalcResult | undefined {
+  const specific = new RegExp(`^把\\s*(${NUM_TOKEN})\\s*(?:改成|改为|换成)\\s*(${NUM_TOKEN})$`, 'iu').exec(cleaned);
+  const last = new RegExp(`^(?:(?:刚才说错了?|说错了?)[，,\\s]*)?(?:改成|改为|换成)\\s*(${NUM_TOKEN})$`, 'iu').exec(cleaned);
+  const ordinal = prior.pendingRevision && /^(?:改|换|选)?第\s*([零〇一二两三四五六七八九十百\d]+)\s*(?:个|处)(?:吧)?$/u.exec(cleaned);
+  if (!specific && !last && !ordinal) return undefined;
+
+  const spans = operandSpans(prior.expression);
+  function replace(target: (typeof spans)[number], replacement: string) {
+    return parseArithmeticQuery(prior.expression.slice(0, target.start) + replacement + prior.expression.slice(target.end), now);
+  }
+  if (last) {
+    const target = spans.at(-1);
+    const replacement = spokenOperand(last[1]);
+    return target && replacement !== undefined ? replace(target, replacement) : undefined;
+  }
+
+  let requested = prior.pendingRevision;
+  if (specific) {
+    const from = spokenOperand(specific[1]);
+    const replacement = spokenOperand(specific[2]);
+    if (from === undefined || replacement === undefined) return undefined;
+    requested = { from, replacement };
+  }
+  if (!requested) return undefined;
+  const { from, replacement } = requested;
+  const matches = spans.filter((operand) => operand.key === from);
+  const index = ordinal ? parseNumberToken(ordinal[1]) : 1;
+  if ((ordinal || matches.length === 1) && index !== undefined && matches[index - 1]) {
+    return replace(matches[index - 1], replacement);
+  }
+  const text = matches.length
+    ? `算式里有 ${matches.length} 个 ${from}，要把第几个改成 ${replacement}？`
+    : `上一个算式里没有 ${from} 这个操作数。请再说一次要把哪个数改成多少。`;
+  return {
+    text, args: { op: 'arithmetic', expression: prior.expression }, needsClarification: true,
+    nextState: { ...prior, pendingRevision: matches.length ? requested : undefined, updatedAt: now },
   };
 }
 
@@ -617,32 +690,7 @@ function handleRevision(cleaned: string, raw: string, prior: CalcState, now: num
 
   // 3. Replace operand in arithmetic expression: "把 40 改成 60" or "改成 60"
   if (prior.kind === 'math' && prior.operands.length > 0) {
-    const replaceSpecific = new RegExp(`^把\\s*(${NUM_TOKEN})\\s*(?:改成|改为|换成)\\s*(${NUM_TOKEN})$`, 'iu').exec(cleaned);
-    if (replaceSpecific) {
-      const oldVal = parseNumberToken(replaceSpecific[1]);
-      const newVal = parseNumberToken(replaceSpecific[2]);
-      if (oldVal !== undefined && newVal !== undefined) {
-        const oldStr = String(oldVal);
-        const idx = prior.expression.lastIndexOf(oldStr);
-        if (idx >= 0) {
-          const nextExpr = prior.expression.slice(0, idx) + String(newVal) + prior.expression.slice(idx + oldStr.length);
-          return parseArithmeticQuery(nextExpr, now);
-        }
-      }
-    }
-    const replaceLast = new RegExp(`^(?:(?:刚才说错了?|说错了?)[，,\\s]*)?(?:改成|改为|换成)\\s*(${NUM_TOKEN})$`, 'iu').exec(cleaned);
-    if (replaceLast) {
-      const newVal = parseNumberToken(replaceLast[1]);
-      const lastOp = prior.operands.at(-1);
-      if (newVal !== undefined && lastOp !== undefined) {
-        const oldStr = String(lastOp);
-        const idx = prior.expression.lastIndexOf(oldStr);
-        if (idx >= 0) {
-          const nextExpr = prior.expression.slice(0, idx) + String(newVal) + prior.expression.slice(idx + oldStr.length);
-          return parseArithmeticQuery(nextExpr, now);
-        }
-      }
-    }
+    return reviseArithmetic(cleaned, prior, now);
   }
 
   return undefined;
@@ -659,7 +707,9 @@ export function resolveCalculation(
 ): CalcResult | undefined {
   const raw = rawText.trim();
   if (!raw || raw.length > 160) return undefined;
-  const cleaned = raw.normalize('NFKC').replace(LEAD_STRIP, '').replace(TRAIL_STRIP, '').trim();
+  const normalized = raw.normalize('NFKC').replace(TRAIL_STRIP, '').trim();
+  const lead = normalized.match(LEAD_STRIP)?.[0] ?? '';
+  const cleaned = normalized.slice(lead.length).trim();
   if (!cleaned) return undefined;
 
   // Check compound time first (e.g. "2 小时 15 分钟是多少分钟")
@@ -672,7 +722,8 @@ export function resolveCalculation(
 
   // Check oral revision against prior calculation state in the same room
   if (prior) {
-    const revised = handleRevision(cleaned, raw, prior, now);
+    const revision = prior.kind === 'math' && lead.includes('换成') ? '换成' + cleaned : cleaned;
+    const revised = handleRevision(revision, raw, prior, now);
     if (revised) return revised;
   }
 

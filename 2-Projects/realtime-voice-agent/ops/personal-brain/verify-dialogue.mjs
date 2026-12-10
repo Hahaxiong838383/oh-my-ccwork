@@ -59,12 +59,31 @@ try {
   const math=room(); const first=await say('350华氏度是多少摄氏度',math);assert.match(first.text,/176.7/);
   const second=await say('改成375',math);assert.match(second.text,/190.6/);
   assert.match((await say('一公斤等于几升',math)).text,/密度|物质/);
+  const arithmetic=room();
+  const checkMath=async(question,expression,value)=>{
+    const response=await say(question,arithmetic);
+    assert.equal(response.tool,'calculator',question);
+    assert.deepEqual(response.dialogue.calc.args,{op:'arithmetic',expression},question);
+    assert.equal(response.dialogue.calc.value,value,question);
+    return response;
+  };
+  await checkMath('三乘以十三是多少','3*13',39);
+  const revised=await checkMath('把三改成五','5*13',65);
+  const missing=await checkMath('把3改成5','5*13',undefined);
+  assert.equal(missing.dialogue.calc.needsClarification,true);
+  await checkMath('3减去3是多少','3-3',0);
+  const ambiguous=await checkMath('把三改成五','3-3',undefined);
+  assert.equal(ambiguous.dialogue.calc.needsClarification,true);
+  assert.match(ambiguous.text,/第几个/);
+  const resolved=await checkMath('第二个','3-5',-2);
+  await checkMath('换成60','3-60',-57);
   const privateRoom=room();
   await say('关闭外部搜索',privateRoom);
   const blockedBefore=lookups.length;await say('储存的储怎么写？',privateRoom);assert.equal(lookups.length,blockedBefore);
   assert.equal(chats.length,0,'字典、重播、运算不可调用普通模型');
   console.log(JSON.stringify({passed:true,dictionary:live?'public':'fixture',add:add.text,fill:fill.text,readings:readings.text,
-    lookupPaths:lookups,math:[first.text,second.text],blockedEgress:lookups.length-blockedBefore,chatCalls:chats.length}));
+    lookupPaths:lookups,math:[first.text,second.text,revised.text,missing.text,ambiguous.text,resolved.text],
+    blockedEgress:lookups.length-blockedBefore,chatCalls:chats.length}));
 }finally {
   globalThis.fetch=realFetch;Server.prototype.listen=listen;
   if(service?.listening){service.closeAllConnections();await new Promise(r=>service.close(r));}
