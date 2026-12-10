@@ -253,13 +253,6 @@ impl RoomPlayback {
                 return missing;
             }
             a.refused.push(id.into());
-            if let Some(key) = requested.filter(|key| {
-                a.refused.len() < 64
-                    && !a.pauses.iter().any(|p| p.id == *key)
-                    && !a.refused.iter().any(|old| old == *key)
-            }) {
-                a.refused.push(key.into());
-            }
             return missing;
         }
         Answer::for_pause("resumed", a.pauses.last().unwrap())
@@ -423,11 +416,21 @@ mod tests {
             room.resume("sid", Some(1), "early", Some("orphan")).state,
             "unavailable"
         );
+        // A genuinely arriving pause still silences the room. Replaying the
+        // earlier rejected resume is not fresh owner consent to start audio.
         assert_eq!(
             room.pause("sid", Some(1), "orphan", Some("orphan"), 0, 1)
                 .state,
+            "paused"
+        );
+        assert_eq!(
+            room.resume("sid", Some(1), "early", Some("orphan")).state,
             "unavailable"
         );
+        assert!(gate.borrow().held);
+        let r = room.resume("sid", Some(1), "manual1", Some("orphan"));
+        assert_eq!(r.state, "resumed");
+        room.release("sid", Some(1), "manual1", &r.pause_id);
         assert_eq!(
             room.pause("sid", Some(1), "B", Some("B"), 0, 1).state,
             "paused"
