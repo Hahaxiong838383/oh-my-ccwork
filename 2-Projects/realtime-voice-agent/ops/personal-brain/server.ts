@@ -644,6 +644,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     if(!admin.tools().search || tempSessions.isExternalSearchBlocked(room) || noWeb.test(raw))
       return direct('这轮已关闭外部查询。','search');
     if(link.kind==='ambiguous') return direct('你想读哪一个链接？请指定序号或发单个网址。','search');
+    if(link.kind==='url' && /(?:^|\s)-?site:/iu.test(raw))
+      return direct('请将站内搜索和单个网页链接分开查询。','search');
     const target=link.kind==='url'?link.url:priorReports[link.index]?.url;
     if(!target) return direct('上一轮没有这个序号的出处，可以把链接发给我。','search',priorReports);
     const url=publicWebUrl(target);
@@ -696,9 +698,10 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       if(!admin.tools().search || tempSessions.isExternalSearchBlocked(room) || noWeb.test(raw))
         return direct('本通已关闭外部查询，没有启动后台任务。','search_cancel');
       if(!bg.query) return direct('你想让我在后台查什么？','search');
-      try {validateQuery(bg.query); if(privateSearch.test(bg.query)) throw new Error('private_query');}
+      let query:string;
+      try {query=validateQuery(bg.query); if(privateSearch.test(bg.query)) throw new Error('private_query');}
       catch {return direct('请给我一个不含个人信息的公开查询主题。','search');}
-      const id=background.start(room,bg.query,effectiveStore,requestId);
+      const id=background.start(room,query,effectiveStore,requestId);
       return direct(id?'我在后台查，任务号'+id.split('').join(' ')+'。':'当前后台队列已满，请稍后再试。','search');
     }
     const result=background.command(room,bg,effectiveStore);

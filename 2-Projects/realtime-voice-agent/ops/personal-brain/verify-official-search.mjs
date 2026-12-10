@@ -30,7 +30,7 @@ let missingHeader=false;
 let article=false,dispatch=false;
 const lead='新华社深圳6月30日电 深圳至中山跨江通道6月30日建成开通。';
 const leadAnswer='这条通道在2024年6月30日建成开通。';
-const calls=[];
+const calls=[],searchBodies=[];
 let service,empty=false;
 dns.lookup=async host=>{assert.equal(host,'birds.example.org');return [{address:'1.1.1.1',family:4}];};
 Server.prototype.listen=function(port,...args){service=this;return listen.call(this,0,'127.0.0.1',...args.slice(1));};
@@ -40,6 +40,7 @@ globalThis.fetch=async(url,init)=>{
   assert.equal(new Headers(init.headers).get('authorization'),'Bearer '+providerKey);
   const payload=JSON.parse(init.body);
   if(target.pathname==='/v1/tools/search'){
+    searchBodies.push(payload);
     assert.equal(payload.need_content,true);
     if(dispatch)return Response.json({results:[{title:'通道报道',url:press,date:'2024-06-30T16:00:00Z',content:lead}]});
     if(article)return Response.json({results:[
@@ -73,7 +74,7 @@ try{
       headers:{authorization:'Bearer '+key,'content-type':'application/json','x-personal-session':room},body:JSON.stringify(data)});
     assert.equal(response.status,200);return response.json();
   };
-  const ask=async content=>post('chat/completions',{messages:[{role:'user',content}],store:false});
+  const ask=async (content,store=false)=>post('chat/completions',{messages:[{role:'user',content}],store});
   const cited=result=>{assert.match(result.choices[0].message.content,/南北半球/);assert.equal(result.sources[0].url,source);};
   const count=path=>calls.filter(p=>p==='/v1/tools/'+path).length;
   assert.equal((await post('handoff',{op:'open'})).state,'open');
@@ -132,6 +133,39 @@ try{
   const noResult=await ask('帮我查一下北极燕鸥分布资料');
   assert.equal(noResult.sources?.length??0,0);
   assert.ok(calls.every(path=>['/v1/tools/search','/v1/tools/fetch','/v1/chat/completions'].includes(path)));
+  // Exercise the official outbound request itself, including the second validation inside the durable ledger.
+  const original='Python 3.13.0 正式版是哪天发布的？请查下载发布页 site:www.python.org';
+  const cases=[
+    {kind:'persisted',content:'帮我查一下 '+original,store:true,tail:'site:www.python.org'},
+    {kind:'temporary',content:'帮我查一下 '+original+' -site:www.example.com。',store:false,tail:'site:www.python.org -site:www.example.com'},
+    {kind:'background',content:'后台查'+original+' OR site:docs.python.org？',store:true,tail:'site:www.python.org OR site:docs.python.org'},
+  ];
+  for(const c of cases){
+    const before=searchBodies.length;
+    const answer=await ask(c.content,c.store);
+    if(c.kind==='background'){
+      assert.match(answer.choices[0].message.content,/任务号/);
+      let result;
+      for(let i=0;i<80&&!result;i++){result=(await post('background',{op:'take',worker})).delivery;if(!result)await sleep(50);}
+      assert.ok(result,'background delivery for an empty provider result');
+      assert.equal((await post('background',{op:'receipt',worker,id:result.id,token:result.token,outcome:'completed'})).ok,true);
+    }
+    assert.equal(searchBodies.length,before+1,c.kind+' must reach the official provider exactly once');
+    const payload=searchBodies[before];
+    assert.ok(payload.query.includes('Python 3.13.0')&&payload.query.endsWith(c.tail),JSON.stringify(payload));
+    console.log('SITE_PAYLOAD',c.kind,JSON.stringify(payload));
+  }
+  for(const suffix of ['site:www.python.org 密码','site:www.python.org 13912345678','site:www.python.org test@example.com',
+    'site:www.python.org/private','-site:www.printer.local','site:127.0.0.1','site:www.python.org https://birds.example.org/tern']){
+    const before=calls.length;
+    const response=await ask('后台查 Python 发布日 '+suffix,true);
+    assert.match(response.choices[0].message.content,/个人信息|公开查询/);
+    assert.equal(calls.length,before,suffix+' must not reach a provider');
+  }
+  const mixedBefore=calls.length;
+  const mixed=await ask('帮我查一下 Python 发布日 site:www.python.org https://birds.example.org/tern');
+  assert.match(mixed.choices[0].message.content,/分开查询/);
+  assert.equal(calls.length,mixedBefore,'separate raw URL must not switch a site query to Fetch');
   console.log('PASS private profile, cited Search, selected URL and cited Fetch, background receipt, private/offline links, empty evidence');
 }finally{
   globalThis.fetch=realFetch;dns.lookup=lookup;Server.prototype.listen=listen;

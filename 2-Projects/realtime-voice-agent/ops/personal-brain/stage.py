@@ -157,6 +157,17 @@ path.write_text("import { extractionTarget } from '../providers.js';\n" + helper
 
 path = target / 'tools/search-tasks.ts'
 text = path.read_text()
+# Preserve the shared privacy checks on the entire question. Only the private build
+# delegates the www./site operand decision to its public-host validator.
+anchor = r"if (/(?:https?:|www\.|@|"
+if text.count(anchor) != 1:
+    raise SystemExit('P003 search query privacy gate moved')
+text = "import { publicSiteQuery } from '../../deepseek-web.js';\n" + text.replace(
+    anchor, "if (/(?:https?:|@|", 1)
+anchor = "  return q;\n}"
+if text.count(anchor) != 1:
+    raise SystemExit('P003 validateQuery return moved')
+text = text.replace(anchor, "  return publicSiteQuery(q);\n}", 1)
 old = "if (!/^BJP003\\d{14}$/.test(owner.subject) || !owner.session.startsWith(`sn-${owner.subject}-`))"
 if text.count(old) != 1:
     raise SystemExit('P003 search owner gate moved')
