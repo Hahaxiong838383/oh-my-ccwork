@@ -41,3 +41,9 @@ dev198 网关与执行器已发布 `78952b78`。10:08 从 Rayman 原飞书私聊
 13:58 的六份附件全部到达。执行器读取 Word 时尝试调用未获准的 Python，同批说明里的 Wiki 分享链接也未识别。dev198 执行器 `d7fb9f3` 已提供当轮 DOCX 正文并从同批本人消息定位资料链接。14:10 在本人原私聊用虚构 Word、PDF、四张图片和限定工作表的链接实测，Bot 完成卡给出两个校验码、四种颜色和目标工作表名。15 个 Bot 在线。[生产读取与回滚](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/6bab36bc5b5e3f5fa8173688090364cce9230720/docs/rollbacks/2026-12-09-dev198-word-sheet-read.md)
 
 14:27 在候选执行器 `08be37f` 的独立会话，使用专用表和本人飞书身份验收 Sheets 写入。官方 CLI 新增虚构行，整行回读正确，重复提交后该编号仍只有一行。同键冲突保留原值，撤权后新编号写入被拒，表内查到零行。生产仍为 16 项授权。真实简历表本轮只读。任务分支继续保留，供后续获准上线时核对候选提交与授权范围。[专用表验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/4027adc7795f5afc2b7ed10a3a420b4300971278/docs/rollbacks/2026-12-09-dev198-sheets-append-candidate.md)
+
+## 2026-12-10 · 飞书帮助卡引擎与参数
+
+旧卡把标题写成 Grok，并给不同引擎展示同一组 Grok 参数。dev198 网关 `3f71d1b` 已按当前助手引擎构造卡片。10:30 在 Rayman 原私聊实发 `/help`，验得 Antigravity、模型偏好 `gemini-4-neon-high`、轻量/常规/复杂/超长单轮预算 8/15/30/45 分钟、普通文本合并等待 300 毫秒。五种引擎做了本地回归，原私聊生产验收覆盖 Rayman 的 Antigravity。[生产回执](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/b7444d610ba150bca89c89a6825eb77010ad213e/docs/rollbacks/2026-12-10-dev198-help-card.json)
+
+网关发布前其他在途连续 61 秒为零。重载一次后 15 个 Bot 在线，执行器仍是 `d95b460`，进程未变。三条投递重试只按本次批准逐条保留。下次遇到权限位用例失败，应在同一 umask 下对照上一版，再判断是否由本次修改引入。
