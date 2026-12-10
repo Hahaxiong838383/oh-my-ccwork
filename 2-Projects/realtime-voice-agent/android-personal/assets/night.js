@@ -99,6 +99,9 @@
   var replyTextEl = document.getElementById('reply-text');
   var replyCursorEl = document.getElementById('reply-cursor');
   var replySourcesEl = document.getElementById('reply-sources');
+  var dictionaryGlyphEl = document.getElementById('dictionary-glyph');
+  var dictionaryCharEl = document.getElementById('dictionary-char');
+  var dictionaryPartsEl = document.getElementById('dictionary-parts');
   var sourcesHeadingEl = document.getElementById('sources-heading');
   var sourcesListEl = document.getElementById('sources-list');
   var actionFeedbackEl = document.getElementById('action-feedback');
@@ -256,6 +259,40 @@
     }
   }
 
+  // The voice worker sends dictionary citations alongside the caption, in either order.
+  function dictionarySourceChar(source) {
+    var url = sanitizeSourceUrl(source && source.url);
+    if (!url || typeof source.title !== 'string') return '';
+    var match = /^(汉典|萌典) · (词条)?「(\p{Script=Han}{1,8})」（已核实：(.+)）$/u.exec(source.title);
+    if (!match) return '';
+    var endpoint = match[1] === '汉典' ? 'https://zdic.net/hans/' : 'https://www.moedict.tw/uni/';
+    if (url.href !== endpoint + encodeURIComponent(match[3])) return '';
+    if (!match[2]) return Array.from(match[3]).length === 1 ? match[3] : '';
+    var reading = /^「([^」]+)」中的「(\p{Script=Han})」读音 /u.exec(match[4]);
+    return reading && reading[1] === match[3] && match[3].includes(reading[2]) ? reading[2] : '';
+  }
+
+  function renderDictionaryGlyph(reply, metadata) {
+    if (!dictionaryGlyphEl) return;
+    var char = '', parts = '';
+    if (reply && metadata && !metadata.document && (!metadata.tool || metadata.tool === 'hanzi_dict') && Array.isArray(metadata.sources)) {
+      var chars = new Set(metadata.sources.map(dictionarySourceChar).filter(Boolean));
+      if (chars.size === 1) {
+        var target = chars.values().next().value;
+        var decomposition = new RegExp(target + '（([^（）]{1,32})）', 'u').exec(reply);
+        if (decomposition && decomposition[1].includes('＋')) {
+          char = target;
+          parts = '（' + decomposition[1] + '）';
+        } else if (new RegExp('「' + target + '」(?:字|读|共|的|，)', 'u').test(reply)) {
+          char = target;
+        }
+      }
+    }
+    dictionaryCharEl.textContent = char;
+    dictionaryPartsEl.textContent = parts;
+    dictionaryGlyphEl.hidden = !char;
+  }
+
   function renderSources(metadata) {
     if (!replySourcesEl || !sourcesListEl || !sourcesHeadingEl) return false;
     var sig = metadata ? JSON.stringify(metadata) : '';
@@ -401,6 +438,7 @@
     }
 
     var hasSources = renderSources(s.sources);
+    renderDictionaryGlyph(s.reply, s.sources);
     if (actionFeedbackEl) {
       if (s.actionFeedback && s.actionFeedback.text) {
         actionFeedbackEl.textContent = s.actionFeedback.text;
