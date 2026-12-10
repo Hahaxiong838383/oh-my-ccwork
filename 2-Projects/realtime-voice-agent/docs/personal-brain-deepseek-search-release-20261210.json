@@ -1,0 +1,146 @@
+{
+  "scope": "personal-voice",
+  "source_commit": "9e5da47b5262712c82444c2d6ff0d86b54f3f09c",
+  "sampled_at": "2026-12-10T14:28:47+00:00",
+  "deployed_at": "2026-12-10T14:28:13+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "9e5da47b5262712c82444c2d6ff0d86b54f3f09c",
+      "source_ref": "refs/tags/release/personal-voice/brain-deepseek-web-20261210",
+      "sha256": "8bd6c89e92695e6a21bd1ee7d00e86e926a6fdc6240d5a9803a8e6354d3fa87d",
+      "files": {
+        "/app/server.mjs": "8bd6c89e92695e6a21bd1ee7d00e86e926a6fdc6240d5a9803a8e6354d3fa87d"
+      },
+      "image_id": "sha256:d0a6a10db8432e29fcaa41b49d5772d33ec846b4689d791e69a7292103ab1b38",
+      "previous_image_id": "sha256:c01426606f0170a0214b6bf1af2cecccfa7fcea27366d1aefbcde1f9ada8c967",
+      "health": "healthy"
+    }
+  },
+  "comparison": {
+    "baseline": "2026-12-10T14:01:52+00:00",
+    "components": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "androidVersion": "1.0.23",
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "preconditions": {
+    "privateRooms": 0,
+    "participants": 0,
+    "jobs": 0
+  },
+  "privateWorkerProbe": {
+    "clockTool": "clock",
+    "conversions": [
+      176.7,
+      190.6
+    ],
+    "locked": "deepseek-v4-flash",
+    "requested": "deepseek-v4-flash",
+    "reported": "deepseek-flash",
+    "replyReceived": true,
+    "store": false,
+    "handoffOpened": true,
+    "handoffRetired": true
+  },
+  "dataRehearsal": {
+    "databases": 3,
+    "tables": 40,
+    "baselineRows": 1172,
+    "imageOld": "sha256:c01426606f0170a0214b6bf1af2cecccfa7fcea27366d1aefbcde1f9ada8c967",
+    "imageCandidate": "sha256:d0a6a10db8432e29fcaa41b49d5772d33ec846b4689d791e69a7292103ab1b38",
+    "phases": [
+      {
+        "phase": "upgrade",
+        "legacyRowsPreserved": 1172,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      },
+      {
+        "phase": "rollback",
+        "legacyRowsPreserved": 1172,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": false
+      },
+      {
+        "phase": "reupgrade",
+        "legacyRowsPreserved": 1172,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      }
+    ],
+    "productionStartTimeUnchanged": true,
+    "network": "none",
+    "disk": "tmpfs",
+    "sameOwnerAsProduction": true
+  },
+  "officialDocumentation": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+  "apiProbe": [
+    {
+      "tool": "search",
+      "status": 200,
+      "ms": 649,
+      "count": 3,
+      "dateInBody": false
+    },
+    {
+      "tool": "fetch",
+      "status": 200,
+      "ms": 98,
+      "bodyLength": 5758,
+      "dateInBody": true
+    }
+  ],
+  "regression": {
+    "unitsPassed": 16,
+    "strictTypecheck": true,
+    "normalAndBackgroundHttpRoutes": true,
+    "cancelledAndExpiredJobRegression": true,
+    "privateOrSignedLinksAndOfflineMakeNoExternalCall": true
+  },
+  "publicRtc": {
+    "client": "Production private /talk/ in Chromium, virtual microphone and remote WebRTC audio samples",
+    "temporaryRoomRetired": true,
+    "upstreamToolEventsAfterDeployment": {
+      "deepseek_fetch_content": 2,
+      "deepseek_search_evidence": 2
+    },
+    "linkedReleasePage": {
+      "answerDate": "2025-10-07",
+      "url": "https://www.python.org/downloads/release/python-3140/"
+    },
+    "generalSearch": {
+      "answerDate": "2024-10-07",
+      "citation": "https://mail.python.org/archives/list/python-announce-list@python.org/message/H6XNON547KWKIC3R2FHWIIBG6VJFANB7/"
+    },
+    "readFirstCitation": {
+      "sameUrl": true,
+      "dateConfirmed": true
+    },
+    "backgroundDelivery": {
+      "date": "2025-10-07",
+      "officialSource": true,
+      "unsolicitedVoiceReply": true,
+      "remoteSamplesAfterCaption": true
+    },
+    "networkBlocked": {
+      "directUrl": true,
+      "search": true,
+      "background": true
+    },
+    "temporaryRoomRetention": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    },
+    "qaCredentialRevoked": true,
+    "physicalS24Tested": false
+  }
+}
