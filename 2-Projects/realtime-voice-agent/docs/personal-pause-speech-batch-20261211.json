@@ -1,0 +1,563 @@
+{
+  "scene": "03",
+  "status": "failed_on_synthetic_speech_threshold",
+  "scope": "同一离线合成说话者，20条独立主样本，同PCM成对比较；非S24或真人",
+  "workers": {
+    "pre": {
+      "source": "2db219c0479b9fb071d3f4ec7ec0c4ad34a8d895",
+      "binary": "355ffb4aa1c072315d48ed9a5578ab4cbe96c9ca9cf557055a375aa67f952ad2"
+    },
+    "current": {
+      "source": "7f725d1fb722ea88cd4e90fff908ef8af9292471",
+      "binary": "e7e0f39097cf71d34f96dd0fa83da0b5f57919e9c55ef50cd5915f15c333cdc3"
+    },
+    "c103": {
+      "source": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+      "binary": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4"
+    }
+  },
+  "brain": {
+    "source": "38420e7fcaff9ed7301c3111fb9fd8533810808f",
+    "payload": "23ed39b6431fb21360142072180dac26f578881b97bedfbc1b17735052da8f62"
+  },
+  "primaryCloudCalls": 20,
+  "contextualCloudCalls": 2,
+  "rawRtcRuns": 102,
+  "experiments": {
+    "controlled": {
+      "rows": 40,
+      "stats": {
+        "pre": {
+          "i": {
+            "correct": 6,
+            "n": 10,
+            "timed": 6,
+            "medianMs": 949.5,
+            "maxMs": 1093,
+            "exactQuestionCount": 6,
+            "routeFailures": [
+              "i06",
+              "i07",
+              "i08",
+              "i10"
+            ],
+            "slowestCase": "i03",
+            "singleBrainCommit": 6
+          },
+          "b": {
+            "correct": 10,
+            "n": 10,
+            "timed": 10,
+            "medianMs": 2615.0,
+            "maxMs": 3077,
+            "exactQuestionCount": 10,
+            "routeFailures": [],
+            "slowestCase": "b05"
+          }
+        },
+        "current": {
+          "i": {
+            "correct": 10,
+            "n": 10,
+            "timed": 10,
+            "medianMs": 1037.0,
+            "maxMs": 1733,
+            "exactQuestionCount": 10,
+            "routeFailures": [],
+            "slowestCase": "i08",
+            "singleBrainCommit": 10
+          },
+          "b": {
+            "correct": 10,
+            "n": 10,
+            "timed": 10,
+            "medianMs": 2671.5,
+            "maxMs": 2917,
+            "exactQuestionCount": 10,
+            "routeFailures": [],
+            "slowestCase": "b05"
+          }
+        }
+      },
+      "bothVersionsHeardBeijing": {
+        "caseIds": [
+          "b01",
+          "b02",
+          "b03",
+          "b04",
+          "b05",
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10"
+        ],
+        "medianOldMs": 2615.0,
+        "medianNewMs": 2671.5,
+        "differenceOfMediansMs": 56.5,
+        "medianOfPairedDifferencesMs": -11.0
+      }
+    },
+    "cloudFinals": {
+      "rows": 40,
+      "stats": {
+        "pre": {
+          "i": {
+            "correct": 9,
+            "n": 10,
+            "timed": 9,
+            "medianMs": 835,
+            "maxMs": 994,
+            "exactQuestionCount": 9,
+            "routeFailures": [
+              "i10"
+            ],
+            "slowestCase": "i06",
+            "singleBrainCommit": 10
+          },
+          "b": {
+            "correct": 9,
+            "n": 10,
+            "timed": 9,
+            "medianMs": 2212,
+            "maxMs": 2373,
+            "exactQuestionCount": 0,
+            "routeFailures": [
+              "b08"
+            ],
+            "slowestCase": "b10"
+          }
+        },
+        "current": {
+          "i": {
+            "correct": 9,
+            "n": 10,
+            "timed": 9,
+            "medianMs": 824,
+            "maxMs": 1035,
+            "exactQuestionCount": 9,
+            "routeFailures": [
+              "i10"
+            ],
+            "slowestCase": "i06",
+            "singleBrainCommit": 10
+          },
+          "b": {
+            "correct": 9,
+            "n": 10,
+            "timed": 9,
+            "medianMs": 2234,
+            "maxMs": 2328,
+            "exactQuestionCount": 0,
+            "routeFailures": [
+              "b08"
+            ],
+            "slowestCase": "b01"
+          }
+        }
+      },
+      "bothVersionsHeardBeijing": {
+        "caseIds": [
+          "b01",
+          "b02",
+          "b03",
+          "b04",
+          "b05",
+          "b06",
+          "b07",
+          "b09",
+          "b10"
+        ],
+        "medianOldMs": 2212,
+        "medianNewMs": 2234,
+        "differenceOfMediansMs": 22,
+        "medianOfPairedDifferencesMs": 13
+      }
+    },
+    "latestCloudFinals": {
+      "rows": 20,
+      "stats": {
+        "c103": {
+          "i": {
+            "correct": 9,
+            "n": 10,
+            "timed": 9,
+            "medianMs": 817,
+            "maxMs": 988,
+            "exactQuestionCount": 9,
+            "routeFailures": [
+              "i10"
+            ],
+            "slowestCase": "i06",
+            "singleBrainCommit": 10
+          },
+          "b": {
+            "correct": 9,
+            "n": 10,
+            "timed": 9,
+            "medianMs": 2233,
+            "maxMs": 2471,
+            "exactQuestionCount": 0,
+            "routeFailures": [
+              "b08"
+            ],
+            "slowestCase": "b10"
+          }
+        }
+      },
+      "bothVersionsHeardBeijing": null
+    }
+  },
+  "failedHarnessAttempts": {
+    "outer70sTimeout": [
+      "pre-b01",
+      "current-b01",
+      "current-i01"
+    ],
+    "retry": "only missing jobs rerun; no timeout limit enters latency statistics",
+    "controlledFirstPassMissingSyntheticReply": "5 previous-worker cases had an unprepared TTS sentence, were excluded and repeated with a spoken fixture"
+  },
+  "latestVsOldPairedBeijing": {
+    "caseIds": [
+      "b01",
+      "b02",
+      "b03",
+      "b04",
+      "b05",
+      "b06",
+      "b07",
+      "b09",
+      "b10"
+    ],
+    "oldMedianMs": 2212,
+    "latestMedianMs": 2233,
+    "differenceOfMediansMs": 21,
+    "medianOfPairedDifferencesMs": 9
+  },
+  "contextual": {
+    "b08": {
+      "sameConnectionCloudFinals": [
+        "上海的天气怎么样",
+        "给京东"
+      ],
+      "isolatedCloudFinals": [
+        "打开导航去大湾烧烤"
+      ],
+      "latestRtcRoomSQLite": [
+        "上海的天气怎么样",
+        "给京东"
+      ],
+      "weatherProviderCalls": [
+        "上海"
+      ],
+      "sameFullPcmSha256": "0e6037b8c4b8fa5daaa8f492b1743c61cd400afbf72f5d41dd111a266a268362"
+    },
+    "b04": {
+      "sameConnectionCloudFinals": [
+        "上海的天气怎么样",
+        "北京的"
+      ],
+      "isolatedCloudFinals": [
+        "北京的"
+      ],
+      "latestRtcRoomSQLite": [
+        "上海的天气怎么样",
+        "北京的"
+      ],
+      "weatherProviderCalls": [
+        "上海",
+        "北京"
+      ],
+      "sameFullPcmSha256": "514047304fa43eacf570742cbe0ec5c168bcf0112bc70c776570b50ae5f97670"
+    }
+  },
+  "latestStoredUserCases": [
+    {
+      "case": "i01",
+      "target": "我接到的是一封信",
+      "actual": "我接到的是一封信"
+    },
+    {
+      "case": "b01",
+      "target": "北京呢",
+      "actual": "北京的"
+    },
+    {
+      "case": "i02",
+      "target": "我接到的是一个电话",
+      "actual": "我接到的是一个电话"
+    },
+    {
+      "case": "b02",
+      "target": "北京呢",
+      "actual": "北京的"
+    },
+    {
+      "case": "i03",
+      "target": "我接到的是一条短信",
+      "actual": "我接到的是一条短信"
+    },
+    {
+      "case": "b03",
+      "target": "北京呢",
+      "actual": "北京的"
+    },
+    {
+      "case": "i04",
+      "target": "我接到的是一张照片",
+      "actual": "我接到的是一张照片"
+    },
+    {
+      "case": "b04",
+      "target": "北京呢",
+      "actual": "北京的"
+    },
+    {
+      "case": "i05",
+      "target": "我接到的是一本书",
+      "actual": "我接到的是一本书"
+    },
+    {
+      "case": "b05",
+      "target": "北京呢",
+      "actual": "北京的"
+    },
+    {
+      "case": "i06",
+      "target": "我接到的是一份通知",
+      "actual": "我接到的是一份通知"
+    },
+    {
+      "case": "b06",
+      "target": "北京呢",
+      "actual": "北京的"
+    },
+    {
+      "case": "i07",
+      "target": "我接到的是一张卡片",
+      "actual": "我接到的是一张卡片"
+    },
+    {
+      "case": "b07",
+      "target": "北京呢",
+      "actual": "北京的"
+    },
+    {
+      "case": "i08",
+      "target": "我接到的是一份报告",
+      "actual": "我接到的是一份报告"
+    },
+    {
+      "case": "b08",
+      "target": "北京呢",
+      "actual": "打开导航去大湾烧烤"
+    },
+    {
+      "case": "i09",
+      "target": "我接到的是一个包裹",
+      "actual": "我接到的是一个包裹"
+    },
+    {
+      "case": "b09",
+      "target": "北京呢",
+      "actual": "北京的"
+    },
+    {
+      "case": "i10",
+      "target": "我接到的是一张地图",
+      "actual": "我接到的是宜康地图"
+    },
+    {
+      "case": "b10",
+      "target": "北京呢",
+      "actual": "北京的"
+    }
+  ],
+  "limits": [
+    "北京首音从发送端合成声段 EOU 到 RTC 远端收到携 1000Hz 标记的北京有效正文，跳过通用播报前言；未测手机扬声器/听者及线上时延。",
+    "主云组的追问分别新建连接；主 RTC 两问同房，上海问来自标注。仅 b08 和 b04 额外在同一真云连接内识别两句。",
+    "天气、通用模型、语音合成都用离线受控替身；真云波动不会再次混入成对 RTC；每样本无多次云分布。",
+    "离线 Zipformer 对 b08 输出北京的，未作人耳听评、尾字判定或模型内部归因；不同输入词绝不改成天气。",
+    "未达原文两组各10/10。等待超时已单独记录并补齐，无超时时限作为首音。"
+  ],
+  "S24": "缺测",
+  "testCriterion": "同一说话人两组各十条，各组需10/10。完成时间统计只含收到正确正文的样本。",
+  "archive": {
+    "files": {
+      "acceptance.json": "b1f343843a45b7c9b382f92316f3727aad33433f2bef58cea1feafc96884142b",
+      "qa03-evidence.tar.gz": "f3efea42b36810b7c27c8936f0410f04f744584c957b944816064b56a4ae710a"
+    },
+    "localDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-cue-overlap-c1036d60/turn-taking"
+  },
+  "rowReadback": [
+    {
+      "case": "i01",
+      "routeCorrect": true,
+      "eouToUsefulMs": 897,
+      "places": [],
+      "sourceSha256": "c9c8b9c63c9f14b6558cb112776840a29ec249b386ba2bb63fbdf6ace2d13ec7"
+    },
+    {
+      "case": "b01",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2291,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "ac17e778ffd4cf9b6dfbdd2b347cde0018072b03df507bb74d076df67a9870d9"
+    },
+    {
+      "case": "i02",
+      "routeCorrect": true,
+      "eouToUsefulMs": 798,
+      "places": [],
+      "sourceSha256": "30eeed8e9720e88c4ff70f3ffbb0129fe42a824ba33726ad99ea749c98eb2612"
+    },
+    {
+      "case": "b02",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2190,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "d8e9d3722c72580c63821bb02491d63a1de105bce533921cfa88c79db4f745d8"
+    },
+    {
+      "case": "i03",
+      "routeCorrect": true,
+      "eouToUsefulMs": 806,
+      "places": [],
+      "sourceSha256": "ea976cfb6f790194e065f6256c0823c44ff6147a1e8f0b5b55e8c45cd814189d"
+    },
+    {
+      "case": "b03",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2221,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "3df50b668e9ce4470c6cc073c5121aed1cc052aa2bbe7edb76cf86d69c8d9154"
+    },
+    {
+      "case": "i04",
+      "routeCorrect": true,
+      "eouToUsefulMs": 787,
+      "places": [],
+      "sourceSha256": "5715714df9e9ae590155255429875f7138d3f534575ea21b7d7f8bb09c603479"
+    },
+    {
+      "case": "b04",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2233,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "514047304fa43eacf570742cbe0ec5c168bcf0112bc70c776570b50ae5f97670"
+    },
+    {
+      "case": "i05",
+      "routeCorrect": true,
+      "eouToUsefulMs": 818,
+      "places": [],
+      "sourceSha256": "6a7402eb4330d2d5d2c1399e46623360a61eb7ca984f38d6105a284aaec5fe67"
+    },
+    {
+      "case": "b05",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2212,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "dfca2d1f5d3fd46929cfae7ce7acf70976b21f2bdc9d0bb7e13f160db0b8bd1e"
+    },
+    {
+      "case": "i06",
+      "routeCorrect": true,
+      "eouToUsefulMs": 988,
+      "places": [],
+      "sourceSha256": "accff1b929f409b8dbefb8c5b323c0e6efd609a8205e2f14c50624ee58385543"
+    },
+    {
+      "case": "b06",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2305,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "3c2b213fa9d7abea709b9e44f93d176fcc4f74e0d76d77985e435383da037d51"
+    },
+    {
+      "case": "i07",
+      "routeCorrect": true,
+      "eouToUsefulMs": 780,
+      "places": [],
+      "sourceSha256": "b293f894237c26eb7e94deecafb02949dbebb0a25f8bb9e82a9c5b4f28fef6bf"
+    },
+    {
+      "case": "b07",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2232,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "7f0f28798461240a214fe37260c963d625b4992206c12d48202ea38e3cc52b52"
+    },
+    {
+      "case": "i08",
+      "routeCorrect": true,
+      "eouToUsefulMs": 879,
+      "places": [],
+      "sourceSha256": "01b74ff2327855ae973acf4b78282594dff056e03804c09a0bd4db5e96332b96"
+    },
+    {
+      "case": "b08",
+      "routeCorrect": false,
+      "eouToUsefulMs": null,
+      "places": [
+        "上海"
+      ],
+      "sourceSha256": "0e6037b8c4b8fa5daaa8f492b1743c61cd400afbf72f5d41dd111a266a268362"
+    },
+    {
+      "case": "i09",
+      "routeCorrect": true,
+      "eouToUsefulMs": 817,
+      "places": [],
+      "sourceSha256": "85c40be9889e6dee83497b0b5f14efc4a093e063537890616ae01c7b878ed789"
+    },
+    {
+      "case": "b09",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2357,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "ff8c82eac9fa34c6a020ecbea9db828d49edcc4e9a955c66b19d49b5fd695323"
+    },
+    {
+      "case": "i10",
+      "routeCorrect": false,
+      "eouToUsefulMs": 842,
+      "places": [],
+      "sourceSha256": "dc0c15117dc0d227c75745e15d394ff3ebaec916a23ad31ba4d9612e611cb4f5"
+    },
+    {
+      "case": "b10",
+      "routeCorrect": true,
+      "eouToUsefulMs": 2471,
+      "places": [
+        "上海",
+        "北京"
+      ],
+      "sourceSha256": "73ab3e6a10f394839fdcf948439fb1f06b0763318cc7ad57d3a1ba12bb2b9336"
+    }
+  ]
+}

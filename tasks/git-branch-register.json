@@ -368,12 +368,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "7f725d1fb722ea88cd4e90fff908ef8af9292471",
-      "source_ref": "refs/tags/release/personal-voice/progress-cue-worker-20261211",
+      "source_commit": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+      "source_ref": "refs/tags/release/personal-voice/cue-speech-hold-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "e7e0f39097cf71d34f96dd0fa83da0b5f57919e9c55ef50cd5915f15c333cdc3",
+      "sha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
       "proof": {
-        "object": "2cf3876b58289ee6fc2013ced3720e3e1a7676fe:2-Projects/realtime-voice-agent/docs/personal-bridge-screenshot-release-20261211.json",
+        "object": "c0c7e3f73596350daa8f59bf700d718e3206c2e3:2-Projects/realtime-voice-agent/docs/personal-cue-overlap-release-20261211.json",
         "keys": [
           "deployments",
           "personal-worker"

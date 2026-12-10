@@ -205,6 +205,38 @@
       "physicalS24Tested": false,
       "temporaryRoomRetired": true,
       "qaCredentialRevoked": true
+    },
+    {
+      "workerSource": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+      "brainSource": "38420e7fcaff9ed7301c3111fb9fd8533810808f",
+      "client": "私人公网通话的 Chromium 页面，经文字入口问了两次。设备为测试端。",
+      "questions": [
+        "帮我查一下 DeepSeek 官方网页抓取接口返回哪种格式的正文，优先看官方文档",
+        "读一下这个网页，Fetch 接口返回什么格式的正文？ https://api-docs.deepseek.com/zh-cn/guides/search/"
+      ],
+      "toolWindows": [
+        {
+          "label": "guide via query",
+          "startUtc": "2026-12-10T18:58:33.715Z",
+          "endUtc": "2026-12-10T18:58:35.281Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "guide via URL",
+          "startUtc": "2026-12-10T18:58:35.281Z",
+          "endUtc": "2026-12-10T18:58:36.281Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        }
+      ],
+      "result": "关键词提问查到官方指南，给出网址后读到该页正文。两次回答都给出 Markdown，Worker 来源和页面可见引用均包含指定的官方指南网址。",
+      "receipt": "personal-cue-overlap-release-20261211.json",
+      "temporaryRoomRetired": true,
+      "qaCredentialRevoked": true,
+      "physicalS24Tested": false
     }
   ]
 }
