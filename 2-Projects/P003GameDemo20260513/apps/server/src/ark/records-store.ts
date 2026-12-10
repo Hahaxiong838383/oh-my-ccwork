@@ -1,15 +1,17 @@
 import {matchesTaskIncome,type IncomeProof,type IncomeIdentity} from '../parent-tasks/device-income.js';
 import {DatabaseSync} from 'node:sqlite';
-import {statfsSync} from 'node:fs';
+import {existsSync,realpathSync,statfsSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {createHash,createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {isDeviceCredentialBindingAllowed,type DeviceCredentialState} from '../device-credential.js';
+import {withZeroBusyTimeout} from './busy-retry.js';
 import {canonical,limits,RecordsError,emptyCoverage,dashboardRecords,type BusinessRecord,type RecordQuery} from './records-contract.js';
 import {projectLegacyRecord,legacyIncomeGrants,legacyActivations,legacyHasAcquisition,type LegacyRecord} from './records-legacy.js';
 
 type Identity={sn:string;public_id:string;account_id:string;parent_account_id:string;binding_version:number;epoch:number;grant_id:string;not_before_ms:number};
 export type Credential={sn:string;iat:number;exp:number;bindingVersion?:number};
-type Options={taskProofs?:(i:IncomeIdentity)=>IncomeProof[];arkPath:string;devicesPath:string;allowed:(sn:string)=>boolean;validAccount:(id:string)=>boolean;validParentAccount?:(id:string)=>boolean;secret:()=>string};
+type Options={arkDb?:DatabaseSync;taskProofs?:(i:IncomeIdentity)=>IncomeProof[];arkPath:string;devicesPath:string;allowed:(sn:string)=>boolean;validAccount:(id:string)=>boolean;validParentAccount?:(id:string)=>boolean;secret:()=>string};
 type Row={ingest_id:number;sn:string;record_id:string;save_id:string;sequence:number;origin_parent_account_id:string;origin_device_account_id:string;origin_epoch:number;origin_grant_id:string;body:string;received_at_ms:number;sort_ms:number;time_status:'reported'|'unknown'|'clock_suspect'};
 type Cursor={v:1;scope:string;filter:string;water:number;legacy_water?:number;expires:number;last:[number,string,number,string];part?:number};
 type LegacyRow={ingest_id:number;sn:string;record_id:string;save_id:string;sequence:number;scope_key:string;body:string;body_hash:string;payload_bytes:number;received_at_ms:number;sort_ms:number;time_status:Row['time_status'];coverage_from_ms:number;dropped_records:number};
@@ -18,14 +20,30 @@ const LegacyScopeSchema=z.object({sn:z.string(),public_id:z.string(),account_id:
 type LegacyScope=z.infer<typeof LegacyScopeSchema>;
 type LegacyEnvelope={save_id:string;coverage_from_ms:number;dropped_records:number};
 const sortRows=(a:{sort_ms:number;save_id:string;sequence:number;record_id:string},b:typeof a)=>b.sort_ms-a.sort_ms||(a.save_id<b.save_id?-1:a.save_id>b.save_id?1:0)||b.sequence-a.sequence||(a.record_id<b.record_id?-1:a.record_id>b.record_id?1:0);
-/** One synchronous connection owns the authorization + write linearization point.
- * ATTACH participates in BEGIN IMMEDIATE; devices is never modified by this class.
- * No awaited IO/body parsing while the transaction is open. */
+const canonicalDbPath=(p:string)=>{const abs=resolve(p);return existsSync(abs)?realpathSync(abs):abs;};
+const toSqliteReadOnlyUri=(p:string)=>`file:${resolve(p).replace(/%/g,'%25').replace(/\?/g,'%3F').replace(/#/g,'%23')}?mode=ro`;
+/** Shares ArkStore's single synchronous connection when provided (single-writer model).
+ * devices is ATTACHed read-only so BEGIN IMMEDIATE never takes a write lock on devices.db.
+ * No awaited IO/body parsing while any transaction is open. */
 export class RecordsStore{
  readonly db:DatabaseSync;
+ private readonly ownsDb:boolean;
  constructor(private o:Options){
-  this.db=new DatabaseSync(o.arkPath);this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=40; PRAGMA synchronous=FULL;');
-  this.db.prepare('ATTACH DATABASE ? AS devices').run(o.devicesPath);
+  if(o.arkDb){
+   const mainFile=String((o.arkDb.prepare('PRAGMA database_list').all() as {name:string;file:string}[]).find(r=>r.name==='main')?.file??'');
+   if(!mainFile||canonicalDbPath(mainFile)!==canonicalDbPath(o.arkPath))throw new Error('ark_db_path_mismatch');
+   this.db=o.arkDb;this.ownsDb=false;
+   this.db.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;');
+  }else{
+   this.db=new DatabaseSync(o.arkPath);this.ownsDb=true;
+   this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=40; PRAGMA synchronous=FULL;');
+  }
+  const attached=(this.db.prepare('PRAGMA database_list').all() as {name:string;file:string}[]).find(r=>r.name==='devices');
+  if(attached){
+   if(!attached.file||canonicalDbPath(attached.file)!==canonicalDbPath(o.devicesPath))throw new Error('devices_db_path_mismatch');
+  }else{
+   this.db.prepare('ATTACH DATABASE ? AS devices').run(toSqliteReadOnlyUri(o.devicesPath));
+  }
   this.db.exec(`
  CREATE TABLE IF NOT EXISTS ark_record(
   ingest_id INTEGER PRIMARY KEY AUTOINCREMENT,sn TEXT NOT NULL,record_id TEXT NOT NULL,save_id TEXT NOT NULL,sequence INTEGER NOT NULL,
@@ -61,8 +79,9 @@ export class RecordsStore{
   INSERT INTO ark_record_usage VALUES(NEW.sn,1,NEW.payload_bytes) ON CONFLICT(scope) DO UPDATE SET records=records+1,bytes=bytes+NEW.payload_bytes;
   UPDATE ark_record_usage SET records=records+1,bytes=bytes+NEW.payload_bytes WHERE scope='*'; END;`);
  }
- close(){this.db.close();}
+ close(){if(this.ownsDb)this.db.close();}
  private transaction<T>(fn:()=>T):T{this.db.exec('BEGIN IMMEDIATE');try{const result=fn();this.db.exec('COMMIT');return result;}catch(e){if(this.db.isTransaction)this.db.exec('ROLLBACK');throw e;}}
+ private readTransaction<T>(fn:()=>T):T{this.db.exec('BEGIN DEFERRED');try{const result=fn();this.db.exec('COMMIT');return result;}catch(e){if(this.db.isTransaction)this.db.exec('ROLLBACK');throw e;}}
  credentialState(sn:string):DeviceCredentialState{
   const r=this.db.prepare('SELECT binding_policy,binding_version,status,parent_account_id FROM devices.device_registry WHERE sn=?').get(sn) as any;
   const p=this.db.prepare('SELECT binding_policy,binding_version FROM devices.device_binding_state WHERE sn=?').get(sn) as any;
@@ -95,7 +114,9 @@ export class RecordsStore{
   for(const [scope,window] of rules)this.db.prepare('INSERT INTO ark_record_rate VALUES(?,?,?,?,1) ON CONFLICT(scope,kind,window_ms,bucket) DO UPDATE SET hits=hits+1').run(scope,kind,window,Math.floor(now/window));
  }
  context(c:Credential){return this.transaction(()=>{const i=this.device(c),now=Date.now();this.rate(c.sn,'context',now);return {schema_version:1,contract_version:'p003.ark.records.r1',origin_grant_id:i.grant_id,origin_epoch:i.epoch,not_before_ms:i.not_before_ms,server_time_ms:now,limits:limits()};});}
+ tryContext(c:Credential){return withZeroBusyTimeout(this.db,()=>this.context(c));}
  preflight(c:Credential,records:{origin_grant_id?:unknown;origin_epoch?:unknown}[]){return this.transaction(()=>{const i=this.device(c);for(const r of records)this.origin(i,r);this.rate(c.sn,'upload',Date.now());return i;});}
+ tryPreflight(c:Credential,records:{origin_grant_id?:unknown;origin_epoch?:unknown}[]){return withZeroBusyTimeout(this.db,()=>this.preflight(c,records));}
  private legacyScope(i:Identity):{scope:LegacyScope;key:string}|null{
   const raw=process.env.ARK_RECORDS_LEGACY_SCOPE_JSON?.trim();if(!raw)return null;
   let scopes:LegacyScope[];
@@ -145,6 +166,7 @@ export class RecordsStore{
  private requireLegacy(i:Identity,save?:string){const s=this.legacyScope(i);if(!s||(save&&s.scope.save_ids!=='*'&&!s.scope.save_ids.includes(save)))throw new RecordsError(403,'legacy_scope_not_authorized');return s;}
  legacyUploadEnabled(sn:string){const i=this.identity(sn);if(!i||!this.legacyScope(i))return false;return this.authorizedRead(i.public_id,i.parent_account_id,current=>this.legacyScope(current)!==null);}
  preflightLegacy(c:Credential,save:string){return this.transaction(()=>{const i=this.device(c),s=this.requireLegacy(i,save);this.rate(c.sn,'upload',Date.now());return s.key;});}
+ tryPreflightLegacy(c:Credential,save:string){return withZeroBusyTimeout(this.db,()=>this.preflightLegacy(c,save));}
  acceptLegacy(c:Credential,expected:string,b:LegacyEnvelope,r:LegacyRecord):string{return this.transaction(()=>{
   const i=this.device(c),s=this.requireLegacy(i,r.save_id);if(s.key!==expected)throw new RecordsError(403,'legacy_scope_not_authorized');
   const body=canonical(r),hash=createHash('sha256').update(body).digest('hex');
@@ -164,6 +186,7 @@ export class RecordsStore{
   this.db.prepare('UPDATE ark_record_legacy SET dropped_records=MAX(dropped_records,?) WHERE sn=? AND scope_key=? AND save_id=?').run(b.dropped_records,i.sn,s.key,r.save_id);
   return 'accepted';
  });}
+ tryAcceptLegacy(c:Credential,expected:string,b:LegacyEnvelope,r:LegacyRecord):string{return withZeroBusyTimeout(this.db,()=>this.acceptLegacy(c,expected,b,r));}
  private sameIdentity(a:Identity,b:Identity){return a.account_id===b.account_id&&a.parent_account_id===b.parent_account_id&&a.epoch===b.epoch&&a.grant_id===b.grant_id;}
  private record(sn:string,id:string){return this.db.prepare('SELECT * FROM ark_record WHERE sn=? AND record_id=?').get(sn,id) as Row|undefined;}
  private referenceMatches(i:Identity,r:BusinessRecord,acquired:Row,itemId:string){
@@ -210,9 +233,10 @@ export class RecordsStore{
   for(const item of r.item_changes)this.db.prepare('INSERT INTO ark_record_item VALUES(?,?,?,?,?,?)').run(i.sn,r.record_id,r.save_id,item.item_instance_id,item.operation,item.operation==='activated'?item.acquired_record_id:null);
   return 'accepted';
  });}
+ tryAccept(c:Credential,expected:Identity,r:BusinessRecord):string{return withZeroBusyTimeout(this.db,()=>this.accept(c,expected,r));}
  private scope(i:Identity){return canonical([i.public_id,i.parent_account_id,i.account_id,i.binding_version,i.epoch,i.grant_id,this.legacyScope(i)?.key??null]);}
  private authorizedRead<T>(publicId:string,owner:string,fn:(i:Identity)=>T):T{
-  let scope:string;const result=this.transaction(()=>{const i=this.parent(publicId,owner);scope=this.scope(i);return fn(i);});
+  let scope:string;const result=this.readTransaction(()=>{const i=this.parent(publicId,owner);scope=this.scope(i);return fn(i);});
   // ATTACH/WAL can hold independent snapshots. Release them before the final authority check.
   if(this.scope(this.parent(publicId,owner))!==scope!)throw new RecordsError(404,'not_found');return result;
  }
