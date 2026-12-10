@@ -1,5 +1,5 @@
 import {PersonalHandoff, type HandoffContext} from './personal-handoff.js';
-import {nearby,locationEnabled,validPoint} from './personal-places.js';
+import {nearby,locationEnabled,validPoint,type NearbyRequest} from './personal-places.js';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -320,7 +320,7 @@ const privateSearch = /(?:长(?:期|远)记忆|个人记忆|私有记忆|私密|
 const active = new Map<string, AbortController>();
 const latestSearch = new Map<string, {id:string;tool:'weather'|'search'}>();
 // Keep only a typed weather slot or an explicitly public query for a short voice follow-up.
-const followups = new Map<string, {expires: number, weather?: NonNullable<ReturnType<typeof weatherIntent>>['target'], market?: true, retry?: string}>();
+const followups = new Map<string, {expires: number, weather?: NonNullable<ReturnType<typeof weatherIntent>>['target'], market?: true, retry?: string, place?: NearbyRequest}>();
 function remember(room: string, entry: Omit<NonNullable<ReturnType<typeof followups.get>>, 'expires'>) {
   if (!/^pv-[a-f0-9]{32}$/.test(room) && !isDiagnosticRoom(room)) return;
   if (followups.size >= 100) followups.delete(followups.keys().next().value!);
@@ -469,9 +469,14 @@ type Reply = {
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
   onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string, onDelivery?:(profile:DeliveryProfile, translation?:{source:string;translated:string})=>Promise<void>, onTask?:(id:string)=>void): Promise<Reply> {
   let raw = messages.at(-1)!.content;
+  // A landmark or provider reply only completes the immediately preceding question.
+  const topicSwitch=startsNewTopic(raw);
+  const pendingPlace=followups.get(room);
+  const mapRequest=!topicSwitch && pendingPlace?.place && pendingPlace.expires>=Date.now() ? pendingPlace.place : undefined;
+  if(pendingPlace?.place)followups.delete(room);
   const {sources:priorReports,text:priorPublicAnswer}=reports.take(room);
   const previousWord=takeWordCandidate(room);
-  if(startsNewTopic(raw)){
+  if(topicSwitch){
     messageDrafts.cancel(room);
     memory.clearRoomPending(room);
     listsStore.clearRoomState(room);
@@ -669,8 +674,11 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       return direct('这次没能核实网页内容，可以稍后再试。','search');
     }
   }
-  const place=await nearby(raw,signal,admin.tools().search && !tempSessions.isExternalSearchBlocked(room) && !noWeb.test(raw),currentNow);
-  if(place)return {...await direct(place.text,'search',place.sources),skipPersist:true};
+  const place=await nearby(raw,signal,admin.tools().search && !tempSessions.isExternalSearchBlocked(room) && !noWeb.test(raw),currentNow,undefined,mapRequest);
+  if(place){
+    if(place.followup)remember(room,{place:place.followup});
+    return {...await direct(place.text,'search',place.sources),skipPersist:true};
+  }
   const dateKind=reportDateKind(raw);
   const needsArticleDate=(source:OriginalSource)=>source.search_index_date && !source.published_at &&
     (dateKind==='published_at' || (dateKind==='event_date' && !source.event_date && source.quote));
