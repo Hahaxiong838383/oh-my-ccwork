@@ -62,6 +62,16 @@ try{
     const questionIn=async (r,content)=>{const res=await original(url+'/chat/completions',{method:'POST',headers:{...headers,'x-personal-session':r},body:JSON.stringify({messages:[{role:'user',content}],store:false})});assert.equal(res.status,200);return res.json();};
     const secondRoom='pv-'+randomBytes(16).toString('hex');
     const seen=()=>requests.map(u=>u.searchParams.get('q'));
+    const coffeeRoom='pv-'+randomBytes(16).toString('hex');
+    const coffeeAsk=text=>questionIn(coffeeRoom,text);
+    const beforeCoffee=requests.length;
+    assert.match(val(await coffeeAsk('你帮我找找附近的咖啡厅')),/公共地标.*开放街图/);
+    assert.match(val(await coffeeAsk('北京西站')),/要用开放街图.*咖啡厅/);
+    assert.equal(requests.length,beforeCoffee);
+    const coffee=await coffeeAsk('可以');
+    assert.match(val(coffee),/直线约\d+米/);assert.ok(coffee.sources?.length);
+    assert.doesNotMatch(val(await coffeeAsk('写一个在附近的咖啡厅相遇的故事')),/公共地标|直线约/);
+    console.log('PASS spoken cafe, landmark, same-room map consent and fictional counterexample');
     assert.match(val(await ask(openQuestion)),/公共地标/);
     const follow=await ask('就从北京南站出发。');
     console.log('LANDMARK_FOLLOWUP',JSON.stringify({text:val(follow),tool:follow.tool,requests:seen(),sources:follow.sources?.length??0}));
