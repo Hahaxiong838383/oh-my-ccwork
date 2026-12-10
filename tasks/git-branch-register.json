@@ -201,6 +201,10 @@
       "task": "私人小可字幕飞字、四系外观、呼吸星尘与 OTA",
       "state": "keep",
       "until": "保留为私人手机端维护分支；V1.0.21 由发布标签固定，下次更换维护分支时复核。"
+    },
+    "release/personal-voice/landmark-followup-20261211": {
+      "task": "私人附近地点多轮补充发布源，已上线并有不可变标签，部署记录见 personal-brain",
+      "state": "done"
     }
   },
   "releases": {
@@ -353,12 +357,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "e222a1568dbe9e4b5996110430c0dad40d220a4f",
-      "source_ref": "refs/tags/release/personal-voice/spoken-clock-20261211",
+      "source_commit": "92a8aef848045e79d82ec44b41b0d1ee4c792494",
+      "source_ref": "refs/tags/release/personal-voice/landmark-followup-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "a0958262ee1bf2cf54b0f6661a5dab945c19fc6865b28ab74f5cb4b0d5234c46",
+      "sha256": "5c541a0f2a4b1f778c49aba557a63d76bfae8ca09474f5b37006abd8340f89a3",
       "proof": {
-        "object": "5cad53954220bdbbdc1ee36849401592a54918d0:2-Projects/realtime-voice-agent/docs/personal-spoken-clock-release-20261211.json",
+        "object": "62889b47f2935a227aff8ce7eca49e6199cb3323:2-Projects/realtime-voice-agent/docs/personal-landmark-followup-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
