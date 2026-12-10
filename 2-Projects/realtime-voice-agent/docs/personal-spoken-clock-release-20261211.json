@@ -1,0 +1,133 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T21:13:39+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "e222a1568dbe9e4b5996110430c0dad40d220a4f",
+      "source_ref": "refs/tags/release/personal-voice/spoken-clock-20261211",
+      "sha256": "a0958262ee1bf2cf54b0f6661a5dab945c19fc6865b28ab74f5cb4b0d5234c46",
+      "image_id": "sha256:46e935e1eadad2ecc6ae4fcd44ec2a2029a5e102ac8116d515e9a32062e4bee4",
+      "previous_source": "7e86dab782f92412369049cf69c71849228defd6",
+      "previous_image_id": "sha256:03ffd074adfe88b2658564a6266ecda0458e88d97780da7bc0bf8260700ad827",
+      "health": "healthy",
+      "strictModel": "deepseek-v4-flash"
+    }
+  },
+  "comparison": {
+    "components": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "otaVersion": "V1.0.23",
+    "otaPublished": false
+  },
+  "cause": "语音识别准确输出“报时间”后，私人路由仍可能选普通对话。现在对明确的当前报时请求使用本地时钟，保留引用、翻译和将来提醒的原意。",
+  "actualCloudSpeechRecognition": {
+    "provider": "火山",
+    "testMaterial": "公开合成音频，八个天气或换题试验中两次重复 b08。",
+    "sessions": 41,
+    "groups": {
+      "longStreamAndFixedTopic": 16,
+      "originalAndShortenedGap": 18,
+      "tempo": 7
+    },
+    "baselineAndRetry": {
+      "stream": 4,
+      "retry": 6,
+      "shadow": 6
+    },
+    "groupCount": 8,
+    "b08": "同一持续流中两次把“北京呢”识成“给京东”。用原音另开带天气话题的流，两次均取得北京，但另外耗时 1.502、1.511 秒。",
+    "holdout": "“杭州呢”在两种设置下均识成导航。另一盲样“报时间”在持续流误识，在重识别得到正确终稿。",
+    "map": {
+      "native": "我接到的是宜康地图",
+      "joined": "我接到的是宜康地图",
+      "tempo": "我接到的是宜康地图"
+    },
+    "decision": "保留线上识别与判停参数。原定两组 10/10 及有效首音门槛仍未达成。"
+  },
+  "isolatedFinalImage": {
+    "text": {
+      "cases": 17,
+      "localClockWithoutModel": 7
+    },
+    "voice": {
+      "cases": 17,
+      "localClockWithoutModel": 7
+    }
+  },
+  "publicRtc": {
+    "method": "正式 V1.0.23 页面及合成麦克风，独立临时房，核对同一轮 Worker 回包和下行音轨。",
+    "asrFinal": "报时间",
+    "answer": "现在是北京时间凌晨五点十四分。",
+    "tool": "clock",
+    "checks": {
+      "finalMatchesPublishedWav": true,
+      "ownFinalVisible": true,
+      "currentTurn": true,
+      "clockWire": true,
+      "sameWorkerFinal": true,
+      "formalMatchesShown": true,
+      "correctWallClock": true,
+      "remoteAudioAfterFormalStart": true,
+      "returnedToListening": true
+    },
+    "downlinkSha256": "a76e545f76835d879330aa40c4814687054e57185727101230faf10b816c4621",
+    "offlineDecodes": {
+      "asr": [
+        "你好我在你可以直接现在是北京时间凌晨五点十四分"
+      ],
+      "asr-x160": [
+        "你好， 我在， 你可以直现在是北京时间凌晨五点十四分"
+      ],
+      "asr-x480": [
+        "你好我在你可以直现在是北京时间凌晨五点十四分"
+      ]
+    },
+    "text": [
+      {
+        "input": "报时间",
+        "answer": "现在是北京时间凌晨五点十四分。",
+        "tool": "clock",
+        "passed": true
+      },
+      {
+        "input": "请帮我报个时间",
+        "answer": "现在是北京时间凌晨五点十四分。",
+        "tool": "clock",
+        "passed": true
+      }
+    ],
+    "qaRoomRetired": true,
+    "qaIdentityRevoked": true,
+    "modelCallCountInPublicRoom": "临时房清除正文轨迹。线上由当前轮 tool=clock 和同轮音频验路，模型调用计数来自隔离镜像。",
+    "redactedReceipt": {
+      "path": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/qa03clock-public-e222a1568dbe-20261211/receipt.json",
+      "sha256": "d170853ee477ed3730cefaf5c21dbe239e8296e2b9e0fbdf5b56111e575b61c6"
+    }
+  },
+  "postReleaseSearch": {
+    "runAt": "2026-12-11T05:17:51+08:00",
+    "answer": "官方Fetch接口抓取单个网页，以Markdown文本返回页面内容。Search接口的content字段是网页正文，need_content为false或正文缺失时为空字符串。",
+    "citations": [
+      "https://api-docs.deepseek.com/zh-cn/guides/search/",
+      "https://api-docs.deepseek.com/zh-cn/api/search/"
+    ],
+    "nonSilentFrames": 83,
+    "passed": true
+  },
+  "rollback": {
+    "syntheticDatabases": 3,
+    "tables": 42,
+    "seededRowsPreserved": 7,
+    "sequence": [
+      "upgrade",
+      "rollback",
+      "reupgrade"
+    ],
+    "negativeCasesRejected": 32
+  },
+  "physicalS24Tested": false,
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-asr-clock-20261211",
+  "manifestSha256": "945eb89a12b5e4e7c758c85b9e36bf799de1df0b9d0d6013c2ab56aacb7c94b9"
+}
