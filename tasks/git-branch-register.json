@@ -368,12 +368,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "a2b26dbc60d0df252bb08b66ea7cc6fa0a31bb82",
-      "source_ref": "refs/tags/release/personal-voice/worker-receipt-20261210",
+      "source_commit": "2db219c0479b9fb071d3f4ec7ec0c4ad34a8d895",
+      "source_ref": "refs/tags/release/personal-voice/worker-private-log-20261210",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "a82f4739e06be182ebae2fd7e5b19df70f0765050c8de3e10b1e764a58d5a2f3",
+      "sha256": "355ffb4aa1c072315d48ed9a5578ab4cbe96c9ca9cf557055a375aa67f952ad2",
       "proof": {
-        "object": "b25e809d1a6214548e6c8dff81f39fa157c8e4ee:2-Projects/realtime-voice-agent/docs/personal-worker-reconnect-release-20261210.json",
+        "object": "dfa8b4369b031f59dd0ea7650a756122c4e4a6c7:2-Projects/realtime-voice-agent/docs/personal-worker-private-diagnostics-release-20261210.json",
         "keys": [
           "deployments",
           "personal-worker"
