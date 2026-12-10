@@ -353,12 +353,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "7e86dab782f92412369049cf69c71849228defd6",
-      "source_ref": "refs/tags/release/personal-voice/search-sites-20261211",
+      "source_commit": "e222a1568dbe9e4b5996110430c0dad40d220a4f",
+      "source_ref": "refs/tags/release/personal-voice/spoken-clock-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "0af7e6f88d507a87173219cf0bfa1121a5478f0725177672a12114aa6e8b3623",
+      "sha256": "a0958262ee1bf2cf54b0f6661a5dab945c19fc6865b28ab74f5cb4b0d5234c46",
       "proof": {
-        "object": "6d738809a9c09d0eeb6492cd0997957d7f6922f0:2-Projects/realtime-voice-agent/docs/personal-search-site-release-20261211.json",
+        "object": "5cad53954220bdbbdc1ee36849401592a54918d0:2-Projects/realtime-voice-agent/docs/personal-spoken-clock-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
