@@ -1,0 +1,101 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T12:33:40+00:00",
+  "deployments": {
+    "personal-worker": {
+      "source_commit": "2db219c0479b9fb071d3f4ec7ec0c4ad34a8d895",
+      "source_ref": "refs/tags/release/personal-voice/worker-private-log-20261210",
+      "sha256": "355ffb4aa1c072315d48ed9a5578ab4cbe96c9ca9cf557055a375aa67f952ad2",
+      "files": {
+        "/usr/local/bin/voice-rust-worker": "355ffb4aa1c072315d48ed9a5578ab4cbe96c9ca9cf557055a375aa67f952ad2"
+      },
+      "image_id": "sha256:c66982208082cd90fdaa373531d8d4dda11698c30efa0ca6d6eb79fb17b54408",
+      "previous_image": "sha256:198df7f2e7010881271e9234a683feaf3a57e803e243f6490e848939edd8951e"
+    }
+  },
+  "acceptance": {
+    "publicTemporaryQaBefore": {
+      "taggedRows": 57,
+      "qaRoomRowsWithDateQuestion": 2,
+      "qaRoomRowsWithMatchingDateReply": 0
+    },
+    "publicTemporaryQaAfter": {
+      "roomRows": 48,
+      "sampledLogRows": 909,
+      "registrationRows": 1,
+      "asrRows": 3,
+      "firstPcmTimings": 15,
+      "qaRoomRowsWithDateQuestion": 0,
+      "sampledRowsContainingSyntheticTerms": 0,
+      "normalHistoryExists": true,
+      "temporaryQARoomRows": 0
+    },
+    "qaCredentialsRevoked": true,
+    "verifiedEndpoints": [
+      "real ASR, date caption and non-silent return audio",
+      "original receipt restored after actual RTC signal reconnect",
+      "room-specific SQLite conversation rows",
+      "Docker log counts, no private chat contents exported"
+    ],
+    "isolatedChecks": [
+      "signed V1.0.21 and V1.0.22 clients, list and voice flows in real RTC",
+      "normal A and C retained, B temporary, A deleted precisely, C preserved, search deny/allow",
+      "free-form messages, span fields, arbitrary numeric/string fields omitted; technical measurement retains its number"
+    ],
+    "privateRustTests": {
+      "passed": 41,
+      "ignored": 4
+    },
+    "providerRetention": "not observable",
+    "historicBackups": "not verified",
+    "beforeSwitch": {
+      "privateRooms": 0,
+      "participants": 0,
+      "jobs": 0
+    },
+    "runtimeRegistration": {
+      "registered": true,
+      "latestWorkerSampleAt": 1796905967587,
+      "instanceStarted": "2026-12-10T12:32:42.110476547Z"
+    },
+    "changedComponents": [
+      "personal-worker"
+    ],
+    "componentCount": 13,
+    "appVersion": 1000022,
+    "phoneWindow": {
+      "asOf": "2026-12-10T12:34:34+00:00",
+      "cutover": "2026-12-10T12:06:10+00:00",
+      "paired": 1,
+      "snapshotVersions": [
+        {
+          "version": 1000021,
+          "count": 1,
+          "lastSeen": "2026-12-10T11:58:10+00:00"
+        }
+      ],
+      "v21PreviousSevenDays": {
+        "events": 187,
+        "byKind": {
+          "call_end": 7,
+          "call_start": 7,
+          "connected": 7,
+          "mic_on": 7,
+          "rx_audio": 7,
+          "rx_caption": 110,
+          "spoken_interrupt": 10,
+          "tx_caption": 32
+        },
+        "latestOccurrence": "2026-12-10T11:58:10+00:00",
+        "latestReceipt": "2026-12-10T11:58:12+00:00"
+      },
+      "v22SinceRelease": {
+        "events": 0,
+        "byKind": {},
+        "latestOccurrence": null,
+        "latestReceipt": null
+      }
+    }
+  },
+  "evidence_index": "artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-private-log/index.json"
+}
