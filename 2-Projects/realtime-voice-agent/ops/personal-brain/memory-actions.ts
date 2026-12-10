@@ -180,6 +180,19 @@ export class PersonalMemoryActions {
     const hidden=this.db.prepare('SELECT 1 FROM personal_history_mask WHERE account_id=? AND msg_id=?');
     return rows.filter(row=>row.id ? row.ts>Number(legacy.cut) && !hidden.get(this.owner,row.id) : row.ts>this.revision);
   }
+  // Only the immediately preceding, committed clock receipt can supply a calendar date.
+  dateLabelCommand(room:string, input:string, now=Date.now()):MemoryCommand|undefined {
+    const m=/^(?:就|请)?(?:把这一天)?(?:记作|记为|记成|算作)?(?:我的|我们的)?(入职纪念日|相识纪念日|结婚纪念日|项目启动日|毕业纪念日|搬家纪念日)[。！! ]*$/u.exec(input.trim());
+    if (!m) return;
+    const last=this.db.prepare(`SELECT c.text,t.route FROM dialogs.conversation c
+      LEFT JOIN personal_turn_trace t ON t.account_id=c.account_id AND t.reply_id=c.id
+      WHERE c.account_id=? AND c.session_id=? AND c.role='assistant' AND c.ts BETWEEN ? AND ?
+      ORDER BY c.ts DESC,c.rowid DESC LIMIT 1`).get(this.owner,room,now-120_000,now);
+    if (last?.route!=='clock' || typeof last.text!=='string') return;
+    const date=/(\d{4}年\d{1,2}月\d{1,2}日)，星期[日一二三四五六]。你想把这一天记作什么日子？$/u.exec(last.text);
+    if (date) return {op:'set',facts:[directFact('fact',m[1],date[1],input.trim())]};
+  }
+
   replyHistory(room:string,workerHistory:Chat[]):Chat[] {
     if (!this.revision || !workerHistory.length) return workerHistory;
     // Resolve the worker's unversioned text against authoritative, still-eligible turns in this room.

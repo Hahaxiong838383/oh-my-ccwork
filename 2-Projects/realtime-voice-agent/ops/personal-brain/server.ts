@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
+import { spokenClock, asksFirstContact, firstContactAnswer } from './personal-clock.js';
 import { BriefSpeech, briefToolSpeech } from './brief-speech.js';
 import type {CueReceipt} from './cue-scenes.js';
 import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
@@ -38,6 +39,7 @@ Object.assign(process.env, {
 });
 const { conversationStore } = await import('./p003/conversation-store.js');
 const { PersonalStoryFeedback, explicitReplyApproval, isReplyFeedback } = await import('./story-feedback.js');
+const { relationStateStore } = await import('./p003/relation-state-store.js');
 const { profileStore } = await import('./p003/profile-store.js');
 const { extractAndPersist } = await import('./p003/memory-extractor.js');
 const scheduler = await import('./p003/extract-scheduler.js');
@@ -317,7 +319,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   const prior = followups.get(room);
   followups.delete(room);
   const context = prior && prior.expires >= Date.now() ? prior : undefined;
-  const command = parseMemoryCommand(raw);
+  const spoken = spokenClock(raw);
+  const command = spoken.remember ? undefined : (parseMemoryCommand(raw) ?? (store ? memory.dateLabelCommand(room,raw) : undefined));
   const style = !command || command.op === 'clarify' ? resolvePersonalStyle(owner.accountId, raw, store, history, room) : undefined;
   const user = style?.request || raw;
   const limit = briefReplyLimit(owner.accountId, user, store, style);
@@ -348,17 +351,25 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   // Answer questions about personal facts from the owner's evidence, before chat or any public lookup.
   const explicitLookup = searchPrefix.test(user) && !noWeb.test(user);
   const used=new Map<string,ReturnType<typeof recall.evidence>[number]>();
+  if (asksFirstContact(user, history)) {
+    const text = store ? firstContactAnswer(relationStateStore.getState(owner.accountId)?.first_seen_at)
+      : '这次是临时对话，我没有读取你的首次互动日期。';
+    return direct(text, 'memory');
+  }
   const recalled = explicitLookup ? undefined : recall.answer(owner.accountId, user, store,used);
   if (recalled !== undefined) return {...await direct(recalled,'memory'),selection:{
     memoryIds:[...used.keys()],sourceIds:[...used.values()].map(e=>e.sourceMsgId??'')}};
 
-  // ASR often joins a spoken interruption and its follow-up without punctuation.
-  const clockQuestion = (text: string) => text.replace(
-    /^\s*(?:小可[\s，,、]*)?(?:先停一下|停一下|先等一下|等一下|打断一下)[\s，,、。！!]*/u, '') || text;
-  const clock = resolveClock(clockQuestion(user), history.filter((turn) => turn.role === 'user')
-    .map((turn) => clockQuestion(turn.content)));
+  const question = user === raw ? spoken : spokenClock(user);
+  const clock = resolveClock(question.text, history.filter(turn => turn.role === 'user')
+    .map(turn => spokenClock(turn.content).text));
   const tools = admin.tools();
-  if (clock) return tools.clock ? direct(answerClock(clock), 'clock') : direct('私人后台已关闭时间查询。');
+  if (clock) {
+    if (!tools.clock) return direct('私人后台已关闭时间查询。');
+    const note = question.remember && clock.kind === 'clock' && clock.requested === 'date'
+      ? (store ? '你想把这一天记作什么日子？' : '临时对话不保存日期。') : '';
+    return direct(answerClock(clock) + note, 'clock');
+  }
   if (cancelSearch.test(user)) return direct('好，这轮不继续查询。', 'search_cancel');
   if (resumeSearch.test(user)) {
     const last = latestSearch.get(room);

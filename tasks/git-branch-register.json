@@ -1,6 +1,11 @@
 {
   "default_branch": "main",
   "branches": {
+    "personal/date-recall-20261210": {
+      "task": "私人小可日期问答、记忆证据与相识日期回归",
+      "state": "keep",
+      "until": "下次私人脑发布核对后复查归档"
+    },
     "personal/s24-night-apk": {
       "task": "私人暗夜剧场 S24 头像、交互与 APK 发布维护",
       "state": "keep",
