@@ -1,6 +1,6 @@
 # P003 PRnas 检查点与容量验证
 
-用于Ark历史归档、Analytics容量/维护与小程序并行开发的接续。固定阶段结论和测试入口见项目 `docs/prnas-storage-50/`（2026-12-10 生产上线回执见 `docs/prnas-storage-50/PROD-BATCH-A-20261210.md`），每次先读最新阶段回执，不用旧status的“尚未实施”覆盖较新的提交。
+用于Ark历史归档、Analytics容量/维护与小程序并行开发的接续。固定阶段结论和测试入口见项目 `docs/prnas-storage-50/`（2026-12-10 生产上线与云主机 P0 清理回执见 `docs/prnas-storage-50/PROD-BATCH-A-20261210.md`、`docs/prnas-storage-50/PROD-CLOUD-P0-CLEANUP-20261210.md`），每次先读最新阶段回执，不用旧status的“尚未实施”覆盖较新的提交。
 
 ## R1 领奖流水的安卓 OTA 放量时机
 
@@ -63,3 +63,4 @@ Mac临时目录先resolve，不能为/var符号链接放宽Spool检查；git arc
 6. **常驻只读 SQLite 句柄防坑四件套**：① 按路径惰性打开并设小 `cache_size`（防未建库阻断启动与页缓存膨胀）；② 每次读取 `statSync` 比对 `(dev, ino)` 自动重开原子 `rename` 替换的新库；③ `catch` 块必须在 `if (db)` 之外**无条件淘汰关闭缓存句柄**（防库文件被 `unlink` 时 `statSync` 先抛 `ENOENT` 导致旧 FD 与 `-shm` mmap 泄漏），并在真实进程核验连续请求前后 `/proc/<pid>/fd` 数量零增长；④ `finally` 检查 `db.isTransaction` 强制 `ROLLBACK`，杜绝长读快照钉死 WAL。
 7. **SQLite 扩展锁错误码掩码与写锁减负**：Node `node:sqlite` 判断锁冲突必须写 `((errcode ?? 0) & 0xff)` 覆盖 `SQLITE_BUSY_RECOVERY (261)` / `SQLITE_BUSY_SNAPSHOT (517)`，否则外层包装（如 `AnalyticsStorageUnavailable.busy`）失真会让 `rollup` 放弃重试直接报错；批写入将纯 CPU 校验、`canonicalJson` 与 SHA-256 外提至 `BEGIN IMMEDIATE` 之前，配合 `PRAGMA journal_size_limit=16777216`（16MiB）在常规 WAL 重置回 frame 0 时无锁自动回缩 `-wal`。
 8. **T5 压测统计口径防失真纪律（Harness v2）**：压测发压器必须通过独立 `systemd` slice 隔离在 SUT cgroup 之外，内存双口径记录 `ws_conservative` 与 `ws_cadvisor` 并校验 `memory.events` 的 `max/oom_kill` 零增量；批写入门禁必须统计包含重试/退避的客户端端到端耗时与 `reject_ratio`；读延迟探针必须采用并发受控的开环泊松调度（防闭环协调遗漏），并以 90 天成熟库只读复制为底库。
+9. **云主机清盘门禁与候选目录保留红线（2026-12-10 P0 清理沉淀）**：清理 `aliyun-hk` 静态目录前必须全盘扫描 `/proc/[0-9]*/{cwd,fd/*}` 确认 `realpath` 零打开句柄，压测日志先 `tar -czf` 归档进 `_audit/` 并 `tar -tzf` 校验后再删原目录；韩国站跨国回源的 `/opt/kidshub-personal`（`3002`）、Nginx `/myjavis/` 中转、`/var/www/chenchuan-site/media/` 兜底，以及主服务 `.env.local` / 软链 / 被动语料脚本只读引用的 `/opt/p003/{search-canary-20261021,listening-canary-20261030}` 目录必须白名单保护。

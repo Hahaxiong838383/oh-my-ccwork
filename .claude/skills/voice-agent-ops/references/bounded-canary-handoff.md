@@ -41,3 +41,9 @@
 ## 下次接手
 
 先看项目最新 MEMORY/回执，现场核有效期限再安排测试；窗口过期不自动续开。按时间、SN、房间/任务ID对齐真人反馈与服务端阶段，优先验证搜索中聊天、空闲补播、插话/续讲、取消/改查、退出重连；不索取凭据或原始用户正文。
+
+## 关窗后的候选池休眠停机纪律（2026-12-10 沉淀）
+
+1. **由外向内双机停机顺序（防 Nginx 502 刷屏）**：灰度窗口关闭且无近期联调计划时，须先核实 `config.db`（`p003.search.canary.enabled="0"`、`listening_settings.enabled=false`）、候选 `window.json`（`enabled=false`）及 `cleanup-status.json`（`remaining=0`）。**先停上游 Worker 云（`64.90.13.177`）**的候选 `p003-*-worker.service`（连带退出各自 `/run/p003-*-canary/eot.sock` 边车，切断 `/canary-health` 与 `/worker-ready` 探针）及配套每 5 秒轮询的候选 `p003-*-room-cleanup.timer`（**严禁误停现役生产池的 `p003-business-room-cleanup.timer`**）；**再停下游 `aliyun-hk`** 的候选 Brain（`p003-*-brain.service`，端口 `3007`/`3008`）。
+2. **只停进程、保留候选目录与 SQLite 库不动**：主大脑 `p003-voice` `.env.local`（`SEARCH_DEVICE_ROUTING_DB_PATH`、`SEARCH_CANARY_DEVICE_LOCATION_DB_PATH`、`SEARCH_CANARY_OBSERVER_*`）、`listening-canary` 指向 `search-canary` 的 `node_modules` 软链及开发机被动语料观察脚本（如 `observe-clock.py`）在关窗后仍可能只读打开 `/opt/p003/*-canary-*/brain/data/*.db`。休眠期只执行 `systemctl disable --now` 释放双机常驻内存，严禁删除候选目录；重开联调时按双机备份的 `rollback-b-tier.sh` 拉起并重新过完整开窗门禁。
+3. **现役生产单池隔离真值**：`host-stats.py` 仅监控 `WORKER_UNITS` 生产池，`apply_hotwords.py` 按 `voice-worker-rust.service` cgroup 精确统计边车，停用候选池不会触发后台服务器状态/容量卡误报或影响热词/赛马在线发布。

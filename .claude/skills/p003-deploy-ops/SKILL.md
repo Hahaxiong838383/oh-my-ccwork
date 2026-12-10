@@ -36,7 +36,7 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 | 后端 server(公司侧) | (内网 3001) | `/opt/p003/server` | pm2 `p003-voice`,tsx 直跑 src,`NODE_OPTIONS=--experimental-sqlite`,node:sqlite,**gemini**,全量 13 文件 |
 | **个人站 server** | `my.chenchuan.cc/kidshub-ai`(WS `/ws/voice`→3002) | `/opt/kidshub-personal/server` | pm2 `kidshub-voice`,**DeepSeek**,**2026-06-13 迁移的早期精简版 5 文件(无 orchestrator/curriculum/account)** |
 
-- 部署机 **aliyun-hk(8.218.26.17)**,同机还有 `chenchuan-site`(别动);**`kidshub-voice`=个人站 server(见上表,独立部署目标,与公司侧不同源,功能同步要适配见 Step 1b)**。
+- 部署机 **aliyun-hk(8.218.26.17)**,同机还有韩国个人站三条跨机依赖红线(**`kidshub-voice:3002` `/opt/kidshub-personal` + Nginx `chenchuan-site` 承接 `my.chenchuan.cc/kidshub-ai/` 实时语音回源、Nginx `kidshub-ai` `/myjavis/` 承接火山 RTC→`47.239.204.68:3003` 回调中转、`/var/www/chenchuan-site/media/` 视频兜底——维护/清盘严禁误动**;功能同步要适配见 Step 1b)。
 - server `.env.local`:`PORT=3001` / `STUDIO_USER` / `STUDIO_PASS`(admin 登录) / `AUTH_JWT_SECRET`(邀请码 JWT,生产 openssl 生成不外露) / `GEMINI_API_KEY`。
 - 三独立 SQLite:`data/accounts.db`(账号+邀请码) / `profile.db`(family_member+device) / `conversation.db` / `feedback.db`。`data/` 被 gitignore,生产单独 seed。
 - dev 端口差异:**parent vite proxy `/api`→8787**,**web vite proxy `/api`→3001**(本地验证起 server 要对应端口)。
