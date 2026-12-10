@@ -12,7 +12,7 @@ export const PRIVACY_BOUNDARIES = {
 } as const;
 
 export type PrivacyCommand =
-  | {op:'temp_start'}
+  | {op:'temp_start'; explainRetention?: true}
   | {op:'temp_stop'}
   | {op:'search_block'}
   | {op:'search_allow'}
@@ -108,8 +108,18 @@ export function parsePrivacyCommand(input:string, hasPendingDelete=false): Priva
     if (/^(?:确认删除(?:刚才那段原话|刚才那轮对话)?|确认|是的，删除|删吧)$/u.test(t)) return {op:'delete_last_confirm'};
     if (/^(?:取消删除|别删了|不删了|取消|算了)$/u.test(t)) return {op:'delete_last_cancel'};
   }
-  if (/^(?:请(?:你)?|帮我)?(?:进入|开启|打开|切换到?)临时(?:谈话|对话|聊天|模式)$|^(?:这通|这一段|接下来这通|接下来这段)(?:只是演练|是演练|不要记|别记录|不记录|开启临时)(?:[,，、\s]*(?:不要记|别记|不保存))?$/u.test(t)) {
-    return {op:'temp_start'};
+  // ASR can insert punctuation between clauses or omit it entirely. Keep quotes and all words.
+  const compact = t.replace(/[\s.,，。；;、]+/gu, '');
+  const question = /我还能在后台(?:看见|看到)什么$/u;
+  const request = compact.replace(question, '');
+  const imperative = /^(?:请(?:你)?|帮我)?(?:进入|开启|打开|切换到?)临时(?:谈话|对话|聊天|模式)$/u;
+  const scopedMode = /^(?:这次|这一次|本次|这通|本通|这一通|这段|这一段|接下来这通|接下来这段)(?:通话|谈话|对话|聊天)?(?:是临时(?:谈话|对话|聊天|模式)|只是演练|是演练|开启临时)(?:请?(?:不要|别|不)(?:保存|记录|记))?$/u;
+  const scopedOptOut = /^(?:这通|这一通|本通|这一段|接下来这通|接下来这段|(?:这次|本次|这段)(?:谈话|对话|通话|聊天))(?:请?(?:不要|别|不)(?:保存|记录|记)){1,2}$/u;
+  const explainRetention = request !== compact;
+  // A bare question about the current mode does not change it.
+  const askingAboutMode = /[?？]$/u.test(input.trim()) && !explainRetention && /是临时(?:谈话|对话|聊天|模式)$/u.test(request);
+  if (imperative.test(request) || (scopedMode.test(request) && !askingAboutMode) || scopedOptOut.test(request)) {
+    return explainRetention ? {op:'temp_start', explainRetention:true} : {op:'temp_start'};
   }
   if (/^(?:请(?:你)?|帮我)?(?:结束|退出|关闭|取消)临时(?:谈话|对话|聊天|模式)$|^恢复正常(?:记录|存储|保存)$/u.test(t)) {
     return {op:'temp_stop'};

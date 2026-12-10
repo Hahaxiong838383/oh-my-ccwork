@@ -474,7 +474,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   const effectiveStore = store && !tempSessions.isTemporary(room);
   const currentNow = nowMs();
-  const buildPrivacy = () => !effectiveStore ? {
+  const buildPrivacy = () => (!store || tempSessions.isTemporary(room)) ? {
     temporary: true,
     externalSearchEnabled: admin.tools().search && !tempSessions.isExternalSearchBlocked(room),
     retentionNotice: PRIVACY_BOUNDARIES.temporaryRetentionNotice,
@@ -495,7 +495,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       handoff.save(room,handoffContext(room));
       background.cancelRoom(room);
       dialogue.clearRoom(room); followups.delete(room);
-      return sayPrivacy('已开启临时谈话。' + PRIVACY_BOUNDARIES.temporaryRetentionNotice, true);
+      const visibility = privacyCmd.explainRetention ? '后台仍可看到此前已保存的记录和不含谈话正文的运行指标。' : '';
+      return sayPrivacy('已开启临时谈话。' + PRIVACY_BOUNDARIES.temporaryRetentionNotice + visibility, true);
     }
     if (privacyCmd.op === 'temp_stop') {
       tempSessions.setTemporary(room, false);

@@ -110,6 +110,16 @@ try {
   convDb = new DatabaseSync(join(dir, 'conversations.sqlite'));
   searchDb = new DatabaseSync(join(dir, 'search.sqlite'));
 
+  async function readVoiceFrames(response) {
+    assert.equal(response.status, 200);
+    const stream = await response.text();
+    assert.ok(stream.includes('data: [DONE]'));
+    const frames = stream.split('\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(5)));
+    const finished = frames.filter(f => f.choices?.[0]?.finish_reason === 'stop');
+    assert.equal(finished.length, 1);
+    return {frames, final:finished[0], text:frames.map(f => f.choices?.[0]?.delta?.content ?? '').join('')};
+  }
+
   async function say(content, {room = 'pv-' + 'a'.repeat(32), store = true, history = [], requestId} = {}) {
     const headers = {
       authorization: 'Bearer ' + workerKey,
@@ -322,8 +332,28 @@ try {
   // ==================== Scenario 17: Temporary talk A/B/C, exact delete A preserving C, external search block ====================
   const r17 = 'pv-' + 'f'.repeat(31) + '1';
   const r17Check = 'pv-' + 'f'.repeat(31) + '2';
+  const normal = await say('这次不是临时谈话，不要保存草稿', {room:r17});
+  assert.notEqual(normal.tool, 'privacy');
+  assert.equal(normal.privacy, undefined);
+  assert.match((await say('现在保存什么', {room:r17})).text, /正常保存模式/);
   await say('记住，我的测试暗号A是翡翠A17', {room: r17});
-  await say('进入临时谈话', {room: r17});
+  const combined = await say('这通只是演练，不要记。我还能在后台看见什么？', {room:r17});
+  assert.equal(combined.tool, 'privacy');
+  assert.equal(combined.privacy?.temporary, true);
+  assert.match(combined.text, /后台仍可看到此前已保存的记录/);
+  assert.equal((await say('现在保存什么', {room:r17})).privacy?.temporary, true);
+  const exit = await say('退出临时谈话', {room:r17});
+  assert.equal(exit.tool, 'privacy');
+  assert.equal(exit.privacy, undefined);
+  assert.match((await say('现在保存什么', {room:r17})).text, /正常保存模式/);
+  const switched = await readVoiceFrames(await nativeFetch(base + '/v1/chat/completions', {
+    method:'POST', headers:{authorization:'Bearer ' + workerKey, 'content-type':'application/json', 'x-personal-session':r17, 'x-personal-turn':'3'},
+    body:JSON.stringify({stream:true, messages:[{role:'user', content:'这次是临时谈话，不要保存'}]}),
+  }));
+  assert.equal(switched.final.tool, 'privacy');
+  assert.match(switched.text, /已开启临时谈话/);
+  assert.equal(switched.final.privacy?.temporary, true);
+  assert.equal((await say('现在保存什么', {room:r17})).privacy?.temporary, true);
   const b1 = await say('临时暗语B是琥珀B17', {room: r17});
   assert.equal(b1.privacy?.temporary, true);
   assert.ok(b1.privacy?.cloudSpeechBoundary.includes('ASR/TTS'));
@@ -335,6 +365,10 @@ try {
   await say('记住，我的测试暗号C是碧玉C17', {room: r17});
   await waitExtractions();
 
+  const savedUserTurns = convDb.prepare("SELECT text FROM conversation WHERE session_id=? AND role='user'").all(r17).map(row => row.text);
+  assert.ok(savedUserTurns.includes('这次不是临时谈话，不要保存草稿'));
+  assert.ok(!savedUserTurns.includes('这次是临时谈话，不要保存'));
+  assert.ok(!savedUserTurns.includes('这通只是演练，不要记。我还能在后台看见什么？'));
   // Four-place audit: ZERO B anywhere in SQLite stores, A & C present as positive controls!
   assert.equal(convDb.prepare("SELECT COUNT(*) AS n FROM conversation WHERE text LIKE '%琥珀B17%'").get().n, 0);
   assert.equal(profileDb.prepare("SELECT COUNT(*) AS n FROM personal_memory_fact WHERE value LIKE '%琥珀B17%' OR source_quote LIKE '%琥珀B17%'").get().n, 0);
@@ -410,14 +444,8 @@ try {
     method:'POST',headers:{authorization:'Bearer '+workerKey,'content-type':'application/json','x-personal-turn':'8'},
     body:JSON.stringify({store:true,stream:true,messages:[{role:'user',content:'保存笔记'}]})
   });
-  assert.equal(voiced.status,200);
-  const stream=await voiced.text();
-  assert.ok(stream.includes('data: [DONE]'));
-  const frames=stream.split('\n').filter(line=>line.startsWith('data: {')).map(line=>JSON.parse(line.slice(5)));
-  const finished=frames.filter(f=>f.choices?.[0]?.finish_reason==='stop');
-  assert.equal(finished.length,1);
+  const {frames, final:saved} = await readVoiceFrames(voiced);
   assert.equal(frames.filter(f=>f.operation).length,1);
-  const saved=finished[0];
   const savedRow=profileDb.prepare('SELECT id FROM personal_note').get();
   assert.match(savedRow.id,/^note-/);
   assert.deepEqual(saved.operation,{verified:true,transaction:savedRow.id});

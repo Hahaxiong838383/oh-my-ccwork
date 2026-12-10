@@ -6,6 +6,18 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {PRIVACY_BOUNDARIES, TemporarySessionStore, TurnDeletionService, parsePrivacyCommand} from './privacy-controls.ts';
 
+test('only a request about this conversation switches temporary mode', () => {
+  for (const input of ['这次是临时谈话，不要保存', '这次是临时谈话不要保存', '小可，这次，是临时谈话。不要保存！', '这次通话不要保存', '这通只是演练，不要记', '这通不要记，不保存', '这一段不记录，别记']) {
+    assert.deepEqual(parsePrivacyCommand(input), {op:'temp_start'}, input);
+  }
+  for (const input of ['这通只是演练，不要记。我还能在后台看见什么？', '这通只是演练不要记我还能在后台看见什么', '这次是临时谈话，不要保存，我还能在后台看到什么？']) {
+    assert.deepEqual(parsePrivacyCommand(input), {op:'temp_start', explainRetention:true}, input);
+  }
+  for (const input of ['这次不是临时谈话，不要保存', '这次是临时谈话吗？', '这次是临时谈话？', '不要进入临时谈话', '如果这次是临时谈话，不要保存会怎样？', '“这次是临时谈话，不要保存”', '解释一下临时谈话是什么', '他说这次是临时谈话，不要保存', '下次是临时谈话，不要保存', '这次不要保存草稿', '这次是临时谈话，不要保存这篇文章', '别保存笔记', '这次不要保存']) {
+    assert.equal(parsePrivacyCommand(input), undefined, input);
+  }
+});
+
 test('scenario 17: temporary session continuity, voice privacy commands, and exact turn deletion preview/execution preserving other turns', () => {
   // 1. Temporary session store & voice commands
   const temp = new TemporarySessionStore();
