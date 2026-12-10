@@ -354,12 +354,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
-      "source_ref": "refs/tags/release/personal-voice/scene-library-20261130",
+      "source_commit": "57c31f7dadc30768a217eb4c7a1eda8550958b52",
+      "source_ref": "refs/tags/release/personal-voice/date-recall-20261210",
       "maintainer_branch": "main",
-      "sha256": "63d1fa54153283563cedc3fa02bf4e09751f878f5f8a91f32826f352bce3a193",
+      "sha256": "3e0362aba689172f7d11c3d095c9b2fd5942157e0cc6c03a2c7a4bddb68fe69c",
       "proof": {
-        "object": "b50f93d90ddcbb780cd903473cff427d68483963:2-Projects/realtime-voice-agent/docs/personal-scene-library-release-20261130.json",
+        "object": "88e0ade1436055d0d7043d732a6abe35a09ccde5:2-Projects/realtime-voice-agent/docs/personal-brain-date-recall-20261210.json",
         "keys": [
           "deployments",
           "personal-brain"
