@@ -95,7 +95,9 @@ export class OwnerConsole {
       if (signature===this.lastSnapshot) return;
       this.db.prepare(`INSERT INTO trait_snapshot(account_id,day,state,template,created_at,personal_relation) VALUES(?,?,?,?,?,?)
         ON CONFLICT(account_id,day) DO UPDATE SET state=excluded.state,template=excluded.template,created_at=excluded.created_at,
-        personal_relation=excluded.personal_relation`).run(this.owner,day,JSON.stringify(traits),template,now,JSON.stringify(relation));
+        personal_relation=excluded.personal_relation
+        WHERE trait_snapshot.state IS NOT excluded.state OR trait_snapshot.template IS NOT excluded.template
+           OR trait_snapshot.personal_relation IS NOT excluded.personal_relation`).run(this.owner,day,JSON.stringify(traits),template,now,JSON.stringify(relation));
       this.lastSnapshot=signature;
     } catch {console.warn('private_trait_snapshot_unavailable');}
   }
