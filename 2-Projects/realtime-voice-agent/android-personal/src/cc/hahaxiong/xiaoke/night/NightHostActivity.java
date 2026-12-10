@@ -2,14 +2,22 @@ package cc.hahaxiong.xiaoke.night;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.util.Base64;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
@@ -25,9 +33,16 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 宿主 Activity：
@@ -44,12 +59,17 @@ public final class NightHostActivity extends Activity {
 
     private static final String TAG = "NightHost";
     private static final int REQ_MIC = 4101;
+    private static final int REQ_UPDATES = 4102;
+    private static final int REQ_PICK_IMAGE = 4103;
+    private static final int MAX_IMAGE_DIM = 1280;
+    private static final int MAX_IMAGE_BYTES = 380 * 1024;
     /** 给页面 JS 一点时间自行断开后再强拆采集。 */
     private static final long RELEASE_GRACE_MS = 280L;
     private static final long WEBVIEW_PAUSE_DELAY_MS = 360L;
     private static final long EXIT_DELAY_MS = 340L;
 
     private final ArrayDeque<String> pendingMicIds = new ArrayDeque<String>();
+    private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
 
     private Handler main;
     private WebView web;
@@ -61,10 +81,12 @@ public final class NightHostActivity extends Activity {
     private AudioGuard audio;
 
     private PermissionRequest activeCapture;
+    private String pendingImageReqId;
     private boolean micDialogOpen;
     private boolean foreground;
     private boolean pageLoaded;
     private boolean openUpdates;
+    private volatile boolean lockScreenCall;
     private volatile boolean trustedPage;
     private volatile boolean finishing;
     private volatile boolean callActive;
@@ -117,6 +139,21 @@ public final class NightHostActivity extends Activity {
         configureWebView();
 
         bridge = new NightBridge(this, web, store, tickets, sync);
+        audio.setListener(new AudioGuard.Listener() {
+            @Override
+            public void onAudioInterrupted(String reason) {
+                if (bridge != null && callActive) {
+                    bridge.deliverAudioInterrupted(reason);
+                }
+            }
+
+            @Override
+            public void onAudioRouteChanged(String route, boolean headsetConnected) {
+                if (bridge != null) {
+                    bridge.deliverAudioRoute(route, headsetConnected);
+                }
+            }
+        });
         sync.attachGateway(new NightSync.HostGateway() {
             @Override
             public boolean isPageTrusted() {
@@ -168,7 +205,7 @@ public final class NightHostActivity extends Activity {
         s.setSaveFormData(false);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
-        s.setTextZoom(100);
+        applySystemFontScale(s);
         s.setUserAgentString(s.getUserAgentString() + " XiaokeNightHost/1.0.0");
 
         web.setBackgroundColor(0xFF07080C);
@@ -300,16 +337,17 @@ public final class NightHostActivity extends Activity {
         if (active) {
             callActive = true;
             audio.enterCall();
+            if (lockScreenCall) {
+                LockScreenCallService.start(this);
+            }
             try {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } catch (Throwable ignored) {
             }
-            if (!micGranted() && foreground && !micDialogOpen && pendingMicIds.isEmpty()) {
-                openMicDialog();
-            }
         } else {
             callActive = false;
             audio.exitCall();
+            LockScreenCallService.stop(this);
             try {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } catch (Throwable ignored) {
@@ -320,6 +358,200 @@ public final class NightHostActivity extends Activity {
     }
 
     boolean isInVoiceCall() { return callActive; }
+
+    void setLockScreenCall(boolean enabled) {
+        lockScreenCall = enabled;
+        if (callActive) {
+            if (enabled) LockScreenCallService.start(this);
+            else LockScreenCallService.stop(this);
+        }
+    }
+
+    String audioRouteJson() {
+        return audio != null ? audio.routeSnapshot().toString() : "{\"route\":\"speaker\",\"headsetConnected\":false}";
+    }
+
+    String networkStatusJson() {
+        JSONObject obj = new JSONObject();
+        boolean online = false;
+        boolean metered = false;
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            if (cm != null) {
+                Network active = cm.getActiveNetwork();
+                NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
+                if (caps != null) {
+                    online = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                    metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+                }
+            }
+            obj.put("online", online);
+            obj.put("metered", metered);
+        } catch (Throwable ignored) { }
+        return obj.toString();
+    }
+
+    boolean openSourceUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 2048) return false;
+        try {
+            Uri uri = Uri.parse(trimmed);
+            if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            if (host == null || host.trim().isEmpty()) return false;
+            if (uri.getUserInfo() != null) return false;
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "openSourceUrl failed: " + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    void pickImage(String requestId) {
+        if (!foreground || finishing) {
+            if (bridge != null) bridge.deliverImagePicked(requestId, "{\"cancelled\":true}");
+            return;
+        }
+        pendingImageReqId = requestId;
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
+            startActivityForResult(intent, REQ_PICK_IMAGE);
+        } catch (Throwable t) {
+            pendingImageReqId = null;
+            if (bridge != null) {
+                bridge.deliverImagePicked(requestId, "{\"error\":\"picker_unavailable\",\"message\":\"无法打开系统选图器，可继续文字提问\"}");
+            }
+        }
+    }
+
+    private void handlePickedImageResult(int resultCode, Intent data) {
+        final String reqId = pendingImageReqId;
+        pendingImageReqId = null;
+        if (reqId == null || bridge == null) return;
+        final Uri uri = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
+        if (uri == null) {
+            bridge.deliverImagePicked(reqId, "{\"cancelled\":true}");
+            return;
+        }
+        ioPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                JSONObject res = decodeSingleImage(uri);
+                bridge.deliverImagePicked(reqId, res.toString());
+            }
+        });
+    }
+
+    private JSONObject decodeSingleImage(Uri uri) {
+        JSONObject out = new JSONObject();
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            InputStream probe = getContentResolver().openInputStream(uri);
+            if (probe == null) {
+                out.put("error", "read_failed");
+                out.put("message", "无法读取所选图片，可继续文字提问");
+                return out;
+            }
+            try {
+                BitmapFactory.decodeStream(probe, null, bounds);
+            } finally {
+                probe.close();
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                out.put("error", "invalid_image");
+                out.put("message", "所选文件不是有效图片，可继续文字提问");
+                return out;
+            }
+            int sample = 1;
+            int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+            while (maxDim / sample > MAX_IMAGE_DIM * 2) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            InputStream stream = getContentResolver().openInputStream(uri);
+            if (stream == null) {
+                out.put("error", "read_failed");
+                out.put("message", "无法读取所选图片，可继续文字提问");
+                return out;
+            }
+            Bitmap bmp;
+            try {
+                bmp = BitmapFactory.decodeStream(stream, null, opts);
+            } finally {
+                stream.close();
+            }
+            if (bmp == null) {
+                out.put("error", "decode_failed");
+                out.put("message", "图片解码失败，可继续文字提问");
+                return out;
+            }
+            try {
+                int w = bmp.getWidth(), h = bmp.getHeight();
+                if (Math.max(w, h) > MAX_IMAGE_DIM) {
+                    float ratio = (float) MAX_IMAGE_DIM / (float) Math.max(w, h);
+                    Bitmap scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * ratio)), Math.max(1, Math.round(h * ratio)), true);
+                    if (scaled != bmp) {
+                        bmp.recycle();
+                        bmp = scaled;
+                    }
+                }
+                int quality = 82;
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos);
+                while (baos.size() > MAX_IMAGE_BYTES && quality > 42) {
+                    baos.reset();
+                    quality -= 12;
+                    bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos);
+                }
+                byte[] bytes = baos.toByteArray();
+                String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                out.put("ok", true);
+                out.put("id", UUID.randomUUID().toString().replace("-", ""));
+                out.put("mime", "image/jpeg");
+                out.put("width", bmp.getWidth());
+                out.put("height", bmp.getHeight());
+                out.put("bytes", bytes.length);
+                out.put("dataUrl", "data:image/jpeg;base64," + b64);
+                return out;
+            } finally {
+                bmp.recycle();
+            }
+        } catch (Throwable t) {
+            try {
+                out.put("error", "read_failed");
+                out.put("message", "读取图片失败，可继续文字提问");
+            } catch (Throwable ignored) { }
+            return out;
+        }
+    }
+
+    private void applySystemFontScale(WebSettings settings) {
+        if (settings == null) return;
+        float scale = 1.0f;
+        try {
+            scale = getResources().getConfiguration().fontScale;
+        } catch (Throwable ignored) { }
+        int zoom = Math.max(100, Math.min(200, Math.round(scale * 100f)));
+        settings.setTextZoom(zoom);
+    }
+
+    private boolean isScreenLockedOrOff() {
+        try {
+            PowerManager pm = getSystemService(PowerManager.class);
+            if (pm != null && !pm.isInteractive()) return true;
+            KeyguardManager km = getSystemService(KeyguardManager.class);
+            if (km != null && km.isKeyguardLocked()) return true;
+        } catch (Throwable ignored) { }
+        return false;
+    }
 
     void requestMicPermission(String requestId) {
         if (micGranted()) {
@@ -369,8 +601,6 @@ public final class NightHostActivity extends Activity {
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
         answerPendingMic(granted && micGranted());
     }
-
-    private static final int REQ_UPDATES = 4102;
 
     private void maybeRequestNotifications() {
         if (android.os.Build.VERSION.SDK_INT < 33 || !pageLoaded || !hasWindowFocus() || !foreground
@@ -490,6 +720,15 @@ public final class NightHostActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == NightOta.CONFIRM_REQUEST) NightOta.confirmationReturned(this, resultCode);
+        else if (requestCode == REQ_PICK_IMAGE) handlePickedImageResult(resultCode, data);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (web != null) {
+            applySystemFontScale(web.getSettings());
+        }
     }
 
     @Override
@@ -498,9 +737,14 @@ public final class NightHostActivity extends Activity {
         if (sync != null) {
             sync.onForeground(false);
         }
-        releaseSession("background");
-        if (main != null && web != null) {
-            main.postDelayed(webViewPause, WEBVIEW_PAUSE_DELAY_MS);
+        // Scenario 16: Keep default cut-background-ends-call behavior unless user explicitly
+        // enabled lock-screen continuous call AND the device screen is actually locked/off.
+        boolean keepLockScreenCall = callActive && lockScreenCall && isScreenLockedOrOff();
+        if (!keepLockScreenCall) {
+            releaseSession("background");
+            if (main != null && web != null) {
+                main.postDelayed(webViewPause, WEBVIEW_PAUSE_DELAY_MS);
+            }
         }
         super.onStop();
     }
@@ -547,6 +791,10 @@ public final class NightHostActivity extends Activity {
             intent.setAction(null);
             showRequestedUpdate();
         }
+        if (LockScreenCallService.ACTION_END_FROM_NOTIF.equals(action)) {
+            intent.setAction(null);
+            releaseSession("lock-notif-end");
+        }
         if (ACTION_BACK.equals(action) || ACTION_BACK_GENERIC.equals(action)) {
             main.postDelayed(new Runnable() {
                 @Override
@@ -563,6 +811,8 @@ public final class NightHostActivity extends Activity {
             main.removeCallbacksAndMessages(null);
         }
         releaseCapture();
+        LockScreenCallService.stop(this);
+        ioPool.shutdownNow();
         if (audio != null) {
             audio.exitCall();
         }

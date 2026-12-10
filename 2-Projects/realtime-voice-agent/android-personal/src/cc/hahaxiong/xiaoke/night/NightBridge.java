@@ -197,6 +197,54 @@ public final class NightBridge {
         });
     }
 
+    @JavascriptInterface
+    public void setLockScreenCall(final boolean enabled) {
+        if (!host.pageTrusted()) return;
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                host.setLockScreenCall(enabled);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public String audioRoute() {
+        return host.pageTrusted() ? host.audioRouteJson() : "{\"route\":\"speaker\",\"headsetConnected\":false}";
+    }
+
+    @JavascriptInterface
+    public String networkStatus() {
+        return host.pageTrusted() ? host.networkStatusJson() : "{\"online\":false,\"metered\":false}";
+    }
+
+    @JavascriptInterface
+    public boolean openSourceUrl(final String url) {
+        if (!host.pageTrusted() || url == null) return false;
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                host.openSourceUrl(url);
+            }
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public void pickImage(final String requestId) {
+        if (!host.pageTrusted()) return;
+        if (!isValidRequestId(requestId)) {
+            Log.w(TAG, "pickImage: rejected requestId");
+            return;
+        }
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                host.pickImage(requestId);
+            }
+        });
+    }
+
     // ------------------------------------------------------------- mic prompt
 
     @JavascriptInterface
@@ -226,6 +274,53 @@ public final class NightBridge {
             @Override
             public void run() {
                 evalVoice("onPermission", quote(requestId) + (granted ? ",true" : ",false"));
+            }
+        });
+    }
+
+    void deliverImagePicked(final String requestId, final String jsonPayload) {
+        if (!isValidRequestId(requestId)) return;
+        final String safe = jsonPayload == null ? "{\"cancelled\":true}" : jsonPayload;
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!host.pageTrusted()) return;
+                evalVoice("onImagePicked", quote(requestId) + "," + safe);
+            }
+        });
+    }
+
+    void deliverAudioInterrupted(final String reason) {
+        final JSONObject obj = new JSONObject();
+        try {
+            obj.put("type", "interrupted");
+            obj.put("reason", reason == null ? "audio_focus_lost" : reason);
+        } catch (Throwable ignored) {
+            return;
+        }
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!host.pageTrusted()) return;
+                evalVoice("onNativeAudioEvent", obj.toString());
+            }
+        });
+    }
+
+    void deliverAudioRoute(final String route, final boolean headsetConnected) {
+        final JSONObject obj = new JSONObject();
+        try {
+            obj.put("type", "route");
+            obj.put("route", route == null ? "speaker" : route);
+            obj.put("headsetConnected", headsetConnected);
+        } catch (Throwable ignored) {
+            return;
+        }
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!host.pageTrusted()) return;
+                evalVoice("onNativeAudioEvent", obj.toString());
             }
         });
     }
