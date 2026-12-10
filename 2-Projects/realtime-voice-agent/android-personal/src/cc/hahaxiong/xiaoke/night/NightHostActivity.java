@@ -75,6 +75,7 @@ public final class NightHostActivity extends Activity {
 
     private Handler main;
     private WebView web;
+    private NightDocuments documents;
     private NightAssets assets;
     private SecureStore store;
     private TicketClient tickets;
@@ -181,6 +182,8 @@ public final class NightHostActivity extends Activity {
             }
         });
         web.addJavascriptInterface(bridge, "NightHost");
+        documents=new NightDocuments(this,web);
+        web.addJavascriptInterface(documents,"NightPdf");
         web.loadUrl(NightAssets.START_URL);
 
         handleIntent(getIntent());
@@ -754,6 +757,7 @@ public final class NightHostActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if(requestCode==NightDocuments.REQUEST && documents!=null){documents.result(resultCode,data);return;}
         if (requestCode == NightOta.CONFIRM_REQUEST) NightOta.confirmationReturned(this, resultCode);
         else if (requestCode == REQ_PICK_IMAGE) handlePickedImageResult(resultCode, data);
     }
@@ -775,7 +779,7 @@ public final class NightHostActivity extends Activity {
         // Scenario 16: Keep default cut-background-ends-call behavior unless user explicitly
         // enabled lock-screen continuous call AND the device screen is actually locked/off.
         boolean keepLockScreenCall = callActive && lockScreenCall && isScreenLockedOrOff();
-        if (!keepLockScreenCall) {
+        if (!keepLockScreenCall && (documents==null || !documents.isPicking()) && pendingImageReqId==null) {
             releaseSession("background");
             if (main != null && web != null) {
                 main.postDelayed(webViewPause, WEBVIEW_PAUSE_DELAY_MS);
@@ -842,6 +846,7 @@ public final class NightHostActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (documents!=null) documents.close();
         if (main != null) {
             main.removeCallbacksAndMessages(null);
         }

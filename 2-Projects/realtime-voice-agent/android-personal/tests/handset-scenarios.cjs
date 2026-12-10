@@ -483,7 +483,47 @@ async function setupPage(browser, initOpts = {}) {
     assert.deepEqual(t2.errors, [], 'no page errors in text-only / offline test');
     await t2.page.close();
 
-    console.log('PASS browser fixture interaction checks for 06/13/14/15/16/23/24/26/34; native playback and notifications require S24');
+    const pdfTest=await setupPage(browser);
+    const pdf=pdfTest.page;
+    await pdf.locator('#btn-call').click();
+    await pdf.waitForFunction(()=>window.Voice.documentReady());
+    await pdf.locator('#btn-tools').click();
+    await pdf.evaluate(()=>{
+      window.NightPdf={choose(){window.NightDocuments.nativeEvent('preview',{name:'说明书.pdf',version:'b'.repeat(64),pages:['','', '', '', '说明书标记：8 秒。'.repeat(650)]});},
+        clear(){},showPage(version,page){window.__pdfPage=[version,page];}};
+    });
+    await pdf.locator('#pdf-select').click();
+    await pdf.locator('#pdf-confirm').waitFor({state:'visible'});
+    assert.equal(await pdf.evaluate(()=>window.__test.sent.filter(x=>x.frame.type==='document_chunk').length),0);
+    await pdf.locator('#pdf-confirm').click();
+    await pdf.waitForFunction(()=>window.__test.sent.some(x=>x.frame.type==='document_commit'));
+    const {id,body}=await pdf.evaluate(()=>{
+      const frames=window.__test.sent.map(x=>x.frame);
+      const id=frames.find(f=>f.type==='document_commit').id;
+      const chunks=frames.filter(f=>f.id===id && f.type==='document_chunk');
+      if(chunks.length<2 || chunks.some((f,i)=>f.index!==i || f.total!==chunks.length || new TextEncoder().encode(JSON.stringify(f)).length>14000))throw Error('invalid document chunks');
+      return {id,body:JSON.parse(chunks.map(f=>f.chunk).join(''))};
+    });
+    assert.equal(body.pages.length,5);
+    await pdf.evaluate(id=>window.emitWorkerData('personal.v1.output',{type:'document_result',id,ok:true,document:{version:'b'.repeat(64),pages:5}}),id);
+    await pdf.waitForFunction(()=>document.getElementById('pdf-status').textContent.includes('已接入'));
+    await pdf.locator('#tools-close').click();
+    await pdf.evaluate(()=>NightView.render({sources:{document:{version:'b'.repeat(64),page:5,quote:'8 秒'}}}));
+    await pdf.locator('#sources-list button').click();
+    assert.deepEqual(await pdf.evaluate(()=>window.__pdfPage),['b'.repeat(64),5]);
+    await pdf.evaluate(()=>NightView.render({sources:{document:{version:'a'.repeat(64),page:2,quote:'3 秒'}}}));
+    assert.equal(await pdf.locator('#sources-list button').count(),0);
+    await pdf.locator('#btn-tools').click();
+    await pdf.locator('#pdf-clear').click();
+    await pdf.waitForFunction(()=>window.__test.sent.some(x=>x.frame.type==='document_clear'));
+    await pdf.evaluate(()=>{
+      const id=window.__test.sent.find(x=>x.frame.type==='document_clear').frame.id;
+      window.emitWorkerData('personal.v1.output',{type:'document_result',id,ok:true,document:{cleared:true}});
+    });
+    await pdf.locator('#pdf-clear').waitFor({state:'hidden'});
+    assert.deepEqual(pdfTest.errors,[]);
+    await pdf.close();
+    console.log('PASS browser fixture interaction checks for 06/13/14/15/16/23/24/26/27/34; native playback and notifications require S24');
   } finally {
     await browser.close();
   }

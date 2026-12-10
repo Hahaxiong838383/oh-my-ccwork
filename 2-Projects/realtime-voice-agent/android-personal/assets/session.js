@@ -216,7 +216,7 @@
     if (!metadata || typeof metadata !== 'object') return false;
     const hasList = Array.isArray(metadata.sources) && metadata.sources.some(src => typeof src?.url === 'string' && src.url.trim().startsWith('https://'));
     const hasTool = typeof metadata.tool === 'string' && metadata.tool.trim().length > 0;
-    return hasList || hasTool;
+    return hasList || hasTool || Boolean(metadata.document);
   }
   function nativeRequest(s, method) {
     return new Promise((resolve,reject) => {
@@ -759,6 +759,7 @@
     }
   }
   function finish(s,status='通话已结束') {
+    if(valid(s)) window.NightDocuments?.finish();
     if(!valid(s))return;
     window.NightTouchSound?.stop();
     window.NightLetters?.endCall();
@@ -1107,11 +1108,13 @@
     };
     show({ pendingImage: s.pendingImage });
   }
-  function pickImage() {
+  async function pickImage() {
     const s = session;
     if (!s) return;
     if (typeof host?.pickImage === 'function') {
-      nativeRequest(s, 'pickImage').then(res => {
+      if(!await window.Voice.prepareDocumentPicker())return;
+      s.imagePickerOpen=true;
+      nativeRequest(s, 'pickImage').finally(()=>{s.imagePickerOpen=false;}).then(res => {
         if (!valid(s) || !res || res.cancelled) return;
         if (res.error) {
           show({ actionFeedback: { ok: false, text: res.message || '图片选择失败，可继续文字提问' } });
@@ -1177,7 +1180,8 @@
     const titles = {
       incoming_call: '来电中断，已停麦停播',
       headset_disconnected: '耳机已断开，已停麦停播（不会外放）',
-      audio_focus_lost: '音频焦点被占用，已停麦停播'
+      audio_focus_lost: '音频焦点被占用，已停麦停播',
+      file_picker: '选择文件期间已暂停通话声音'
     };
     const hint = s.turn !== null
       ? (lastIdx >= 0 ? ('已播完第 ' + (lastIdx + 1) + ' 句，点恢复将从第 ' + (resumeIdx + 1) + ' 句接续') : '点恢复继续本轮对话')
@@ -1341,6 +1345,15 @@
     setDndQuiet,
     setVolumeCap,
     requestCalendarPermission,
+    documentReady:()=>Boolean(session && (session.textPeer || session.peer) && !session.reconnecting),
+    async prepareDocumentPicker(){
+      const s=session;if(!s)return false;
+      try {
+        if(!s.userMicMuted && s.micEnabled){await s.room.localParticipant.setMicrophoneEnabled(false);s.micEnabled=false;}
+        if(s.output?.audio){s.output.audio.muted=true;s.output.audio.pause();}
+        pauseCallForAudioInterrupt(s,'file_picker');show({micMuted:true});refresh(s);return valid(s);
+      }catch{return false;}
+    },
     registerOutputHandler(type, fn) {
       if (typeof type === 'string' && typeof fn === 'function') outputHandlers.set(type, fn);
     },
@@ -1418,7 +1431,7 @@
       window.NightView?.setAccent?.(norm,'remote');
     }
   };
-  document.addEventListener('visibilitychange',()=>{if(document.hidden && session && !prefs.lockScreenCall) finish(session);});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden && session && !prefs.lockScreenCall && !window.NightDocuments?.isPicking() && !session.imagePickerOpen) finish(session);});
   window.addEventListener('pagehide',()=>{if(session) finish(session);});
   function setupService() {
     const get = id => document.getElementById(id);

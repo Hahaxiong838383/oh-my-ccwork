@@ -268,6 +268,7 @@
     }
     var label = Object.prototype.hasOwnProperty.call(TOOL_LABELS, metadata.tool) ? TOOL_LABELS[metadata.tool] : '';
     var seen = new Set();
+    if (metadata.document && global.NightDocuments?.citation(metadata.document,sourcesListEl)) label='文件';
     var rawItems = Array.isArray(metadata.sources) ? metadata.sources.slice(0, 5) : [];
     for (var i = 0; i < rawItems.length; i++) {
       var src = rawItems[i];
