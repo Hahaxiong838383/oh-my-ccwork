@@ -37,6 +37,7 @@ mod ordered_pcm;
 mod pipeline;
 mod personal;
 mod personal_pdf;
+mod personal_pause;
 mod personal_image;
 mod personal_calendar;
 mod personal_background;

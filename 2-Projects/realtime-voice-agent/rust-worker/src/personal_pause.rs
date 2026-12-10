@@ -1,0 +1,319 @@
+//! A definitive ASR segment can end before the speaker finishes a sentence.
+use crate::{llm::LlmConfig, owned_task::OwnedTask, personal, turn::TurnGate};
+use reqwest::{Client, RequestBuilder};
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
+
+const NORMAL_MS: u64 = 900;
+const EXTENDED_MS: u64 = 2200;
+
+fn stem(text: &str) -> &str {
+    text.trim_end_matches(|ch: char| ch.is_whitespace() || "…,，、.。".contains(ch))
+}
+
+fn unfinished(text: &str) -> bool {
+    let value = stem(text.trim());
+    if value.is_empty()
+        || value.chars().count() > 40
+        || value.ends_with(['呢', '吗', '么', '？', '?'])
+    {
+        return false;
+    }
+    // Only fragments with an outstanding complement get extra silence. A short
+    // city follow-up, a number or an acknowledgement uses the ordinary VAD gate.
+    matches!(
+        value,
+        "我想" | "我想问" | "我想说" | "帮我" | "请问" | "我接到了" | "我收到了"
+    ) || [
+        "收到的是",
+        "接到的是",
+        "看到的是",
+        "我想说的是",
+        "我收到一个",
+        "我收到了一个",
+        "我刚看到一个",
+        "帮我把",
+        "我想问那个",
+        "我想查那个",
+        "我觉得这个",
+        "正准备",
+        "准备去",
+    ]
+    .iter()
+    .any(|end| value.ends_with(end))
+}
+
+pub struct Pause {
+    settings: Option<RequestBuilder>,
+    loading: Option<(OwnedTask<()>, oneshot::Receiver<u64>)>,
+    holding: bool,
+    window_ms: u64,
+}
+
+impl Pause {
+    pub fn new(config: Option<&LlmConfig>) -> Self {
+        let settings = config
+            .filter(|cfg| personal::voice_brain(cfg))
+            .and_then(|cfg| {
+                let client = Client::builder()
+                    .timeout(Duration::from_millis(450))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .ok()?;
+                Some(
+                    client
+                        .get(format!(
+                            "{}/pause-window",
+                            cfg.base_url.trim_end_matches('/')
+                        ))
+                        .bearer_auth(&cfg.api_key)
+                        .header("x-personal-session", &cfg.room),
+                )
+            });
+        Self {
+            settings,
+            loading: None,
+            holding: false,
+            window_ms: NORMAL_MS,
+        }
+    }
+
+    pub fn on_final(&mut self, gate: &mut TurnGate, text: &str, control: bool, now: Instant) {
+        if text.trim().is_empty() {
+            return;
+        }
+        if self.holding && !gate.pending().is_empty() {
+            let prefix = stem(gate.pending());
+            let continuation = text.trim();
+            let switches = ["算了", "不用了", "换个话题", "换个问题"]
+                .iter()
+                .any(|start| continuation.starts_with(start));
+            let combined = if control || switches || continuation.starts_with(prefix) {
+                continuation.to_owned()
+            } else {
+                let space = prefix.ends_with(|c: char| c.is_ascii_alphanumeric())
+                    && continuation.starts_with(|c: char| c.is_ascii_alphanumeric());
+                format!("{prefix}{}{continuation}", if space { " " } else { "" })
+            };
+            gate.replace_pending_final(&combined, now);
+        } else {
+            gate.on_final(text, now);
+        }
+        self.holding = !control && unfinished(gate.pending());
+        self.loading = None;
+        self.window_ms = NORMAL_MS;
+        if self.holding {
+            if let Some(request) = self.settings.as_ref().and_then(RequestBuilder::try_clone) {
+                let (tx, rx) = oneshot::channel();
+                let task = tokio::spawn(async move {
+                    let Ok(response) = request.send().await else {
+                        return;
+                    };
+                    let Ok(response) = response.error_for_status() else {
+                        return;
+                    };
+                    let Ok(value) = response.json::<serde_json::Value>().await else {
+                        return;
+                    };
+                    if let Some(ms @ (NORMAL_MS | EXTENDED_MS)) = value["pauseWindowMs"].as_u64() {
+                        let _ = tx.send(ms);
+                    }
+                });
+                self.loading = Some((OwnedTask::new(task), rx));
+            }
+        }
+    }
+
+    pub fn poll(&mut self, gate: &mut TurnGate, now: Instant) -> Option<crate::turn::CommitInfo> {
+        if let Some((_, rx)) = &mut self.loading {
+            match rx.try_recv() {
+                Ok(ms) => {
+                    self.window_ms = ms;
+                    self.loading = None;
+                }
+                Err(oneshot::error::TryRecvError::Closed) => self.loading = None,
+                Err(oneshot::error::TryRecvError::Empty) => {}
+            }
+        }
+        let delay = if self.holding {
+            Duration::from_millis(if self.loading.is_some() {
+                EXTENDED_MS
+            } else {
+                self.window_ms
+            })
+        } else {
+            Duration::ZERO
+        };
+        let commit = gate.poll_commit_after(now, delay);
+        if commit.is_some() {
+            self.holding = false;
+            self.loading = None;
+        }
+        commit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gate() -> TurnGate {
+        TurnGate::new(Duration::from_millis(320), Duration::from_millis(550), 0.35)
+    }
+
+    #[test]
+    fn ten_split_utterances_hold_and_ten_short_questions_keep_original_deadline() {
+        for (head, tail) in [
+            ("我接到的是……", "一封信"),
+            ("我收到的是", "一个包裹"),
+            ("我看到的是", "蓝色灯光"),
+            ("我想说的是", "周六出发"),
+            ("我收到了一个", "水杯"),
+            ("我刚看到一个", "新通知"),
+            ("请帮我把", "音量调低"),
+            ("我想问那个", "会议什么时候开始"),
+            ("我觉得这个", "建议很好"),
+            ("我正准备", "出门"),
+        ] {
+            let mut g = gate();
+            let mut p = Pause::new(None);
+            let t = Instant::now();
+            p.on_final(&mut g, head, false, t);
+            g.on_speech_end(t, Duration::ZERO);
+            assert!(
+                p.poll(&mut g, t + Duration::from_millis(650)).is_none(),
+                "{head}"
+            );
+            g.on_speech_start();
+            assert!(p.poll(&mut g, t + Duration::from_millis(1200)).is_none());
+            let end = t + Duration::from_millis(1500);
+            p.on_final(&mut g, tail, false, end);
+            g.on_speech_end(end, Duration::ZERO);
+            assert_eq!(
+                p.poll(&mut g, end + Duration::from_millis(320))
+                    .unwrap()
+                    .text,
+                format!("{}{tail}", stem(head))
+            );
+        }
+        for text in [
+            "北京呢",
+            "北京呢？",
+            "上海呢",
+            "那广州呢",
+            "深圳呢",
+            "明天呢",
+            "后天呢",
+            "几点了",
+            "多少度",
+            "好",
+        ] {
+            let mut g = gate();
+            let mut old = gate();
+            let mut p = Pause::new(None);
+            let t = Instant::now();
+            p.on_final(&mut g, text, false, t);
+            old.on_final(text, t);
+            g.on_speech_end(t, Duration::ZERO);
+            old.on_speech_end(t, Duration::ZERO);
+            assert!(p.poll(&mut g, t + Duration::from_millis(319)).is_none());
+            let at = t + Duration::from_millis(320);
+            let new = p.poll(&mut g, at).unwrap();
+            let baseline = old.poll_commit(at).unwrap();
+            assert_eq!(
+                (new.text, new.eou_delay),
+                (baseline.text, baseline.eou_delay)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn delayed_settings_preserve_extended_pause_and_clear_after_commit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1/pause-window", listener.local_addr().unwrap());
+        let (unblock, wait) = oneshot::channel();
+        let serving = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut header = [0; 2048];
+            let size = socket.read(&mut header).await.unwrap();
+            let header = std::str::from_utf8(&header[..size])
+                .unwrap()
+                .to_ascii_lowercase();
+            assert!(header.starts_with("get /v1/pause-window "));
+            assert!(header.contains("x-personal-session: room-test"));
+            assert!(header.contains("authorization: bearer demo"));
+            wait.await.unwrap();
+            let body = r#"{"pauseWindowMs":2200}"#;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let mut p = Pause::new(None);
+        p.settings = Some(
+            Client::new()
+                .get(endpoint)
+                .bearer_auth("demo")
+                .header("x-personal-session", "room-test"),
+        );
+        let mut g = gate();
+        let t = Instant::now();
+        g.on_speech_end(t, Duration::ZERO);
+        let late = t + Duration::from_millis(1300);
+        p.on_final(&mut g, "我接到的是", false, late);
+        assert!(
+            p.poll(&mut g, late).is_none(),
+            "late final must await the configured window"
+        );
+        unblock.send(()).unwrap();
+        serving.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while p.loading.is_some() {
+                assert!(p.poll(&mut g, late).is_none());
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(p.poll(&mut g, t + Duration::from_millis(2199)).is_none());
+        assert_eq!(
+            p.poll(&mut g, t + Duration::from_millis(2200))
+                .unwrap()
+                .text,
+            "我接到的是"
+        );
+        let later = t + Duration::from_secs(3);
+        p.on_final(&mut g, "北京呢", false, later);
+        g.on_speech_end(later, Duration::ZERO);
+        assert!(p.loading.is_none());
+        assert!(p.poll(&mut g, later + Duration::from_millis(320)).is_some());
+    }
+
+    #[test]
+    fn repeated_asr_prefix_and_stop_do_not_duplicate_or_swallow_text() {
+        for (end, control) in [
+            ("我接到的是快件", false),
+            ("退出", true),
+            ("换个话题，北京几点", false),
+        ] {
+            let mut g = gate();
+            let mut p = Pause::new(None);
+            let t = Instant::now();
+            p.on_final(&mut g, "我接到的是……", false, t);
+            p.on_final(&mut g, end, control, t);
+            g.on_speech_end(t, Duration::ZERO);
+            assert_eq!(
+                p.poll(&mut g, t + Duration::from_secs(1)).unwrap().text,
+                end
+            );
+        }
+    }
+}

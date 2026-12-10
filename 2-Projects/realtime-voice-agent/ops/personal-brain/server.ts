@@ -885,6 +885,13 @@ app.delete('/v1/document',c=>{
   documents.clear(room,c.req.header('if-match'));
   return c.json({cleared:true});
 });
+app.get('/v1/pause-window', c => {
+  const room = c.req.header('x-personal-session') ?? '';
+  if (!/^pv-[0-9a-f]{32}$/u.test(room)) return c.json({error:'invalid_room'}, 400);
+  const {pauseWindowMs} = dialogue.getWaitPreference(tempSessions.isTemporary(room) ? room : owner.accountId);
+  return c.json({pauseWindowMs});
+});
+
 app.get('/v1/cue-phrases', c=>c.json(admin.cuePhrases()));
 
 app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {

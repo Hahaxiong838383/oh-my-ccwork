@@ -36,6 +36,25 @@ try{
     const res=await realFetch('http://127.0.0.1:'+service.address().port+'/v1/chat/completions',{method:'POST',headers:{...headers,'x-personal-session':r},body:JSON.stringify({messages:[{role:'user',content:q}],store})});
     assert.equal(res.status,200,q);const a=await res.json();return {...a,text:a.choices[0].message.content};
   };
+  const pauseUrl = 'http://127.0.0.1:'+service.address().port+'/v1/pause-window';
+  const pause = async r => {
+    const response = await realFetch(pauseUrl,{headers:{...headers,'x-personal-session':r}});
+    assert.equal(response.status,200);
+    return (await response.json()).pauseWindowMs;
+  };
+  const speakingRoom = room(), nextCall = room();
+  assert.equal((await realFetch(pauseUrl)).status,401);
+  assert.equal((await realFetch(pauseUrl,{headers})).status,400);
+  assert.equal(await pause(speakingRoom),900);
+  assert.equal((await ask(speakingRoom,'多等我一下')).tool,'dialogue_settings');
+  assert.equal(await pause(nextCall),2200);
+  await ask(nextCall,'开启临时谈话');
+  assert.equal(await pause(nextCall),900);
+  await ask(nextCall,'退出临时谈话');
+  assert.equal(await pause(nextCall),2200);
+  await ask(speakingRoom,'恢复默认等待');
+  assert.equal(await pause(nextCall),900);
+  console.log('PASS authenticated Worker pause setting 900 -> 2200 across calls, separate temporary room and reset to 900');
   const topic=room();
   assert.match((await ask(topic,'讲讲植物怎么吸收阳光')).text,/要展开讲吗/);
   assert.match((await ask(topic,'好')).text,/光反应/);

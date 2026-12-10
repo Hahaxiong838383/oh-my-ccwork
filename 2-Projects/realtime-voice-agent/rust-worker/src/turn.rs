@@ -54,6 +54,11 @@ impl TurnGate {
         self.last_final_at = Some(now);
     }
 
+    pub(crate) fn replace_pending_final(&mut self, text: &str, now: Instant) {
+        self.pending.clear();
+        self.on_final(text, now);
+    }
+
     pub fn on_speech_start(&mut self) {
         self.user_speaking = true;
         self.input_ended = false;
@@ -94,6 +99,10 @@ impl TurnGate {
     /// 提交检查(commit_tick 轮询)。`eou_delay`=停说→提交,`stt_delay`=停说→末 final
     /// (对齐框架 EOUMetrics.transcription_delay 口径,web 延迟面板消费)。
     pub fn poll_commit(&mut self, now: Instant) -> Option<CommitInfo> {
+        self.poll_commit_after(now, Duration::ZERO)
+    }
+
+    pub(crate) fn poll_commit_after(&mut self, now: Instant, minimum: Duration) -> Option<CommitInfo> {
         if self.pending.is_empty() || self.user_speaking {
             return None;
         }
@@ -103,7 +112,7 @@ impl TurnGate {
             (None, Some(f)) => f,
             (None, None) => return None,
         };
-        let delay = if self.input_ended { Duration::ZERO } else { self.chosen_delay() };
+        let delay = if self.input_ended { Duration::ZERO } else { self.chosen_delay().max(minimum) };
         if now.duration_since(anchor) < delay {
             return None;
         }

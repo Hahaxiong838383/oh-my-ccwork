@@ -427,6 +427,7 @@ struct ExitSignalPending {
 
 struct Orchestrator {
     personal_device: Option<String>,
+    personal_pause: Option<crate::personal_pause::Pause>,
     search: Option<crate::search_tasks::SearchSession>,
     personal_background: Option<crate::personal_background::Session>,
     calendar_active: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -1072,6 +1073,10 @@ pub async fn run_pipeline(
     let mut orch = Orchestrator {
         calendar_active: ready.personal_device.as_ref().map(|_|Arc::new(std::sync::atomic::AtomicBool::new(false))),
         personal_device: ready.personal_device.clone(),
+        personal_pause: ready.personal_device.as_ref().map(|_| {
+            let config = llm.try_lock().ok().map(|guard| guard.prewarm_parts().1);
+            crate::personal_pause::Pause::new(config.as_ref())
+        }),
         personal_background: ready.personal_device.as_ref().and_then(|_|llm.try_lock().ok().and_then(|g|crate::personal_background::Session::from_config(&g.prewarm_parts().1))),
         onboarding,
         onboarding_deferred: None,
@@ -2155,7 +2160,13 @@ impl Orchestrator {
         self.tele_text = t.clone();
         self.pf.reset(); // definite 提交后,下个句段重新允许投机
         self.check_hotword(&t);
-        self.turn_gate.on_final(&t, Instant::now());
+        if let Some(pause) = &mut self.personal_pause {
+            let control = crate::textproc::is_turn_stop(&self.cfg.hotwords, &t)
+                || crate::textproc::session_exit_path(&self.cfg.exit_hotwords, &t, self.cfg.exit_tail_match).is_some();
+            pause.on_final(&mut self.turn_gate, &t, control, Instant::now());
+        } else {
+            self.turn_gate.on_final(&t, Instant::now());
+        }
         self.latest_interim.clear();
         if let Some(s) = &mut self.snap {
             s.event("user_final", &[("text", &self.tele_text)]);
@@ -3338,7 +3349,11 @@ impl Orchestrator {
             }
         }
         // 判停提交
-        if let Some(commit) = self.turn_gate.poll_commit(now) {
+        let commit = match &mut self.personal_pause {
+            Some(pause) => pause.poll(&mut self.turn_gate, now),
+            None => self.turn_gate.poll_commit(now),
+        };
+        if let Some(commit) = commit {
             let user_text = commit.text;
             // B50 §4:裁决已发生 → 默认「这句有资格被处理」,字幕照发。
             // 只有下面三处回声门会改判 Drop;其余 return 分支(STOP/EXIT 吞句、设备命令、
