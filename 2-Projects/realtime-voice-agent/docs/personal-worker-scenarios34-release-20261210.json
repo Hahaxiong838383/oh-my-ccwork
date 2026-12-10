@@ -1,0 +1,71 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T11:32:02+00:00",
+  "deployments": {
+    "personal-worker": {
+      "source_commit": "29ad10349d8aa2e6ee70b3a86792c0b051c7f702",
+      "source_ref": "refs/tags/release/personal-voice/worker-scenarios34-20261210",
+      "sha256": "f4f71d5c7649e0d2e92f3d5ee159b10e904fad909386b0004256cbcf631c9985",
+      "files": {
+        "/usr/local/bin/voice-rust-worker": "f4f71d5c7649e0d2e92f3d5ee159b10e904fad909386b0004256cbcf631c9985"
+      },
+      "image_id": "sha256:9c73b5025241eaa1585e34bc72e987e1fb7f1d5f71c987cd10b7bb4a28e679d7",
+      "image": "personal-voice-worker:rc34-29ad10349d8a",
+      "previous_image_id": "sha256:4cd2fc31bf05e4cde36fefe23541bff202d370febefe2fb2c90dbdcc914e649c"
+    }
+  },
+  "acceptance": {
+    "empty_room_and_pool_before_switch": {
+      "privateRooms": 0,
+      "participants": 0,
+      "jobs": 0
+    },
+    "new_instance_registration": {
+      "registered": true,
+      "latestWorkerSampleAt": 1796902218901,
+      "instanceStarted": "2026-12-10T11:30:13.413821971Z"
+    },
+    "official_apk_asset_calls": {
+      "old_worker_v21": "passed",
+      "new_worker_v21": "passed",
+      "new_worker_v22": "passed",
+      "apks": {
+        "1000021": "7d5baa3572f914bd8e82fbe069a7259960107e1cdbf7e4d23a72e1ab42aee2e1",
+        "1000022": "414b388309409b22763a108eb7e1aa2f27ab1d643fac45cf5623ad09976daab4"
+      },
+      "input": "synthetic Mandarin question about current date",
+      "criteria": [
+        "public production ticket for a newly provisioned disposable device",
+        "ASR transcript present",
+        "current Beijing date in response caption",
+        "non-silent downstream browser PCM after caption",
+        "dedicated credentials revoked"
+      ],
+      "mobile_hardware": "not exercised",
+      "storage": {
+        "persistedConversationRows": {
+          "current-worker": 0,
+          "new-worker-v21": 0,
+          "new-worker-v22": 0
+        },
+        "distinctRooms": 3
+      }
+    },
+    "live_public_text": {
+      "entry": "/talk/",
+      "dispatched_worker_sender": true,
+      "microphone_requests": 0,
+      "store": false,
+      "conversion_celsius": [
+        176.7,
+        190.6
+      ],
+      "dedicated_credential_revoked": true
+    },
+    "handoff_enabled": false,
+    "changed_components": [
+      "personal-worker"
+    ],
+    "public_ota_version_code": 1000021
+  }
+}
