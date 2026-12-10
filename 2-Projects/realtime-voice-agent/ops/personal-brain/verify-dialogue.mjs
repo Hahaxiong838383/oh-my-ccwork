@@ -54,8 +54,16 @@ try {
   assert.equal(lookups.length,before);
   const fill=await say('我说的是填空的填');
   assert.match(fill.text,/土＋真/);
-  const readings=await say('银行、行走的行怎么读？',room());
+  const readingRoom=room();
+  const readings=await say('银行、行走的行怎么读？',readingRoom);
   assert.match(readings.text,/háng/);assert.match(readings.text,/xíng/);
+  const fields=['「银行」中的「行」读音 háng','「行走」中的「行」读音 xíng'];
+  for(const field of fields)assert.ok(readings.sources.some(source=>source.title.includes(field)),field);
+  assert.ok(readings.sources.every(source=>fields.some(field=>source.title.includes(field))));
+  const afterReading=lookups.length;
+  const replay=await say('没听清',readingRoom);
+  assert.deepEqual(replay.sources,readings.sources);
+  assert.equal(lookups.length,afterReading);
   const math=room(); const first=await say('350华氏度是多少摄氏度',math);assert.match(first.text,/176.7/);
   const second=await say('改成375',math);assert.match(second.text,/190.6/);
   assert.match((await say('一公斤等于几升',math)).text,/密度|物质/);

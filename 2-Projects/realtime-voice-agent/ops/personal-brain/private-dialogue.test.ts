@@ -199,6 +199,9 @@ test('场景01: 词锚定查字、多音字按词定音、缺笔顺明示未查�
   assert.match(r3.text, /银行.*háng/);
   assert.match(r3.text, /行走.*xíng/);
 
+  assert.equal(r3.sources?.length, 1);
+  assert.match(r3.sources[0].title, /银行.*行.*háng.*行走.*行.*xíng/);
+
   // 5. 泛化多音字：重量的重和重复的重 -> zhòng、chóng；序号查字：桥梁的第二个字
   const r3b = await dialogue.handleTurn({ room: 'r-01', userText: '重量的重和重复的重怎么读', signal: sig });
   assert.ok(r3b?.handled);
@@ -240,6 +243,31 @@ test('场景01: 词锚定查字、多音字按词定音、缺笔顺明示未查�
     const out = await dialogue.handleTurn({ room: 'r-01-neg', userText: nonDict, signal: sig });
     assert.equal(out, undefined, nonDict);
   }
+});
+
+test('词语读音的引用逐词对应查到的字段，重播沿用同轮来源', async () => {
+  const {HanziDictionary,parseHanziQuery} = mod;
+  const sig = new AbortController().signal;
+  const head = {title:'只提供部首的字头',url:'https://example.org/radical',date:null};
+  const word = {title:'词条',url:'https://example.org/bank',date:null};
+  const provider = {
+    async lookupChar() { return {char:'行',standard:'测试',source:head,verifiedFields:['radical'],radical:'行'}; },
+    async lookupWord(value:string) { return value==='银行' ? {word:value,char:'行',pinyin:'háng',source:word,standard:'测试'} : null; },
+  };
+  const dialogue = new PrivateDialogue({hanziProvider:provider});
+  const turn = (userText:string)=>dialogue.handleTurn({room:'word-sources',userText,signal:sig});
+  const answer = await turn('银行、行走的行怎么读');
+  assert.match(answer.text,/行走.*未在字典中核实/);
+  assert.deepEqual(answer.sources,[{...word,title:'词条（已核实：「银行」中的「行」读音 háng）'}]);
+  assert.deepEqual((await turn('没听清')).sources,answer.sources);
+
+  const otherSource = {title:'读音字典',url:'https://example.org/pronunciation',date:null};
+  const mixed = new HanziDictionary({provider:{async lookupChar(){
+    return {char:'行',standard:'测试',source:head,fieldSources:{pinyin:otherSource},verifiedFields:['radical','pinyin'],
+      pinyins:[{pinyin:'háng',words:['银行']}]};
+  }}});
+  const byHead = await mixed.resolve(parseHanziQuery('银行的行怎么读'),sig);
+  assert.deepEqual(byHead.sources,[{...otherSource,title:'读音字典（已核实：「银行」中的「行」读音 háng）'}]);
 });
 
 test('场景01: 公开字典解析器（汉典 HTML / 萌典 JSON / IDS 拆分）与 AbortSignal 取消', async () => {

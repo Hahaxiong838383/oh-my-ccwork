@@ -755,20 +755,19 @@ export class HanziDictionary {
     // Handle multi-word or context-word polyphone pronunciation.
     if (asked === 'pinyin' && words.length > 0) {
       const resolvedWords: Array<{ word: string; pinyin?: string; source?: HanziSource }> = [];
-      const extraSources: HanziSource[] = [];
+      const entryReadingSource = entry?.fieldSources?.pinyin ?? entry?.source;
 
       for (const word of words) {
         signal.throwIfAborted();
-        const fromEntry = entry?.pinyins?.find((p) => p.words?.includes(word));
+        const fromEntry = entry?.verifiedFields.includes('pinyin') && entry.pinyins?.find((p) => p.words?.includes(word));
         if (fromEntry) {
-          resolvedWords.push({ word, pinyin: fromEntry.pinyin, source: entry?.source });
+          resolvedWords.push({ word, pinyin: fromEntry.pinyin, source: entryReadingSource });
           continue;
         }
         const wordKey = `${word}:${char}`;
         const cachedW = opts.forceRefresh ? undefined : this.wordCache.get(wordKey);
         if (cachedW && this.nowFn() - cachedW.cachedAt <= this.ttlMs) {
           resolvedWords.push({ word, pinyin: cachedW.item.pinyin, source: cachedW.item.source });
-          extraSources.push(cachedW.item.source);
           continue;
         }
         if (allowProvider && this.provider.lookupWord) {
@@ -778,13 +777,12 @@ export class HanziDictionary {
           if (found) {
             this.putWordCache(wordKey, found);
             resolvedWords.push({ word, pinyin: found.pinyin, source: found.source });
-            extraSources.push(found.source);
             continue;
           }
         }
         // Single-reading character with verified pinyin applies to the word.
         if (entry?.verifiedFields.includes('pinyin') && entry.pinyins?.length === 1) {
-          resolvedWords.push({ word, pinyin: entry.pinyins[0].pinyin, source: entry.source });
+          resolvedWords.push({ word, pinyin: entry.pinyins[0].pinyin, source: entryReadingSource });
           continue;
         }
         resolvedWords.push({ word });
@@ -795,7 +793,9 @@ export class HanziDictionary {
       const parts = resolvedWords.map((r) =>
         r.pinyin ? `在「${r.word}」里读 ${r.pinyin}` : `「${r.word}」里的读音暂未在字典中核实`,
       );
-      const sources = buildSources(char, entry, foundAny ? ['pinyin'] : [], extraSources);
+      const sources = buildSources(resolvedWords.flatMap(({ word, pinyin, source }) =>
+        source && pinyin ? [{ source, field: `「${word}」中的「${char}」读音 ${pinyin}` }] : [],
+      ));
       return {
         text: foundAny
           ? `「${char}」字：${parts.join('；')}。`
@@ -832,7 +832,10 @@ export class HanziDictionary {
     const radName = radicalSpokenName(entry.radical, entry.radicalName);
     const compText = entry.componentText ?? (entry.components?.length ? entry.components.join('＋') : undefined);
     const display = compText ? `${char}（${compText}）` : entry.radical ? `${char}（部首：${entry.radical}）` : char;
-    const sources = buildSources(char, entry, verifiedFields);
+    const sources = buildSources(verifiedFields.map(field => ({
+      source: entry.fieldSources?.[field] ?? entry.source,
+      field: FIELD_LABELS[field],
+    })));
 
     if (asked === 'strokes') {
       if (verifiedFields.includes('strokes') && entry.strokes?.length) {
@@ -993,33 +996,18 @@ export class HanziDictionary {
   }
 }
 
-function buildSources(
-  char: string,
-  entry: HanziEntry | undefined,
-  verifiedFields: readonly HanziField[],
-  extra: readonly HanziSource[] = [],
-): HanziSource[] {
-  const out: HanziSource[] = [];
-  const seen = new Set<string>();
-  if(entry){
-    const groups=new Map<string,{source:HanziSource;fields:string[]}>();
-    for(const field of verifiedFields){
-      const source=entry.fieldSources?.[field] ?? entry.source;
-      const url=validPublicUrl(source.url);
-      if(!url)continue;
-      const group=groups.get(url) ?? {source,fields:[]};
-      group.fields.push(FIELD_LABELS[field]); groups.set(url,group);
-    }
-    for(const [url,{source,fields}] of groups){
-      out.push({title:`${source.title}（已核实：${fields.join('、')}）`,url,date:source.date});seen.add(url);
-    }
+function buildSources(evidence: readonly { source: HanziSource; field: string }[]): HanziSource[] {
+  const groups = new Map<string, { source: HanziSource; fields: Set<string> }>();
+  for (const { source, field } of evidence) {
+    const url = validPublicUrl(source.url);
+    if (!url) continue;
+    const group = groups.get(url) ?? { source, fields: new Set<string>() };
+    group.fields.add(field);
+    groups.set(url, group);
   }
-  for (const s of extra) {
-    const url = validPublicUrl(s.url);
-    if (url && !seen.has(url)) {
-      out.push({ title: `${s.title}（字「${char}」读音）`, url, date: s.date });
-      seen.add(url);
-    }
-  }
-  return out;
+  return Array.from(groups, ([url, { source, fields }]) => ({
+    title: `${source.title}（已核实：${[...fields].join('、')}）`,
+    url,
+    date: source.date,
+  }));
 }
