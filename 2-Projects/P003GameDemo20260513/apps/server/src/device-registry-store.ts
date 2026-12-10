@@ -293,6 +293,20 @@ class DeviceRegistryStore {
     return row?.status ?? null;
   }
 
+  /** 台账单设备 active 点查（O(1) 主键读取，不扫 device_session_log，0ms 即时反映停用/删除）。 */
+  isActive(sn: string): boolean {
+    return this.statusOf(sn) === 'active';
+  }
+
+  /** 台账全量 active SN 列表（供 Ark scope_ceiling 等管理视图用，不关联聚合 device_session_log）。 */
+  listActiveSns(): string[] {
+    return (
+      this.db
+        .prepare(`SELECT sn FROM device_registry WHERE status = 'active' ORDER BY created_at DESC`)
+        .all() as { sn: string }[]
+    ).map((r) => r.sn);
+  }
+
   add(sn: string, note: string): DeviceRecord {
     const now = Date.now();
     this.db

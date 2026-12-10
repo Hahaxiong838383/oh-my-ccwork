@@ -3,8 +3,8 @@ import {timingSafeEqual} from 'node:crypto';
 import {readBoundedJson} from './http.js';
 import {wireFactsSchema,type ArkReadResult} from './contracts.js';
 /** Read-only bridge for isolated search/listening Brains. No shared writable DB. */
-export function arkFactsRoute(o:{secret:()=>string;allowed:()=>string[];facts:(sn:string)=>Promise<ArkReadResult>}){
- const app=new Hono();let pending=0;
+export function arkFactsRoute(o:{secret:()=>string;allowed:()=>string[];hasAllowed?:(sn:string)=>boolean;facts:(sn:string)=>Promise<ArkReadResult>}){
+ const app=new Hono(),allow=(sn:string)=>o.hasAllowed?o.hasAllowed(sn):o.allowed().includes(sn);let pending=0;
  app.post('/',async c=>{
   c.header('Cache-Control','no-store');
   const want=o.secret(),got=c.req.header('X-Ark-Internal-Token')??'';
@@ -12,11 +12,11 @@ export function arkFactsRoute(o:{secret:()=>string;allowed:()=>string[];facts:(s
   if(pending>=8)return c.json({ok:false},503);
   const started=performance.now();pending++;const work=(async()=>{try{
    const q=await readBoundedJson(c.req.raw,128,150) as {subject?:string};
-   if(!q||Object.keys(q).length!==1||typeof q.subject!=='string'||!/^BJP003\d{14}$/.test(q.subject)||!o.allowed().includes(q.subject))return c.json({ok:false},403);
+   if(!q||Object.keys(q).length!==1||typeof q.subject!=='string'||!/^BJP003\d{14}$/.test(q.subject)||!allow(q.subject))return c.json({ok:false},403);
    const result=await o.facts(q.subject);
    if(performance.now()-started>150)return c.json({ok:false},503);
    // The authority checks current identity and grant again after its async history read.
-   if(!o.allowed().includes(q.subject))return c.json({ok:false},403);
+   if(!allow(q.subject))return c.json({ok:false},403);
    return c.json({ok:true,prompt:result.prompt,...(result.facts_v1?{facts_v1:result.facts_v1}:{})});
   }catch{return c.json({ok:false},503);}finally{pending--;}})();
   let timer:ReturnType<typeof setTimeout>|undefined;

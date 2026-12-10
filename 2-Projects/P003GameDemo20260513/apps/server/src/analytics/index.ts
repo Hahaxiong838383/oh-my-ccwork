@@ -32,7 +32,7 @@ export function readControl(path:string):{enabled:boolean;valid:boolean}{
     return {enabled:data.enabled,valid:true};
   }catch(e){return {enabled:false,valid:(e as NodeJS.ErrnoException).code==='ENOENT'};}
 }
-type Reader={storageControls?:()=>ReturnType<AnalyticsDeviceReader['storageControls']>;uploadPolicy?():UploadPolicy|null;arkDeviceKey?(subject:string):string;readArkAuthorization?(subject:string):(ArkIdentity&{not_before_ms:number})|null;acceptsCredential(subject:string,iat:number):boolean;readCredentialState:DeviceCredentialStateReader;readAnalyticsDeviceContext(subject:string):AnalyticsDeviceContext;readiness():boolean;readGlobalCollectionConfig?():{event_upload_enabled:boolean;daily_upload_hour_cst:number}};
+type Reader={close?():void;storageControls?:()=>ReturnType<AnalyticsDeviceReader['storageControls']>;uploadPolicy?():UploadPolicy|null;arkDeviceKey?(subject:string):string;readArkAuthorization?(subject:string):(ArkIdentity&{not_before_ms:number})|null;acceptsCredential(subject:string,iat:number):boolean;readCredentialState:DeviceCredentialStateReader;readAnalyticsDeviceContext(subject:string):AnalyticsDeviceContext;readiness():boolean;readGlobalCollectionConfig?():{event_upload_enabled:boolean;daily_upload_hour_cst:number}};
 export type AnalyticsAppOptions={store:AnalyticsStore;writer?:Pick<AnalyticsWriter,'ready'|'busy'|'settle'|'close'>&Partial<Pick<AnalyticsWriter,'fatalExit'|'withCheckpoint'>>;reader:Reader;authSecret:string;internalSecret:string;controlPath:string;allowSubjects:readonly string[];globalRpm?:number;minBatchIntervalMs?:number;diskFreeBytes?:()=>number;walMaxBytes?:number;bodyTimeoutMs?:number;checkpointStatus?:()=>ReturnType<AnalyticsCheckpointer['status']>};
 export function createAnalyticsApp(options:AnalyticsAppOptions){
   if(!isAbsolute(options.controlPath))throw new Error('analytics control path must be absolute');
@@ -97,7 +97,7 @@ export function createAnalyticsApp(options:AnalyticsAppOptions){
     if(kind==='health')return c.json(health());
     if(kind==='collection-config'){const control=admission();return c.json({ok:true,server_gate:{enabled:control.enabled,valid:control.valid},allowlist_count:control.subjects.length,global:options.reader.readGlobalCollectionConfig?.()??{event_upload_enabled:false,daily_upload_hour_cst:23},device_defaults:{event_upload_enabled:false,daily_upload_hour_cst:23},items:control.subjects.map(subject=>{const ctx=options.reader.readAnalyticsDeviceContext(subject);return {device_alias:deviceAlias(ctx.deviceKey),active:ctx.active,event_upload_enabled:ctx.uploadEnabled,daily_upload_hour_cst:ctx.uploadHourCst};})});}
     const readResult=()=>{const result=queryAnalytics(options.store,kind,new URL(c.req.url).searchParams);
-    if(kind==='overview'){const subjects=admission().subjects;result.allowlist_count=subjects.length;const allowKeys=subjects.map(subject=>options.reader.readAnalyticsDeviceContext(subject).deviceKey);
+    if(kind==='overview'){const subjects=admission().subjects;result.allowlist_count=subjects.length;const allowKeys=subjects.map(subject=>options.reader.arkDeviceKey?options.reader.arkDeviceKey(subject):options.reader.readAnalyticsDeviceContext(subject).deviceKey);
       const filter=analyticsQueryFilters(new URL(c.req.url).searchParams);
       const covered=allowKeys.length?Number((options.store.db.prepare(`SELECT count(DISTINCT device_key) n FROM analytics_batch WHERE received_at_ms>=? AND received_at_ms<? AND device_key IN (${allowKeys.map(()=>'?').join(',')})${filter.alias?' AND substr(device_key,1,12)=?':''}`).get(Date.parse(filter.from+'T00:00:00Z')-8*3_600_000,Date.parse(filter.to+'T00:00:00Z')+16*3_600_000,...allowKeys,...(filter.alias?[filter.aliasPrefix!]:[])) as {n:number}).n):0;
       result.receiving_allowlisted_devices=covered;result.receiving_coverage=allowKeys.length?covered/allowKeys.length:null;}
@@ -172,7 +172,7 @@ export function startAnalyticsServer(options:AnalyticsAppOptions,port:3006|3306=
   const writer=options.writer??new AnalyticsWriter(options.store.path);options.writer=writer;
   let server!:ReturnType<typeof serve>;
   try{server=serve({fetch:app.fetch,hostname:'127.0.0.1',port});checkpointer.start();}
-  catch(error){server?.close();void writer.close().catch(()=>{});void checkpointer.stop().catch(()=>{});throw error;}
+  catch(error){server?.close();void writer.close().catch(()=>{});void checkpointer.stop().catch(()=>{});options.reader.close?.();throw error;}
   let stopped:Promise<void>|undefined;
   const signal=()=>{void stop().then(()=>process.exit(0),()=>{console.error('[analytics] SHUTDOWN_STORAGE_UNAVAILABLE');process.exit(1);});};
   function stop(){
@@ -181,7 +181,7 @@ export function startAnalyticsServer(options:AnalyticsAppOptions,port:3006|3306=
       // A close deadline is not proof that a SQLite transaction has stopped.
       if(writer.fatalExit)await writer.fatalExit;
       throw error;
-    }finally{if('closeAllConnections' in server)server.closeAllConnections();await checkpointer.stop();options.store.close();}})();
+    }finally{if('closeAllConnections' in server)server.closeAllConnections();await checkpointer.stop();options.reader.close?.();options.store.close();}})();
     return stopped;
   }
   process.once('SIGTERM',signal);process.once('SIGINT',signal);
@@ -196,5 +196,5 @@ export function startAnalyticsServer(options:AnalyticsAppOptions,port:3006|3306=
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   let options:AnalyticsAppOptions|undefined;
   try{options=analyticsOptionsFromEnv();startAnalyticsServer(options);console.log('[analytics] LISTENING_3006');}
-  catch{options?.store.close();console.error('[analytics] STARTUP_CONFIGURATION_ERROR');process.exitCode=1;}
+  catch{options?.reader.close?.();options?.store.close();console.error('[analytics] STARTUP_CONFIGURATION_ERROR');process.exitCode=1;}
 }

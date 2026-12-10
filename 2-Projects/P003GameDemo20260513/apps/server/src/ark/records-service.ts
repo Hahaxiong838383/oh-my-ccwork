@@ -1,13 +1,13 @@
 import {paidTaskRecords} from '../parent-tasks/device-income.js';
 import {resolve} from 'node:path';
-import {arkStore,arkCeiling} from './service.js';
+import {arkStore,isArkCandidate} from './service.js';
 import {accountStore} from '../account-store.js';
 import {deviceRegistryStore} from '../device-registry-store.js';
 import {RecordsStore} from './records-store.js';
 import {createRecordsDeviceRoutes,createRecordsParentRoutes} from './records-routes.js';
 import {dashboardRecords,emptyCoverage} from './records-contract.js';
 let store:RecordsStore|undefined;
-export const recordsAllowed=(sn:string)=>(process.env.ARK_RECORDS_SN_ALLOW??'').split(',').map(x=>x.trim()).filter(Boolean).includes(sn)&&arkCeiling().includes(sn);
+export const recordsAllowed=(sn:string)=>(process.env.ARK_RECORDS_SN_ALLOW??'').split(',').map(x=>x.trim()).filter(Boolean).includes(sn)&&isArkCandidate(sn);
 export function recordsStore(){
  if(!store){
   const ark=arkStore();
