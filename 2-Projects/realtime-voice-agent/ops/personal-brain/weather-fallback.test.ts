@@ -22,7 +22,21 @@ after(() => rmSync(stage, {recursive: true, force: true}));
 
 const {forecastFallback} = await import(pathToFileURL(join(stage, 'weather-fallback.ts')).href);
 
-const {automaticLookupText, weatherIntent, followupPlace, domesticBulletin} = await import(pathToFileURL(join(stage, 'public-queries.ts')).href);
+const {automaticLookupText, weatherIntent, followupPlace, domesticBulletin, cnMarket} = await import(pathToFileURL(join(stage, 'public-queries.ts')).href);
+test('public capital references resolve only when the whole place is identifiable', () => {
+  for (const [text,place] of [['那湖北省会的天气怎么样','武汉'],['湖北省会的天气呢','武汉'],['河北省的省会天气','石家庄'],['广西壮族自治区首府的天气','南宁']]) {
+    assert.equal(weatherIntent(text)?.request?.place,place,text);
+  }
+  assert.equal(followupPlace('湖北省会'),'武汉');
+  assert.equal(weatherIntent('湖北的省会是啥'),undefined);
+  assert.equal(weatherIntent('写一个湖北省会雨后散步的故事'),undefined);
+  assert.equal(weatherIntent('湖北和湖南省会的天气')?.request,undefined);
+  assert.equal(followupPlace('这个省的省会'),undefined);
+  assert.equal(cnMarket('啊搜搜最新的股市'),'unspecified');
+  assert.equal(cnMarket('最新的A股行情'),'cn');
+  for(const q of ['搜搜美国股市新闻','不要搜股市','半导体股票怎么样','查查昨天的股市'])assert.equal(cnMarket(q),undefined,q);
+});
+
 test('ordinary spoken news keeps date, requested count and subject', () => {
   assert.deepEqual(domesticBulletin('今天国内有什么新闻？'), {query:'央视今天国内新闻',count:2});
   assert.deepEqual(domesticBulletin('今天有什么新闻'), {query:'央视今天国内新闻',count:2});

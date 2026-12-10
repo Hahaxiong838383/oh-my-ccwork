@@ -27,9 +27,18 @@ const weatherLead = ['介绍一下', '描述一下', '去', ...spokenLead, ...we
 const weatherTail = ['再告诉我需不需要带伞','再告诉我要不要带伞','告诉我会不会下雨','告诉我下不下雨',
   '你找不着','你查不到', ...spokenTail, ...weatherWords];
 
+const capitals:Record<string,string>={
+  河北:'石家庄',山西:'太原',辽宁:'沈阳',吉林:'长春',黑龙江:'哈尔滨',江苏:'南京',浙江:'杭州',
+  安徽:'合肥',福建:'福州',江西:'南昌',山东:'济南',河南:'郑州',湖北:'武汉',湖南:'长沙',
+  广东:'广州',海南:'海口',四川:'成都',贵州:'贵阳',云南:'昆明',陕西:'西安',甘肃:'兰州',
+  青海:'西宁',内蒙古:'呼和浩特',广西:'南宁',西藏:'拉萨',宁夏:'银川',新疆:'乌鲁木齐',
+};
+
 function spokenPlace(text: string, lead: string[], tail: string[]): string {
   let rest = compact(text);
   while (rest) {
+    const capital=/^([\p{Script=Han}]{2,3}?)(?:省|壮族自治区|回族自治区|维吾尔自治区|自治区)?(?:的)?(?:省会|首府)(?:城市)?$/u.exec(rest);
+    if (capital && Object.hasOwn(capitals,capital[1])) return capitals[capital[1]];
     if (inspectWeatherPlace(rest).candidates.length) break;
     const end = tail.find(word => rest.endsWith(word));
     if (end) {
@@ -129,7 +138,8 @@ export function domesticBulletin(query: string) {
 }
 
 export function cnMarket(text: string): 'cn'|'unspecified'|undefined {
-  const q = placeWords(text).replace(/^(?:(?:今天|今日|最新|目前|现在|当前|国内的?|中国的?|看看|了解一下|介绍一下))+/u, '');
+  const subject=placeWords(text).replace(/^(?:啊|嗯|呃|你帮我|帮我|请|搜索|搜搜|搜一下|查一下|查查|搜|查)+/u,'');
+  const q=subject.replace(/^(?:(?:今天|今日|最新|目前|现在|当前|国内|中国)(?:的)?|看看|了解一下|介绍一下)+/u,'');
   const m = /^(A股(?:股市|市场|大盘)?|沪深(?:股市|大盘|市场|指数)|上证指数|股市|股票市场|大盘)(?:今天|现在|目前|行情|情况|表现|走势|涨跌|点位|指数|多少点|怎么样|咋样|如何|是多少|多少|的)*$/iu.exec(q);
   if (!m) return;
   return /^(?:A股|沪深|上证)/iu.test(m[1]) || /国内|中国/u.test(text) ? 'cn' : 'unspecified';

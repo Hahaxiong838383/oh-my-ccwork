@@ -4,8 +4,8 @@ type Point = {lat:number; lon:number};
 export type NearbyRequest = {category:string; openNow:boolean; selected:boolean; landmark?:string; photon?:'offered'|'selected'};
 type Source = {title:string; url:string; date:null};
 type Place = Point & {name:string; url:string; kind:string; hours:string};
-const tags:Record<string,string>={'咖啡店':'cafe','咖啡馆':'cafe','药店':'pharmacy','餐厅':'restaurant','餐馆':'restaurant'};
-const category=/(咖啡店|咖啡馆|药店|餐厅|餐馆)/u;
+const tags:Record<string,string>={'咖啡店':'cafe','咖啡馆':'cafe','咖啡厅':'cafe','药店':'pharmacy','餐厅':'restaurant','餐馆':'restaurant'};
+const category=/(咖啡店|咖啡馆|咖啡厅|药店|餐厅|餐馆)/u;
 const publicName=/^[\p{Script=Han}A-Za-z· ]{2,30}(?:站|机场|广场|公园|博物馆|大学|图书馆|体育馆|美术馆)$/u;
 const privateHint=/小区|门牌|我家|住址|单元|住处|公司地址|家庭地址|宿舍|住在|密码|验证码|联系人|身份证|电话号|(?:朋友|同事|家人|客户)(?:在|住|去|到)/u;
 const official='https://nominatim.openstreetmap.org';
@@ -112,7 +112,7 @@ function landmark(text:string):string|undefined {
 }
 function requestFor(text:string,prior?:NearbyRequest):NearbyRequest|undefined {
   if(placeQuestion(text)){
-    const prefix=/^(?:(?:请|帮我|查一下|查找|查询|查|用开放街图|开放街图|用\s*Photon|用备用地图|搜一下|搜索|搜|看|用地图)\s*)*(.{2,40}?)附近/iu.exec(text.trim());
+    const prefix=/^(?:(?:请|你帮我|帮我|找找|找一下|查一下|查找|查询|查|用开放街图|开放街图|用\s*Photon|用备用地图|搜一下|搜索|搜|看|用地图)\s*)*(.{2,40}?)附近/iu.exec(text.trim());
     const namedPhoton=/^(?:(?:请|帮我)\s*)*用\s*photon\s*(?:查|搜|看)/iu.test(text.trim());
     const backup=/^(?:(?:请|帮我)\s*)*用备用地图(?:查|搜|看)/u.test(text.trim());
     return {photon:namedPhoton?'selected':backup?'offered':undefined,category:category.exec(text)![1],openNow:/开门|开着|营业|没打烊|还开/u.test(text),
@@ -126,6 +126,8 @@ function requestFor(text:string,prior?:NearbyRequest):NearbyRequest|undefined {
     if(/^(?:不了|不(?:用|要|同意|换|查)(?:了)?|取消|算了)$/u.test(trimmed))return prior;
     return;
   }
+  if(!prior.selected && prior.landmark && /^(?:好[的啊吧]?|可以|同意|确认)$/u.test(trimmed))
+    return {...prior,selected:true};
   const choice=/^(?:(?:那就|就|请)?用|选)?开放街图(?:来)?(?:查一下|查询|查找|查)?[，,：:\s]*/u.exec(trimmed);
   const rest=choice?trimmed.slice(choice[0].length):trimmed;
   const name=landmark(rest);
@@ -150,7 +152,7 @@ export async function nearby(text:string, signal:AbortSignal, network:boolean, n
   const name=req.landmark,type=req.category;
   const photon=req.photon==='selected' && !location;
   if(!req.selected && !location)
-    return result(name?'要用开放街图查这个地标附近的'+type+'吗？可以说“用开放街图”。':'要用开放街图查附近的'+type+'，可以说“用开放街图，从北京西站出发”。',[],req);
+    return result(name?'要用开放街图查这个地标附近的'+type+'吗？可以说“用开放街图”。':'你附近有哪些车站、公园之类的公共地标？告诉我一个名字，我可以用开放街图查附近的'+type+'。',[],req);
   if(location && (!locationEnabled() || !validPoint(location.lat,location.lon)))return result('当前地图未启用本次定位，可口述公共地标。');
   if(!location && !name)return result('从哪个公共地标出发？直接告诉我名字就行。',[],req);
   try {
