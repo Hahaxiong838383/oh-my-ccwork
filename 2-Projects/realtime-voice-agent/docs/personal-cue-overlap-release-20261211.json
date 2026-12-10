@@ -1,0 +1,446 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T18:57:24+00:00",
+  "deployments": {
+    "personal-worker": {
+      "source_commit": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+      "source_ref": "refs/tags/release/personal-voice/cue-speech-hold-20261211",
+      "sha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+      "image_id": "sha256:67e1810e268170cf35b8c9c188c730da59811853fe2a5044d70496b7e2c5dafc",
+      "previous_image_id": "sha256:c207ed35a13b4d17bce976499c7e8622ae00f480c1c959bb2e0bdb39bb871bf9",
+      "files": {
+        "/usr/local/bin/voice-rust-worker": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4"
+      }
+    }
+  },
+  "comparison": {
+    "before": "2026-12-10T18:53:25+00:00",
+    "components": 13,
+    "changed": [
+      "personal-worker"
+    ],
+    "publicApk": "V1.0.23",
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "release": {
+    "inputs": 111,
+    "rustPassed": 696,
+    "rustFailed": 0,
+    "rustPreviouslyIgnored": 6,
+    "workerBefore": {
+      "privateRooms": 0,
+      "participants": 0,
+      "queued": 0,
+      "running": 0,
+      "sampledMs": 1796928999302,
+      "activeJobs": 0,
+      "registered": true
+    },
+    "registration": {
+      "sampledMs": 1796929014463,
+      "activeJobs": 0,
+      "registered": true
+    },
+    "taggedPlayback": {
+      "mode": "fixed",
+      "workerSha": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+      "tagged": true,
+      "pauseMs": 7591,
+      "resumeMs": 11701,
+      "frameMs": 10,
+      "inFlightMarginMs": 350,
+      "actualBrainUserTurns": 1,
+      "markers": {
+        "before": {
+          "frames": {
+            "first": 143,
+            "secondStart": 95,
+            "secondEnd": 17,
+            "third": 0
+          },
+          "runs": [
+            "first",
+            "secondStart",
+            "secondEnd"
+          ]
+        },
+        "paused": {
+          "frames": {
+            "first": 0,
+            "secondStart": 0,
+            "secondEnd": 0,
+            "third": 0
+          },
+          "runs": []
+        },
+        "resumed": {
+          "frames": {
+            "first": 0,
+            "secondStart": 95,
+            "secondEnd": 95,
+            "third": 143
+          },
+          "runs": [
+            "secondStart",
+            "secondEnd",
+            "third"
+          ]
+        }
+      },
+      "sentenceEnds": [
+        [
+          1,
+          0,
+          6415
+        ],
+        [
+          1,
+          1,
+          13665
+        ],
+        [
+          1,
+          2,
+          15065
+        ]
+      ],
+      "playbackStatuses": [
+        "unavailable",
+        "paused",
+        "paused",
+        "unavailable",
+        "resumed",
+        "resumed",
+        "unavailable",
+        "unavailable"
+      ]
+    },
+    "crossRoom": {
+      "workerSha": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+      "roomsDistinct": true,
+      "workerIdentitiesDistinct": true,
+      "businessTurns": 1,
+      "roomA": {
+        "pause": 7600,
+        "resumes": 0,
+        "response": [
+          "unavailable",
+          "paused",
+          "paused",
+          "unavailable"
+        ]
+      },
+      "roomB": {
+        "msSinceStaleResume": 4214,
+        "frames": 578,
+        "toneFrames": 0,
+        "captions": 0,
+        "completions": 0,
+        "responses": [
+          {
+            "requestIdPrefix": "7",
+            "state": "unavailable"
+          }
+        ]
+      }
+    }
+  },
+  "publicRtc": {
+    "method": "公网临时房，签名 APK 页面、合成普通话麦克风、线上火山 ASR 和讯飞 TTS。听到第一次衔接音后，直接说“现在几点”，全程未点打断。自然云端回包时间有波动。手机外放另验。",
+    "tests": {
+      "beforeV29Sample1": {
+        "oldTurn": 3,
+        "cue": "我来查一下。",
+        "cueSeenMs": 8760,
+        "firstCueAudioMs": 8933,
+        "clockMicMs": 8971,
+        "clockMicEndMs": 10000,
+        "clockRecognizedMs": 10690,
+        "clockCaptionMs": 11038,
+        "clockAudioAfterCaption": 119,
+        "clockSources": 0,
+        "oldFormalBeforeInterrupt": 0,
+        "oldFormalBeforeNewCaption": [
+          10191,
+          10738
+        ],
+        "oldFormalAfterNewCaption": [],
+        "oldCaptionAfterClockRecognized": false,
+        "oldCaptionAfterNewAnswer": false,
+        "cancelledTurns": [
+          3
+        ]
+      },
+      "beforeV29Sample2": {
+        "oldTurn": 3,
+        "cue": "让我查一查。",
+        "cueSeenMs": 8792,
+        "firstCueAudioMs": 8958,
+        "clockMicMs": 8977,
+        "clockMicEndMs": 9994,
+        "clockRecognizedMs": 10692,
+        "clockCaptionMs": 11033,
+        "clockAudioAfterCaption": 119,
+        "clockSources": 0,
+        "oldFormalBeforeInterrupt": 0,
+        "oldFormalBeforeNewCaption": [],
+        "oldFormalAfterNewCaption": [],
+        "oldCaptionAfterClockRecognized": false,
+        "oldCaptionAfterNewAnswer": false,
+        "cancelledTurns": [
+          2,
+          3
+        ]
+      },
+      "afterV23": {
+        "oldReplyWhileSwitching": false,
+        "oldTurn": 3,
+        "cue": "我来查一下。",
+        "cueSeenMs": 8835,
+        "firstCueAudioMs": 8996,
+        "clockMicMs": 9000,
+        "clockMicEndMs": 10008,
+        "clockRecognizedMs": 10829,
+        "clockCaptionMs": 11129,
+        "clockAudioAfterCaption": 119,
+        "clockSources": 0,
+        "oldFormalBeforeInterrupt": 0,
+        "oldFormalBeforeNewCaption": [],
+        "oldFormalAfterNewCaption": [],
+        "oldCaptionAfterClockRecognized": false,
+        "oldCaptionAfterNewAnswer": false,
+        "cancelledTurns": [
+          2,
+          3
+        ]
+      },
+      "afterV29": {
+        "oldReplyWhileSwitching": false,
+        "oldTurn": 3,
+        "cue": "我看下资料。",
+        "cueSeenMs": 8804,
+        "firstCueAudioMs": 8968,
+        "clockMicMs": 9003,
+        "clockMicEndMs": 10014,
+        "clockRecognizedMs": 10529,
+        "clockCaptionMs": 11181,
+        "clockAudioAfterCaption": 115,
+        "clockSources": 0,
+        "oldFormalBeforeInterrupt": 0,
+        "oldFormalBeforeNewCaption": [],
+        "oldFormalAfterNewCaption": [],
+        "oldCaptionAfterClockRecognized": false,
+        "oldCaptionAfterNewAnswer": false,
+        "cancelledTurns": [
+          2,
+          3
+        ]
+      }
+    },
+    "officialToolWindows": [
+      {
+        "label": "guide via query",
+        "startUtc": "2026-12-10T18:58:33.715Z",
+        "endUtc": "2026-12-10T18:58:35.281Z",
+        "counts": {
+          "deepseek_search_evidence": 1
+        }
+      },
+      {
+        "label": "guide via URL",
+        "startUtc": "2026-12-10T18:58:35.281Z",
+        "endUtc": "2026-12-10T18:58:36.281Z",
+        "counts": {
+          "deepseek_fetch_content": 1
+        }
+      }
+    ]
+  },
+  "controlledRtc": {
+    "input": "同段合成语音、模拟上游返回，首条转写比第一版时间夹具晚。400 Hz 标记衔接，800 Hz 标记天气，1000 Hz 标记新报时。",
+    "cases": {
+      "voice-short-wave-delay": {
+        "workerSha256": "e7e0f39097cf71d34f96dd0fa83da0b5f57919e9c55ef50cd5915f15c333cdc3",
+        "audibleWindows": {
+          "400": 78,
+          "800": 28,
+          "1000": 79
+        },
+        "asrFinals": [
+          "查一下北京明天天气",
+          "现在几点"
+        ],
+        "weatherCaptionDisplayed": true,
+        "clockCaptionDisplayed": true
+      },
+      "voice-short-wave-final": {
+        "workerSha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "audibleWindows": {
+          "400": 42,
+          "800": 0,
+          "1000": 75
+        },
+        "asrFinals": [
+          "查一下北京明天天气",
+          "现在几点"
+        ],
+        "weatherCaptionDisplayed": false,
+        "clockCaptionDisplayed": true
+      },
+      "voice-short-wave-v23-final": {
+        "workerSha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "audibleWindows": {
+          "400": 44,
+          "800": 0,
+          "1000": 79
+        },
+        "asrFinals": [
+          "查一下北京明天天气",
+          "现在几点"
+        ],
+        "weatherCaptionDisplayed": false,
+        "clockCaptionDisplayed": true
+      },
+      "voiceless-wave-exact": {
+        "workerSha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "audibleWindows": {
+          "400": 65,
+          "800": 56,
+          "1000": 0
+        },
+        "asrFinals": [
+          "查一下北京明天天气"
+        ],
+        "weatherCaptionDisplayed": true,
+        "clockCaptionDisplayed": false
+      },
+      "positive-wave-exact": {
+        "workerSha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "audibleWindows": {
+          "400": 73,
+          "800": 94,
+          "1000": 0
+        },
+        "asrFinals": [
+          "查一下北京明天天气"
+        ],
+        "weatherCaptionDisplayed": true,
+        "clockCaptionDisplayed": false
+      },
+      "guardtap-exact": {
+        "workerSha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "audibleWindows": {
+          "400": 73,
+          "800": 103,
+          "1000": 0
+        },
+        "asrFinals": [
+          "查一下北京明天天气"
+        ],
+        "weatherCaptionDisplayed": true,
+        "clockCaptionDisplayed": false
+      },
+      "plain-final": {
+        "workerSha256": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "audibleWindows": {
+          "400": 73,
+          "800": 105,
+          "1000": 0
+        },
+        "asrFinals": [
+          "你觉得秋天的落叶是什么样子"
+        ],
+        "weatherCaptionDisplayed": false,
+        "clockCaptionDisplayed": false
+      }
+    },
+    "independentPeakFrequencyCheck": "原始 WAV 按 25 毫秒窗口复算。旧版在改问后约 1.08 秒仍有天气音，直接录得 19 个旧音窗口。修复前后独立证据存于数据盘。"
+  },
+  "nightMode": {
+    "device": "签名页面 Chromium，经 WebRTC 播放，用独立 PulseAudio 输出监视器录音。合成供应商端回放和模拟拔耳机。",
+    "reference": "窗边有一盆绿色的植物。",
+    "fixedPcm": "flat 的标准与夜间输入 PCM 相同；cloud-shaped 的供应商振幅按先前真实云 PCM 测量标定。",
+    "results": [
+      {
+        "version": 23,
+        "condition": "cloud-shaped",
+        "postAttenuationDB": 11.336,
+        "preAttenuationDB": 3.053,
+        "restoredVsStandardDB": 0.138
+      },
+      {
+        "version": 23,
+        "condition": "flat",
+        "postAttenuationDB": 8.306,
+        "preAttenuationDB": 0.099,
+        "restoredVsStandardDB": 0.119
+      },
+      {
+        "version": 29,
+        "condition": "cloud-shaped",
+        "postAttenuationDB": 11.35,
+        "preAttenuationDB": 3.004,
+        "restoredVsStandardDB": 0.119
+      },
+      {
+        "version": 29,
+        "condition": "flat",
+        "postAttenuationDB": 8.402,
+        "preAttenuationDB": -0.179,
+        "restoredVsStandardDB": 0.002
+      }
+    ],
+    "speakerOnPhysicalS24Measured": false
+  },
+  "nativeLinks": {
+    "version": "V1.0.29",
+    "apkSha256": "3977d4f305869fa6eb8e3f8b8ca33d2c3872e12fa7bc0c1ae0ed52cca313a029",
+    "api": 35,
+    "chrome": "124.0.6367.219",
+    "route": "真实签名安装、真实公网 RTC 文字问答、系统触摸、原生 ACTION_VIEW、预装 Chrome 和实际原文 DOM",
+    "news": {
+      "card": "习近平致信祝贺深圳至中山跨江通道建成开通",
+      "url": "https://www.gov.cn/yaowen/liebiao/202406/content_6960221.htm",
+      "eventDate": "2024-06-30",
+      "published": "2024-06-30 12:57",
+      "publisher": "新华社",
+      "bodyRead": true
+    },
+    "emptyAfterNews": {
+      "sameRtcSession": true,
+      "answer": "23+19 等于42。",
+      "oldUrlCards": 0
+    },
+    "fetchFailure": {
+      "message": "这次没能核实网页内容，可以稍后再试。",
+      "clickableCards": 0,
+      "sourceSite": "www.python.org"
+    },
+    "dictionary": {
+      "cards": [
+        "汉典 · 词条「银行」（已核实：「银行」中的「行」读音 háng）",
+        "汉典 · 词条「行走」（已核实：「行走」中的「行」读音 xíng）"
+      ],
+      "opened": "https://zdic.net/hans/行走",
+      "browserPronunciation": "xíng zǒu"
+    },
+    "sessionClosed": true,
+    "credentialRevoked": true,
+    "limits": [
+      "Android 15 API35 模拟器，S24 实机仍未验证",
+      "输入为正常安卓输入法提交的合成中文，使用正式 APP 仅用文字开始对话",
+      "新闻为当前可访问的既有报道，未覆盖新发布新闻、冲突报道和周末行情",
+      "首个字典词条未打开，实点第二个词条；初次按无障碍层报告的首词条中心落在滚动裁切区外",
+      "Python.org 未能核实属于应用返回，未测定具体网络或供应商失败环节"
+    ]
+  },
+  "pairedS24": {
+    "at": "2026-12-11T02:58:55+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "since0120": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  },
+  "archive": "checkpoint-cue-overlap-c1036d60"
+}
