@@ -1,0 +1,102 @@
+{
+  "scope": "personal-voice",
+  "sourceCommit": "5fd41e930dcb9366ff42febaeb97a62ed241b5f4",
+  "candidate": {
+    "versionName": "V1.0.25",
+    "versionCode": 1000025,
+    "apkSha256": "94140bafc9e1e726cb16fe51b56e3ea6315b1c581114bdc9cd24fb19c2f046e1",
+    "signerCertSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f"
+  },
+  "ota": {
+    "version": "V1.0.23",
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "case": "15",
+  "method": "Signed APK assets in Chromium, isolated LiveKit/Brain/Worker, real RTP send counters and playback element PCM samples, repeatable synthetic speech, real cloud ASR/TTS, public weather source. Android permission result supplied by bridge fixture.",
+  "publishedObservation": {
+    "beforeMutedPackets": 115,
+    "afterMutedPackets": 175,
+    "delta": 60,
+    "mutedInput": "synthetic clock question; test reached the Shanghai text answer",
+    "limits": "Packet count alone cannot establish whether speech was transmitted."
+  },
+  "candidateObservation": {
+    "activeRtpPackets": 115,
+    "mutedWindowMs": 2274,
+    "mutedRtpPackets": 0,
+    "mutedPlaybackPeaks": 0,
+    "mutedClockRecognized": false,
+    "finalVoiceWithAudio": true,
+    "tickets": 1
+  },
+  "deniedPermission": {
+    "freshPage": true,
+    "voiceAttemptTickets": 0,
+    "textStartTickets": 1,
+    "totalPermissionPrompts": 1,
+    "getUserMediaCalls": 0,
+    "clockAnswer": true
+  },
+  "checks": {
+    "packagePassed": 88,
+    "sourceAndSignerVerified": true,
+    "browserHandsetChecks": [
+      "PASS night confirmations: duplicate note receipt plays once, failures and pending choices stay quiet, completed choice plays once",
+      "PASS offline WebView: local clock, zero microphone and ticket requests, late old transcript ignored after disconnect, explicit new session sends only the new text",
+      "PASS fast redial retries ordinary tickets only; no takeover claim",
+      "PASS Android WebView assets: cancelled move sends zero claims, explicit move polls one claim, text standby never opens microphone",
+      "PASS browser fixture interaction checks for 06/13/14/15/16/23/24/26/27/33/34; native playback and notifications require S24"
+    ],
+    "playback": [
+      "PASS early subscription, identity gate/revocation, PCM playback, stable element, reconnect recovery, gesture retry, worker-timed captions/semantics, interrupt cleanup, new-call reset, teardown"
+    ]
+  },
+  "s24": "Pending an actual handset sample. Public OTA remains V1.0.23. Physical hearing and TalkBack are outstanding.",
+  "artifacts": {
+    "directory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-microphone-uplink",
+    "hashes": {
+      "barge-clock.wav": "811ce7a4de648808237117ac19f6237870e9d760154a0a7f40e9c1226afe422b",
+      "handset.log": "6ec304b34e7e72e5551f53aa9f50afa20222390d657e0293e08baa60b22e2572",
+      "package.log": "000ca51019892f1bbd9b3d803e008ae484ecc601b7456c5ad225e0436455ce72",
+      "playback.log": "365e1a98e47548fa464de36ec39024b8cef5f944068ee796e2cc6150addfaad6",
+      "signed.log": "48a0dd5c03d0d81a2d328ca7394080ec9053e3bfa03828d47e7f3298835f5e14",
+      "v23b.log": "1f586bab1f2428f2303b24c87fd21f058464c9a7b763a27ca5f97c2526658929",
+      "weather-beijing.wav": "b1e056c31d5229286f2bbccd0205f656e964ea516db603bde7170fedadac258f",
+      "weather-follow.wav": "c021af48e91c3ac895cd7f63e15f73f9420b1699a4ab2d39e6e110ea70401189",
+      "xiaoke-night-host-V1.0.25.apk": "94140bafc9e1e726cb16fe51b56e3ea6315b1c581114bdc9cd24fb19c2f046e1",
+      "android14-font200-ime.png": "b71d39cec197da45612ffd43c096c43a7fe5f0ecc96377516712f5b3b390cb5b"
+    }
+  },
+  "emulator": {
+    "os": "Android 14 API 34 emulator, signed V1.0.25, system fontScale=2.0",
+    "permissionResult": "User pressed the system denial button and RECORD_AUDIO remained denied after starting the text session.",
+    "keyboard": "Real LatinIME",
+    "input": "qa15android",
+    "controls": {
+      "text-input": {
+        "bounds": "[204,644][516,758]",
+        "enabled": "true",
+        "focused": "true"
+      },
+      "btn-text-send": {
+        "bounds": "[526,656][684,746]",
+        "enabled": "false",
+        "focused": "false"
+      },
+      "btn-mute": {
+        "bounds": "[338,774][438,874]",
+        "enabled": "true",
+        "focused": "false"
+      },
+      "btn-call": {
+        "bounds": "[494,774][594,874]",
+        "enabled": "true",
+        "focused": "false"
+      }
+    },
+    "cancelReturnedToIdle": true,
+    "screenReader": "Accessibility tree examined. Google TalkBack not installed in this AOSP image.",
+    "screen": "android14-font200-ime.png",
+    "room": "Offline synthetic pairing; sending a text from the connected RTC room was tested separately."
+  }
+}
