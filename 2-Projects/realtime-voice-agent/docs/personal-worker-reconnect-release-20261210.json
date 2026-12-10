@@ -1,0 +1,94 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T12:23:06+00:00",
+  "deployments": {
+    "personal-worker": {
+      "source_commit": "a2b26dbc60d0df252bb08b66ea7cc6fa0a31bb82",
+      "source_ref": "refs/tags/release/personal-voice/worker-receipt-20261210",
+      "sha256": "a82f4739e06be182ebae2fd7e5b19df70f0765050c8de3e10b1e764a58d5a2f3",
+      "files": {
+        "/usr/local/bin/voice-rust-worker": "a82f4739e06be182ebae2fd7e5b19df70f0765050c8de3e10b1e764a58d5a2f3"
+      },
+      "image_id": "sha256:198df7f2e7010881271e9234a683feaf3a57e803e243f6490e848939edd8951e",
+      "previous_image": "sha256:9c73b5025241eaa1585e34bc72e987e1fb7f1d5f71c987cd10b7bb4a28e679d7"
+    }
+  },
+  "acceptance": {
+    "observedBefore": {
+      "clientReconnects": 1,
+      "submissions": 2,
+      "incomingReceipts": 1,
+      "suppressedByHarness": 1,
+      "deliveredToApp": 0
+    },
+    "observedAfter": {
+      "clientReconnects": 1,
+      "submissions": 2,
+      "incomingReceipts": 2,
+      "suppressedByHarness": 1,
+      "deliveredToApp": 1,
+      "listsCreated": 1,
+      "differentBodyReceivedOldReceipt": false,
+      "differentBodyCreatedList": false
+    },
+    "privateRustTests": {
+      "passed": 40,
+      "ignored": 4
+    },
+    "publicBeforeAndAfter": {
+      "client": "signed V1.0.22 pages in Chromium, Android bridge supplied by harness",
+      "result": "live conversion failed to replay before switch and recovered afterward; date ASR, correct caption and returned PCM verified both times",
+      "qaCredentialsRevoked": 2
+    },
+    "beforeSwitch": {
+      "privateRooms": 0,
+      "participants": 0,
+      "jobs": 0
+    },
+    "runtimeRegistration": {
+      "registered": true,
+      "latestWorkerSampleAt": 1796905340732,
+      "instanceStarted": "2026-12-10T12:22:15.27199095Z"
+    },
+    "sampledComponentCount": 13,
+    "changedComponents": [
+      "personal-worker"
+    ],
+    "appVersion": 1000022,
+    "phoneWindow": {
+      "asOf": "2026-12-10T12:24:22+00:00",
+      "cutover": "2026-12-10T12:06:10+00:00",
+      "paired": 1,
+      "snapshotVersions": [
+        {
+          "version": 1000021,
+          "count": 1,
+          "lastSeen": "2026-12-10T11:58:10+00:00"
+        }
+      ],
+      "v21PreviousSevenDays": {
+        "events": 187,
+        "byKind": {
+          "call_end": 7,
+          "call_start": 7,
+          "connected": 7,
+          "mic_on": 7,
+          "rx_audio": 7,
+          "rx_caption": 110,
+          "spoken_interrupt": 10,
+          "tx_caption": 32
+        },
+        "latestOccurrence": "2026-12-10T11:58:10+00:00",
+        "latestReceipt": "2026-12-10T11:58:12+00:00"
+      },
+      "v22SinceRelease": {
+        "events": 0,
+        "byKind": {},
+        "latestOccurrence": null,
+        "latestReceipt": null
+      }
+    },
+    "scopeLimit": "Signal transport restored in the same room with the same participant. Physical phone, OS interruption and full session replacement are unverified."
+  },
+  "evidence_index": "artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-reconnect-receipt/index.json"
+}
