@@ -7,7 +7,7 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 
 ## PRnas 归档与容量接续
 
-处理Ark检查点、NAS归档、Analytics容量/维护或与小程序并行集成时，读[检查点与容量验证](references/prnas-checkpoint-capacity.md)。阶段回执、固定候选与真实部署分别核验。
+处理 R1 领奖流水的单机验证与 OTA 放量、Ark 单写者检查点、NAS 归档、Analytics 容量/维护或与小程序并行集成时，读[检查点与容量验证](references/prnas-checkpoint-capacity.md)。发版前必核 `4.5 GiB` 磁盘停写地板、双 Node 运行时（`p003-voice` v22 vs `p003-analytics` `.runtime/node-v24.19.0`）、白名单叠加干跑及「先 `p003-analytics` 后 `p003-voice`」重启顺序；阶段回执、固定候选与真实部署分别核验。
 
 ## 限时搜索灰度后台与验收
 
