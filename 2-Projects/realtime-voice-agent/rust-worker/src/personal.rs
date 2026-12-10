@@ -212,8 +212,15 @@ enum Action {
     DocumentCommit,
     DocumentClear,
     ImageChunk {attachment_id:String,mime:String,index:usize,total:usize,chunk:String},
-    Text { text: String, store: bool,attachment:Option<Value>,attachment_ref:Option<Value> },
+    Text { text: String, store: bool,attachment:Option<Value>,attachment_ref:Option<Value>,map_point:Option<Value> },
     Cancel,
+}
+
+fn valid_map_point(v:&Value)->bool {
+    v.as_object().is_some_and(|o|o.len()==3) &&
+        v["lat"].as_f64().is_some_and(|n|(-85.0..=85.0).contains(&n)) &&
+        v["lon"].as_f64().is_some_and(|n|(-180.0..=180.0).contains(&n)) &&
+        matches!(v["category"].as_str(),Some("咖啡店"|"药店"|"餐厅"))
 }
 
 pub(crate) fn brain_route(config: &LlmConfig) -> bool {
@@ -303,6 +310,7 @@ async fn serve(
     let mut upload=crate::personal_pdf::PdfUpload::default();
     let mut images=crate::personal_image::ImageUpload::default();
     let mut vision_enabled=false;
+    let mut device_location=false;
     let mut selected_pdf:Option<String>=None;
     loop {
         tokio::select! {
@@ -321,8 +329,8 @@ async fn serve(
                             if last_hello.is_some_and(|t| t.elapsed() < Duration::from_millis(450)) { continue; }
                             last_hello = Some(Instant::now());
                             let voice = lp.identity().as_str() != RELAY && audio_configured();
-                            vision_enabled=crate::personal_image::enabled(&client,&config).await;
-                            let _ = send(&lp, &device, json!({"type":"ready","id":id,"voice":voice,"vision_enabled":vision_enabled})).await;
+                            (vision_enabled,device_location)=crate::personal_image::capabilities(&client,&config).await;
+                            let _ = send(&lp, &device, json!({"type":"ready","id":id,"voice":voice,"vision_enabled":vision_enabled,"device_location":device_location})).await;
                         }
                         Action::DocumentChunk {index,total,chunk} => {
                             if !upload.append(&id,index,total,chunk) {
@@ -350,7 +358,7 @@ async fn serve(
                                 images.append(&id,p.sid().as_str(),&attachment_id,&mime,index,total,chunk);
                             }
                         }
-                        Action::Text { text, store,attachment,attachment_ref } => {
+                        Action::Text { text, store,attachment,attachment_ref,map_point } => {
                             let text = text.trim();
                             if text.is_empty() || text.len() > MAX_TEXT || seen.contains(&id) { continue; }
                             if seen.len() == MAX_TURNS || current.is_some()
@@ -367,7 +375,19 @@ async fn serve(
                             user_msg = json!({"role":"user", "content":text});
                             let mut messages = history.clone();
                             messages.push(user_msg.clone());
-                            let task = if attachment.is_some() || attachment_ref.is_some(){
+                            let task = if let Some(point)=map_point {
+                                let cfg=config.clone();let http=client.clone();let enabled=device_location;
+                                tokio::spawn(async move{
+                                    let missing=||TextAnswer{text:"本通未取得一次定位的地图结果，可口述公共地标。".into(),metadata:None,keep_history:false};
+                                    if !enabled || !brain_route(&cfg) || !is_room(&cfg.room) || !valid_map_point(&point) {return Ok(missing());}
+                                    let response=http.post(format!("{}/places",cfg.base_url.trim_end_matches('/')))
+                                        .bearer_auth(&cfg.api_key).header("x-personal-session",&cfg.room).json(&point)
+                                        .timeout(Duration::from_secs(14)).send().await?;
+                                    if !response.status().is_success(){return Ok(missing());}
+                                    let reply:Value=response.json().await?;
+                                    Ok(TextAnswer{text:reply["text"].as_str().unwrap_or("地图未返回结果。").to_owned(),metadata:Metadata::from_final(&reply),keep_history:false})
+                                })
+                            }else if attachment.is_some() || attachment_ref.is_some(){
                                 let image=images.take(&id,p.sid().as_str(),attachment,attachment_ref);
                                 let cfg=config.clone();let http=client.clone();let prompt=text.to_string();
                                 tokio::spawn(async move{

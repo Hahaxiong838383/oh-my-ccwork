@@ -125,3 +125,11 @@ Brain 使用 HomeHub 自己的语音范围凭据。在私人部署配置中使�
 ## 单轮截图
 
 私人 Brain 支持单独配置 DashScope 兼容接口。设置 `BRAIN_PERSONAL_VISION_MODEL` 为主人选定的视觉模型，用 `BRAIN_PERSONAL_VISION_KEY_FILE` 挂载个人凭据。配置为空或本通禁止外部查询时，Brain 拒绝上传。Worker 仅把主动选择、预览并发送的单图交给该工具，成功后按本轮文字回执显示，不把图像或识图回答加入后续聊天历史。[图像理解接口](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions)
+
+## 附近地点
+
+说“用开放街图查北京西站附近的咖啡店”，私人 Brain 按公开地标查国内地点。来源卡可点开地图原记录。距离按直线估算，营业按返回的常规营业时间和北京时间推算，遇到节假日等复杂规则或缺资料时回报未知。
+
+公共 Nominatim 仅用于主动发起的单次地标搜索，查询共用限频队列，间隔至少 1.1 秒，公开地标结果在内存缓存 15 分钟。仅接受公共地标，手机坐标不会发给公共端点。公开地图数据归属 © OpenStreetMap contributors。[Nominatim 使用政策](https://operations.osmfoundation.org/policies/nominatim/) · [搜索接口](https://nominatim.org/release-docs/latest/api/Search/)
+
+主人选定自己管理的 Nominatim 实例后可设置 `BRAIN_PLACES_PROVIDER=nominatim`、`BRAIN_PLACES_NOMINATIM` 为该实例的 HTTPS 根地址、`BRAIN_PLACES_ALLOW_LOCATION=1`。接通后点“仅这次用大致位置查询”才会申请系统的大致定位权限。定位未获准时仍可口述公共地标。坐标经独立请求处理，跳过记忆和对话存储；手机断线后丢弃本次位置。

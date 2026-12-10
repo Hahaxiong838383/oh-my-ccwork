@@ -294,6 +294,16 @@ public final class NightBridge {
     }
 
     @JavascriptInterface
+    public void approxLocation(final String id) {
+        if (host.pageTrusted() && isValidRequestId(id)) main.post(() -> host.requestApproxLocation(id));
+    }
+
+    void deliverApproxLocation(String id, JSONObject point) {
+        if (isValidRequestId(id) && host.pageTrusted())
+            evalVoice("onApproxLocation", quote(id) + "," + (point == null ? "null" : point.toString()));
+    }
+
+    @JavascriptInterface
     public void calendarPermission(final String requestId) {
         if (!host.pageTrusted()) return;
         if (!isValidRequestId(requestId)) return;

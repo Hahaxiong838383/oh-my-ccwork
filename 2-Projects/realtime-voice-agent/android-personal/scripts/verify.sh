@@ -76,6 +76,7 @@ PERMS="$(printf '%s\n' "$BADGING" | grep "^uses-permission:" | sed "s/uses-permi
 EXPECT_PERMS="$(printf '%s\n' \
   android.permission.INTERNET \
   android.permission.POST_NOTIFICATIONS \
+  android.permission.ACCESS_COARSE_LOCATION \
   android.permission.ACCESS_NETWORK_STATE \
   android.permission.RECEIVE_BOOT_COMPLETED \
   android.permission.REQUEST_INSTALL_PACKAGES \

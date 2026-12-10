@@ -377,6 +377,12 @@
     });
     panel.addEventListener('click', ev => ev.stopPropagation());
 
+    get('map-once')?.addEventListener('click', async e=>{
+      const button=e.currentTarget;
+      button.disabled=true;
+      try{get('map-status').textContent=await global.Voice.findNearby(get('map-category').value);}
+      finally{button.disabled=false;}
+    });
     get('watch-private-release')?.addEventListener('change', e => global.NightHost?.watchPrivateRelease?.(e.target.checked));
     get('opt-barge-tap')?.addEventListener('change', e => global.Voice?.setBargeMode?.(e.target.checked ? 'tap' : 'natural'));
     get('opt-night-whisper')?.addEventListener('change', e => global.Voice?.setNightMode?.(e.target.checked));

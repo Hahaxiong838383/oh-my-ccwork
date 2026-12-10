@@ -64,9 +64,9 @@ impl ImageUpload {
         Some(json!({"mime":mime,"data_base64":data}))
     }
 }
-pub async fn enabled(client: &reqwest::Client, cfg: &LlmConfig) -> bool {
+pub async fn capabilities(client: &reqwest::Client, cfg: &LlmConfig) -> (bool,bool) {
     if !personal::brain_route(cfg) || !personal::is_room(&cfg.room) {
-        return false;
+        return (false,false);
     }
     let request = client
         .get(format!("{}/vision", cfg.base_url.trim_end_matches('/')))
@@ -74,16 +74,16 @@ pub async fn enabled(client: &reqwest::Client, cfg: &LlmConfig) -> bool {
         .header("x-personal-session", &cfg.room)
         .timeout(Duration::from_millis(900));
     let Ok(response) = request.send().await else {
-        return false;
+        return (false,false);
     };
     if !response.status().is_success() {
-        return false;
+        return (false,false);
     }
     response
         .json::<Value>()
         .await
         .ok()
-        .is_some_and(|r| r["enabled"] == true)
+        .map_or((false,false),|r| (r["enabled"] == true,r["device_location"] == true))
 }
 pub async fn inspect(
     client: &reqwest::Client,

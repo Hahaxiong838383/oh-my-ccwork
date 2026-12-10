@@ -545,7 +545,7 @@
         s.ready = true;
       }
       if (!s.textPeer || fromWorker) s.textPeer = p;
-      if (s.textPeer?.sid === p.sid) show({ visionEnabled: f.vision_enabled === true });
+      if (s.textPeer?.sid === p.sid) { s.deviceLocation=f.device_location===true;show({ visionEnabled: f.vision_enabled === true }); }
       if (typeof f.hotword_version === 'string' || typeof f.hotword_version === 'number') {
         s.hotwordVersion = String(f.hotword_version);
       }
@@ -880,12 +880,19 @@
       room.on(E.TranscriptionReceived,(items,p)=>transcript(s,items,p));
       room.on(E.ParticipantConnected,()=>syncPeers(s));
       room.on(E.ParticipantDisconnected,p=>{s.hellos.delete(p.sid);syncPeers(s);});
-      room.on(E.Reconnecting,()=>{s.reconnecting=true;refresh(s);});
+      room.on(E.Reconnecting,()=>{
+        s.reconnecting=true;
+        if(s.textPending?.privatePoint){
+          clearTimeout(s.textPending.timer);markCompletedRequest(s,s.textPending.id);s.textPending=null;
+          show({textPending:false,status:'通话重连，本次位置已丢弃。'});
+        }
+        refresh(s);
+      });
       room.on(E.Reconnected,()=>{
         s.reconnecting=false;
         syncPeers(s);
         // Scenario 16: resend in-flight text/write request with the EXACT SAME client_request_id.
-        if (s.textPending && !s.textPending.cancelling && !s.completedRequestIds.has(s.textPending.id)) {
+        if (s.textPending?.frame && !s.textPending.cancelling && !s.completedRequestIds.has(s.textPending.id)) {
           const targetPeer = s.textPeer || s.peer;
           if (targetPeer) {
             s.textPending.peer = targetPeer;
@@ -977,7 +984,7 @@
   async function interrupt(reason = 'user_barge'){
     const s=session;
     if(!s || s.reconnecting) return;
-    if (s.textPending && !s.textPending.cancelling) {
+    if (s.textPending?.frame && !s.textPending.cancelling) {
       await cancelText();
     }
     if(!s.peer || s.cancel) return;
@@ -1053,7 +1060,7 @@
       show({ actionFeedback: { ok: false, text: '未配置视觉能力，已拦截图片上传（发送附件数为 0）' } });
       if (!text) return false;
     }
-    const extraAttachment = typeof window.NightDocuments?.consumePendingAttachment === 'function'
+    const extraAttachment = !opts.mapPoint && typeof window.NightDocuments?.consumePendingAttachment === 'function'
       ? window.NightDocuments.consumePendingAttachment() : null;
     if (!text && !attachImg && !extraAttachment) return false;
     if (encode.encode(text).length > 4096) {
@@ -1072,11 +1079,12 @@
       store,
       reply_audio: false
     };
+    if(opts.mapPoint)frame.map_point=opts.mapPoint;
     if (extraAttachment && typeof extraAttachment === 'object') {
       frame.document_attachment = extraAttachment;
     }
     const pending = s.textPending = {
-      id: reqId, peer, text: frame.text, frame, cancelling: false,
+      id: reqId, peer, text: frame.text, frame:opts.mapPoint?null:frame, privatePoint:!!opts.mapPoint, cancelling: false,
       timer: setTimeout(() => {
         if (!valid(s) || s.textPending !== pending) return;
         send(s, peer, 'personal.v1.input', { type: 'cancel', id: reqId, recipient: peer.identity }).catch(() => {});
@@ -1471,6 +1479,19 @@
     onPermission:settleNative,
     onCalendarPermission:settleNative,
     onImagePicked:settleNative,
+    onApproxLocation:settleNative,
+    async findNearby(category) {
+      const s=session;
+      if(!s||!s.deviceLocation)return '本通未启用私人定位地图，可口述公共地标。';
+      if(s.textPending||s.pendingImage||!['咖啡店','药店','餐厅'].includes(category))return '请先完成当前操作。';
+      try{
+        const point=await nativeRequest(s,'approxLocation');
+        if(!valid(s)||s.reconnecting||!s.deviceLocation||s.textPending)return '通话已变更，本次位置已丢弃。';
+        if(!point||!Number.isFinite(point.lat)||!Number.isFinite(point.lon))return '未取得大致位置，可口述公共地标。';
+        const ok=await sendText('附近还开门的'+category,{mapPoint:{lat:point.lat,lon:point.lon,category},store:false});
+        return ok?'已提交本轮地图查询。':'未提交本轮位置。';
+      }catch{return '未取得大致位置，可口述公共地标。';}
+    },
     onNativeAudioEvent,
     onReminderUpdate(){ window.dispatchEvent(new Event('night-reminders-change')); },
     onAccentPick(hex){

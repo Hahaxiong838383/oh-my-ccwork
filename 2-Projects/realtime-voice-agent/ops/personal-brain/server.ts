@@ -1,3 +1,4 @@
+import {nearby,locationEnabled,validPoint} from './personal-places.js';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -568,6 +569,8 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   };
   if(/(?:(?:这一轮|现在|当前|我(?:的|现在的|眼前的)|这张)(?:屏幕上?|截图|图片里?)|这张图|^屏幕上).{0,22}(?:显示|开关|按钮|错误码|字符|写的|什么字|哪边|什么位置|有什么)/u.test(raw))
     return direct('这轮没有收到截图。可以点选单张图片，预览后把问题和图片一起发送。','vision');
+  const place=await nearby(raw,signal,admin.tools().search && !tempSessions.isExternalSearchBlocked(room) && !noWeb.test(raw),currentNow);
+  if(place)return {...await direct(place.text,'search',place.sources),skipPersist:true};
   const reportReply=reports.answer(raw,priorReports);
   if(reportReply) return direct(reportReply.text,'search',reportReply.sources);
   const bg=backgroundAction(raw);
@@ -820,10 +823,20 @@ app.use('/v1/*', async (c, next) => {
   }
   await next();
 });
+app.post('/v1/places',bodyLimit({maxSize:1024}),async c=>{
+  const room=c.req.header('x-personal-session')??'';
+  if(!/^pv-[0-9a-f]{32}$/u.test(room)) return c.json({error:'invalid_room'},400);
+  const data=await c.req.json().catch(()=>null);
+  if(!data || !validPoint(data.lat,data.lon) || !['咖啡店','药店','餐厅'].includes(data.category))return c.json({error:'invalid_point'},400);
+  const reply=await nearby('附近还开门的'+data.category,c.req.raw.signal,
+    admin.tools().search && !tempSessions.isExternalSearchBlocked(room),nowMs(),{lat:data.lat,lon:data.lon});
+  return c.json({...reply,tool:'search'});
+});
 app.get('/v1/vision',c=>{
   const room=c.req.header('x-personal-session')??'';
   if(!/^pv-[a-f0-9]{32}$/.test(room))return c.json({error:'invalid_room'},400);
-  return c.json({enabled:visionConfigured() && !tempSessions.isExternalSearchBlocked(room)});
+  return c.json({enabled:visionConfigured() && !tempSessions.isExternalSearchBlocked(room),
+    device_location:locationEnabled() && admin.tools().search && !tempSessions.isExternalSearchBlocked(room)});
 });
 app.post('/v1/vision',bodyLimit({maxSize:590_000}),async c=>{
   const room=c.req.header('x-personal-session')??'';

@@ -14,6 +14,7 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -62,6 +63,9 @@ public final class NightHostActivity extends Activity {
     private static final int REQ_UPDATES = 4102;
     private static final int REQ_PICK_IMAGE = 4103;
     private static final int REQ_CALENDAR = 4104;
+    private static final int REQ_LOCATION = 4105;
+    private String locationRequest;
+    private android.os.CancellationSignal locationCancel;
     private static final int MAX_IMAGE_DIM = 1280;
     private static final int MAX_IMAGE_BYTES = 380 * 1024;
     /** 给页面 JS 一点时间自行断开后再强拆采集。 */
@@ -591,6 +595,46 @@ public final class NightHostActivity extends Activity {
         }
     }
 
+    void requestApproxLocation(String id) {
+        if (!foreground || !pageTrusted() || locationRequest != null || Build.VERSION.SDK_INT < 30) {
+            bridge.deliverApproxLocation(id, null);
+            return;
+        }
+        locationRequest = id;
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            try { requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION); }
+            catch (RuntimeException e) { finishLocation(id, null); }
+        } else readApproxLocation(id);
+    }
+
+    private void readApproxLocation(String id) {
+        if (id == null || !id.equals(locationRequest)) return;
+        android.location.LocationManager manager = getSystemService(android.location.LocationManager.class);
+        if (!foreground || !pageTrusted() || manager == null || Build.VERSION.SDK_INT < 30) { finishLocation(id, null); return; }
+        locationCancel = new android.os.CancellationSignal();
+        main.postDelayed(() -> finishLocation(id, null), 10000);
+        try {
+            manager.getCurrentLocation(android.location.LocationManager.NETWORK_PROVIDER, locationCancel, getMainExecutor(), loc -> {
+                JSONObject point = null;
+                long age = loc == null ? Long.MAX_VALUE : android.os.SystemClock.elapsedRealtimeNanos()-loc.getElapsedRealtimeNanos();
+                if (loc != null && age >= 0 && age < 120000000000L && loc.hasAccuracy() && loc.getAccuracy() <= 2500) {
+                    try { point = new JSONObject().put("lat", Math.rint(loc.getLatitude()*1000)/1000)
+                            .put("lon", Math.rint(loc.getLongitude()*1000)/1000); }
+                    catch (org.json.JSONException ignored) { point = null; }
+                }
+                finishLocation(id, point);
+            });
+        } catch (RuntimeException e) { finishLocation(id, null); }
+    }
+
+    private void finishLocation(String id, JSONObject point) {
+        if (id == null || !id.equals(locationRequest)) return;
+        locationRequest = null;
+        if (locationCancel != null) locationCancel.cancel();
+        locationCancel = null;
+        if (bridge != null) bridge.deliverApproxLocation(id, foreground && pageTrusted() ? point : null);
+    }
+
     void requestCalendarPermission(String requestId) {
         if (NightCalendarManager.hasReadPermission(this) && NightCalendarManager.hasWritePermission(this)) {
             if (bridge != null) bridge.deliverCalendarPermission(requestId, true);
@@ -626,6 +670,12 @@ public final class NightHostActivity extends Activity {
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             OtaNotifications.update(this, NightOta.snapshot(this));
             NightReminderManager.rescheduleAll(this);
+        }
+        if (requestCode == REQ_LOCATION) {
+            if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED)
+                readApproxLocation(locationRequest);
+            else finishLocation(locationRequest, null);
+            return;
         }
         if (requestCode == REQ_CALENDAR) {
             answerPendingCalendar(NightCalendarManager.hasReadPermission(this));
@@ -773,6 +823,7 @@ public final class NightHostActivity extends Activity {
     @Override
     protected void onStop() {
         foreground = false;
+        finishLocation(locationRequest, null);
         if (sync != null) {
             sync.onForeground(false);
         }

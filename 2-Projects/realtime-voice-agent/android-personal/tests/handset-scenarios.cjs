@@ -72,6 +72,7 @@ async function setupPage(browser, initOpts = {}) {
         queueMicrotask(() => window.Voice.onTicket(id, { url: 'wss://pa.hahaxiong.cc:8666', token: 'fixture-token', room: 'pv-testroom' }));
       },
       notificationPermissionStatus: () => JSON.stringify({ granted: window.__test.notifGranted, dndActive: false, exactAlarm: true }),
+      approxLocation(id){queueMicrotask(()=>window.Voice.onApproxLocation(id,window.__test.mapPoint||null));},
       reminderList: () => JSON.stringify(window.__test.reminders),
       reminderSchedule(raw) {
         const spec = JSON.parse(raw);
@@ -175,7 +176,7 @@ async function setupPage(browser, initOpts = {}) {
             window.__test.sent.push({ topic: options.topic, frame });
             if (options.topic === 'personal.v1.input' && frame.type === 'hello') {
               queueMicrotask(() => window.emitWorkerData('personal.v1.output', {
-                type: 'ready', voice: true, id: frame.id, vision_enabled: window.__test.visionEnabled, hotword_version: 'hw-v1'
+                type: 'ready', voice: true, id: frame.id, device_location:true, vision_enabled: window.__test.visionEnabled, hotword_version: 'hw-v1'
               }));
             } else if (options.topic === 'control' && frame.type === 'cancel') {
               queueMicrotask(() => window.emitWorkerData('control', {
@@ -491,6 +492,20 @@ async function setupPage(browser, initOpts = {}) {
     assert.match(reminderRpc.delayed.text,/已延后五分钟/);
     assert.match(reminderRpc.cancelled.text,/已取消/);
 
+    const deniedPoint=await page.evaluate(()=>window.Voice.findNearby('咖啡店'));
+    assert.match(deniedPoint,/未取得大致位置/);
+    assert.equal(await page.evaluate(()=>window.__test.sent.filter(x=>x.frame.map_point).length),0);
+    const sentPoint=await page.evaluate(async()=>{
+      window.__test.mapPoint={lat:39.894,lon:116.315};
+      const message=await window.Voice.findNearby('咖啡店');
+      const frame=window.__test.sent.find(x=>x.frame.map_point)?.frame;
+      if(frame) emitWorkerData('personal.v1.output',{type:'text_result',id:frame.id,text:'地图标注未确认',metadata:{tool:'search',sources:[]}});
+      return {message,frame};
+    });
+    assert.match(sentPoint.message,/已提交/);
+    assert.equal(sentPoint.frame.store,false);
+    assert.deepEqual(sentPoint.frame.map_point,{lat:39.894,lon:116.315,category:'咖啡店'});
+    assert.ok(!sentPoint.frame.text.includes('39.894'));
     // --- Scenario 16: Lock-screen toggle propagates to native ---
     await page.locator('#btn-lock-call').click();
     assert.equal(await page.evaluate(() => window.__test.lockCallStates.at(-1)), true, 'Scenario 16: lock-screen call flag synced to native');
