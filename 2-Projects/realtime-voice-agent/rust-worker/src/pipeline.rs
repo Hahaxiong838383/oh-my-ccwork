@@ -259,6 +259,21 @@ enum AgentState {
     Speaking,
 }
 
+/// Late ASR can arrive after a private lookup finishes. Keep the answer queued
+/// over the cue while speech is being identified; unrecognized noise can resume.
+fn speech_onset_hold(
+    state: AgentState, personal_cue_started: bool, formal_sentences_started: usize,
+    false_interruption_timeout: Duration,
+) -> Option<Duration> {
+    if personal_cue_started && formal_sentences_started == 0 {
+        Some(false_interruption_timeout)
+    } else if state != AgentState::Speaking {
+        Some(Duration::ZERO)
+    } else {
+        None
+    }
+}
+
 /// B32-A:控制面发送失败只回**枚举类别**,绝不回原文。LiveKit 的错误链里可能带信令
 /// URL 与 query——token 就在 query 里,整条打进 journal 等于把凭据落盘。
 /// B34-A:判决点上下文闩的最长有效期。超过就退化成 unknown,不拿旧轮冒充「判决时在播」。
@@ -446,6 +461,7 @@ async fn play_personal_cue(
 }
 
 struct AgentTurn {
+    personal_cue_started: bool,
     streaming_caption: Option<Arc<StdMutex<Option<StreamingCaption>>>>,
     search_progress: Option<Arc<StdMutex<crate::search_progress::SearchProgress>>>,
     id: u64,
@@ -2116,13 +2132,16 @@ impl Orchestrator {
                 }
                 // 用户开口:取消假打断定时(保留 paused);agent 未出声(thinking)则先按住
                 self.false_deadline = None;
-                if self.state != AgentState::Speaking
-                    && self.paused.is_none()
+                if self.paused.is_none()
                     && let Some(turn) = &self.agent_turn
                     && !turn.task.is_finished()
+                    && let Some(timeout) = speech_onset_hold(
+                        self.state, turn.personal_cue_started, self.tr_started,
+                        self.cfg.false_interruption_timeout,
+                    )
                 {
                     turn.ctl.pause();
-                    self.paused = Some(Duration::ZERO); // 停说即恢复,除非升格为真打断窗
+                    self.paused = Some(timeout);
                 }
             }
             VadEvent::SpeechEnd => {
@@ -3177,7 +3196,8 @@ impl Orchestrator {
     fn on_turn_event(&mut self, te: TurnEvent) {
         match te {
             TurnEvent::PersonalCueStarted(id, text) => {
-                if self.agent_turn.as_ref().is_some_and(|turn| turn.id == id) {
+                if let Some(turn) = self.agent_turn.as_mut().filter(|turn| turn.id == id) {
+                    turn.personal_cue_started = true;
                     self.echo_cur_filler.push_str(&text);
                 }
             }
@@ -4578,6 +4598,7 @@ impl Orchestrator {
             }
         });
         self.agent_turn = Some(AgentTurn {
+            personal_cue_started: false,
             streaming_caption,
             search_progress,
             id,
@@ -4696,6 +4717,16 @@ mod greeting_gate_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_over_a_private_cue_holds_the_incoming_answer_for_asr() {
+        let grace = Duration::from_millis(1500);
+        assert_eq!(speech_onset_hold(AgentState::Speaking, true, 0, grace), Some(grace));
+        assert_eq!(speech_onset_hold(AgentState::Thinking, true, 0, grace), Some(grace));
+        assert_eq!(speech_onset_hold(AgentState::Speaking, true, 1, grace), None);
+        assert_eq!(speech_onset_hold(AgentState::Speaking, false, 0, grace), None);
+        assert_eq!(speech_onset_hold(AgentState::Thinking, false, 0, grace), Some(Duration::ZERO));
+    }
 
     #[test]
     fn truncate_spoken_by_sentence_and_fraction() {
