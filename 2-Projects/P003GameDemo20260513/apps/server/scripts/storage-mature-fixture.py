@@ -2,40 +2,61 @@
 """Synthetic 50-device / 90-day retained-schema fixture, NOT an ingestion load test.
 
 Creates only a new path, uses actual schema exported by AnalyticsStore. No user data.
+Keys use deterministic sha256(seed + kind + seq) random distribution inserted in ascending
+received_at_ms order to mirror production B-tree layout and leaf split behavior.
 Secondary indexes are built after bulk generation and present for all measurements.
 """
 import argparse, hashlib, json, sqlite3, time
 from pathlib import Path
 
-def build(schema_file,target,devices=50,events_per_day=6000,days=90,resume=False):
+def build(schema_file,target,devices=50,events_per_day=6000,days=90,resume=False,seed=17):
     target=Path(target)
     existing=target.exists()
     if existing and not resume:raise FileExistsError(target)
     schema=json.loads(Path(schema_file).read_text());start=time.time();status=target.with_suffix('.progress.json')
-    prior=json.loads(status.read_text()) if existing else None
-    if prior and any(prior.get(k)!=v for k,v in {'synthetic':True,'devices':devices,'events_per_day':events_per_day,'days':days}.items()):raise ValueError('fixture_resume_scale_mismatch')
+    prior=json.loads(status.read_text()) if existing and status.exists() else None
+    if prior and any(prior.get(k)!=v for k,v in {'synthetic':True,'devices':devices,'events_per_day':events_per_day,'days':days,'seed':seed}.items()):raise ValueError('fixture_resume_scale_mismatch')
     if prior:start=prior['started_at_s']
     db=sqlite3.connect(target);db.executescript('PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-524288; PRAGMA temp_store=FILE;')
+    device_cache={}
+    def sha256_key(kind,n):
+        if kind=='device':
+            v=device_cache.get(n)
+            if v is None:
+                v=hashlib.sha256(f'{seed}:device:{n}'.encode()).hexdigest()
+                device_cache[n]=v
+            return v
+        return hashlib.sha256(f'{seed}:{kind}:{n}'.encode()).hexdigest()
+    db.create_function('sha256_key',2,sha256_key,deterministic=True)
     actual=dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
     expected={r['name']:r['sql'] for r in schema if r['type']=='table'}
     if existing and actual!=expected:raise ValueError('fixture_resume_schema_mismatch')
     for row in schema:
         if row['type']=='table' and not existing:db.execute(row['sql'])
-    daily=devices*events_per_day;seen=daily*days;raw=daily*min(14,days);facts=seen*2
-    base=1794787200000 # 2026-11-16 00:00 UTC; ages and counts explicit.
-    state={'synthetic':True,'devices':devices,'events_per_day':events_per_day,'days':days,'started_at_s':start}
+    daily=devices*events_per_day;seen=daily*days;raw_days=min(14,days);raw=daily*raw_days;facts=seen*2
+    raw_offset=(days-raw_days)*daily
+    base=1794787200000 # 2026-11-16 00:00 UTC; newest day anchor, ages and counts explicit.
+    start_base=base-(days-1)*86400000
+    raw_start_base=base-(raw_days-1)*86400000
+    state={'synthetic':True,'devices':devices,'events_per_day':events_per_day,'days':days,'seed':seed,'key_distribution':'sha256_seeded_random','insert_order':'received_at_ms_asc','started_at_s':start}
     def report(**fields):
         state.update(fields,elapsed_s=time.time()-start,bytes=target.stat().st_size);tmp=status.with_suffix('.tmp');tmp.write_text(json.dumps(state));tmp.replace(status)
-    dev="printf('%064x',n%"+str(devices)+")"
-    ts=str(base)+"-(n/"+str(daily)+")*86400000+(n%"+str(daily)+")"
-    day="strftime('%Y-%m-%d',("+ts+")/1000,'unixepoch','+8 hours')"
+    if not existing or not status.exists():
+        db.commit();report(phase='init')
+    # Chronological received_at_ms order (oldest day -> newest day) with random sha256(seed+kind+seq) keys.
+    ts_seen=f"{start_base}+(n/{daily})*86400000+(n%{daily})"
+    ts_fact=f"{start_base}+((n/2)/{daily})*86400000+((n/2)%{daily})"
+    ts_raw=f"{raw_start_base}+(n/{daily})*86400000+(n%{daily})"
+    ts_batch=f"{raw_start_base}+((n*200)/{daily})*86400000+((n*200)%{daily})"
+    day_fact=f"strftime('%Y-%m-%d',({ts_fact})/1000,'unixepoch','+8 hours')"
+    day_raw=f"strftime('%Y-%m-%d',({ts_raw})/1000,'unixepoch','+8 hours')"
     expr={
-      'analytics_event_seen':(seen,f"{dev},printf('%064x',n),printf('%064x',n+1),{ts}"),
-      'analytics_rollup_fact':(facts,f"CASE WHEN n%2=0 THEN 'received' ELSE 'occurred' END,strftime('%Y-%m-%d',({base}-(n/2/{daily})*86400000)/1000,'unixepoch','+8 hours'),printf('%064x',(n/2)%{devices}),printf('%064x',n/2),'focus_segment',printf('%032x',n/100),0,'{{\"duration_ms\":60000,\"synthetic\":true,\"source\":\"t2-mature-backup-fixture\"}}',{base}-(n/2/{daily})*86400000+(n/2%{daily})"),
-      'analytics_event':(raw,f"{dev},printf('%036x',n),'focus_segment',{ts},{ts},printf('%032x',n/100),n,'normal',?, ?,printf('%032x',n/200),{day},{day},0"),
-      'analytics_settlement':(raw,"printf('%032x',n/200),printf('%064x',n),'accepted',NULL"),
-      'analytics_batch':((raw+199)//200,f"printf('%032x',n),printf('ana-synthetic-%032x',n),printf('%032x',n),printf('%064x',n%{devices}),{base}-n*1000,{base}-n*1000,'{{\"synthetic\":true}}',200,0,0,200,1"),
-      'analytics_transport':((raw+199)//200,"printf('%032x',n),'identity',256000,256000")}
+      'analytics_event_seen':(seen,f"sha256_key('device',n%{devices}),sha256_key('id',n),sha256_key('hash',n),{ts_seen}"),
+      'analytics_rollup_fact':(facts,f"CASE WHEN n%2=0 THEN 'received' ELSE 'occurred' END,{day_fact},sha256_key('device',(n/2)%{devices}),sha256_key('id',n/2),'focus_segment',substr(sha256_key('session',(n/2)/100),1,32),0,'{{\"duration_ms\":60000,\"synthetic\":true,\"source\":\"t2-mature-backup-fixture\"}}',{ts_fact}"),
+      'analytics_event':(raw,f"sha256_key('device',(n+{raw_offset})%{devices}),sha256_key('event',n+{raw_offset}),'focus_segment',{ts_raw},{ts_raw},substr(sha256_key('session',(n+{raw_offset})/100),1,32),n+{raw_offset},'normal',?, ?,substr(sha256_key('batch',n/200),1,32),{day_raw},{day_raw},0"),
+      'analytics_settlement':(raw,f"substr(sha256_key('batch',n/200),1,32),sha256_key('id',n+{raw_offset}),'accepted',NULL"),
+      'analytics_batch':((raw+199)//200,f"substr(sha256_key('batch',n),1,32),'ana-synthetic-'||substr(sha256_key('req',n),1,32),substr(sha256_key('batch_id',n),1,32),sha256_key('device',n%{devices}),{ts_batch},{ts_batch},'{{\"synthetic\":true}}',200,0,0,200,1"),
+      'analytics_transport':((raw+199)//200,"substr(sha256_key('batch',n),1,32),'identity',256000,256000")}
     for table,(total,values) in expr.items():
         completed=db.execute('SELECT count(1) FROM "'+table+'" NOT INDEXED').fetchone()[0] if existing else 0
         if completed>total or completed!=total and completed%10000:raise ValueError('fixture_resume_count_mismatch')
@@ -63,6 +84,6 @@ def build(schema_file,target,devices=50,events_per_day=6000,days=90,resume=False
     return state
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--schema',required=True);p.add_argument('--target',required=True);p.add_argument('--devices',type=int,default=50);p.add_argument('--events-per-day',type=int,default=6000);p.add_argument('--days',type=int,default=90);p.add_argument('--resume',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--schema',required=True);p.add_argument('--target',required=True);p.add_argument('--devices',type=int,default=50);p.add_argument('--events-per-day',type=int,default=6000);p.add_argument('--days',type=int,default=90);p.add_argument('--seed',type=int,default=17);p.add_argument('--resume',action='store_true');a=p.parse_args()
     if min(a.devices,a.events_per_day,a.days)<1:p.error('positive scale required')
-    print(json.dumps(build(a.schema,a.target,a.devices,a.events_per_day,a.days,a.resume)))
+    print(json.dumps(build(a.schema,a.target,a.devices,a.events_per_day,a.days,a.resume,a.seed)))
