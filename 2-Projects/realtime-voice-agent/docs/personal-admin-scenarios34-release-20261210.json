@@ -1,0 +1,83 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T11:20:48+00:00",
+  "deployments": {
+    "personal-admin": {
+      "source_commit": "8d64c551fb8d836037174feac86ca4bbc09f626b",
+      "source_ref": "refs/tags/release/personal-voice/admin-scenarios34-20261210",
+      "sha256": "39c8c36dc50780bd58b06f7fc5e0523a2a314f0d8656b9278265be00387aa543",
+      "files": {
+        "/app/server.mjs": "cc7290e61ac454589f6d64c455982d3ae7ffe70bf605c44ba96782c399904e0a",
+        "/app/index.html": "70e622eda5e9f6f9d63ef5e1ee7459c64f460aefc26ffbfe380a88ff84b6e926",
+        "/app/design.html": "5c02ba1508ce9da058687da650e718ab2d283aea18baa9083ae825387dfe35b9",
+        "/app/event-property-schema-v1.json": "7050d0be830669b63d444245f26fff2407fc3daf4d4b0866e4b2b309be06b1bc",
+        "/app/whitebox.html": "8a0e105fc5e91c2466b5503bb8002d451195cd8496633945940edde6f06c4ac5",
+        "/app/whitebox.js": "944c2214dc5c61554d9c74048e16e8457ae658f031d810cb2344f7f057f9c2d2",
+        "/app/whitebox.css": "bb75d53fb7effb2ff1e124456762f17ce99f2fa3410696f542380174d4046fb6"
+      },
+      "image_id": "sha256:0be0a86f161b891b779fe3fd1533348bcc36c58d2cfea04a29f6173184c6816d",
+      "image": "personal-voice-admin:rc34-8d64c551fb8d",
+      "previous_image_id": "sha256:c80277225e54140d376a6d7deeeae00fc1bdd8f4dbd7454c9dcb2ee871bffff1"
+    }
+  },
+  "acceptance": {
+    "database_rehearsal": {
+      "tables": 10,
+      "dbFiles": 3,
+      "phases": {
+        "upgrade": {
+          "legacyRows": 1,
+          "checks": {
+            "ownerLogin": true,
+            "settingsKinds": 5,
+            "workbench": true
+          }
+        },
+        "rollback": {
+          "legacyRows": 1,
+          "checks": {
+            "ownerLogin": true,
+            "settingsKinds": 5,
+            "workbench": true
+          }
+        },
+        "reupgrade": {
+          "legacyRows": 1,
+          "checks": {
+            "ownerLogin": true,
+            "settingsKinds": 5,
+            "workbench": true
+          }
+        }
+      },
+      "network": "none",
+      "localDataOnly": "tmpfs"
+    },
+    "owner_api": {
+      "ownerLogin": true,
+      "settingsKinds": 5,
+      "workbench": true,
+      "pairedDevices": 1,
+      "diagnosticWindowDays": 7,
+      "technicalEvents": 275,
+      "eventsReturned": 60,
+      "versionWithBothTimes": 1000021,
+      "growthDays": 13,
+      "whiteboxRoomsAvailable": 124,
+      "timingRows": 40
+    },
+    "public_browser": {
+      "publicTLS": true,
+      "unauthenticatedStatus": 401,
+      "sevenDayTotal": 275,
+      "renderedRows": 60,
+      "oneDayTotal": 134,
+      "bothTimesAndAppVersionRendered": true
+    },
+    "changed_components": [
+      "personal-admin"
+    ],
+    "screenshot_archive": "checkpoint-admin-release/index.json",
+    "public_ota_version_code": 1000021
+  }
+}
