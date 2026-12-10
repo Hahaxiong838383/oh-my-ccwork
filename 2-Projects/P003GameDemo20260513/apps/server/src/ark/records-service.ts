@@ -12,7 +12,7 @@ export function recordsStore(){
  if(!store){
   const ark=arkStore();
   void deviceRegistryStore;
-  store=new RecordsStore({arkDb:ark.db,taskProofs:paidTaskRecords,arkPath:resolve(process.env.ARK_DB_PATH??'./data/ark.db'),devicesPath:resolve(process.env.DEVICES_DB_PATH??'./data/devices.db'),allowed:recordsAllowed,validAccount:id=>accountStore.findAccount(id)?.role==='device',validParentAccount:id=>accountStore.findAccount(id)?.role==='parent',secret:()=>process.env.AUTH_JWT_SECRET??''});
+  store=new RecordsStore({arkDb:ark.db,taskProofs:paidTaskRecords,arkPath:resolve(process.env.ARK_DB_PATH?.trim()||'./data/ark.db'),devicesPath:resolve(process.env.DEVICES_DB_PATH?.trim()||'./data/devices.db'),allowed:recordsAllowed,validAccount:id=>accountStore.findAccount(id)?.role==='device',validParentAccount:id=>accountStore.findAccount(id)?.role==='parent',secret:()=>process.env.AUTH_JWT_SECRET??''});
  }
  return store;
 }
