@@ -388,5 +388,52 @@
   },
   "knownFetchVariation": "此前读取一个 PEP 网页约 15 秒后未取得依据。之后在相同适配器直连这两个公开网页，各三次共 6/6 HTTP 200 且正文非空；最慢一回约 14.4 秒。",
   "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-deepseek-search-sites-20261211",
-  "manifestSha256": "ad8e57ff0e3bf82dfaf40ad18fa11b39941993e9b7808d4fd2165b537177a57f"
+  "manifestSha256": "ad8e57ff0e3bf82dfaf40ad18fa11b39941993e9b7808d4fd2165b537177a57f",
+  "productionRecheck": {
+    "client": "正式 V1.0.23 签名包页面，通过浏览器虚拟麦克风注入语音，检测远端音轨。",
+    "observedBrainSha256": "0af7e6f88d507a87173219cf0bfa1121a5478f0725177672a12114aa6e8b3623",
+    "observedAt": "2026-12-10T20:42:50+00:00",
+    "physicalS24Tested": false,
+    "adapterTests": {
+      "passed": 12,
+      "failed": 0
+    },
+    "rawVoiceResultSha256": "8430374c9c757cf0b8fbae12de20ee25dc11512bd3da05e9d71f51483ee77771",
+    "voiceCall": {
+      "runAt": "2026-12-11T04:44:29+08:00",
+      "exit": 0,
+      "wavSha256": "ee51aae76f174db319a6b4d68f47b2e243a75e565b18cf18c2d49a9a8fd06c4a",
+      "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+      "voice": {
+        "turn": 2,
+        "asrSegment": "SG_893d29f32481",
+        "recognized": "帮我查一下深入求索官方的网页抓取接口会返回什么格式的正文请给我原文出处",
+        "answer": "官方Fetch接口抓取单个网页，以Markdown文本返回页面内容。Search接口的content字段是网页正文，need_content为false或正文缺失时为空字符串。",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/",
+          "https://api-docs.deepseek.com/zh-cn/api/search/"
+        ],
+        "visible": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/",
+          "https://api-docs.deepseek.com/zh-cn/api/search/"
+        ],
+        "formalSegment": "SG_a2_1",
+        "finalSegments": 3,
+        "audioFramesWithinSegment": 82,
+        "firstEnergyMs": 96,
+        "lastEnergyMs": 1895,
+        "formalSegmentMs": 2400
+      },
+      "retention": {
+        "temporary": 1,
+        "roomPhase": "retired",
+        "conversationRows": 0,
+        "turnTraces": 0,
+        "searchLedgerRows": 0,
+        "toolResults": 0
+      },
+      "revoked": true,
+      "passed": true
+    }
+  }
 }
