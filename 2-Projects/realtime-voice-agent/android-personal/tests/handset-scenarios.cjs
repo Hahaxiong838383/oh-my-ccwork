@@ -1,0 +1,493 @@
+// Comprehensive browser test suite for S24 personal handset scenarios:
+// 06 (sources), 13 (bridge/cancel/timing/hotwords), 14 (tap-to-interrupt),
+// 15 (same-room voice/text + zero-mic + 200% font scale), 16 (audio pause/resume/lockscreen/idempotency),
+// 23/24 (offline tools drawer, reminders & calendar RPC), 26 (single-image preview/binding), 34 (night whisper & confirm chime).
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+const assets = path.resolve(process.argv[2] || path.join(__dirname, '../build/assets'));
+const sdkPath = process.env.LIVEKIT_UMD || path.resolve(__dirname, '../../web/personal/node_modules/livekit-client/dist/livekit-client.umd.js');
+const origin = 'http://localhost:13974';
+
+async function setupPage(browser, initOpts = {}) {
+  const page = await browser.newPage({
+    viewport: initOpts.viewport || { width: 412, height: 860 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true
+  });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route(origin + '/**', async route => {
+    const name = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+    if (name === 'livekit.js') {
+      const body = await fs.readFile(path.join(assets, name)).catch(() => fs.readFile(sdkPath));
+      return route.fulfill({ contentType: 'text/javascript', body });
+    }
+    const file = path.join(assets, name);
+    const body = await fs.readFile(file);
+    const ext = path.extname(name);
+    const ct = ext === '.html' ? 'text/html' : ext === '.css' ? 'text/css' : ext === '.js' ? 'text/javascript' : 'application/octet-stream';
+    return route.fulfill({ contentType: ct, body });
+  });
+
+  await page.addInitScript(opts => {
+    window.__test = {
+      sent: [],
+      openedUrls: [],
+      micPermCalls: 0,
+      micChanges: [],
+      lockCallStates: [],
+      confirmChimes: 0,
+      calendarOps: [],
+      reminders: [],
+      notifGranted: opts.notifGranted !== false,
+      micGranted: opts.micGranted !== false,
+      visionEnabled: opts.visionEnabled !== false
+    };
+
+    const origStart = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      const dur = this.buffer ? this.buffer.length / this.buffer.sampleRate : 0;
+      // Confirm chime is ~143ms (0.143s); touch sounds are >= 190ms.
+      if (dur > 0.10 && dur < 0.17) window.__test.confirmChimes++;
+      return origStart.apply(this, args);
+    };
+
+    window.NightHost = {
+      paired: () => true,
+      event() {},
+      setCall() {},
+      setLockScreenCall(v) { window.__test.lockCallStates.push(Boolean(v)); },
+      audioRoute: () => JSON.stringify({ route: 'speaker', headsetConnected: false }),
+      networkStatus: () => JSON.stringify({ online: opts.online !== false, metered: false }),
+      openSourceUrl(url) { window.__test.openedUrls.push(url); return true; },
+      micPermission(id) {
+        window.__test.micPermCalls++;
+        queueMicrotask(() => window.Voice.onPermission(id, window.__test.micGranted));
+      },
+      ticket(id) {
+        queueMicrotask(() => window.Voice.onTicket(id, { url: 'wss://pa.hahaxiong.cc:8666', token: 'fixture-token', room: 'pv-testroom' }));
+      },
+      notificationPermissionStatus: () => JSON.stringify({ granted: window.__test.notifGranted, dndActive: false, exactAlarm: true }),
+      reminderList: () => JSON.stringify(window.__test.reminders),
+      reminderSchedule(raw) {
+        const spec = JSON.parse(raw);
+        if (!window.__test.notifGranted) {
+          return JSON.stringify({ ok: false, id: 'rem_denied', status: 'permission_denied', message: '未开启系统通知权限，无法在本机弹出提醒' });
+        }
+        const item = { id: spec.id || 'rem_1', title: spec.title || '提醒', status: 'scheduled_local', triggerAtMs: Date.now() + 120000 };
+        window.__test.reminders.push(item);
+        return JSON.stringify({ ok: true, id: item.id, status: 'scheduled_local', item });
+      },
+      reminderSnooze(id, mins) {
+        const it = window.__test.reminders.find(x => x.id === id);
+        if (it) it.status = 'snoozed';
+        return JSON.stringify({ ok: true, id, status: 'snoozed', minutes: mins });
+      },
+      reminderCancel(id) {
+        const it = window.__test.reminders.find(x => x.id === id);
+        if (it) it.status = 'cancelled';
+        return JSON.stringify({ ok: true, id, status: 'cancelled' });
+      },
+      reminderAck(id) {
+        const it = window.__test.reminders.find(x => x.id === id);
+        if (it) it.status = 'acknowledged';
+        return JSON.stringify({ ok: true, id, status: 'acknowledged' });
+      },
+      calendarList: () => JSON.stringify({
+        ok: true, hasWritePermission: true, selectedCalendarId: 7,
+        calendars: [{ id: 7, displayName: '私人日程', writable: true }, { id: 8, displayName: '订阅只读', writable: false }]
+      }),
+      calendarCreate(raw) {
+        const req = JSON.parse(raw);
+        window.__test.calendarOps.push(['create', req]);
+        if (req.title === '冲突预约') {
+          return JSON.stringify({
+            ok: false, code: 'conflict', message: '目标时段已有其他日程，未写入新事件',
+            suggestions: [{ startMs: req.endMs, endMs: req.endMs + 1800000, durationMinutes: 30, timeZone: 'Asia/Shanghai' }]
+          });
+        }
+        return JSON.stringify({ ok: true, code: 'created', eventId: '42', startMs: req.startMs, endMs: req.endMs, durationMinutes: 30, timeZone: req.timeZone || 'Asia/Shanghai' });
+      },
+      calendarUpdate(raw) {
+        const req = JSON.parse(raw);
+        window.__test.calendarOps.push(['update', req]);
+        return JSON.stringify({ ok: true, code: 'updated', eventId: req.eventId, startMs: req.startMs, endMs: req.endMs, durationMinutes: 30, timeZone: req.timeZone || 'Asia/Shanghai' });
+      }
+    };
+  }, initOpts);
+
+  await page.goto(origin);
+
+  // Patch LivekitClient.Room after livekit.js loaded (or before session starts)
+  await page.evaluate(() => {
+    const sdk = window.LivekitClient;
+    const info = {
+      identity: 'agent-xiaoke', sid: 'PA_worker', kind: sdk.ParticipantKind.AGENT, state: 2, version: 1,
+      attributes: { 'lk.agent.name': 'personal-xiaoke' },
+      tracks: [{ type: 0, source: 2, sid: 'TR_voice', name: 'agent-voice', layers: [], codecs: [] }]
+    };
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    window.emitWorkerData = (topic, obj) => {
+      window.__room.emit(sdk.RoomEvent.DataReceived, enc.encode(JSON.stringify(obj)), window.__peer, 0, topic);
+    };
+    window.emitAgentTranscript = items => {
+      window.__room.emit(sdk.RoomEvent.TranscriptionReceived,
+        items.map(([id, text, final]) => ({ id, text, final, startTime: 0, endTime: 0, language: 'zh' })), window.__peer);
+    };
+    window.emitUserTranscript = items => {
+      window.__room.emit(sdk.RoomEvent.TranscriptionReceived,
+        items.map(([id, text, final]) => ({ id, text, final, startTime: 0, endTime: 0, language: 'zh' })), window.__room.localParticipant);
+    };
+    window.LivekitClient = {
+      ...sdk,
+      Room: class extends sdk.Room {
+        constructor(opts) {
+          super(opts);
+          window.__room = this;
+          this.rpcMethods = new Map();
+          this.registerRpcMethod = (name, handler) => this.rpcMethods.set(name, handler);
+          this.connect = async () => {
+            this.setAndEmitConnectionState(sdk.ConnectionState.Connected);
+            window.__toneCtx = new AudioContext();
+            await window.__toneCtx.resume();
+            const dest = window.__toneCtx.createMediaStreamDestination();
+            const osc = window.__toneCtx.createOscillator();
+            const gain = window.__toneCtx.createGain();
+            gain.gain.value = 0.5;
+            osc.connect(gain).connect(dest);
+            osc.start();
+            window.__remoteGain = gain.gain;
+            const peer = window.__peer = this.getOrCreateParticipant(info.identity, info);
+            peer.updateInfo(info);
+            const pub = peer.audioTrackPublications.get('TR_voice');
+            pub.setTrack(new sdk.RemoteAudioTrack(dest.stream.getAudioTracks()[0].clone(), 'TR_voice', undefined));
+          };
+          this.disconnect = async () => {};
+          this.localParticipant.setMicrophoneEnabled = async enabled => {
+            window.__test.micChanges.push(Boolean(enabled));
+          };
+          this.localParticipant.publishData = async (data, options) => {
+            const frame = JSON.parse(dec.decode(data));
+            window.__test.sent.push({ topic: options.topic, frame });
+            if (options.topic === 'personal.v1.input' && frame.type === 'hello') {
+              queueMicrotask(() => window.emitWorkerData('personal.v1.output', {
+                type: 'ready', voice: true, id: frame.id, vision_enabled: window.__test.visionEnabled, hotword_version: 'hw-v1'
+              }));
+            } else if (options.topic === 'control' && frame.type === 'cancel') {
+              queueMicrotask(() => window.emitWorkerData('control', {
+                type: 'cancel.ack', src: 'worker', seq: frame.seq, trace_id: frame.trace_id,
+                cancelled_turns: frame.payload?.cancel_turn_ids || []
+              }));
+            }
+          };
+        }
+      }
+    };
+  });
+  return { page, errors };
+}
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH,
+    headless: true,
+    args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required']
+  });
+
+  try {
+    // =========================================================================
+    // TEST 1: Scenarios 06, 13, 14, 15 (voice->text->voice), 16, 26, 34
+    // =========================================================================
+    const { page, errors } = await setupPage(browser);
+    await page.locator('#btn-call').click();
+    await page.waitForFunction(() => document.getElementById('app').dataset.active === 'true' && !document.getElementById('btn-text-send').disabled);
+
+    // --- Scenario 06: Sources attached to voice_result, HTTPS-only, click calls NightHost.openSourceUrl, cleared on empty/next turn ---
+    await page.evaluate(() => {
+      emitAgentTranscript([['SG_a1_0', '上月发布的新闻称营收增长 12%。', true]]);
+      emitWorkerData('personal.v1.output', {
+        type: 'voice_result', id: '1',
+        metadata: {
+          tool: 'search',
+          sources: [
+            { title: '官方公告原文', url: 'https://example.org/news/1', date: '2026-12-08', event_date: '2026-11-15' },
+            { title: '不安全链接应丢弃', url: 'http://insecure.example.com/x' },
+            { title: '脚本链接应丢弃', url: 'javascript:alert(1)' }
+          ]
+        }
+      });
+    });
+    await page.locator('#reply-sources').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#sources-list .source-link').count(), 1, 'Scenario 06: only HTTPS source kept');
+    assert.ok((await page.locator('#reply-sources').innerText()).includes('事件 2026-11-15'), 'Scenario 06: event_date rendered');
+    await page.locator('#sources-list .source-link').first().click();
+    assert.deepEqual(await page.evaluate(() => window.__test.openedUrls), ['https://example.org/news/1'], 'Scenario 06: native openSourceUrl invoked');
+
+    // Empty result / next turn must NEVER carry over previous sources
+    await page.evaluate(() => {
+      emitAgentTranscript([['SG_a2_0', '这次没有查到相关资料。', true]]);
+      emitWorkerData('personal.v1.output', { type: 'voice_result', id: '2', metadata: { tool: '', sources: [] } });
+    });
+    assert.ok(await page.locator('#reply-sources').isHidden(), 'Scenario 06: empty/next turn clears previous sources');
+
+    // --- Scenario 13: Bridge phrase cancelled before formal caption arrives + separate timing + hotword receipt ---
+    await page.evaluate(() => {
+      emitWorkerData('personal.v1.output', { type: 'hotwords_updated', version: 'hw-v2', count: 3 });
+      emitUserTranscript([['SG_u_search', '查一下某某报告', true]]);
+      emitWorkerData('personal.v1.output', { type: 'bridge', turn: 3, text: '我来查一下' });
+    });
+    await page.waitForFunction(() => Voice.debugState().turnTiming?.bridgeAudioAt > 0, null, { timeout: 3000 });
+    assert.equal(await page.evaluate(() => Voice.debugState().turnTiming.formalAudioAt), 0, 'Scenario 13: bridge audio timed separately from formal audio');
+    // Interrupt before formal caption for turn 3 arrives
+    await page.locator('#btn-interrupt').click();
+    await page.waitForFunction(() => Voice.debugState().cancelledTurns.includes(3));
+    // Late formal caption & late sources for cancelled turn 3 must be dropped
+    await page.evaluate(() => {
+      emitAgentTranscript([['SG_a3_0', '迟到的旧搜索结果绝不能上屏。', true]]);
+      emitWorkerData('personal.v1.output', {
+        type: 'voice_result', id: '3',
+        metadata: { tool: 'search', sources: [{ title: '迟到来源', url: 'https://stale.example.org/3' }] }
+      });
+    });
+    assert.ok(!(await page.locator('#reply-text').textContent()).includes('迟到的旧搜索'), 'Scenario 13: stale turn dropped');
+    assert.ok(await page.locator('#reply-sources').isHidden(), 'Scenario 13: stale turn sources dropped');
+    // New turn 4 ("现在几点") renders cleanly and records formalAudioAt
+    await page.evaluate(() => {
+      emitUserTranscript([['SG_u_time', '现在几点', true]]);
+      emitAgentTranscript([['SG_a4_0', '现在北京时间 14:00。', true]]);
+    });
+    await page.waitForFunction(() => Voice.debugState().turnTiming?.formalAudioAt > 0, null, { timeout: 3000 });
+    assert.equal(await page.locator('#reply-text').textContent(), '现在北京时间 14:00。');
+    assert.equal(await page.evaluate(() => Voice.debugState().hotwordVersion), 'hw-v2');
+
+    // --- Scenario 14: Tap-to-interrupt drops TV/cough while speaking; explicit tap stops immediately ---
+    await page.evaluate(() => { window.__test.micChanges.length = 0; });
+    await page.locator('#btn-barge-mode').click();
+    assert.equal(await page.locator('#btn-barge-mode').getAttribute('aria-pressed'), 'true', 'Scenario 14: tap mode active');
+    await page.evaluate(() => {
+      emitWorkerData('state', { k: 'speaking', speaking: true, turn: 5 });
+      emitAgentTranscript([['SG_a5_0', '这是一段正在播报的长回答。', false]]);
+    });
+    await page.waitForFunction(() => window.__test.micChanges.includes(false), null, { timeout: 3000 });
+    // Simulate TV saying "停" and cough while XiaoKe is speaking in tap mode
+    await page.evaluate(() => {
+      emitUserTranscript([['SG_tv_1', '停', true], ['SG_cough_1', '咳咳', true]]);
+    });
+    const tapState = await page.evaluate(() => ({
+      suppressed: Voice.debugState().suppressedBargeCount,
+      mine: document.getElementById('mine-text').textContent,
+      reply: document.getElementById('reply-text').textContent
+    }));
+    assert.equal(tapState.suppressed, 2, 'Scenario 14: TV & cough suppressed in tap mode');
+    assert.notEqual(tapState.mine, '停', 'Scenario 14: TV speech must not create user turn');
+    assert.ok(tapState.reply.includes('长回答'), 'Scenario 14: playback continues uninterrupted');
+    // Explicit tap on interrupt button stops immediately and re-enables mic
+    await page.locator('#btn-interrupt').click();
+    await page.waitForFunction(() => Voice.debugState().lastInterruptAudit?.reason === 'tap_interrupt');
+    assert.ok(await page.evaluate(() => window.__test.micChanges.at(-1) === true), 'Scenario 14: mic restored after tap interrupt');
+    // Switch back to natural mode
+    await page.locator('#btn-barge-mode').click();
+    assert.equal(await page.locator('#btn-barge-mode').getAttribute('aria-pressed'), 'false');
+
+    // --- Scenario 15: Same-room voice -> turn mic OFF -> text "上海呢" -> turn mic back ON ---
+    await page.evaluate(() => { window.__test.micChanges.length = 0; window.__test.sent.length = 0; });
+    await page.locator('#btn-mic').click();
+    assert.equal(await page.locator('#btn-mic').getAttribute('aria-pressed'), 'true', 'Scenario 15: mic muted independently');
+    assert.deepEqual(await page.evaluate(() => window.__test.micChanges), [false], 'Scenario 15: mic uplink stopped');
+    await page.locator('#text-input').fill('上海呢');
+    await page.locator('#btn-text-send').click();
+    const sentText = await page.evaluate(() => window.__test.sent.find(x => x.topic === 'personal.v1.input' && x.frame.type === 'text'));
+    assert.ok(sentText && sentText.frame.text === '上海呢' && sentText.frame.reply_audio === false, 'Scenario 15: text sent in same room');
+    await page.evaluate(id => {
+      emitWorkerData('personal.v1.output', {
+        type: 'text_result', id, text: '上海明天多云，18度。',
+        metadata: { tool: 'weather', sources: [{ title: '上海气象', url: 'https://weather.example.org/sh', date: '2026-12-10' }] }
+      });
+    }, sentText.frame.id);
+    assert.equal(await page.locator('#reply-text').textContent(), '上海明天多云，18度。');
+    assert.ok(await page.locator('#reply-sources').isVisible(), 'Scenario 15/06: text_result source card visible');
+    // Re-enable mic in the SAME room
+    await page.locator('#btn-mic').click();
+    assert.equal(await page.locator('#btn-mic').getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.evaluate(() => window.__test.micChanges.at(-1)), true, 'Scenario 15: mic resumed in same room');
+
+    // --- Scenario 16: Headset disconnect pause -> no sentence 3 leak -> explicit resume skips sentence 1 ---
+    await page.evaluate(() => {
+      window.__test.sent.length = 0;
+      emitAgentTranscript([
+        ['SG_a6_0', '第一句已经播完。', true],
+        ['SG_a6_1', '第二句正在播到一半。', false]
+      ]);
+      Voice.onNativeAudioEvent({ type: 'interrupted', reason: 'headset_disconnected' });
+    });
+    await page.locator('#pause-banner').waitFor({ state: 'visible' });
+    const pausedAudio = await page.evaluate(() => {
+      const a = document.querySelector('audio');
+      return { muted: a.muted, vol: a.volume, paused: a.paused };
+    });
+    assert.deepEqual(pausedAudio, { muted: true, vol: 0, paused: true }, 'Scenario 16/34: headset unplug immediately mutes & pauses, zero speaker blast');
+    // Sentence 3 arrives while paused -> must NOT leak!
+    await page.evaluate(() => emitAgentTranscript([['SG_a6_2', '第三句绝不能漏播。', false]]));
+    assert.ok(!(await page.locator('#reply-text').textContent()).includes('第三句'), 'Scenario 16: sentence 3 suppressed while paused');
+    // User explicitly taps Resume
+    await page.locator('#btn-resume-call').click();
+    assert.ok(await page.locator('#pause-banner').isHidden());
+    const resumeMsg = await page.evaluate(() => window.__test.sent.find(x => x.frame.type === 'playback_resume'));
+    assert.equal(resumeMsg.frame.last_confirmed_idx, 0, 'Scenario 16: bookmark preserves last confirmed sentence 0');
+    assert.equal(resumeMsg.frame.resume_from_idx, 1, 'Scenario 16: resumes from sentence 2 (idx 1)');
+    // Duplicate sentence 1 must be ignored; sentence 2 continues
+    await page.evaluate(() => {
+      emitAgentTranscript([['SG_a6_0', '重复的第一句不该再出现。', false]]);
+      emitAgentTranscript([['SG_a6_1', '第二句从头接续播完。', true]]);
+    });
+    const afterResume = await page.locator('#reply-text').textContent();
+    assert.ok(!afterResume.includes('重复的第一句'), 'Scenario 16: confirmed sentence 1 never repeats');
+    assert.ok(afterResume.includes('第二句从头接续播完'), 'Scenario 16: sentence 2 resumes cleanly');
+
+    // Scenario 16: Reconnect resends in-flight request with the EXACT SAME client_request_id
+    await page.evaluate(() => { window.__test.sent.length = 0; });
+    await page.locator('#text-input').fill('记住明天开会');
+    await page.locator('#btn-text-send').click();
+    const firstSend = await page.evaluate(() => window.__test.sent.find(x => x.frame.type === 'text'));
+    await page.evaluate(() => {
+      window.__room.emit(LivekitClient.RoomEvent.Reconnecting);
+      window.__room.emit(LivekitClient.RoomEvent.Reconnected);
+    });
+    const textSends = await page.evaluate(() => window.__test.sent.filter(x => x.frame.type === 'text'));
+    assert.equal(textSends.length, 2, 'Scenario 16: in-flight request resent after reconnect');
+    assert.equal(textSends[0].frame.client_request_id, textSends[1].frame.client_request_id, 'Scenario 16: exact same client_request_id preserved for idempotency');
+    await page.evaluate(id => {
+      emitWorkerData('personal.v1.output', { type: 'text_result', id, text: '已记下。' });
+      emitWorkerData('personal.v1.output', { type: 'text_result', id, text: '重复到达应忽略。' });
+    }, firstSend.frame.id);
+    assert.equal(await page.locator('#reply-text').textContent(), '已记下。', 'Scenario 16: duplicate completion ignored');
+
+    // --- Scenario 26: Single-image preview -> cancel -> bind ONLY to 1 turn -> next turn clean ---
+    await page.evaluate(() => { window.__test.sent.length = 0; });
+    const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    await page.locator('#image-file-input').setInputFiles({ name: 'switch-left.png', mimeType: 'image/png', buffer: tinyPng });
+    await page.locator('#image-preview').waitFor({ state: 'visible' });
+    assert.equal(await page.evaluate(() => window.__test.sent.filter(x => x.frame.attachment).length), 0, 'Scenario 26: selecting image only previews, zero upload');
+    // Cancel selection -> zero attachments sent
+    await page.locator('#btn-image-clear').click();
+    assert.ok(await page.locator('#image-preview').isHidden());
+    // Re-select and send Turn 1
+    await page.locator('#image-file-input').setInputFiles({ name: 'switch-right.png', mimeType: 'image/png', buffer: tinyPng });
+    await page.locator('#image-preview').waitFor({ state: 'visible' });
+    await page.locator('#text-input').fill('开关在哪边？');
+    await page.locator('#btn-text-send').click();
+    assert.ok(await page.locator('#image-preview').isHidden(), 'Scenario 26: preview cleared immediately after dispatch');
+    const imgTurn1 = await page.evaluate(() => window.__test.sent.filter(x => x.frame.type === 'text').at(-1));
+    assert.ok(imgTurn1.frame.attachment && imgTurn1.frame.attachment.kind === 'image', 'Scenario 26: turn 1 carries single image');
+    await page.evaluate(id => emitWorkerData('personal.v1.output', { type: 'text_result', id, text: '开关在右侧。' }), imgTurn1.frame.id);
+    // Turn 2 without image -> ZERO attachment
+    await page.locator('#text-input').fill('那现在是什么状态？');
+    await page.locator('#btn-text-send').click();
+    const imgTurn2 = await page.evaluate(() => window.__test.sent.filter(x => x.frame.type === 'text').at(-1));
+    assert.equal(imgTurn2.frame.attachment, undefined, 'Scenario 26: next turn sees zero previous image');
+    await page.evaluate(id => emitWorkerData('personal.v1.output', { type: 'text_result', id, text: '当前没有附带新画面。' }), imgTurn2.frame.id);
+
+    // --- Scenario 34: Night Whisper (>= 6 dB attenuation), per-route cap, confirmation chime vs failure ---
+    const stdVol = await page.evaluate(() => document.querySelector('audio').volume);
+    assert.equal(stdVol, 1, 'Scenario 34: standard volume is 1.0');
+    await page.locator('#btn-night-mode').click();
+    const nightVol = await page.evaluate(() => document.querySelector('audio').volume);
+    const dbDrop = -20 * Math.log10(nightVol / stdVol);
+    assert.ok(dbDrop >= 6.0, `Scenario 34: night mode attenuates >= 6 dB (got ${dbDrop.toFixed(2)} dB)`);
+    // Per-route headset cap
+    await page.evaluate(() => {
+      Voice.setVolumeCap('headset', 0.6);
+      Voice.onNativeAudioEvent({ type: 'route', route: 'bluetooth', headsetConnected: true });
+    });
+    const cappedNightVol = await page.evaluate(() => document.querySelector('audio').volume);
+    assert.ok(Math.abs(cappedNightVol - 0.6 * 0.38) < 0.01, `Scenario 34: headset cap applied (${cappedNightVol})`);
+    // Action receipts: success plays confirm chime ONCE; failure & needs_choice play ZERO chimes!
+    await page.evaluate(() => { window.__test.confirmChimes = 0; });
+    await page.evaluate(() => emitWorkerData('personal.v1.output', { type: 'action_receipt', id: 'a1', ok: true, message: '已保存备忘' }));
+    await page.waitForFunction(() => window.__test.confirmChimes === 1, null, { timeout: 2500 });
+    assert.equal(await page.locator('#action-feedback').textContent(), '已保存备忘');
+    await page.evaluate(() => emitWorkerData('personal.v1.output', { type: 'action_receipt', id: 'a2', ok: false, message: '保存失败：只读权限' }));
+    await page.waitForTimeout(250);
+    assert.equal(await page.evaluate(() => window.__test.confirmChimes), 1, 'Scenario 34: failure must NOT play success chime');
+    assert.ok((await page.locator('#action-feedback').textContent()).includes('只读权限'));
+    await page.evaluate(() => emitWorkerData('personal.v1.output', { type: 'action_receipt', id: 'a3', ok: true, needs_choice: true, message: '请选择目标清单' }));
+    await page.waitForTimeout(250);
+    assert.equal(await page.evaluate(() => window.__test.confirmChimes), 1, 'Scenario 34: needs_choice must NOT play success chime');
+    // Turning off night mode restores standard level for current route cap
+    await page.locator('#btn-night-mode').click();
+    assert.ok(Math.abs((await page.evaluate(() => document.querySelector('audio').volume)) - 0.6) < 0.01, 'Scenario 34: restoring standard level respects headset cap');
+
+    // --- Scenario 24: personal.calendar.v1 RPC conflict & update ---
+    const calConflict = await page.evaluate(async () => {
+      const handler = window.__room.rpcMethods.get('personal.calendar.v1');
+      return JSON.parse(await handler({
+        callerIdentity: 'agent-xiaoke',
+        payload: JSON.stringify({ op: 'create', title: '冲突预约', startMs: 1797318000000, endMs: 1797319800000, timeZone: 'Asia/Shanghai' })
+      }));
+    });
+    assert.equal(calConflict.ok, false);
+    assert.equal(calConflict.code, 'conflict');
+    assert.ok(calConflict.suggestions.length >= 1, 'Scenario 24: conflict returns alternative slot');
+
+    // --- Scenario 16: Lock-screen toggle propagates to native ---
+    await page.locator('#btn-lock-call').click();
+    assert.equal(await page.evaluate(() => window.__test.lockCallStates.at(-1)), true, 'Scenario 16: lock-screen call flag synced to native');
+
+    // --- Scenario 15: 200% Large Text accessibility check ---
+    await page.evaluate(() => Voice.setLargeText(true));
+    for (const id of ['text-input', 'btn-text-send', 'btn-mic', 'btn-mute', 'btn-call']) {
+      const box = await page.locator('#' + id).boundingBox();
+      assert.ok(box && box.height >= 44 && box.y + box.height <= 861, `Scenario 15: #${id} remains operable in large-text mode`);
+    }
+
+    await page.locator('#btn-call').click(); // hangup
+    assert.equal(await page.locator('#app').getAttribute('data-active'), 'false');
+    assert.equal(await page.locator('#app').getAttribute('data-night'), 'false', 'Scenario 34: night mode resets at call end');
+    assert.deepEqual(errors, [], 'no page errors in main test');
+    await page.close();
+
+    // =========================================================================
+    // TEST 2: Zero-mic text-only start (mic denied) + vision_enabled=false + offline tools drawer
+    // =========================================================================
+    const t2 = await setupPage(browser, { micGranted: false, visionEnabled: false, notifGranted: false, online: false });
+    // Offline badge & tools drawer (Scenario 23/33)
+    assert.ok(await t2.page.locator('#net-badge').isVisible(), 'Scenario 33: offline badge visible');
+    await t2.page.locator('#btn-tools').click();
+    await t2.page.locator('#tools-panel').waitFor({ state: 'visible' });
+    assert.ok((await t2.page.locator('#local-clock').textContent()).length > 8, 'Scenario 33: offline local clock readable');
+    // Reminder scheduling when notification permission denied must immediately report denied
+    await t2.page.locator('#reminder-title').fill('两分钟喝水');
+    await t2.page.locator('#btn-reminder-add').click();
+    assert.ok((await t2.page.locator('#reminder-perm-status').textContent()).includes('未开启系统通知权限'), 'Scenario 23: denied notification permission reported immediately');
+    await t2.page.locator('#tools-close').click();
+
+    // Zero-mic text entry (Scenario 15)
+    await t2.page.locator('#btn-text-start').click();
+    await t2.page.waitForFunction(() => document.getElementById('app').dataset.active === 'true' && !document.getElementById('btn-text-send').disabled);
+    assert.equal(await t2.page.evaluate(() => window.__test.micPermCalls), 0, 'Scenario 15: text-only start never requests mic permission');
+    assert.deepEqual(await t2.page.evaluate(() => window.__test.micChanges), [], 'Scenario 15: text-only start never enables mic');
+
+    // Scenario 26 negative: vision_enabled === false -> ZERO attachments sent, text entry still works
+    await t2.page.locator('#image-file-input').setInputFiles({ name: 'test.png', mimeType: 'image/png', buffer: tinyPng });
+    await t2.page.locator('#image-preview').waitFor({ state: 'visible' });
+    assert.ok((await t2.page.locator('#image-preview-note').textContent()).includes('未配置视觉能力'));
+    await t2.page.locator('#text-input').fill('只用文字问天气');
+    await t2.page.locator('#btn-text-send').click();
+    const noVisionSend = await t2.page.evaluate(() => window.__test.sent.filter(x => x.frame.type === 'text').at(-1));
+    assert.equal(noVisionSend.frame.attachment, undefined, 'Scenario 26: zero attachments sent when vision disabled');
+    assert.equal(noVisionSend.frame.text, '只用文字问天气', 'Scenario 26: text question still sent');
+    assert.deepEqual(t2.errors, [], 'no page errors in text-only / offline test');
+    await t2.page.close();
+
+    console.log('PASS browser fixture interaction checks for 06/13/14/15/16/23/24/26/34; native playback and notifications require S24');
+  } finally {
+    await browser.close();
+  }
+})().catch(e => {
+  console.error(e);
+  process.exitCode = 1;
+});

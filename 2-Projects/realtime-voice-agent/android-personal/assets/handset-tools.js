@@ -411,10 +411,10 @@
       };
       const res = scheduleReminder(spec);
       if (res.ok && get('reminder-title')) get('reminder-title').value = '';
+      renderReminders();
       if (!res.ok && get('reminder-perm-status')) {
         get('reminder-perm-status').textContent = res.message || '排入本机提醒失败';
       }
-      renderReminders();
     });
 
     get('btn-calendar-perm')?.addEventListener('click', async () => {

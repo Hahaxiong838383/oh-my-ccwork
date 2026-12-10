@@ -72,7 +72,7 @@
     phase: 'idle', status: '准备就绪', mine: '', reply: '',
     muted: false, micMuted: false, active: false, paired: !!host?.paired(), level: 0,
     sources: null, bargeMode: prefs.bargeMode, nightMode: false, lockScreenCall: prefs.lockScreenCall,
-    canInterrupt: false, textPending: false, textReady: false, visionEnabled: true,
+    canInterrupt: false, textPending: false, textReady: false, visionEnabled: false,
     pendingImage: null, paused: null, actionFeedback: null, offline: !isDeviceOnline()
   };
   if (prefs.largeText) document.getElementById('app')?.classList.add('large-text');
@@ -486,6 +486,7 @@
     s.inBridge = false;
     s.searching = false;
     s.pendingTurn = null;
+    s.audible = false;
     s.duckCancelled = true;
     applyOutputVolume(s);
   }
@@ -544,7 +545,7 @@
         s.ready = true;
       }
       if (!s.textPeer || fromWorker) s.textPeer = p;
-      if (typeof f.vision_enabled === 'boolean') show({ visionEnabled: f.vision_enabled });
+      if (s.textPeer?.sid === p.sid) show({ visionEnabled: f.vision_enabled === true });
       if (typeof f.hotword_version === 'string' || typeof f.hotword_version === 'number') {
         s.hotwordVersion = String(f.hotword_version);
       }
@@ -632,7 +633,7 @@
       if (Array.isArray(f.cancelled_turns)) {
         for (const t of f.cancelled_turns) if (Number.isInteger(t)) s.cancelledTurns.add(t);
       }
-      s.cancel = null; s.thinking = false; s.speaking = false; s.speechActive = false; s.searching = false; s.inBridge = false;
+      s.cancel = null; s.thinking = false; s.speaking = false; s.audible = false; s.speechActive = false; s.searching = false; s.inBridge = false;
       endSpeech(s);
       syncTapMicGate(s);
       refresh(s);
@@ -825,7 +826,7 @@
     show({
       phase:'connecting', status:textOnly ? '正在建立文字会话' : '正在连接',
       active:true, muted:false, micMuted:textOnly, mine:'', reply:'',
-      sources:null, paused:null, pendingImage:null, actionFeedback:null, textReady:false, textPending:false
+      sources:null, paused:null, pendingImage:null, actionFeedback:null, textReady:false, textPending:false, visionEnabled:false
     });
     try{
       await s.ctx.resume(); if(!valid(s))return;
