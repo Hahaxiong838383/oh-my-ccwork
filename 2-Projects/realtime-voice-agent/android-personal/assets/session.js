@@ -147,7 +147,7 @@
     endSpeech(s);
     s.speech.index = -1;
     s.speechActive = false;
-    if (clearVisible && model.reply) show({reply: ''});
+    if (clearVisible) show({delivery:null,...(model.reply?{reply:''}:{})});
   }
   function segmentCue(s, id, text) {
     if (!text.trim()) {
@@ -428,7 +428,7 @@
     if (!ready) {
       if (s.peer) {
         clearSpeech(s, true);
-        s.parts.clear(); s.turn = null; s.segments.clear(); s.pendingSources.clear();
+        s.parts.clear(); s.turn = null; s.segments.clear(); s.pendingSources.clear(); s.pendingDelivery.clear(); show({delivery:null});
         s.thinking = false; s.speaking = false; s.audible = false; s.speechActive = false; s.lastVoiceAt = 0;
         s.searching = false; s.inBridge = false;
         show({ mine: '', reply: '', sources: null });
@@ -537,7 +537,7 @@
       const previous = s.peer;
       if (fromWorker && f.voice === true) {
         if (!s.ready) mark('connected');
-        if (previous && previous.sid !== p.sid) { clearSpeech(s, true); s.parts.clear(); s.turn = null; s.pendingSources.clear(); }
+        if (previous && previous.sid !== p.sid) { clearSpeech(s, true); s.parts.clear(); s.turn = null; s.pendingSources.clear(); s.pendingDelivery.clear(); show({delivery:null}); }
         s.peer = p;
         s.ready = true;
       } else if (s.textOnlyStart || !s.peer) {
@@ -553,6 +553,18 @@
       sendSessionConfig(s, p);
       if (fromWorker) syncOutput(s, workers(s));
       refresh(s);
+    } else if (topic==='personal.v1.output' && fromWorker && f.type==='voice_delivery') {
+      if(!Number.isSafeInteger(f.turn)||f.turn<=s.cancelWatermarkTurn||s.cancelledTurns.has(f.turn) ||
+        (s.turn!==null && f.turn<s.turn) || !['subtle','normal','expressive'].includes(f.profile?.motion))return;
+      const pair=f.profile.bilingual;
+      const bilingual=pair && [pair.source,pair.translated].every(v=>typeof v==='string' && v.length>0 && v.length<=1400)
+        ? {source:pair.source,translated:pair.translated}:null;
+      const profile={motion:f.profile.motion,bilingual};
+      if(f.turn===s.turn)show({delivery:profile});
+      else{
+        if(s.pendingDelivery.size>=4)s.pendingDelivery.delete(s.pendingDelivery.keys().next().value);
+        s.pendingDelivery.set(f.turn,profile);
+      }
     } else if (topic === 'personal.v1.output' && f.type === 'voice_result' && fromWorker && typeof f.id === 'string' && /^\d+$/.test(f.id)) {
       const turn = Number(f.id);
       if (s.cancelledTurns.has(turn) || turn <= s.cancelWatermarkTurn) return;
@@ -735,7 +747,8 @@
           }
           const pendingMeta = s.pendingSources.has(turn) ? s.pendingSources.get(turn) : null;
           s.pendingSources.delete(turn);
-          show({ sources: pendingMeta, actionFeedback: null });
+          show({ sources: pendingMeta, actionFeedback: null, delivery:s.pendingDelivery.get(turn)||null });
+          s.pendingDelivery.delete(turn);
         }
         if (it.text.trim()) s.letterHasReply = true;
         const prior = s.parts.get(idx);
@@ -772,7 +785,7 @@
     // Night whisper is session-scoped (Scenario 34): reset on session end.
     show({
       phase:'idle', active:false, muted:false, micMuted:false, level:0, status,
-      sources:null, nightMode:false, canInterrupt:false, textPending:false, textReady:false,
+      delivery:null, sources:null, nightMode:false, canInterrupt:false, textPending:false, textReady:false,
       pendingImage:null, paused:null, actionFeedback:null
     });
     window.dispatchEvent(new Event('night-config-change'));
@@ -794,7 +807,7 @@
     mark('call_start');
     const s=session={
       room, ctx:new AudioContext(), hellos:new Map(), parts:new Map(), segments:new Set(),
-      pendingSources:new Map(), cancelledTurns:new Set(), completedRequestIds:new Set(),
+      pendingSources:new Map(), pendingDelivery:new Map(), cancelledTurns:new Set(), completedRequestIds:new Set(),
       cancelWatermarkTurn:-1, turn:null, pendingTurn:null, lastConfirmedIdx:-1, resumeFilter:null,
       seq:0, trace:uid(), speech:{index:-1,seq:0,pending:null,lastId:null,lastKind:''},
       workerDone:false, speechActive:false, lastVoiceAt:0, searching:false, inBridge:false,
@@ -858,7 +871,7 @@
       return JSON.stringify(result);
     });
     show({
-      phase:'connecting', status:textOnly ? '正在建立文字会话' : '正在连接',
+      delivery:null, phase:'connecting', status:textOnly ? '正在建立文字会话' : '正在连接',
       active:true, muted:false, micMuted:textOnly, mine:'', reply:'',
       sources:null, paused:null, pendingImage:null, actionFeedback:null, textReady:false, textPending:false, visionEnabled:false
     });
@@ -1094,7 +1107,7 @@
       }, 35000)
     };
     // Clear previous turn reply & sources immediately (Scenario 06).
-    show({ mine: frame.text, reply: '', sources: null, actionFeedback: null, textPending: true });
+    show({ delivery:null, mine: frame.text, reply: '', sources: null, actionFeedback: null, textPending: true });
     const inputEl = document.getElementById('text-input');
     if (inputEl) inputEl.value = '';
     refresh(s);

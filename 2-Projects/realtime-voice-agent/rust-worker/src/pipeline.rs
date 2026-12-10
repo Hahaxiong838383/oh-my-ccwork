@@ -3997,6 +3997,8 @@ impl Orchestrator {
         let room_name = self.room_name.clone();
         let personal_device = self.personal_device.clone();
         let calendar_active = self.calendar_active.clone();
+        let delivery_slot=self.personal_device.as_ref().map(|_|Arc::new(StdMutex::new(None)));
+
         let personal_voice_key = self.personal_voice_key.clone();
         let ev_tx = self.turn_ev_tx.clone();
         let min_len = self.cfg.tts_min_sentence_len;
@@ -4177,6 +4179,7 @@ impl Orchestrator {
                             let ut = user_text.clone();
                             let llm_ctl = ctl_tts.clone();
                             let voice_turn = personal_device.as_ref().map(|_| id);
+                            let speech_delivery=delivery_slot.clone();
                             let h = tokio::spawn(async move {
                                 let mut g = llm2.lock().await;
                                 if llm_ctl.aborted() { return Err(anyhow::anyhow!("turn_aborted_before_llm")); }
@@ -4189,7 +4192,7 @@ impl Orchestrator {
                                 } else if let Some(spoken) = pending_amend {
                                     g.set_last_assistant(&spoken);
                                 }
-                                g.chat_for_turn(&ut, delta_tx, search_context, voice_turn).await
+                                g.chat_with_delivery(&ut, delta_tx, search_context, voice_turn,speech_delivery).await
                             });
                             (delta_rx, h, false)
                         }
@@ -4207,8 +4210,19 @@ impl Orchestrator {
                     let mut l2_sent = false;
                     // B 观测:正文首段 ready(TTS 首块)只记一次;tail 路径同样覆盖。
                     let mut body_ready_logged = false;
+                    let base_tts=tts_cfg;
+                    let mut tts_cfg=base_tts.clone();
+                    let mut applied_delivery=None;
                     let mut first_sentence = true;
                     while let Some(delta) = delta_rx.recv().await {
+                        let latest=delivery_slot.as_ref().and_then(|s|s.lock().unwrap_or_else(|e|e.into_inner()).clone());
+                        if latest!=applied_delivery {
+                            if let (Some(d),Some(device))=(&latest,&personal_device) {
+                                tts_cfg=base_tts.private_rate(&d.speech_rate);
+                                let _=crate::personal::send(&lp,device,json!({"type":"voice_delivery","turn":id,"profile":d})).await;
+                            }
+                            applied_delivery=latest;
+                        }
                         let (early_labels, delta) = crate::llm::split_dev_inband(&delta);
                         for label in early_labels {
                             if label == crate::device_intent::SESSION_EXIT_LABEL {
@@ -4270,7 +4284,7 @@ impl Orchestrator {
                                 }
                                 let synth_t0 = Instant::now();
                                 match crate::filler::personal_cache::synthesize_and_cache(
-                                    &tts_cfg,
+                                    &base_tts,
                                     &vk,
                                     &sentence,
                                     &pcm_tx,

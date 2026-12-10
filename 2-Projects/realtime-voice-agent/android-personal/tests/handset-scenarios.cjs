@@ -209,6 +209,7 @@ async function setupPage(browser, initOpts = {}) {
 
     // --- Scenario 06: Sources attached to voice_result, HTTPS-only, click calls NightHost.openSourceUrl, cleared on empty/next turn ---
     await page.evaluate(() => {
+      emitWorkerData('personal.v1.output',{type:'voice_delivery',turn:1,profile:{speech_rate:'slow',motion:'subtle',bilingual:{source:'请检查 AX-17、B2',translated:'Check AX-17 and B2.'}}});
       emitAgentTranscript([['SG_a1_0', '上月发布的新闻称营收增长 12%。', true]]);
       emitWorkerData('personal.v1.output', {
         type: 'voice_result', id: '1',
@@ -229,12 +230,15 @@ async function setupPage(browser, initOpts = {}) {
     assert.deepEqual(await page.evaluate(() => window.__test.openedUrls), ['https://example.org/news/1'], 'Scenario 06: native openSourceUrl invoked');
 
     // Empty result / next turn must NEVER carry over previous sources
+    assert.equal(await page.locator('#translation-source').textContent(),'请检查 AX-17、B2');
+    assert.equal(await page.locator('#translation-target').textContent(),'Check AX-17 and B2.');
     await page.evaluate(() => {
       emitAgentTranscript([['SG_a2_0', '这次没有查到相关资料。', true]]);
       emitWorkerData('personal.v1.output', { type: 'voice_result', id: '2', metadata: { tool: '', sources: [] } });
     });
     assert.ok(await page.locator('#reply-sources').isHidden(), 'Scenario 06: empty/next turn clears previous sources');
 
+    assert.equal(await page.locator('#translation-pair').isHidden(),true);
     // --- Scenario 13: Bridge phrase cancelled before formal caption arrives + separate timing + hotword receipt ---
     await page.evaluate(() => {
       emitWorkerData('personal.v1.output', { type: 'hotwords_updated', version: 'hw-v2', count: 3 });

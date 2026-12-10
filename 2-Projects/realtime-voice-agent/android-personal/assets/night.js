@@ -516,6 +516,17 @@
         ? 'idle'
         : String(state.phase).trim().toLowerCase() || 'idle';
     }
+    if ('delivery' in state) {
+      var delivery = state.delivery;
+      if (orb) orb.speechMotion = delivery?.motion || 'normal';
+      var pair = delivery?.bilingual;
+      var panel = document.getElementById('translation-pair');
+      if (panel) {
+        panel.hidden = !pair;
+        document.getElementById('translation-source').textContent = pair?.source || '';
+        document.getElementById('translation-target').textContent = pair?.translated || '';
+      }
+    }
     if ('mine' in state) {
       currentState.mine = state.mine === null || state.mine === undefined ? '' : String(state.mine);
     }

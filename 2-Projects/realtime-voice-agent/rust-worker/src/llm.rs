@@ -347,7 +347,7 @@ pub async fn stream_chat_with_context(
     tx: mpsc::Sender<String>,
     search_context: Option<Value>,
 ) -> Result<ChatOutcome> {
-    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, None).await
+    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, None, None).await
 }
 
 pub async fn stream_personal_text(
@@ -355,12 +355,12 @@ pub async fn stream_personal_text(
     tx: mpsc::Sender<String>, store: bool, request_id: &str,
 ) -> Result<ChatOutcome> {
     let request_id = format!("text-{request_id}");
-    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None, Some(&request_id)).await
+    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None, Some(&request_id), None).await
 }
 
 async fn stream_chat_inner(
     client: &reqwest::Client, cfg: &LlmConfig, messages: Vec<Value>,
-    tx: mpsc::Sender<String>, search_context: Option<Value>, store: Option<bool>, voice_turn: Option<u64>, request_id: Option<&str>,
+    tx: mpsc::Sender<String>, search_context: Option<Value>, store: Option<bool>, voice_turn: Option<u64>, request_id: Option<&str>, delivery: Option<crate::personal::DeliverySlot>,
 ) -> Result<ChatOutcome> {
     if !crate::personal::llm_request_allowed(cfg) {
         anyhow::bail!("personal_llm_route_rejected");
@@ -443,6 +443,9 @@ async fn stream_chat_inner(
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 if personal {
                     anyhow::ensure!(v.get("error").is_none(), "personal brain SSE failed");
+                    if let Some(slot)=&delivery && let Some(d)=crate::personal::VoiceDelivery::parse(&v["personal_delivery"]) {
+                        *slot.lock().unwrap_or_else(|e|e.into_inner())=Some(d);
+                    }
                     if v["choices"][0]["finish_reason"] == "stop" {
                         final_metadata = crate::personal::Metadata::from_final(&v);
                     }
@@ -700,6 +703,9 @@ impl Llm {
         self.chat_for_turn(user_text, tx, search_context, None).await
     }
     pub async fn chat_for_turn(&mut self, user_text: &str, tx: mpsc::Sender<String>, search_context: Option<Value>, voice_turn: Option<u64>) -> Result<ChatOutcome> {
+        self.chat_with_delivery(user_text,tx,search_context,voice_turn,None).await
+    }
+    pub async fn chat_with_delivery(&mut self, user_text:&str,tx:mpsc::Sender<String>,search_context:Option<Value>,voice_turn:Option<u64>,delivery:Option<crate::personal::DeliverySlot>) -> Result<ChatOutcome> {
         let messages = self.build_messages(user_text);
         self.push_user(user_text);
         let outcome = if voice_turn.is_some() && self.fb.is_none() && crate::personal::voice_brain(&self.cfg) {
@@ -708,7 +714,7 @@ impl Llm {
             tokio::select! {
                 biased;
                 _ = tx.closed() => anyhow::bail!("llm cancelled"),
-                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn, request_id.as_deref()) => result,
+                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn, request_id.as_deref(),delivery) => result,
             }
         } else {
             stream_chat_race(

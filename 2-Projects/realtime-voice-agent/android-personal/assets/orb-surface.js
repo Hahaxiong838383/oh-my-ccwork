@@ -262,12 +262,19 @@
         if (this.quietFor > .58) this.spokenFor = 0;
       }
       const phase = this.phase === 'speaking' && this.spokenFor > .52 ? 'streaming' : this.phase;
+      const speechGain = !reduced && (phase==='speaking' || phase==='streaming')
+        ? ({subtle:.58,expressive:1.36}[this.speechMotion] || 1) : 1;
       const pose = this.motion.step(dt, {
         phase: phase, active: this.active, muted: this.muted,
-        mic: this.micTarget, playback: this.playback, reduced,
+        mic: this.micTarget, playback: Math.min(1,this.playback*speechGain), reduced,
         speech: this.speech,
         referenceState: this.previewUntil > this.lastTime ? this.previewState : undefined,
       });
+      pose.roll *= speechGain;
+      pose.lift *= speechGain;
+      pose.scaleX = 1+(pose.scaleX-1)*speechGain;
+      pose.scaleY = 1+(pose.scaleY-1)*speechGain;
+      pose.speechGain = speechGain;
       const p = this.pointer;
       const x = p ? p.x : pose.gazeX, y = p ? p.y : pose.gazeY;
       const headX = spring(this.turn[0], x*(p ? .59 : .38), dt, p ? 15 : 10, reduced);
@@ -341,7 +348,7 @@
       ctx.clearRect(0, 0, w, h);
       if (this.skin) {
         const phase = pose.phase;
-        const remote = this.active && (phase === 'speaking' || phase === 'streaming') ? this.playback : 0;
+        const remote = this.active && (phase === 'speaking' || phase === 'streaming') ? Math.min(1,this.playback*(pose.speechGain||1)) : 0;
         const local = this.active && !this.muted && phase === 'listening' ? this.micTarget : 0;
         this.skin.update({
           phase: avatarPhases[phase] || phase, callPhase: phase,

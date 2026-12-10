@@ -419,7 +419,7 @@ type Reply = {
 };
 
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
-  onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string): Promise<Reply> {
+  onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null, requestId?:string, onDelivery?:(profile:DeliveryProfile, translation?:{source:string;translated:string})=>Promise<void>): Promise<Reply> {
   let raw = messages.at(-1)!.content;
   const priorReports=reports.take(room);
   if(startsNewTopic(raw)){
@@ -557,6 +557,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   let user = style?.request || raw;
   const limit = briefReplyLimit(owner.accountId, user, effectiveStore, style);
   const delivery = resolveDeliveryProfile(owner.accountId, effectiveStore, style, limit);
+  if (voice && (delivery.speechRate !== 'normal' || delivery.motionIntensity !== 'normal')) await onDelivery?.(delivery);
   if (limit) suppressCue?.();
   const styleNames={default:'默认',quiet:'简短',chatty:'健谈',funny:'幽默'};
   const appliedStyle=style?.key && (style.policyLine || style.reply) ?
@@ -683,6 +684,14 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   const handled=await runDialogue(user);
   if(handled?.handled){
     const result=fromDialogue(handled);
+    const translation=handled.metadata?.translation;
+    if(voice && translation?.ok && translation.playback && translation.bilingual){
+      const rate=translation.playback.rate==='slow'?'slow':delivery.speechRate;
+      await onDelivery?.({...delivery,speechRate:rate},{source:translation.bilingual.source,translated:translation.bilingual.translated});
+      signal.throwIfAborted();
+      await onText(translation.playback.text);
+      return {...result,delivery:{...delivery,speechRate:rate}};
+    }
     const spokenReply=await direct(result.text,result.tool,result.sources);
     return {...spokenReply,...result,text:spokenReply.text};
   }
@@ -922,13 +931,14 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const response = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: 'personal-brain' };
   const finish = () => { if (active.get(room) === controller) active.delete(room); };
   let savedReplyId:string|undefined, sentCue:CueReceipt|undefined;
+  let emitDelivery:((profile:DeliveryProfile, translation?:{source:string;translated:string})=>Promise<void>)|undefined;
   const run = async (onText: (text: string) => Promise<void>, onSearch?: () => void, suppressCue?: () => void) => {
     const started=performance.now();
     const revision = memory.revision;
     let reply: Reply;
     try {
       reply = await answer(room, messages, store, signal, onText, onSearch,
-        isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn,requestId);
+        isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn,requestId,emitDelivery);
     } catch (error) {
       if (!(error instanceof PersonalModelUnavailable)) throw error;
       signal.throwIfAborted();
@@ -985,6 +995,10 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     }) });
     try {
       await chunk({ role: 'assistant', content: '' }, null);
+      emitDelivery=async(profile,bilingual)=>{
+        await chunk({},null,{personal_delivery:{speech_rate:profile.speechRate,motion:profile.motionIntensity,
+          ...(bilingual?{bilingual:{source:bilingual.source.slice(0,700),translated:bilingual.translated.slice(0,700)}}:{})}});
+      };
       const write = (text: string) => chunk({ content: text }, null);
       const reply = isVoiceCompletion(tagged, !!c.req.header('x-personal-session'))
         ? await withVoiceProgress(room, run, write, signal,{text:user.content,onCue:cue=>{sentCue=cue;}})

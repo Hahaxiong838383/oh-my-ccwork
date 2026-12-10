@@ -919,10 +919,17 @@ mod priority_transport_diagnostics {
             let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
             let request = ws.next().await.unwrap().unwrap();
             assert!(request.is_text());
+            if mode == "private-speed" {
+                let data:Value=serde_json::from_str(request.to_text().unwrap()).unwrap();
+                assert_eq!(data["parameter"]["tts"]["speed"],34);
+                assert_eq!(data["parameter"]["tts"]["vcn"],DEFAULT_VCN);
+                assert_eq!(B64.decode(data["payload"]["text"]["text"].as_str().unwrap()).unwrap(),b"AX-17 B2 3.5 mm");
+            }
             count.fetch_add(1, Ordering::SeqCst);
             let pcm = vec![1_u8; 4800]; // 100 ms at 24 kHz PCM16; synthetic bytes.
             let frame = |last| WsMessage::Text(json!({"header":{"code":0},"payload":{"audio":{"audio":B64.encode(&pcm),"status":if last {2}else{1}}}}).to_string().into());
-            if mode != "zero_pcm_close" { ws.send(frame(false)).await.unwrap(); }
+            if mode == "private-speed" { ws.send(frame(true)).await.unwrap(); }
+            else if mode != "zero_pcm_close" { ws.send(frame(false)).await.unwrap(); }
             if mode == "midstream_stall" || mode == "two_second_stall" {
                 tokio::time::sleep(Duration::from_millis(if mode == "two_second_stall" {2000}else{500})).await;
                 ws.send(frame(true)).await.unwrap();
@@ -934,6 +941,20 @@ mod priority_transport_diagnostics {
             format!("ws://{address}/synthetic"), tokio_tungstenite::MaybeTlsStream::Plain(socket)
         ).await.unwrap();
         (Warm {ws,opened:std::time::Instant::now(),connect_ms:0,connect_id:990001},task,requests)
+    }
+    #[tokio::test]
+    async fn private_slow_read_keeps_voice_and_sends_reduced_speed_on_wire() {
+        use crate::tts::TtsCfg;
+        let original=TtsCfg::SnapshotXfyun{config:config(),preconnect:false};
+        let TtsCfg::SnapshotXfyun{config:slow,..}=original.private_rate("slow") else {panic!()};
+        let (warm,server,count)=fixture("private-speed").await;
+        let (_guard,ctl)=crate::playout::test_control();
+        let (tx,mut rx)=mpsc::channel(16);
+        let (_,bytes)=synthesize_connected(&slow,"AX-17 B2 3.5 mm",&tx,&ctl,warm).await.unwrap();
+        assert!(bytes>0 && rx.try_recv().is_ok());
+        server.await.unwrap();assert_eq!(count.load(Ordering::SeqCst),1);
+        let TtsCfg::SnapshotXfyun{config:normal,..}=original else {panic!()};
+        assert_eq!(normal.speed,50);
     }
     fn config() -> XfyunTtsConfig {
         XfyunTtsConfig {app_id:"fixture".into(),api_key:"fixture".into(),api_secret:"fixture".into(),vcn:DEFAULT_VCN.into(),speed:50,oral_level:"mid".into()}

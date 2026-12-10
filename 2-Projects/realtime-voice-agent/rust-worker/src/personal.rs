@@ -99,6 +99,25 @@ fn device_identity(identity: &str) -> bool {
         .is_some_and(|(owner, device)| matches_owner(owner) && slug(device))
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VoiceDelivery {
+    pub speech_rate:String,
+    pub motion:String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bilingual:Option<Bilingual>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct Bilingual {source:String,translated:String}
+impl VoiceDelivery {
+    pub fn parse(v:&Value)->Option<Self>{
+        let d:Self=serde_json::from_value(v.clone()).ok()?;
+        if !matches!(d.speech_rate.as_str(),"slow"|"normal"|"fast") || !matches!(d.motion.as_str(),"subtle"|"normal"|"expressive"){return None;}
+        if d.bilingual.as_ref().is_some_and(|b|[&b.source,&b.translated].iter().any(|s|s.is_empty()||s.chars().count()>700)){return None;}
+        Some(d)
+    }
+}
+pub type DeliverySlot=Arc<std::sync::Mutex<Option<VoiceDelivery>>>;
+
 #[derive(Serialize, Debug)]
 pub struct Metadata {
     #[serde(skip_serializing_if = "Option::is_none")]

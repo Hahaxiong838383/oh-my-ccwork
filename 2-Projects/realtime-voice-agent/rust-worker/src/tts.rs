@@ -102,6 +102,22 @@ impl TtsCfg {
         }
     }
 
+    /// Generate provider parameters for one private utterance from the selected voice's original pace.
+    pub fn private_rate(&self, rate:&str)->Self {
+        let mut adjusted=self.clone();
+        let ratio=match rate {"slow"=>0.78,"fast"=>1.18,_=>return adjusted};
+        match &mut adjusted {
+            Self::SnapshotXfyun {config,..} | Self::Xfyun(config) => {
+                config.speed=(config.speed+if rate=="slow" {-16} else {12}).clamp(0,100);
+            }
+            Self::SnapshotVolc(config) | Self::Volc(config) => {
+                config.speed_ratio=(config.speed_ratio*ratio).clamp(0.5,2.0);
+            }
+            Self::PersonalLocal(_)=>{}
+        }
+        adjusted
+    }
+
     /// 起一条 turn 级预建连流水线。**turn 一开始就调**(与 LLM 并行),
     /// 这样第一句拿到的是已经握好手的连接。
     ///
