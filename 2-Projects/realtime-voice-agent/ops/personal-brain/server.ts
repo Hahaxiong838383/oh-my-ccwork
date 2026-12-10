@@ -13,6 +13,7 @@ import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
 import {domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './market-news.js';
 import {forecastFallback} from './weather-fallback.js';
 import {automaticLookupText, weatherIntent, followupPlace, cnMarket, marketSnapshot, domesticBulletin} from './public-queries.js';
+import { PersonalBackground, backgroundAction } from './personal-background.js';
 import { PersonalDocuments, readSelectedPdf, type DocumentCitation } from './personal-document.js';
 import { PersonalHome } from './personal-home.js';
 import { publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
@@ -138,7 +139,8 @@ const dialogue = new PrivateDialogue({
 });
 const home = new PersonalHome();
 const documents = new PersonalDocuments();
-setInterval(()=>documents.sweep(),60_000).unref();
+const background = new PersonalBackground((q,room,signal,store)=>querySearch(q,room,signal,undefined,store,false));
+setInterval(()=>{documents.sweep();background.sweep();},60_000).unref();
 function verifiedHeadline(evidence: readonly { title: string; url: string; date: string | null }[], limit = 1): SearchResult | undefined {
   const sources = evidence.filter(({title, date}) => date && Number.isFinite(Date.parse(date)) && title.length <= 100
     && !/[<>]|\[\[|\]\]|https?:\/\//i.test(title)).slice(0, limit)
@@ -326,7 +328,7 @@ function report(event: string) {
   process.stderr.write(JSON.stringify({ service: 'personal-brain', event }) + '\n');
 }
 
-async function querySearch(query: string, room: string, signal: AbortSignal, onSearch?: () => void, store = true): Promise<SearchResult> {
+async function querySearch(query: string, room: string, signal: AbortSignal, onSearch?: () => void, store = true, rememberResult = true): Promise<SearchResult> {
   const empty = (text: string) => ({ text, sources: [] });
   if (!query || /^(?:一下|一下子|个|这个|那|那个|天气|深|北|上)[。！？?\s]*$/u.test(query)) {
     return empty(query === '天气' ? '你想查哪个城市的天气？' : '你想查什么？');
@@ -375,7 +377,7 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
     signal.throwIfAborted();
     if (task.status === 'ready' || task.status === 'failed') {
       const claimed = tasks.handoffToChat(taskOwner, task.id, delivery);
-      if (claimed.result?.sources.length) {
+      if (rememberResult && claimed.result?.sources.length) {
         if (latestSearch.size >= 100) latestSearch.delete(latestSearch.keys().next().value!);
         latestSearch.set(room, {id:task.id,tool:weatherRequest?'weather':'search'});
       }
@@ -427,6 +429,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     };
     if (privacyCmd.op === 'temp_start') {
       tempSessions.setTemporary(room, true);
+      background.cancelRoom(room);
       dialogue.clearRoom(room); followups.delete(room);
       return sayPrivacy('已开启临时谈话。' + PRIVACY_BOUNDARIES.temporaryRetentionNotice, true);
     }
@@ -437,6 +440,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     }
     if (privacyCmd.op === 'search_block') {
       tempSessions.setExternalSearchBlocked(room, true);
+      background.cancelRoom(room);
       return sayPrivacy('已关闭本通话的外部搜索，外部查询请求将被阻断。' + PRIVACY_BOUNDARIES.cloudSpeechBoundary, true);
     }
     if (privacyCmd.op === 'search_allow') {
@@ -542,6 +546,20 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     await onText(text);
     return { text, sources, tool, excluded: true, style:appliedStyle, delivery, privacy: buildPrivacy() };
   };
+  const bg=backgroundAction(raw);
+  if(bg){
+    if(bg.kind==='start'){
+      if(!admin.tools().search || tempSessions.isExternalSearchBlocked(room) || noWeb.test(raw))
+        return direct('本通已关闭外部查询，没有启动后台任务。','search_cancel');
+      if(!bg.query) return direct('你想让我在后台查什么？','search');
+      try {validateQuery(bg.query); if(privateSearch.test(bg.query)) throw new Error('private_query');}
+      catch {return direct('请给我一个不含个人信息的公开查询主题。','search');}
+      const id=background.start(room,bg.query,effectiveStore,requestId);
+      return direct(id?'我在后台查，任务号'+id.split('').join(' ')+'。':'当前后台队列已满，请稍后再试。','search');
+    }
+    const result=background.command(room,bg,effectiveStore);
+    return direct(result.text,bg.kind==='cancel'?'search_cancel':'search',result.sources);
+  }
   const doc=documents.answer(room,raw);
   if(doc) return {...await direct(doc.text,'document'),document:doc.citation ?? (doc.cleared ? {cleared:true} : undefined)};
   const homeReply=await home.handle(room,raw,signal);
@@ -773,6 +791,20 @@ app.use('/v1/*', async (c, next) => {
     return c.json({ error: { message: 'unauthorized', type: 'invalid_request_error' } }, 401);
   }
   await next();
+});
+app.post('/v1/background',bodyLimit({maxSize:1024}),async c=>{
+  const room=c.req.header('x-personal-session')??'';
+  if(!/^pv-[0-9a-f]{32}$/.test(room)) return c.json({error:'invalid_room'},400);
+  const input=await c.req.json().catch(()=>null);
+  if(typeof input?.worker!=='string' || !/^[a-f0-9-]{36}$/.test(input.worker)) return c.json({error:'invalid_worker'},400);
+  if(input?.op==='take'){
+    if(!admin.tools().search || tempSessions.isExternalSearchBlocked(room)) background.cancelRoom(room);
+    return c.json({delivery:background.take(room,input.worker)??null});
+  }
+  if(input?.op==='disconnect'){background.disconnect(room,input.worker);return c.json({ok:true});}
+  if(input?.op==='receipt' && ['completed','interrupted','unheard','deferred'].includes(input.outcome))
+    return c.json({ok:background.receipt(room,input.id,input.token,input.outcome)});
+  return c.json({error:'invalid_request'},400);
 });
 app.put('/v1/document',bodyLimit({maxSize:1_500_000}),async c=>{
   const room=c.req.header('x-personal-session')??'';

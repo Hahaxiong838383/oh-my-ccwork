@@ -363,6 +363,7 @@ enum TurnKind {
     Avatar { device: String, intent: crate::personal_avatar::Intent, question: String, amend: Option<String> },
     // Web evidence must not enter the ordinary chat history / downstream memory extractor.
     BackgroundSay(String),
+    PersonalBackground(String, crate::personal::Metadata),
     BackgroundClip(String, Vec<u8>),
     Reply {
         user_text: String,
@@ -425,6 +426,7 @@ struct ExitSignalPending {
 struct Orchestrator {
     personal_device: Option<String>,
     search: Option<crate::search_tasks::SearchSession>,
+    personal_background: Option<crate::personal_background::Session>,
     search_turn: bool,
     search_user_speaking: bool,
     /// One-shot v0.3:有序 PCM 代次(Some=实验模式;None=现役 RTC,本字段零参与)
@@ -1066,6 +1068,7 @@ pub async fn run_pipeline(
     let onboarding = crate::llm::LlmConfig::from_env().and_then(|cfg| crate::voice_onboarding::Runtime::from_metadata(ready.onboarding.as_ref(), ready.trace_id.as_deref(), ready.session_id.as_deref(), crate::ordered_pcm::expected_device_identity(&room_name).as_deref(), &cfg.base_url, &cfg.url_query));
     let mut orch = Orchestrator {
         personal_device: ready.personal_device.clone(),
+        personal_background: ready.personal_device.as_ref().and_then(|_|llm.try_lock().ok().and_then(|g|crate::personal_background::Session::from_config(&g.prewarm_parts().1))),
         onboarding,
         onboarding_deferred: None,
         search,
@@ -2893,6 +2896,7 @@ impl Orchestrator {
             });
         }
         let played = turn.ctl.played_samples();
+        if let Some(bg)=&mut self.personal_background {bg.finish(if played>0 {"interrupted"} else {"unheard"});}
         turn.ctl.abort();
         turn.task.abort();
         self.source.clear_buffer();
@@ -3094,6 +3098,10 @@ impl Orchestrator {
                 if self.agent_turn.as_ref().map(|t| t.id) != Some(id) {
                     return;
                 }
+                if let Some(bg)=&mut self.personal_background {
+                    let heard=self.agent_turn.as_ref().is_some_and(|t|t.ctl.played_samples()>0);
+                    bg.finish(if heard {"completed"} else {"unheard"});
+                }
                 self.tr_finish_turn(); // 字幕:剩余句补 final(先于清 turn)
                 if std::mem::take(&mut self.search_turn) {
                     let spoken = self.agent_turn.as_ref().filter(|t| t.ctl.played_samples() > 0)
@@ -3145,6 +3153,11 @@ impl Orchestrator {
         let safe = self.agent_turn.is_none() && self.state == AgentState::Listening
             && !self.search_user_speaking && self.turn_gate.pending().is_empty()
             && self.latest_interim.is_empty() && self.pending_cmd.is_none() && !self.ordered_first_turn_active();
+        let background_safe=safe && !self.onboarding.as_ref().is_some_and(|o|o.active());
+        if let Some((text,metadata))=self.personal_background.as_mut().and_then(|bg|bg.poll(background_safe)) {
+            self.start_turn(TurnKind::PersonalBackground(text,metadata));
+            return;
+        }
         let speech = self.search.as_mut().and_then(|s| s.poll(safe));
         if self.search.as_mut().map(|s| s.take_revoked()).unwrap_or(false) && self.search_turn {
             self.hard_abort_current();
@@ -3886,7 +3899,7 @@ impl Orchestrator {
     fn start_turn(&mut self, kind: TurnKind) {
         if self.onboarding.as_ref().is_some_and(|o|o.active()) { return; }
         if self.session_close.active() { return; }
-        let record_history = !matches!(&kind, TurnKind::BackgroundSay(_) | TurnKind::BackgroundClip(..));
+        let record_history = !matches!(&kind, TurnKind::BackgroundSay(_) | TurnKind::BackgroundClip(..) | TurnKind::PersonalBackground(..));
         self.search_turn = !record_history;
         // 回声对撞:记录本 turn 的 filler 文案(Say/无 filler 轮清空)——synth_text 只有 TTS 正文,
         // filler 是预合成 pcm 直接入轨,不经它,得单独暂存才能参与对撞
@@ -4051,7 +4064,7 @@ impl Orchestrator {
                     }
                     drop(pcm_tx);let _=playout_task.await;watcher.abort();let _=ev_tx.send(TurnEvent::PlayedOut(id)).await;
                 }
-                line @ (TurnKind::Say(_) | TurnKind::BackgroundSay(_) | TurnKind::Avatar { .. }) => {
+                line @ (TurnKind::Say(_) | TurnKind::BackgroundSay(_) | TurnKind::PersonalBackground(..) | TurnKind::Avatar { .. }) => {
                     let text = match line {
                         TurnKind::Avatar { device, intent, question, amend } => {
                             let response = crate::personal_avatar::answer(&lp, &device, intent).await;
@@ -4060,6 +4073,13 @@ impl Orchestrator {
                             history.push_user(&question);
                             set_caption(Some(&response));
                             response
+                        }
+                        TurnKind::PersonalBackground(text, metadata) => {
+                            set_caption(Some(&text));
+                            if let Some(device)=&personal_device {
+                                let _=crate::personal::send(&lp,device,json!({"type":"voice_result","id":id.to_string(),"metadata":metadata})).await;
+                            }
+                            text
                         }
                         TurnKind::Say(text) | TurnKind::BackgroundSay(text) => text,
                         _ => unreachable!(),
