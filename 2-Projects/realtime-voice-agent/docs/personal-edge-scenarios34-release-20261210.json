@@ -1,0 +1,88 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T11:44:15+00:00",
+  "deployments": {
+    "personal-edge-ticket": {
+      "source_commit": "8325c441366e524e98bf841374ea2333421b4c04",
+      "source_ref": "refs/tags/release/personal-voice/ticket-scenarios34-20261210",
+      "sha256": "0a93b9fc4938e9e51ec04dbe1127c438f258d73ee67337f57c31d05fff272b43",
+      "files": {
+        "ticket.py": "0a93b9fc4938e9e51ec04dbe1127c438f258d73ee67337f57c31d05fff272b43"
+      }
+    },
+    "personal-browser": {
+      "source_commit": "8325c441366e524e98bf841374ea2333421b4c04",
+      "source_ref": "refs/tags/release/personal-voice/web-scenarios34-20261210",
+      "sha256": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+      "files": {
+        "index.html": "cb02622dfaae6f85a5cd4c43d89963da94e65a92c910d1252171236cc644ce80",
+        "voice.js": "c881048754d87b79a8092d01e83c74ccc7f79d7c78d99f4f6414567a990302b1",
+        "style.css": "5591260672c15a11c2374de3bc1e141a7aeab07baae778bda5e9ae6cb08627a7",
+        "livekit.js": "71ede404c69bf43c94bf158d979a796a2b546fc8c18256634e75a741b486435f",
+        "LIVEKIT-LICENSE": "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b",
+        "handoff.js": "7a08652695d562694561288e98e8ac8a86dbad2e12142bae2dc6ded61293c879"
+      }
+    }
+  },
+  "acceptance": {
+    "isolated_registry_upgrade": {
+      "phases": [
+        {
+          "phase": "old",
+          "originalRowsPreserved": 14,
+          "signedTestTicket": true,
+          "generation": false
+        },
+        {
+          "phase": "new-disabled",
+          "originalRowsPreserved": 14,
+          "signedTestTicket": true,
+          "generation": false
+        },
+        {
+          "phase": "new-enabled",
+          "originalRowsPreserved": 14,
+          "signedTestTicket": true,
+          "generation": true
+        },
+        {
+          "phase": "old-after-migration",
+          "originalRowsPreserved": 14,
+          "signedTestTicket": true,
+          "generation": false
+        }
+      ],
+      "source": "online SQLite backup",
+      "storage": "private tmpfs",
+      "externalRoomCreated": false
+    },
+    "live_registry_rows_preserved": 15,
+    "live_ticket_process": "personal-edge-ticket",
+    "first_switch": "The QA probe expected an ok property. The service returns a service name. The previous code digest and live HTTP response were verified before retry.",
+    "handoff_enabled": false,
+    "served_web_files_via_public_tls": 6,
+    "new_ticket_and_worker_calls": {
+      "1000021": "ASR, current date caption and non-silent remote browser PCM",
+      "1000022": "ASR, current date caption and non-silent remote browser PCM",
+      "audio_source": "synthetic Mandarin via pages extracted from signed APKs",
+      "interrupted_attempt": "The test controller stopped after ticket issuance. Its temporary device was matched to its exact RTC room and revoked. A fresh candidate call then passed."
+    },
+    "new_web_and_ticket_text": "two turns, 350 and 375 Fahrenheit, 176.7 and 190.6 Celsius, primary Worker, zero microphone requests, store=false",
+    "temporary_conversation_check": {
+      "rooms": 5,
+      "persistedConversationRows": 0
+    },
+    "qa_credentials": {
+      "ephemeralRegistryRows": 9,
+      "revoked": 9
+    },
+    "release_comparison": {
+      "sampled": 13,
+      "changed": [
+        "personal-edge-ticket",
+        "personal-browser"
+      ]
+    },
+    "official_mobile_ota": 1000021
+  }
+}
