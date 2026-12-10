@@ -13,5 +13,6 @@ public final class OtaBootReceiver extends BroadcastReceiver {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(action) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) return;
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) NightOta.replaced(context);
         OtaJobService.ensureSchedule(context);
+        NightReminderManager.rescheduleAll(context);
     }
 }

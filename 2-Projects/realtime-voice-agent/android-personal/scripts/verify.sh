@@ -71,7 +71,7 @@ else
   no "成品 B2 图像不一致"
 fi
 
-printf '\n— 权限面（通话、后台诊断、系统更新安装）\n'
+printf '\n— 权限面（通话、锁屏续聊、提醒、私人日历、后台诊断、系统更新安装）\n'
 PERMS="$(printf '%s\n' "$BADGING" | grep "^uses-permission:" | sed "s/uses-permission: name='\([^']*\)'.*/\1/" | sort)"
 EXPECT_PERMS="$(printf '%s\n' \
   android.permission.INTERNET \
@@ -80,19 +80,26 @@ EXPECT_PERMS="$(printf '%s\n' \
   android.permission.RECEIVE_BOOT_COMPLETED \
   android.permission.REQUEST_INSTALL_PACKAGES \
   android.permission.MODIFY_AUDIO_SETTINGS \
-  android.permission.RECORD_AUDIO | sort)"
+  android.permission.RECORD_AUDIO \
+  android.permission.FOREGROUND_SERVICE \
+  android.permission.FOREGROUND_SERVICE_MICROPHONE \
+  android.permission.SCHEDULE_EXACT_ALARM \
+  android.permission.READ_CALENDAR \
+  android.permission.WRITE_CALENDAR | sort)"
 check "uses-permission 集合" "$(printf '%s' "$EXPECT_PERMS" | tr '\n' ',')" "$(printf '%s' "$PERMS" | tr '\n' ',')"
 has "麦克风运行时权限" "$PERMS" "android.permission.RECORD_AUDIO"
 lacks "$PERMS" "android.permission.CAMERA" "无摄像头权限"
-lacks "$PERMS" "android.permission.READ_" "无读取存储/联系人等权限"
+lacks "$PERMS" "android.permission.READ_EXTERNAL_STORAGE" "无读取外部存储权限"
+lacks "$PERMS" "android.permission.READ_MEDIA_" "无媒体库读取权限"
+lacks "$PERMS" "android.permission.READ_CONTACTS" "无联系人权限"
 lacks "$PERMS" "android.permission.SYSTEM_ALERT_WINDOW" "无悬浮窗权限"
 
 printf '\n— Manifest 安全属性\n'
 has "启动 Activity 声明" "$MANIFEST" '.NightHostActivity"'
 has "Activity exported=true" "$MANIFEST" "exported(0x01010010)=true"
 check "activity 数量" "1" "$(printf '%s\n' "$MANIFEST" | grep -c 'E: activity')"
-check "service 数量" "2" "$(printf '%s\n' "$MANIFEST" | grep -c 'E: service')"
-check "receiver 数量" "2" "$(printf '%s\n' "$MANIFEST" | grep -c 'E: receiver')"
+check "service 数量" "3" "$(printf '%s\n' "$MANIFEST" | grep -c 'E: service')"
+check "receiver 数量" "3" "$(printf '%s\n' "$MANIFEST" | grep -c 'E: receiver')"
 check "provider 数量" "0" "$(printf '%s\n' "$MANIFEST" | grep -c 'E: provider')"
 has "debuggable=false" "$MANIFEST" "debuggable(0x0101000f)=false"
 lacks "$MANIFEST" "debuggable(0x0101000f)=true" "未开启 debuggable"
@@ -125,7 +132,7 @@ fi
 
 printf '\n— 内容\n'
 unzip -q -o "$APK" -d "$WORK/apk" || { no "APK 解压失败"; }
-for f in classes.dex assets/index.html assets/stardust.js assets/letter-field.js assets/appearance.js assets/avatars/open/engine.js assets/avatars/boop/engine.js assets/avatars/robot/engine.js assets/session.js assets/orb-reference.js assets/orb-input.js assets/touch-sound.js assets/orb-surface.js assets/orb-motion.js assets/GrokBot-LICENSE.txt assets/livekit.js resources.arsc AndroidManifest.xml; do
+for f in classes.dex assets/index.html assets/stardust.js assets/letter-field.js assets/handset-tools.js assets/appearance.js assets/avatars/open/engine.js assets/avatars/boop/engine.js assets/avatars/robot/engine.js assets/session.js assets/orb-reference.js assets/orb-input.js assets/touch-sound.js assets/orb-surface.js assets/orb-motion.js assets/GrokBot-LICENSE.txt assets/livekit.js resources.arsc AndroidManifest.xml; do
   if [ -f "$WORK/apk/$f" ]; then ok "包含 $f"; else no "缺少 $f"; fi
 done
 if [ -f "$WORK/apk/assets/livekit.js" ]; then
@@ -142,7 +149,7 @@ printf '\n— 原生契约（dex 常量）\n'
 DEX_STRINGS="$("$JAVA_HOME/bin/java" -version >/dev/null 2>&1; strings "$WORK/apk/classes.dex" 2>/dev/null || cat "$WORK/apk/classes.dex")"
 has "NightHostActivity 在 dex" "$DEX_STRINGS" "NightHostActivity"
 has "JS 接口名 NightHost" "$DEX_STRINGS" "NightHost"
-for m in paired pair forget ticket setCall micPermission diagnostics syncDiagnostics checkUpdate installUpdate; do
+for m in paired pair forget ticket setCall setLockScreenCall audioRoute networkStatus openSourceUrl pickImage micPermission reminderSchedule calendarCreate calendarUpdate diagnostics syncDiagnostics checkUpdate installUpdate; do
   has "桥接方法 $m" "$DEX_STRINGS" "$m"
 done
 has "票据端点（固定宿主）" "$DEX_STRINGS" "$EXPECT_ENDPOINT"

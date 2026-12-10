@@ -61,6 +61,7 @@ public final class NightHostActivity extends Activity {
     private static final int REQ_MIC = 4101;
     private static final int REQ_UPDATES = 4102;
     private static final int REQ_PICK_IMAGE = 4103;
+    private static final int REQ_CALENDAR = 4104;
     private static final int MAX_IMAGE_DIM = 1280;
     private static final int MAX_IMAGE_BYTES = 380 * 1024;
     /** 给页面 JS 一点时间自行断开后再强拆采集。 */
@@ -69,6 +70,7 @@ public final class NightHostActivity extends Activity {
     private static final long EXIT_DELAY_MS = 340L;
 
     private final ArrayDeque<String> pendingMicIds = new ArrayDeque<String>();
+    private final ArrayDeque<String> pendingCalendarIds = new ArrayDeque<String>();
     private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
 
     private Handler main;
@@ -586,12 +588,45 @@ public final class NightHostActivity extends Activity {
         }
     }
 
+    void requestCalendarPermission(String requestId) {
+        if (NightCalendarManager.hasReadPermission(this) && NightCalendarManager.hasWritePermission(this)) {
+            if (bridge != null) bridge.deliverCalendarPermission(requestId, true);
+            return;
+        }
+        if (!foreground || finishing) {
+            if (bridge != null) bridge.deliverCalendarPermission(requestId, false);
+            return;
+        }
+        pendingCalendarIds.add(requestId);
+        try {
+            requestPermissions(new String[]{
+                    Manifest.permission.READ_CALENDAR,
+                    Manifest.permission.WRITE_CALENDAR
+            }, REQ_CALENDAR);
+        } catch (Throwable t) {
+            answerPendingCalendar(false);
+        }
+    }
+
+    private void answerPendingCalendar(boolean granted) {
+        List<String> waiting = new ArrayList<String>(pendingCalendarIds);
+        pendingCalendarIds.clear();
+        for (String id : waiting) {
+            if (bridge != null) bridge.deliverCalendarPermission(id, granted);
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_UPDATES && grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             OtaNotifications.update(this, NightOta.snapshot(this));
+            NightReminderManager.rescheduleAll(this);
+        }
+        if (requestCode == REQ_CALENDAR) {
+            answerPendingCalendar(NightCalendarManager.hasReadPermission(this));
+            return;
         }
         if (requestCode != REQ_MIC) {
             return;

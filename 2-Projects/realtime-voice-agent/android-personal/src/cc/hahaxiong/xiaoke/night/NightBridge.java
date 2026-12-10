@@ -245,6 +245,91 @@ public final class NightBridge {
         });
     }
 
+    // --------------------------------------------------- reminders & calendar
+
+    @JavascriptInterface
+    public String notificationPermissionStatus() {
+        return host.pageTrusted() ? NightReminderManager.permissionStatus(host).toString() : "{\"granted\":false}";
+    }
+
+    @JavascriptInterface
+    public void setDndQuiet(final boolean quiet) {
+        if (!host.pageTrusted()) return;
+        NightReminderManager.setDndQuiet(host, quiet);
+    }
+
+    @JavascriptInterface
+    public String reminderList() {
+        return host.pageTrusted() ? NightReminderManager.listJson(host) : "[]";
+    }
+
+    @JavascriptInterface
+    public String reminderSchedule(final String specJson) {
+        return host.pageTrusted() ? NightReminderManager.scheduleFromJson(host, specJson).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String reminderSnooze(final String id, final int minutes) {
+        return host.pageTrusted() ? NightReminderManager.snooze(host, id, minutes).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String reminderCancel(final String id) {
+        return host.pageTrusted() ? NightReminderManager.cancel(host, id).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String reminderAck(final String id) {
+        return host.pageTrusted() ? NightReminderManager.acknowledge(host, id).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String subscriptionEvent(final String eventJson) {
+        return host.pageTrusted() ? NightReminderManager.handleSubscriptionEvent(host, eventJson).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public void calendarPermission(final String requestId) {
+        if (!host.pageTrusted()) return;
+        if (!isValidRequestId(requestId)) return;
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                host.requestCalendarPermission(requestId);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public String calendarList() {
+        return host.pageTrusted() ? NightCalendarManager.listCalendars(host).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String calendarSelect(final String calendarId) {
+        return host.pageTrusted() ? NightCalendarManager.selectCalendar(host, calendarId).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String calendarQuery(final String queryJson) {
+        return host.pageTrusted() ? NightCalendarManager.queryEvents(host, queryJson).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String calendarCreate(final String payloadJson) {
+        return host.pageTrusted() ? NightCalendarManager.createEvent(host, payloadJson).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String calendarUpdate(final String payloadJson) {
+        return host.pageTrusted() ? NightCalendarManager.updateEvent(host, payloadJson).toString() : "{\"ok\":false}";
+    }
+
+    @JavascriptInterface
+    public String calendarDelete(final String payloadJson) {
+        return host.pageTrusted() ? NightCalendarManager.deleteEvent(host, payloadJson).toString() : "{\"ok\":false}";
+    }
+
     // ------------------------------------------------------------- mic prompt
 
     @JavascriptInterface
@@ -274,6 +359,16 @@ public final class NightBridge {
             @Override
             public void run() {
                 evalVoice("onPermission", quote(requestId) + (granted ? ",true" : ",false"));
+            }
+        });
+    }
+
+    void deliverCalendarPermission(final String requestId, final boolean granted) {
+        if (!isValidRequestId(requestId)) return;
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                evalVoice("onCalendarPermission", quote(requestId) + (granted ? ",true" : ",false"));
             }
         });
     }
