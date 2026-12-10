@@ -36,6 +36,29 @@ export function publicWebUrl(value: string): string | undefined {
   return url.href.length <= 8192 ? url.href : undefined;
 }
 
+// The caller still checks privacy and length on the entire normalized question.
+export function publicSiteQuery(query: string): string {
+  let quoted = false;
+  let result = query;
+  for (const match of query.matchAll(/\S+/gu)) {
+    const token = match[0];
+    const selector = !quoted && /^-?site:(.*)$/iu.exec(token);
+    if (selector) {
+      let host = selector[1];
+      if (match.index + token.length === query.length && /[.。?!？！]$/u.test(host)) {
+        host = host.slice(0, -1);
+        if (/[.。?!？！]$/u.test(host)) throw new Error('private_query');
+        result = query.slice(0, -1);
+      }
+      if (!/^[\p{L}\p{M}\p{N}.。-]+$/u.test(host) || !publicWebUrl('https://' + host)) throw new Error('private_query');
+    } else if (/www\./iu.test(token)) {
+      throw new Error('private_query');
+    }
+    for (const character of token) if (character === '"') quoted = !quoted;
+  }
+  return result;
+}
+
 // DNS answers with any private/special address are unsuitable for forwarding to the external reader.
 const nonPublicV4 = new BlockList();
 for (const [net, prefix] of [

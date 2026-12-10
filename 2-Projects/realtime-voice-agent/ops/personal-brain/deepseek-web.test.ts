@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
 import {test} from 'node:test';
-import {fetchOfficial, publicWebUrl, searchOfficial} from './deepseek-web.ts';
+import {fetchOfficial, publicSiteQuery, publicWebUrl, searchOfficial} from './deepseek-web.ts';
 
 const testKey = 'offline-test-fixture';
 const publicRecord = {address: '93.184.215.14', family: 4};
@@ -195,4 +195,15 @@ test('interruption while reading the body cancels the source stream', {timeout: 
   controller.abort();
   await assert.rejects(pending, {name:'AbortError'});
   assert.equal(cancelled, true);
+});
+
+test('only standalone public site selectors exempt www. from the private query guard', async () => {
+  for (const text of ['site:www.python.org', 'release site:www.python.org OR site:docs.python.org -site:www.example.com',
+    '"release  notes" site:python.org -site:www.example.com']) assert.equal(publicSiteQuery(text), text);
+  for (const end of ['。','？','?','.']) assert.equal(publicSiteQuery('查询 site:www.python.org'+end),'查询 site:www.python.org');
+  assert.equal(publicSiteQuery('查询 site:www.例子。中国。'),'查询 site:www.例子。中国');
+  for (const text of ['www.python.org', '"release site:www.python.org"', 'language:site:www.python.org',
+    'site:www.python.org/private', 'site:www.python.org:443', 'site:www.python.org?x=1', 'site:www.python.org#x',
+    'site:https://www.python.org', 'site:localhost', 'site:www.printer.local', '-site:foo.internal',
+    'site:127.0.0.1', 'site:[::1]', 'site:user@www.python.org', 'site:', 'site:www.python.org??']) assert.throws(()=>publicSiteQuery(text), /private_query/, text);
 });
