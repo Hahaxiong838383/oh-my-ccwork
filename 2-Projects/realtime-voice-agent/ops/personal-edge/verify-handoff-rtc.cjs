@@ -178,7 +178,8 @@ await import(pathToFileURL(process.argv[1]).href);`;
     assert.ok(/room=pv-[a-f0-9]{32}/.test(log),'missing private diagnostic: room identifier');
     assert.ok(/voice_rust_worker::stt_volc:/.test(log),'missing private diagnostic: ASR source');
     assert.ok(/first_pcm_ms=\d+/.test(log),'missing private diagnostic: first PCM timing');
-    for(const term of ['几号','旅行清单','重连验收清单','另加苹果'])assert.ok(!log.includes(term),'private Worker wrote the synthetic conversation to its diagnostic log');
+    const privateTerms=apkBackground?['图书馆','青色书签','现在几点','湿地资料','森林资料']:['几号','旅行清单','重连验收清单','另加苹果'];
+    for(const term of privateTerms)assert.ok(!log.includes(term),'private Worker wrote the synthetic conversation to its diagnostic log');
     console.log('PASS private Docker diagnostics: room, speech recognition and first PCM timing present; known synthetic speech and text absent');
     return;
   }

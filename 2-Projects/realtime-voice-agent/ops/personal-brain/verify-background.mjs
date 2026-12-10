@@ -53,6 +53,50 @@ try{
     const start=Date.now();
     for(;;){const v=await check();if(v)return v;if(Date.now()-start>=limit)throw Error('wait exceeded '+limit);await sleep(35);}
   };
+  // The Worker retires an enrolled room on ordinary hangup as well as on handoff.
+  const oldRoom=room(),newRoom=room();
+  const floor=async (r,op)=> (await post(r,'/handoff',{op})).body.state;
+  assert.equal(await floor(oldRoom,'open'),'open');
+  const firstQuery='海洋延迟资料', secondQuery='森林延迟资料';
+  const sea=await start(oldRoom,firstQuery),forest=await start(oldRoom,secondQuery);
+  assert.notEqual(sea,forest);
+  await waitFor(()=>late.has(firstQuery));
+  assert.equal(await floor(oldRoom,'retire'),'retired');
+  assert.equal((await post(oldRoom,'/background',{worker,op:'take'})).status,409);
+  assert.equal(await floor(newRoom,'open'),'open');
+  assert.match((await ask(newRoom,'领取后台任务')).text,/没有找到/);
+  // Explicitly move just the queued job. The old room has no remaining right to speak.
+  const pending=await ask(newRoom,'领取后台任务'+forest);
+  assert.match(pending.text,/还在查/);
+  late.get(firstQuery)();
+  await waitFor(()=>late.has(secondQuery));
+  assert.equal(await take(newRoom),null);
+  late.get(secondQuery)();
+  const selected=await waitFor(()=>take(newRoom));
+  assert.equal(selected.id,forest);
+  assert.equal(selected.sources[0].title,secondQuery+'研究原文');
+  assert.equal((await rpc(newRoom,'receipt',{id:forest,token:selected.token,outcome:'completed'})).ok,true);
+  assert.equal(await take(newRoom),null);
+  const remaining=await ask(newRoom,'领取后台任务'+sea);
+  assert.equal(remaining.sources[0].title,firstQuery+'研究原文');
+  assert.match((await ask(newRoom,'领取后台任务'+sea)).text,/已经交付/);
+  console.log('PASS actual room retirement: old room fenced, running and queued jobs survive, only explicitly requested result delivered');
+
+  const playingRoom=room();
+  assert.equal(await floor(playingRoom,'open'),'open');
+  const audible=await start(playingRoom,'松树观察资料');
+  const playing=await waitFor(()=>take(playingRoom));
+  assert.equal(playing.id,audible);
+  await post(playingRoom,'/background',{worker:randomUUID(),op:'disconnect'});
+  assert.match((await ask(newRoom,'领取后台任务'+audible)).text,/已交给原通话/);
+  const privateJob=await start(playingRoom,'临时海鸟观察资料',false);
+  assert.equal(await floor(playingRoom,'retire'),'retired');
+  assert.equal(await take(newRoom),null);
+  assert.equal((await post(playingRoom,'/background',{worker,op:'receipt',id:audible,token:playing.token,outcome:'completed'})).status,409);
+  assert.match((await ask(newRoom,'领取后台任务'+privateJob)).text,/没有找到/);
+  assert.equal((await ask(newRoom,'领取后台任务'+audible)).sources[0].title,'松树观察资料研究原文');
+  console.log('PASS retired room: unrelated Worker cannot release active playback, stale receipt fenced, temporary result unavailable');
+
   const r=room(),next=room(),cancel=room(),slow=room();
   assert.equal((await post(r,'/background',{worker,op:'take'},'wrong')).status,401);
   assert.equal((await post('company-room','/background',{worker,op:'take'})).status,400);

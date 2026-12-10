@@ -887,7 +887,7 @@ app.post('/v1/handoff',bodyLimit({maxSize:512}),async c=>{
   handoff.save(room,handoffContext(room));
   if(handoff.startDrain(room)){
     active.get(room)?.abort();
-    background.cancelRoom(room);messageDrafts.cancel(room);memory.clearRoomPending(room);
+    background.disconnect(room);messageDrafts.cancel(room);memory.clearRoomPending(room);
     listsStore.clearRoomState(room);clearPendingStyle(owner.accountId,room);
     dialogue.clearRoom(room);documents.clear(room);takeWordCandidate(room);followups.delete(room);
   }

@@ -91,12 +91,13 @@ export class PersonalBackground {
     delete j.token;
     return true;
   }
-  // After an ambiguous transport loss the owner can explicitly reclaim. Never replay automatically.
-  disconnect(room:string,worker:string){
+  // A Worker disconnect releases only its lease. Retiring the room releases all leases.
+  // Persistent jobs stay bound to the old room until the owner asks for an individual ID.
+  disconnect(room:string,worker?:string){
     for(const j of this.jobs.values()){
       if(j.room!==room) continue;
       if(!j.movable){this.cancel(j);this.jobs.delete(j.id);}
-      else if(j.state==='playing' && j.worker===worker){j.state='unheard';delete j.token;}
+      else if(j.state==='playing' && (worker===undefined || j.worker===worker)){j.state='unheard';delete j.token;}
     }
   }
 }
