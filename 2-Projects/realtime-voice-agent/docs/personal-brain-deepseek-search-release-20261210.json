@@ -363,6 +363,71 @@
       "qaCredentialRevoked": true,
       "physicalS24Tested": false,
       "receipt": "personal-asr-literal-release-20261211.json"
+    },
+    {
+      "brainSource": "7e86dab782f92412369049cf69c71849228defd6",
+      "workerSource": "c56ce15d2c72ec4b3c787e9be94ecb2bc01a207a",
+      "toolWindows": [
+        {
+          "label": "guide via query",
+          "startUtc": "2026-12-10T20:25:18.538Z",
+          "endUtc": "2026-12-10T20:25:19.823Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "guide via URL",
+          "startUtc": "2026-12-10T20:25:19.824Z",
+          "endUtc": "2026-12-10T20:25:20.606Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        },
+        {
+          "label": "follow first source",
+          "startUtc": "2026-12-10T20:25:20.606Z",
+          "endUtc": "2026-12-10T20:25:21.523Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        },
+        {
+          "label": "independent publisher",
+          "startUtc": "2026-12-10T20:25:21.523Z",
+          "endUtc": "2026-12-10T20:25:22.607Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "read searched article",
+          "startUtc": "2026-12-10T20:25:22.608Z",
+          "endUtc": "2026-12-10T20:25:23.406Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        },
+        {
+          "label": "public news question",
+          "startUtc": "2026-12-10T20:25:23.406Z",
+          "endUtc": "2026-12-10T20:25:24.439Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "network off for this page",
+          "startUtc": "2026-12-10T20:25:24.440Z",
+          "endUtc": "2026-12-10T20:25:24.523Z",
+          "counts": {}
+        }
+      ],
+      "result": "通话界面三次 Search 与三次 Fetch 均取得预期答案和可见来源。特别覆盖 site:www.python.org、按序号读实际发布页、普通新闻题和明确禁网。签名 V23 页面另验真实语音管线。",
+      "temporaryRoomRetired": true,
+      "qaCredentialRevoked": true,
+      "physicalS24Tested": false,
+      "receipt": "personal-search-site-release-20261211.json"
     }
   ]
 }

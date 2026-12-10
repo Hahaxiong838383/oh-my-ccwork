@@ -1,0 +1,392 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T20:25:20+00:00",
+  "officialGuide": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "7e86dab782f92412369049cf69c71849228defd6",
+      "source_ref": "refs/tags/release/personal-voice/search-sites-20261211",
+      "sha256": "0af7e6f88d507a87173219cf0bfa1121a5478f0725177672a12114aa6e8b3623",
+      "image_id": "sha256:03ffd074adfe88b2658564a6266ecda0458e88d97780da7bc0bf8260700ad827",
+      "previous_source": "941b1ab1b4fa0815c343a704112dd987f4c4402e",
+      "previous_image_id": "sha256:6f03e78df9a3b89c0b3e1f3cb47700c066319c2230e387cf647904db2e09b7bd",
+      "health": "healthy",
+      "strictModel": "deepseek-v4-flash"
+    }
+  },
+  "comparison": {
+    "components": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "worker": "c56ce15d2c72ec4b3c787e9be94ecb2bc01a207a",
+    "publicAndroidVersion": "1.0.23",
+    "publicApkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "otaPublished": false
+  },
+  "preconditions": {
+    "privateRooms": 0,
+    "participants": 0,
+    "jobs": 0,
+    "workerSource": "c56ce15d2c72ec4b3c787e9be94ecb2bc01a207a",
+    "workerBinary": "61c6cb20ea0171bf030137783ca9f4278573d40349bf26c213785d0cb87baac7",
+    "queued": 0,
+    "running": 0,
+    "recentSearchAgeSeconds": 25307.2
+  },
+  "cause": "借用的查询校验将所有 www. 文本视为私密，导致限定公开域名也被拒绝。私人构建现单独校验 site: 和 -site: 操作数，并在完整问题上继续执行隐私检查。",
+  "routes": [
+    "临时通话",
+    "常规持久查询",
+    "持久和临时后台查询"
+  ],
+  "isolatedRealProvider": {
+    "checkedAt": "2026-12-10T20:24:06.861Z",
+    "source": "7e86dab782f92412369049cf69c71849228defd6",
+    "imageId": "sha256:03ffd074adfe88b2658564a6266ecda0458e88d97780da7bc0bf8260700ad827",
+    "serverSha256": "0af7e6f88d507a87173219cf0bfa1121a5478f0725177672a12114aa6e8b3623",
+    "locked": "deepseek-v4-flash",
+    "scratchDb": true,
+    "publicRoom": false,
+    "opened": true,
+    "retired": true,
+    "allExpected": true,
+    "turns": [
+      {
+        "label": "scoped-release-date",
+        "q": "帮我查一下 Python 3.13.0 正式版是哪天发布的？请查下载发布页 site:www.python.org",
+        "answer": "Python 3.13.0 正式版发布于2024年10月7日。",
+        "urls": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "calls": [
+          {
+            "origin": "https://api.deepseek.com",
+            "path": "/v1/tools/search",
+            "query": "Python 3.13.0 正式版是哪天发布的?请查下载发布页 site:www.python.org",
+            "status": 200,
+            "returned": 5,
+            "candidates": [
+              {
+                "page": "https://www.python.org/downloads/release/python-3130/",
+                "hasQuery": false,
+                "hasFragment": true
+              },
+              {
+                "page": "https://www.python.org/api/v2/downloads/release/",
+                "hasQuery": true,
+                "hasFragment": true
+              },
+              {
+                "page": "https://www.python.org/search/",
+                "hasQuery": true,
+                "hasFragment": true
+              },
+              {
+                "page": "https://www.python.org/search/",
+                "hasQuery": true,
+                "hasFragment": true
+              },
+              {
+                "page": "https://www.python.org/search/",
+                "hasQuery": true,
+                "hasFragment": true
+              }
+            ],
+            "expectedPageSeen": true
+          },
+          {
+            "origin": "https://api.deepseek.com",
+            "path": "/v1/chat/completions",
+            "model": "deepseek-v4-flash",
+            "status": 200
+          },
+          {
+            "origin": "https://api.deepseek.com",
+            "path": "/v1/chat/completions",
+            "model": "deepseek-v4-flash",
+            "status": 200
+          }
+        ]
+      },
+      {
+        "label": "read-selected-source",
+        "q": "读一下第一条来源，实验性的自由线程构建会关闭哪一把锁？",
+        "answer": "实验性自由线程构建会关闭全局解释器锁，让线程更并发。",
+        "urls": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "calls": [
+          {
+            "origin": "https://api.deepseek.com",
+            "path": "/v1/tools/fetch",
+            "url": "https://www.python.org/downloads/release/python-3130/",
+            "status": 200,
+            "bodyChars": 4166,
+            "containsGil": true
+          },
+          {
+            "origin": "https://api.deepseek.com",
+            "path": "/v1/chat/completions",
+            "model": "deepseek-v4-flash",
+            "status": 200
+          },
+          {
+            "origin": "https://api.deepseek.com",
+            "path": "/v1/chat/completions",
+            "model": "deepseek-v4-flash",
+            "status": 200
+          }
+        ]
+      }
+    ],
+    "firstRun": {
+      "answered": "Python 3.13.0 正式版发布于2024年10月7日。",
+      "followAnswer": "实验性自由线程构建会关闭全局解释器锁，让线程更并发。",
+      "retired": true,
+      "probeComparedRawUrlExactly": true,
+      "rawUrlEqualityPassed": false,
+      "note": "首轮未保留原始查询串/锚点，不能还原其差异。复测记录站点、路径、是否有查询串或锚点；最终来源及实际 Fetch 目标始终逐字校验。"
+    }
+  },
+  "productionWeb": {
+    "checks": [
+      {
+        "label": "guide via query",
+        "question": "帮我查一下 DeepSeek 官方 Search 接口，每次最多能返回多少条网页结果？优先查 DeepSeek 官方文档。",
+        "text": "DeepSeek官方Search接口的count参数控制返回条数，范围是1到50条。不传count时默认返回10条。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/guides/search/?trk=article-ssr-frontend-pulse_little-text-block",
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/guides/search/?trk=article-ssr-frontend-pulse_little-text-block",
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "observedToolEvents": {
+          "deepseek_search_evidence": 1
+        },
+        "durationMs": 1285,
+        "startUtc": "2026-12-10T20:25:18.538Z"
+      },
+      {
+        "label": "guide via URL",
+        "question": "帮我读一下这个网页，Fetch 返回的正文是什么格式？ https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "text": "Fetch 接口抓取单个网页，正文以 Markdown 文本返回。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "observedToolEvents": {
+          "deepseek_fetch_content": 1
+        },
+        "durationMs": 782,
+        "startUtc": "2026-12-10T20:25:19.824Z"
+      },
+      {
+        "label": "follow first source",
+        "question": "读一下第一条来源，抓取网页要用哪一种 HTTP 方法？",
+        "text": "抓取网页用 Fetch 接口，HTTP 方法是 POST。",
+        "tool": "search",
+        "wire": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "urls": [
+          "https://api-docs.deepseek.com/zh-cn/guides/search/"
+        ],
+        "observedToolEvents": {
+          "deepseek_fetch_content": 1
+        },
+        "durationMs": 917,
+        "startUtc": "2026-12-10T20:25:20.606Z"
+      },
+      {
+        "label": "independent publisher",
+        "question": "帮我查一下 Python 3.13.0 正式版是哪天发布的？请查下载发布页 site:www.python.org",
+        "text": "Python 3.13.0 正式版发布于2024年10月7日。",
+        "tool": "search",
+        "wire": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "urls": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "observedToolEvents": {
+          "deepseek_search_evidence": 1
+        },
+        "durationMs": 1084,
+        "startUtc": "2026-12-10T20:25:21.523Z"
+      },
+      {
+        "label": "read searched article",
+        "question": "读一下第一条来源，实验性的自由线程构建会关闭哪一把锁？",
+        "text": "实验性自由线程构建会关闭全局解释器锁，让线程更并发。",
+        "tool": "search",
+        "wire": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "urls": [
+          "https://www.python.org/downloads/release/python-3130/"
+        ],
+        "observedToolEvents": {
+          "deepseek_fetch_content": 1
+        },
+        "durationMs": 798,
+        "startUtc": "2026-12-10T20:25:22.608Z"
+      },
+      {
+        "label": "public news question",
+        "question": "帮我查一下 2024 年诺贝尔物理学奖颁给了哪两个人？",
+        "text": "2024年诺贝尔物理学奖颁给了约翰·霍普菲尔德和杰弗里·辛顿。",
+        "tool": "search",
+        "wire": [
+          "https://www.nobelprize.org/prizes/physics/2024/summary/"
+        ],
+        "urls": [
+          "https://www.nobelprize.org/prizes/physics/2024/summary/"
+        ],
+        "observedToolEvents": {
+          "deepseek_search_evidence": 1
+        },
+        "durationMs": 1033,
+        "startUtc": "2026-12-10T20:25:23.406Z"
+      },
+      {
+        "label": "network off for this page",
+        "question": "不要联网，读一下 https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "text": "这轮已关闭外部查询。",
+        "tool": "search",
+        "wire": [],
+        "urls": [],
+        "observedToolEvents": {},
+        "durationMs": 83,
+        "startUtc": "2026-12-10T20:25:24.440Z"
+      }
+    ],
+    "temporaryRoom": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    },
+    "temporaryCredentialRevoked": true
+  },
+  "productionVoice": {
+    "runAt": "2026-12-11T04:26:21+08:00",
+    "exit": 0,
+    "wavSha256": "ee51aae76f174db319a6b4d68f47b2e243a75e565b18cf18c2d49a9a8fd06c4a",
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "voice": {
+      "turn": 2,
+      "asrSegment": "SG_6fce08a6ac62",
+      "recognized": "帮我查一下深入求索官方的网页抓取接口会返回什么格式的正文请给我原文出处",
+      "answer": "官方Fetch接口抓取单个网页，以Markdown文本返回页面内容。Search接口的content字段是网页正文，need_content为false或正文缺失时为空字符串。",
+      "wire": [
+        "https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "https://api-docs.deepseek.com/zh-cn/api/search/"
+      ],
+      "visible": [
+        "https://api-docs.deepseek.com/zh-cn/guides/search/",
+        "https://api-docs.deepseek.com/zh-cn/api/search/"
+      ],
+      "formalSegment": "SG_a2_1",
+      "finalSegments": 3,
+      "audioFramesWithinSegment": 83,
+      "firstEnergyMs": 81,
+      "lastEnergyMs": 1881,
+      "formalSegmentMs": 2401
+    },
+    "retention": {
+      "temporary": 1,
+      "roomPhase": "retired",
+      "conversationRows": 0,
+      "turnTraces": 0,
+      "searchLedgerRows": 0,
+      "toolResults": 0
+    },
+    "revoked": true,
+    "passed": true
+  },
+  "physicalS24Tested": false,
+  "regression": {
+    "sourceCommit": "7e86dab782f92412369049cf69c71849228defd6",
+    "serverSha256": "0af7e6f88d507a87173219cf0bfa1121a5478f0725177672a12114aa6e8b3623",
+    "tests": {
+      "absoluteWeather": true,
+      "growthAllRows": true,
+      "officialSearchFetch": true,
+      "translation19": true,
+      "publisherPreference": true,
+      "publisherNegativeBaseline": true,
+      "officialAdapterUnit": true,
+      "reverseVoltage19": true,
+      "englishUnit19": true,
+      "spokenPublisher": true,
+      "longGuideQuantity": true,
+      "privateSearchPersona": true,
+      "publicSiteScope": true
+    },
+    "weatherQuestions": 40,
+    "testedForecasts": 21,
+    "boundary": "Controlled providers, real private HTTP, synthetic private rooms and SQLite."
+  },
+  "rollbackRehearsal": {
+    "ownerData": "synthetic-only",
+    "network": "none",
+    "disk": "tmpfs",
+    "databases": 3,
+    "tables": 42,
+    "baselineRows": {
+      "conversations.sqlite": 1,
+      "profile.sqlite": 5,
+      "search.sqlite": 1
+    },
+    "productionImageAndStartUnchanged": true,
+    "publicDictFixtureCandidateHTTP": true,
+    "phases": [
+      {
+        "phase": "upgrade",
+        "image": "sha256:03ffd074adfe88b2658564a6266ecda0458e88d97780da7bc0bf8260700ad827",
+        "clock": true,
+        "handoffOpenedAndRetired": true,
+        "retainedLegacyRows": 7,
+        "seedListPresent": true,
+        "candidateListPresent": true
+      },
+      {
+        "phase": "rollback",
+        "image": "sha256:6f03e78df9a3b89c0b3e1f3cb47700c066319c2230e387cf647904db2e09b7bd",
+        "clock": true,
+        "handoffOpenedAndRetired": true,
+        "retainedLegacyRows": 7,
+        "seedListPresent": true,
+        "candidateListPresent": true
+      },
+      {
+        "phase": "reupgrade",
+        "image": "sha256:03ffd074adfe88b2658564a6266ecda0458e88d97780da7bc0bf8260700ad827",
+        "clock": true,
+        "handoffOpenedAndRetired": true,
+        "retainedLegacyRows": 7,
+        "seedListPresent": true,
+        "candidateListPresent": true
+      }
+    ],
+    "sourceCommit": "7e86dab782f92412369049cf69c71849228defd6",
+    "serverSha256": "0af7e6f88d507a87173219cf0bfa1121a5478f0725177672a12114aa6e8b3623",
+    "parentImage": "sha256:6f03e78df9a3b89c0b3e1f3cb47700c066319c2230e387cf647904db2e09b7bd",
+    "candidateImage": "sha256:03ffd074adfe88b2658564a6266ecda0458e88d97780da7bc0bf8260700ad827",
+    "candidateIsolatedTranslation19": true,
+    "candidateIsolatedPublisherHTTP": true,
+    "candidateIsolatedPublicSiteScope": true
+  },
+  "knownFetchVariation": "此前读取一个 PEP 网页约 15 秒后未取得依据。之后在相同适配器直连这两个公开网页，各三次共 6/6 HTTP 200 且正文非空；最慢一回约 14.4 秒。",
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-deepseek-search-sites-20261211",
+  "manifestSha256": "ad8e57ff0e3bf82dfaf40ad18fa11b39941993e9b7808d4fd2165b537177a57f"
+}
