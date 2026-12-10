@@ -1,3 +1,4 @@
+import { sameDayDispatch } from './report-evidence.js';
 import { fetchOfficial, searchOfficial } from './deepseek-web.js';
 
 type Evidence = { id: number; title: string; url: string; date: string | null; publication?:string; text: string };
@@ -55,14 +56,21 @@ export function articlePublication(body:string):string|undefined {
   return dates.size===1?[...dates][0]:undefined;
 }
 
+function contextualDates(text:string,publication?:string) {
+  if(!publication)return text;
+  return text.split('\n').map(line=>sameDayDispatch(line)===publication.slice(5,10)
+    ? '[本页发稿日 '+publication+'] '+line : line).join('\n');
+}
+
 export async function officialEvidence(question:string,key:string,signal:AbortSignal,audit:Audit,url?:string):Promise<Evidence[]> {
   const tool=url?'fetch':'search';
   try {
     if(url){
       const page=await fetchOfficial(url,key,signal);
-      const text=excerpt(page.content,question,3200,page.title);
+      const publication=articlePublication(page.content);
+      const text=contextualDates(excerpt(page.content,question,3200,page.title),publication);
       audit('deepseek_fetch_'+(text?'content':'empty'));
-      return text ? [{id:1,title:page.title.slice(0,100)||new URL(url).hostname,url,date:null,publication:articlePublication(page.content),text}] : [];
+      return text ? [{id:1,title:page.title.slice(0,100)||new URL(url).hostname,url,date:null,publication,text}] : [];
     }
     const rows=await searchOfficial(question,key,signal);
     const evidence:Evidence[]=[];
@@ -72,6 +80,21 @@ export async function officialEvidence(question:string,key:string,signal:AbortSi
       if(!text)continue;
       evidence.push({id:evidence.length+1,title:row.title.slice(0,100)||new URL(row.url).hostname,url:row.url,date:row.date,publication:articlePublication(row.content),text});
       if(evidence.length===3)break;
+    }
+    if(/哪天|哪一天|几月几[日号]|具体日期|何时|什么时候/u.test(question)){
+      const deadline=AbortSignal.any([signal,AbortSignal.timeout(3500)]);
+      const leads=evidence.filter(row=>row.text.split('\n').some(line=>sameDayDispatch(line))).slice(0,2);
+      await Promise.all(leads.map(async row=>{
+        if(!row.publication){
+          try{
+            const page=await fetchOfficial(row.url,key,deadline);
+            row.publication=articlePublication(page.content);
+            row.text=excerpt(page.content,question,2500,page.title)||row.text;
+            audit('deepseek_fetch_content');
+          }catch{signal.throwIfAborted();}
+        }
+        row.text=contextualDates(row.text,row.publication);
+      }));
     }
     audit('deepseek_search_'+(evidence.length?'evidence':'empty'));
     return evidence;

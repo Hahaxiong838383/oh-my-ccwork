@@ -22,7 +22,8 @@ function eventDate(sentence:string) {
 }
 
 // A dispatch can give its year in the article header and its month/day in the lead.
-function sameDayDispatch(sentence:string) {
+export function sameDayDispatch(sentence:string) {
+  sentence=sentence.replace(/^\[本页发稿日 \d{4}-\d{2}-\d{2}\] /u,'');
   const dispatch=/^(?:新华社|中新社|本报)[\p{Script=Han}·]{0,16}(\d{1,2})月(\d{1,2})日电\s*(.+)$/u.exec(sentence);
   if(!dispatch) return;
   const [,month,day,lead]=dispatch;
@@ -46,7 +47,7 @@ export function reportSource(title:string,url:string,published:string|null,body?
   } else if(!candidates.length){
     const dispatches=sentences.filter(s=>sameDayDispatch(s));
     if(dispatches.length===1 && dispatches[0].length<=180){
-      source.quote=dispatches[0];
+      source.quote=dispatches[0].replace(/^\[本页发稿日 \d{4}-\d{2}-\d{2}\] /u,'');
       if(published && published.slice(5,10)===sameDayDispatch(dispatches[0]))
         source.event_date=published.slice(0,10);
     }

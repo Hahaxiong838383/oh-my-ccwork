@@ -189,7 +189,9 @@ async function officialAnswer(query:string,key:string,signal:AbortSignal,url?:st
       return rows;
     },
     validationAudit: event => report('deepseek_answer_'+event.phase+'_'+event.codes.join('_'))});
-  const result=await executor.run(query,signal,persona);
+  const dateOnly=/哪天|哪一天|几月几[日号]|具体日期/u.test(query);
+  const result=await executor.run(query,signal,persona+(dateOnly?'问题问哪一天，直接说原文能核实的日期。没有年份依据就只说月日。':''));
+
   const quotes=result.grounding?.claims.flatMap(claim=>claim.evidence)??[];
   result.sources=result.sources.map(source=>{
     const row=citedRows.get(source.url);
