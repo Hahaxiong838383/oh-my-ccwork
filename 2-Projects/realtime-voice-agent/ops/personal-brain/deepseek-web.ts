@@ -138,20 +138,29 @@ export async function searchOfficial(query: string, key: string, signal?: AbortS
   if (typeof query !== 'string' || !query.trim() || query.length > 256 || Array.from(query).length > 128) throw new OfficialError('deepseek_web_query');
   // A named documentation source is a retrieval constraint. A syndicated article can
   // have the same authority score as the publisher, so check the returned host too.
-  const sourceClause = /(?:^|[，,。！？!?；;]\s*)(?:请你?)?(优先|只|仅)(?:查阅|查询|查|看|参考|使用|用|依据)\s*DeepSeek\s*(?:的\s*)?官方\s*(?:API\s*)?(?:文档|指南|手册)(?=$|[，,。！？!?；;\s])/iu;
+  const sourceClause = /(优先|只|仅)(?:查阅|查询|查|看|参考|使用|用|依据)(?:一下)?\s*(?:Deep\s*Seek|深[度入]求索)\s*(?:的\s*)?官方\s*(?:API\s*)?(?:文档|指南|手册)/iu;
   const site = 'api-docs.deepseek.com';
-  const preference = /(?:^|\s)-?site:/iu.test(query) ? null : sourceClause.exec(query);
   const regular = {query, count: COUNT, need_content: true};
-  if (!preference) return parseResults(await request('search', regular, key, signal));
+  const requested = (clause: RegExp) => {
+    const match = clause.exec(query);
+    if (match && !/(?:不|不是|并非|不要|不必|不用|不想|不需要|无需|别)\s*$/u.test(query.slice(0,match.index))) return match;
+  };
+  const preference = requested(sourceClause);
+  // A spoken request may have no punctuation. The private recognizer can also transcribe
+  // the vendor name in Chinese. Keep that original question for the upstream service.
+  const asksForOriginal = /(?:Deep\s*Seek|深[度入]求索)\s*的?官方的?\s*(?:网页|搜索|抓取|接口|文档|API|Search|Fetch)/iu.test(query)
+    && requested(/(?:请)?(?:给我|附上|提供|标出)(?:一下)?(?:官方)?(?:原文|原始)(?:出处|链接|来源)/u);
+  if (/(?:^|\s)-?site:/iu.test(query) || (!preference && !asksForOriginal))
+    return parseResults(await request('search', regular, key, signal));
 
-  const topic = query.replace(sourceClause, ' ').replace(/^[\s，,。！？!?；;]+|[\s，,。！？!?；;]+$/gu, '');
+  const topic = query.replace(sourceClause, ' ').replace(/深[度入]求索/gu,'DeepSeek').replace(/^[\s，,。！？!?；;]+|[\s，,。！？!?；;]+$/gu, '');
   const siteQuery = topic + ' site:' + site;
   // Keep the whole question when adding the domain would exceed the documented limit.
   const first = topic && Array.from(siteQuery).length <= 128 ? {...regular, query: siteQuery, ori_question: query} : regular;
   const rows = parseResults(await request('search', first, key, signal));
   const fromPublisher = (row: OfficialSearchResult) => new URL(row.url).hostname === site && !!(row.content || row.summary);
   const official = rows.filter(fromPublisher);
-  if (official.length || preference[1] !== '优先') return official;
+  if (official.length || (preference && preference[1] !== '优先')) return official;
   const fallback = first === regular ? rows : parseResults(await request('search', regular, key, signal));
   const primary = fallback.filter(fromPublisher);
   return primary.length ? primary : fallback;

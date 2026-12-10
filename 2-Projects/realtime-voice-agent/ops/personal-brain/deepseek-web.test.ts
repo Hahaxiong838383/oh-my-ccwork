@@ -63,6 +63,16 @@ test('named official documentation uses the original question and verifies the p
   assert.deepEqual((await searchOfficial(q, testKey)).map(x => x.url), [official.url]);
   assert.deepEqual(sent, [{query:'每次最多返回多少条 site:api-docs.deepseek.com', ori_question:q, count:5, need_content:true}]);
 
+  for (const spoken of [
+    '搜索最多几条优先查深度求索官方文档',
+    '深入求索官方的网页抓取接口会返回什么格式的正文请给我原文出处',
+  ]) {
+    sent.length = 0;
+    assert.deepEqual((await searchOfficial(spoken, testKey)).map(x => x.url), [official.url]);
+    assert.ok(sent[0].query.endsWith(' site:api-docs.deepseek.com'));
+    assert.equal(sent[0].ori_question, spoken);
+  }
+
   results = [mirror];
   sent.length = 0;
   assert.deepEqual(await searchOfficial(q.replace('优先查','只查'), testKey), []);
