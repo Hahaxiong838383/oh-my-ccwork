@@ -353,12 +353,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "7b6065dc463d3f9d75cdffc27f38475334648628",
-      "source_ref": "refs/tags/release/personal-voice/translated-unit-symbols-20261211",
+      "source_commit": "941b1ab1b4fa0815c343a704112dd987f4c4402e",
+      "source_ref": "refs/tags/release/personal-voice/search-publisher-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "2a3f0f9da15ae600484c323511771403b547a08241f5ad5f87d8502140affeee",
+      "sha256": "dd1f2a28e460b1dd54e465793850bcc065366125a933cdb204dae54650b18a5c",
       "proof": {
-        "object": "82618116298f8c3641649ecf3ad96c59e36c12e7:2-Projects/realtime-voice-agent/docs/personal-verified-translation-release-20261211.json",
+        "object": "ad7af647497d22297f90b2133c1081e43e7be0ff:2-Projects/realtime-voice-agent/docs/personal-search-publisher-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
