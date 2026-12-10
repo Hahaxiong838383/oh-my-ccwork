@@ -80,10 +80,12 @@ try{
    assert.equal(sourceReplay.content,source);
    assert.ok(sourceReplay.events.some(e=>e.personal_delivery?.bilingual?.source===source && e.personal_delivery.speech_rate==='slow'));
    assert.equal(translations,before+1);
-   const normal=await say('请按照正常语速朗读英文。');
-   assert.equal(normal.content,output);
-   const normalProfile=normal.events.find(e=>e.personal_delivery?.bilingual)?.personal_delivery;
-   assert.ok(normalProfile && normalProfile.speech_rate!=='slow');
+   for(const command of ['请按照正常语速朗读英文。','你按照正常语速朗读英文']){
+     const normal=await say(command);
+     assert.equal(normal.content,output);
+     const normalProfile=normal.events.find(e=>e.personal_delivery?.bilingual)?.personal_delivery;
+     assert.ok(normalProfile && normalProfile.speech_rate!=='slow');
+   }
    assert.equal(modelRequests,requestsBeforeReplay,'replay must not send a model request');
    console.log('PASS natural slow replay of the previous translation and source, original text, zero model calls');
    if(!live){
