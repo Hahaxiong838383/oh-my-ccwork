@@ -1,0 +1,93 @@
+{
+  "scope": "private Android calendar, scenario 24",
+  "testedAt": "2026-12-11T00:06:15+08:00",
+  "status": "V1.0.23 reproduced update failure; local signed V1.0.24 candidate passed isolated system calendar. Physical S24 not tested.",
+  "build": {
+    "source": "858fa0822ed46473733411e4706b2e04a6a3380a",
+    "candidate": "a7d43b5ee05e87189685772bafaa1008d72ca2ed5ac9746bac4c8bcde0859f55",
+    "published": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "signer": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+    "changedPageAssetsComparedWithRelease": [
+      "assets/handset-tools.js",
+      "assets/reminder-voice.js"
+    ],
+    "assetCount": 90,
+    "archive": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-interrupt-calendar"
+  },
+  "system": {
+    "environment": {
+      "api": 34,
+      "systemCalendarProvider": "com.android.providers.calendar",
+      "syntheticClock": false,
+      "accountType": "LOCAL",
+      "network": "isolated docker and flight mode"
+    },
+    "original": {
+      "version": "V1.0.23",
+      "conflictWrote": 0,
+      "eventId": 2,
+      "durationMinutes": 30,
+      "moved": false,
+      "providerError": "Selection not permitted for events/2",
+      "oldWindowEvents": [
+        2
+      ],
+      "newWindowEvents": [],
+      "readOnlyWrote": 0,
+      "independentViewer": [
+        "2026-12-15T16:00:00+08:00",
+        "2026-12-15T00:00:00-08:00"
+      ]
+    },
+    "candidate": {
+      "version": "V1.0.24",
+      "sha256": "a7d43b5ee05e87189685772bafaa1008d72ca2ed5ac9746bac4c8bcde0859f55",
+      "scheduledEventId": 4,
+      "oldAndNewEventIdEqual": true,
+      "conflictWrote": 0,
+      "proposedButNotSavedWrote": 0,
+      "oldWindowEvents": [],
+      "newWindowEvents": [
+        4
+      ],
+      "durationMinutes": 30,
+      "independentViewer": [
+        "2026-12-22T17:00:00+08:00",
+        "2026-12-22T01:00:00-08:00"
+      ],
+      "wrongWritableCalendarUpdateWrote": 0,
+      "readOnlyUpdateWrote": 0,
+      "nativeGuard": {
+        "loadedInstalledDex": true,
+        "fixtureUidIsSeparate": true,
+        "calendarA": 1,
+        "calendarB": 3,
+        "eventA": 5,
+        "eventB": 6,
+        "foreignUpdate": "write_failed",
+        "foreignDelete": "not_found",
+        "sameCalendarDelete": "deleted",
+        "remainingGuardEvent": 6
+      }
+    }
+  },
+  "validation": {
+    "signedPackageChecks": 88,
+    "failedChecks": 0,
+    "scopeGuard": "Real Android CalendarProvider, separate local calendars. Foreign-calendar update/delete did not change either entry; after selecting A, deleting entry A left entry B intact.",
+    "deployment": "Candidate installed over V1.0.23 on disposable Android 14 emulator only. Public OTA still serves 1.0.23.",
+    "syntheticTestDataOnly": true,
+    "viewer": "The stock calendar deep link failed on the emulator. The independent read-only Android test application queried CalendarContract and displayed the event in both system time zones."
+  },
+  "evidence": {
+    "calendar-system-results.json": "872b5c771df037f452beb2a153c58ef52e0dc8b696e5e513f999f3656e1d4bdc",
+    "v123-move-failed.png": "5905a5d4e46f1618e1b1164cda2ef5887d4b4b19de062a4222a05dff404f6afa",
+    "v124-conflict.png": "bd98342afe0657c9f8e5fbc42a53ce1fde54cfdb66dc8b029119132a0a60b996",
+    "v124-moved.png": "8f9b84506ece5f0bc032111bb9cae1f0e6fb0317f13283b299f992c360173c95",
+    "v124-readonly.png": "51e91d8a07f35caacf06a46c70e5dbc7f80fa55334436a4fca81c5f1f1f4284c",
+    "v124-other-calendar.png": "091a22e8aeb7685c685cd2bb7effa6b663fb325f22de7a64b67e4402e00d1ed0",
+    "v124-guard.txt": "24b46b748d7a091357aefcb02c20c4745070d3e495c40bc5e4c0c5b44e8f0e03",
+    "v124-independent-los-angeles.txt": "3c761f2406349c0eaff4005604691938112e34cdd833679b8a293f8834ddea76",
+    "v124-independent-shanghai.txt": "0def70b18d06603ede2ba01c10c652a01bda49a0853274b3929a66e2c632aedf"
+  }
+}
