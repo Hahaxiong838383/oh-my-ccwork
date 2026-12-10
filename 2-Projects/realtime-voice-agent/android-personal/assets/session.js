@@ -1103,6 +1103,7 @@
     if(!s.pendingImage && window.NightReminderVoice && window.NightTools) {
       const response=window.NightReminderVoice.handle(text,opts.requestId||uid(),window.NightTools,false);
       if(response.handled){
+        s.imageSelection = null;
         s.calendarVoice?.clear();
         show({mine:text,reply:response.text,sources:null,textPending:false});
         const input=document.getElementById('text-input');if(input)input.value='';
@@ -1113,6 +1114,7 @@
     if(!s.pendingImage && s.calendarVoice){
       const calendar=s.calendarVoice.handle(text,opts.requestId||uid());
       if(calendar.handled){
+        s.imageSelection = null;
         show({mine:text,reply:calendar.text,sources:null,textPending:false});
         const input=document.getElementById('text-input');if(input)input.value='';
         return true;
@@ -1158,6 +1160,8 @@
     if (extraAttachment && typeof extraAttachment === 'object') {
       frame.document_attachment = extraAttachment;
     }
+    // An in-flight picker belongs to the draft that just left this device.
+    s.imageSelection = null;
     const pending = s.textPending = {
       id: reqId, peer, text: frame.text, frame:opts.mapPoint?null:frame, privatePoint:!!opts.mapPoint, cancelling: false,
       timer: setTimeout(() => {
@@ -1231,6 +1235,7 @@
     const s = session;
     if (!s) return;
     if (!info || !info.dataUrl || !info.base64) {
+      s.imageSelection = null;
       s.pendingImage = null;
       show({ pendingImage: null });
       return;
@@ -1250,11 +1255,14 @@
   async function pickImage() {
     const s = session;
     if (!s) return;
+    const selection = s.imageSelection = {};
     if (typeof host?.pickImage === 'function') {
-      if(!await window.Voice.prepareDocumentPicker())return;
-      s.imagePickerOpen=true;
-      nativeRequest(s, 'pickImage').finally(()=>{s.imagePickerOpen=false;}).then(res => {
-        if (!valid(s) || !res || res.cancelled) return;
+      if (!await window.Voice.prepareDocumentPicker() || s.imageSelection !== selection) return;
+      s.imagePickerOpen = selection;
+      nativeRequest(s, 'pickImage').finally(() => {
+        if (s.imagePickerOpen === selection) s.imagePickerOpen = null;
+      }).then(res => {
+        if (!valid(s) || s.imageSelection !== selection || !res || res.cancelled) return;
         if (res.error) {
           show({ actionFeedback: { ok: false, text: res.message || '图片选择失败，可继续文字提问' } });
           return;
@@ -1280,9 +1288,10 @@
   function handlePickedFile(file) {
     const s = session;
     if (!s || !file) return;
+    const selection = s.imageSelection = {};
     const reader = new FileReader();
     reader.onload = () => {
-      if (!valid(s)) return;
+      if (!valid(s) || s.imageSelection !== selection) return;
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       const comma = dataUrl.indexOf(',');
       if (comma < 0) return;

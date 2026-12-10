@@ -204,6 +204,97 @@ async function setupPage(browser, initOpts = {}) {
   return { page, errors };
 }
 
+async function imageSelectionRaces(browser) {
+  const { page, errors } = await setupPage(browser, { micGranted: false });
+  try {
+    await page.locator('#btn-text-start').click();
+    await page.waitForFunction(() => document.getElementById('app').dataset.active === 'true' && !document.getElementById('btn-text-send').disabled);
+    const images = await page.evaluate(() => {
+      window.imageRequests = [];
+      window.NightHost.pickImage = id => window.imageRequests.push(id);
+      return ['A17','B29'].map((label, i) => {
+        const c = document.createElement('canvas'); c.width = 100; c.height = 40;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = i ? 'green' : 'purple';
+        ctx.fillRect(i ? 70 : 0, 0, 30, 40);
+        ctx.fillStyle = 'black';
+        ctx.fillText(label, i ? 8 : 55, 20);
+        return c.toDataURL();
+      });
+    });
+    async function pick() {
+      const count = await page.evaluate(() => imageRequests.length);
+      await page.locator('#btn-pick-image').click();
+      await page.waitForFunction(n => imageRequests.length > n, count);
+      return page.evaluate(() => imageRequests.at(-1));
+    }
+    async function finishPick(id, dataUrl) {
+      await page.evaluate(({id,dataUrl}) => Voice.onImagePicked(id,
+        dataUrl ? {dataUrl, mime:'image/png', width:100, height:40} : {cancelled:true}), {id,dataUrl});
+    }
+    async function preview() {
+      return page.locator('#image-preview-thumb').getAttribute('src');
+    }
+    async function ask(text) {
+      const start = await page.evaluate(() => window.__test.sent.length);
+      await page.locator('#text-input').fill(text);
+      await page.locator('#btn-text-send').click();
+      await page.waitForFunction(n => window.__test.sent.slice(n).some(x => x.frame.type === 'text'), start);
+      const frames = await page.evaluate(n => window.__test.sent.slice(n).map(x => x.frame), start);
+      const turn = frames.find(f => f.type === 'text');
+      await page.evaluate(id => emitWorkerData('personal.v1.output', {type:'text_result', id, text:'收到'}), turn.id);
+      await page.waitForFunction(() => !document.getElementById('btn-text-send').disabled);
+      return { bytes:turn.attachment?.data_base64 || null, chunks:frames.filter(f => f.type === 'image_chunk').length, ref:!!turn.attachment_ref };
+    }
+    const name = url => url === null ? null : (url === images[0] ? 'A' : (url === images[1] ? 'B' : 'unexpected'));
+    const packet = ({bytes,chunks,ref}) => ({ image:name(bytes && 'data:image/png;base64,' + bytes), chunks, ref });
+    const observed = {};
+
+    // Closing the system picker preserves the still-visible previous attachment.
+    await finishPick(await pick(), images[0]);
+    await finishPick(await pick(), null);
+    observed.cancelPicker = [name(await preview()), packet(await ask('请读已选图片'))];
+
+    // Android has returned to the app while its IO thread is decoding B.
+    await finishPick(await pick(), images[0]);
+    const pendingB = await pick();
+    await page.locator('#btn-image-clear').click();
+    assert.equal(await preview(), null);
+    await finishPick(pendingB, images[1]);
+    observed.clear = [name(await preview()), packet(await ask('只发文字'))];
+
+    // Commit this turn before the picker/decoder returns. Nothing may leak into the next turn.
+    const pendingA = await pick();
+    observed.first = packet(await ask('第一轮纯文字'));
+    await finishPick(pendingA, images[0]);
+    observed.next = [name(await preview()), packet(await ask('下一轮也是纯文字'))];
+
+    // Older browser FileReader completes after the newer file is already visible.
+    await page.evaluate(() => {
+      const read = FileReader.prototype.readAsDataURL;
+      FileReader.prototype.readAsDataURL = function (file) {
+        if (file.name === 'older.png') {
+          window.readOlder = () => new Promise(resolve => {
+            this.addEventListener('loadend', resolve, {once:true});
+            read.call(this,file);
+          });
+        } else read.call(this,file);
+      };
+    });
+    for (const [i,filename] of ['older.png','latest.png'].entries()) {
+      await page.locator('#image-file-input').setInputFiles({name:filename, mimeType:'image/png', buffer:Buffer.from(images[i].split(',')[1],'base64')});
+    }
+    await page.waitForFunction(url => document.querySelector('#image-preview-thumb').getAttribute('src') === url, images[1]);
+    await page.evaluate(() => readOlder());
+    observed.latest = [name(await preview()), packet(await ask('只能读最后选择的一张'))];
+
+    assert.deepEqual(errors, []);
+    return observed;
+  } finally {
+    await page.close();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
@@ -212,6 +303,14 @@ async function setupPage(browser, initOpts = {}) {
   });
 
   try {
+    const imageFrame = image => ({image, chunks:0, ref:false});
+    assert.deepEqual(await imageSelectionRaces(browser), {
+      cancelPicker:['A',imageFrame('A')],
+      clear:[null,imageFrame(null)],
+      first:imageFrame(null),
+      next:[null,imageFrame(null)],
+      latest:['B',imageFrame('B')]
+    }, 'Scenario 26: the preview and the actual RTC image must belong to the current draft');
     // =========================================================================
     // TEST 1: Scenarios 06, 13, 14, 15 (voice->text->voice), 16, 26, 34
     // =========================================================================
