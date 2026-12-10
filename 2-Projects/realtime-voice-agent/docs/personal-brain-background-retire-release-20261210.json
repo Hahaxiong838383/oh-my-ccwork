@@ -1,0 +1,112 @@
+{
+  "scope": "personal-voice",
+  "source_commit": "c9c04202037af46b6e96633ecc5e207d7618581f",
+  "sampled_at": "2026-12-10T13:41:48+00:00",
+  "deployed_at": "2026-12-10T13:40:32+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "c9c04202037af46b6e96633ecc5e207d7618581f",
+      "source_ref": "refs/tags/release/personal-voice/brain-background-retire-20261210",
+      "sha256": "bb907cea0729e50b66cc6ce64156f748173ac26fd99b1cda888cecb688d86302",
+      "files": {
+        "/app/server.mjs": "bb907cea0729e50b66cc6ce64156f748173ac26fd99b1cda888cecb688d86302"
+      },
+      "image_id": "sha256:c01426606f0170a0214b6bf1af2cecccfa7fcea27366d1aefbcde1f9ada8c967",
+      "previous_image_id": "sha256:597c1a0955bcfa7e61e25dc9fe2919003fbb6faea1d92cb675fd4ffdd3e07d56",
+      "health": "healthy"
+    }
+  },
+  "comparison": {
+    "baseline": "2026-12-10T13:15:20+00:00",
+    "components": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "apkSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "preconditions": {
+    "privateRooms": 0,
+    "participants": 0,
+    "jobs": 0,
+    "noSearchWithinClaimWindow": true
+  },
+  "liveHandoffEnabled": false,
+  "oldVersion": {
+    "asserted": "queued job claim pending after retiring original room",
+    "received": "这个后台任务已经取消。",
+    "exitCode": 1
+  },
+  "isolated": {
+    "signedApk": "V1.0.23",
+    "voice": {
+      "providerMs": 15001,
+      "clockReplyByMs": 2703,
+      "speechAfterReadyMs": 5900,
+      "deliveryAfterSpeechMs": 4644,
+      "overlapSamples": 0,
+      "deliveries": 1,
+      "source": "https://example.org/qa/library"
+    },
+    "cancel": true,
+    "timeout": true,
+    "separateClaimsInNewRoom": true,
+    "duplicateDelivery": false,
+    "workerLogTranscriptMatches": 0,
+    "candidateImageHttpGroups": 6,
+    "privacyAndHandoffGroups": 2,
+    "webProvider": "controlled",
+    "asr": "Volcano",
+    "tts": "iFlytek"
+  },
+  "database": {
+    "copies": 3,
+    "tables": 40,
+    "rows": 1152,
+    "phases": [
+      {
+        "phase": "upgrade",
+        "legacyRowsPreserved": 1152,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      },
+      {
+        "phase": "rollback",
+        "legacyRowsPreserved": 1152,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": false
+      },
+      {
+        "phase": "reupgrade",
+        "legacyRowsPreserved": 1152,
+        "clock": true,
+        "todaysObservationTimestampChanged": false,
+        "syntheticListRead": true
+      }
+    ],
+    "rowsVerifiedAtSwitch": 1152
+  },
+  "public": {
+    "apk": "V1.0.23",
+    "client": "浏览器加载正式签名包页面，使用合成麦克风，经私人签票及北京 LiveKit",
+    "dateCaptionAndAudio": true,
+    "independentTemporaryRooms": 2,
+    "testDeviceCredentialsRevoked": 2,
+    "search": {
+      "releaseDate": "2025-10-07",
+      "citation": "https://www.python.org/downloads/release/python-3140/",
+      "remoteAudio": true,
+      "responseMs": 9361
+    },
+    "dateRoom": {
+      "conversationRows": 0
+    },
+    "searchRoom": {
+      "conversationRows": 0,
+      "searchLedgerRows": 0
+    }
+  },
+  "s24": "尚缺后台查询完成时的人声、实际扬声器间隙、两通按号领取的实机证据。",
+  "artifact": "artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-background-retire"
+}
