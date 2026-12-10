@@ -874,26 +874,40 @@ mod live_private_voice {
             }
         }
         let _owner = ReceiptDir(dir.clone());
-        let cases = [
-            (2, false, "我想测一下 LiveKit 的语音连接。"),
-            (3, true, "这一次我们用 LiveKit 加入通话。"),
-            (3, true, "茶已经泡好了，请立刻过来。"),
-            (4, false, "这一次我们用 LiveKit 加入通话。"),
+        use sha2::{Digest, Sha256};
+        let phrases = [
+            "我想测一下 LiveKit 的语音连接。",
+            "这一次我们用 LiveKit 加入通话。",
+            "茶已经泡好了，请立刻过来。",
         ];
-        let mut observed = Vec::new();
-        for (revision, published, phrase) in cases {
+        // Render each utterance once. Each revision receives identical audio bytes.
+        let mut recordings = Vec::new();
+        for phrase in phrases {
             let pcm = Box::pin(render(&plan.tts, phrase)).await;
             let raw: Vec<i16> = pcm
                 .chunks_exact(2)
                 .map(|s| i16::from_le_bytes([s[0], s[1]]))
                 .collect();
-            // Convert the 24 kHz synthetic waveform to the 16 kHz mono ASR input.
             let mut samples = Vec::with_capacity(raw.len() * 2 / 3 + 32000);
             for x in raw.chunks_exact(3) {
                 samples.push(((2 * i32::from(x[0]) + i32::from(x[1])) / 3) as i16);
                 samples.push(((i32::from(x[1]) + 2 * i32::from(x[2])) / 3) as i16);
             }
             samples.resize(samples.len() + 32000, 0);
+            let mut hash = Sha256::new();
+            for sample in &samples {
+                hash.update(sample.to_le_bytes());
+            }
+            recordings.push((samples, format!("{:x}", hash.finalize())));
+        }
+        let mut published_target = Vec::new();
+        let mut control = String::new();
+        for (revision, published, index) in [
+            (2, false, 0), (2, false, 1), (3, true, 0), (3, true, 1),
+            (3, true, 2), (4, false, 1),
+        ] {
+            let phrase = phrases[index];
+            let (samples, audio_hash) = &recordings[index];
             let mut cfg = plan.stt.clone();
             cfg.canon = false;
             cfg.hotwords.clear();
@@ -941,18 +955,23 @@ mod live_private_voice {
             assert!(!transcript.trim().is_empty(), "empty cloud transcript");
             println!(
                 "PRIVATE_CLOUD_ASR {}",
-                json!({"revision":revision,"published":published,"spoken":phrase,"rawFinal":transcript})
+                json!({"revision":revision,"published":published,"spoken":phrase,"rawFinal":transcript,"pcm16sha256":audio_hash})
             );
-            observed.push(transcript);
+            if published {
+                if index == 2 {
+                    control = transcript;
+                } else {
+                    published_target.push(transcript);
+                }
+            }
         }
         let compact = |s: &str| s.to_lowercase().replace([' ', '-'], "");
         assert!(
-            compact(&observed[1]).contains("livekit"),
-            "second phrase missed the published word"
-        );
-        assert!(
-            observed[2].contains("立刻") && !compact(&observed[2]).contains("livekit"),
+            control.contains("立刻") && !compact(&control).contains("livekit"),
             "ordinary word changed"
         );
+        assert_eq!(published_target.len(), 2);
+        assert!(published_target.iter().all(|s| compact(s).contains("livekit")),
+            "published term missed in at least one synthetic recording");
     }
 }
