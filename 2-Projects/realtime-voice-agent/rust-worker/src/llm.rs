@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 
 #[derive(Clone)]
@@ -347,7 +347,7 @@ pub async fn stream_chat_with_context(
     tx: mpsc::Sender<String>,
     search_context: Option<Value>,
 ) -> Result<ChatOutcome> {
-    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, None, None).await
+    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, None, None, None).await
 }
 
 pub async fn stream_personal_text(
@@ -355,12 +355,20 @@ pub async fn stream_personal_text(
     tx: mpsc::Sender<String>, store: bool, request_id: &str,
 ) -> Result<ChatOutcome> {
     let request_id = format!("text-{request_id}");
-    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None, Some(&request_id), None).await
+    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None, Some(&request_id), None, None).await
+}
+
+fn marked_cue(frame: &Value) -> Option<&str> {
+    let text = frame.get("xiaoke_cue")?.get("text")?.as_str()?.trim();
+    let delta = frame.get("choices")?.get(0)?.get("delta")?.as_object()?;
+    (delta.is_empty() && !text.is_empty() && text.chars().count() <= 40 &&
+        !text.chars().any(char::is_control)).then_some(text)
 }
 
 async fn stream_chat_inner(
     client: &reqwest::Client, cfg: &LlmConfig, messages: Vec<Value>,
     tx: mpsc::Sender<String>, search_context: Option<Value>, store: Option<bool>, voice_turn: Option<u64>, request_id: Option<&str>, delivery: Option<crate::personal::DeliverySlot>,
+    mut cue: Option<oneshot::Sender<String>>,
 ) -> Result<ChatOutcome> {
     if !crate::personal::llm_request_allowed(cfg) {
         anyhow::bail!("personal_llm_route_rejected");
@@ -386,6 +394,9 @@ async fn stream_chat_inner(
     if store.is_some() && !cfg.room.is_empty() {
         request = request.header("x-personal-session", &cfg.room);
     }
+    if cue.is_some() && voice_turn.is_some() && crate::personal::voice_brain(cfg) {
+        request = request.header("x-personal-cue", "1");
+    } else { cue = None; }
     if let Some(turn) = voice_turn.filter(|_| crate::personal::voice_brain(cfg)) {
         request = request.header("x-personal-turn", turn.to_string());
     }
@@ -449,6 +460,9 @@ async fn stream_chat_inner(
                     if v["choices"][0]["finish_reason"] == "stop" {
                         final_metadata = crate::personal::Metadata::from_final(&v);
                     }
+                }
+                if n_chunks == 0 && let Some(text) = marked_cue(&v) && let Some(sender) = cue.take() {
+                    let _ = sender.send(text.to_owned());
                 }
                 let delta = &v["choices"][0]["delta"]["content"];
                 if let Some(text) = delta.as_str() {
@@ -703,9 +717,9 @@ impl Llm {
         self.chat_for_turn(user_text, tx, search_context, None).await
     }
     pub async fn chat_for_turn(&mut self, user_text: &str, tx: mpsc::Sender<String>, search_context: Option<Value>, voice_turn: Option<u64>) -> Result<ChatOutcome> {
-        self.chat_with_delivery(user_text,tx,search_context,voice_turn,None).await
+        self.chat_with_delivery(user_text,tx,search_context,voice_turn,None,None).await
     }
-    pub async fn chat_with_delivery(&mut self, user_text:&str,tx:mpsc::Sender<String>,search_context:Option<Value>,voice_turn:Option<u64>,delivery:Option<crate::personal::DeliverySlot>) -> Result<ChatOutcome> {
+    pub async fn chat_with_delivery(&mut self, user_text:&str,tx:mpsc::Sender<String>,search_context:Option<Value>,voice_turn:Option<u64>,delivery:Option<crate::personal::DeliverySlot>,cue:Option<oneshot::Sender<String>>) -> Result<ChatOutcome> {
         let messages = self.build_messages(user_text);
         self.push_user(user_text);
         let outcome = if voice_turn.is_some() && self.fb.is_none() && crate::personal::voice_brain(&self.cfg) {
@@ -714,7 +728,7 @@ impl Llm {
             tokio::select! {
                 biased;
                 _ = tx.closed() => anyhow::bail!("llm cancelled"),
-                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn, request_id.as_deref(),delivery) => result,
+                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn, request_id.as_deref(),delivery,cue) => result,
             }
         } else {
             stream_chat_race(
@@ -1138,6 +1152,17 @@ mod disaster_tests {
     }
     const ANSWER:&str="data: {\"choices\":[{\"delta\":{\"content\":\"正文。\"}}]}\n\ndata: [DONE]\n\n";
     fn config(e:&Endpoint)->LlmConfig { LlmConfig {base_url:e.url.clone(),api_key:"test".into(),model:"test".into(),instructions:"".into(),thinking:"off".into(),strip_leading_filler:false,url_query:"".into(),room:"".into()} }
+    #[test]
+    fn marked_cues_must_be_a_separate_short_metadata_event() {
+        assert_eq!(marked_cue(&json!({"xiaoke_cue":{"text":"由主人设定的提示！"}, "choices":[{"delta":{}}]})), Some("由主人设定的提示！"));
+        for invalid in [json!({"choices":[{"delta":{"content":"我来查一下。"}}]}),
+            json!({"xiaoke_cue":{"text":"同时混入正文。"}, "choices":[{"delta":{"content":"答复"}}]}),
+            json!({"xiaoke_cue":{"text":"过".repeat(41)}, "choices":[{"delta":{}}]}),
+            json!({"xiaoke_cue":{"text":"中间\n换行。"}, "choices":[{"delta":{}}]}),
+            json!({"xiaoke_cue":{"text":" "}, "choices":[{"delta":{}}]})] {
+            assert!(marked_cue(&invalid).is_none());
+        }
+    }
     #[tokio::test]
     async fn private_action_ids_on_the_wire() {
         // Isolate the worker identity from other concurrent unit tests.
@@ -1154,15 +1179,25 @@ mod disaster_tests {
         let proxy = reqwest::Proxy::all(format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let client = reqwest::Client::builder().proxy(proxy).build().unwrap();
         let (observed, mut requests) = mpsc::channel(8);
+        let release_answer = Arc::new(tokio::sync::Notify::new());
+        let release_server = release_answer.clone();
         let server = tokio::spawn(async move {
             while let Ok((mut socket,_)) = listener.accept().await {
                 let mut buf = Vec::new();
                 while !buf.windows(4).any(|s|s == b"\r\n\r\n") {
                     assert_ne!(socket.read_buf(&mut buf).await.unwrap(), 0);
                 }
-                observed.send(String::from_utf8(buf).unwrap().to_lowercase()).await.unwrap();
-                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", ANSWER.len(), ANSWER);
-                socket.write_all(response.as_bytes()).await.unwrap();
+                let headers = String::from_utf8(buf).unwrap().to_lowercase();
+                let negotiated = headers.contains("x-personal-cue: 1\r\n");
+                observed.send(headers).await.unwrap();
+                let marked = format!("data: {}\n\n", json!({"xiaoke_cue":{"text":"我来查一下。"}, "choices":[{"delta":{}}]}));
+                // Also send the metadata to an unnegotiated caller to verify it is ignored.
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", ANSWER.len() + 2 * marked.len());
+                socket.write_all(head.as_bytes()).await.unwrap();
+                socket.write_all(marked.as_bytes()).await.unwrap();
+                if negotiated { release_server.notified().await; }
+                socket.write_all(marked.as_bytes()).await.unwrap();
+                socket.write_all(ANSWER.as_bytes()).await.unwrap();
             }
         });
         let cfg = LlmConfig {base_url:"http://personal-brain:8080/v1".into(),api_key:"fixture".into(),model:"personal-brain".into(),
@@ -1173,10 +1208,12 @@ mod disaster_tests {
         for (restart,turn) in [(false,1),(false,1),(false,2),(true,1)] {
             if restart {worker=Llm::new(cfg.clone());worker.client=client.clone();}
             let (tx,_rx)=mpsc::channel(8);
-            worker.chat_for_turn("记一下",tx,None,Some(turn)).await.unwrap();
+            let outcome = worker.chat_for_turn("记一下",tx,None,Some(turn)).await.unwrap();
+            assert_eq!(outcome.full, "正文。");
             let req=requests.recv().await.unwrap();
             assert!(req.contains(&format!("x-personal-turn: {turn}\r\n")));
             assert!(!req.contains("x-personal-session:"));
+            assert!(!req.contains("x-personal-cue:"));
             let id=req.lines().find_map(|line|line.strip_prefix("x-personal-request-id: ")).unwrap();
             assert!(id.starts_with("voice-"));
             ids.push(id.to_owned());
@@ -1184,6 +1221,20 @@ mod disaster_tests {
         assert_eq!(ids[0],ids[1]);
         assert_ne!(ids[0],ids[2]);
         assert_ne!(ids[0],ids[3]);
+        let (tx, mut body) = mpsc::channel(8);
+        let (cue_tx, cue_rx) = oneshot::channel();
+        let spoken = tokio::spawn(async move {
+            worker.chat_with_delivery("查一下", tx, None, Some(9), None, Some(cue_tx)).await.unwrap()
+        });
+        assert!(requests.recv().await.unwrap().contains("x-personal-cue: 1\r\n"));
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), cue_rx).await.unwrap().unwrap(), "我来查一下。");
+        assert!(body.try_recv().is_err());
+        release_answer.notify_one();
+        let outcome = spoken.await.unwrap();
+        assert_eq!(outcome.full, "正文。");
+        assert_eq!(body.recv().await.as_deref(), Some("正文。"));
+        assert_eq!(body.recv().await, None);
+
         let phone_id="4".repeat(32);
         for _ in 0..2 {
             let (tx,_rx)=mpsc::channel(8);
@@ -1191,6 +1242,7 @@ mod disaster_tests {
             let req=requests.recv().await.unwrap();
             assert!(req.contains(&format!("x-personal-request-id: text-{phone_id}\r\n")));
             assert!(req.contains(&format!("x-personal-session: {}\r\n",cfg.room)));
+            assert!(!req.contains("x-personal-cue:"));
             assert!(!req.contains("x-personal-turn:"));
         }
         server.abort();

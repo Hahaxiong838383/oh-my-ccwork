@@ -17,7 +17,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -313,6 +313,7 @@ fn publish_fail_class(raw: &str) -> &'static str {
 enum TurnEvent {
     AudioStarted(u64),
     PlayedOut(u64),
+    PersonalCueStarted(u64, String),
     /// 2b:LLM task 剥出的 [[DEV:N]] 意图回主循环(执行需 &mut self:pending_cmd/trace/publish)
     /// v3.1(codex 复核 §2):带创建时捕获的 turn id 与说话轮次,消费前过 device_ledger::l2_event_gate
     DevIntent { label: u32, text: String, turn_id: u64, utterance: u64 },
@@ -391,6 +392,59 @@ struct Speculation {
 // While a long sentence is streaming, its start sample is known before its end.
 struct StreamingCaption { start: u64, text: String }
 
+// A marked cue can stream before its length is known. No formal sentence can be
+// resumed until its real start offset is published. A pause in this interval
+// stops output and returns unavailable through the existing bookmark guard.
+const OPEN_CUE_END: u64 = u64::MAX;
+
+/// Start the marked cue on its first PCM chunk. The same turn owns both halves:
+/// dropping the turn also cancels synthesis, announcement, and queued media.
+async fn play_personal_cue(
+    tts: &TtsCfg,
+    warm: &mut crate::tts::Prewarm,
+    voice_key: Option<&str>,
+    text: &str,
+    ctl: &PlayoutControl,
+    out: &mpsc::Sender<Vec<u8>>,
+    started: impl std::future::Future<Output = Result<()>>,
+) -> usize {
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(4);
+    let synth = async {
+        let result = if let Some(key) = voice_key {
+            if let Some(pcm) = crate::filler::personal_cache::get(key, text) {
+                crate::filler::personal_cache::send_cached_or_abort(&pcm, &tx, ctl)
+                    .await.map_err(anyhow::Error::msg)
+            } else {
+                crate::filler::personal_cache::synthesize_and_cache(tts, key, text, &tx, ctl, warm)
+                    .await.map(|_| ())
+            }
+        } else {
+            tts.synthesize(text, &tx, ctl, warm).await.map(|_| ())
+        };
+        if result.is_err() && !ctl.aborted() {
+            warn!("personal cue synthesis unavailable");
+        }
+        drop(tx);
+    };
+    let forward = async {
+        let mut announcement = Some(started);
+        let mut bytes = 0;
+        while let Some(chunk) = rx.recv().await {
+            if ctl.aborted() { break; }
+            if chunk.is_empty() { continue; }
+            if let Some(first_pcm) = announcement.take()
+                && first_pcm.await.is_err() { break; }
+            if ctl.aborted() { break; }
+            let len = chunk.len();
+            if out.send(chunk).await.is_err() { break; }
+            bytes += len;
+        }
+        drop(rx);
+        bytes
+    };
+    tokio::join!(synth, forward).1
+}
+
 struct AgentTurn {
     streaming_caption: Option<Arc<StdMutex<Option<StreamingCaption>>>>,
     search_progress: Option<Arc<StdMutex<crate::search_progress::SearchProgress>>>,
@@ -403,7 +457,7 @@ struct AgentTurn {
     /// 本轮回复 LLM 已产出字数(含尚未合成的部分)——附和词判「长文本」用,孩子第 3 秒说「嗯」也按整篇算。
     llm_chars: Arc<AtomicUsize>,
     /// B 观测:本轮 filler 的 24k 样本数(0=无 filler);turn 起始时刻;分段日志阶段(0/1/2)。
-    filler_samples: u64,
+    filler_samples: Arc<AtomicU64>,
     started: Instant,
     business_until: Instant,
     seg_stage: u8,
@@ -1825,9 +1879,10 @@ impl Orchestrator {
     /// `played_samples` 是 **Worker 排播进度**,不等于设备物理扬声器声源——
     /// 取值名里写 worker_ 前缀就是为了不让它被读成后者(codex B34 §2 P0-B)。
     fn playing_of(turn: &AgentTurn) -> &'static str {
+        let filler_samples = turn.filler_samples.load(AtomicOrdering::Acquire);
         if !turn.ctl.audio_started() {
             "turn_no_audio_yet"
-        } else if turn.filler_samples == 0 || turn.ctl.played_samples() >= turn.filler_samples {
+        } else if filler_samples == 0 || turn.ctl.played_samples() >= filler_samples {
             "worker_body"
         } else {
             "worker_filler"
@@ -2993,7 +3048,12 @@ impl Orchestrator {
             .unwrap_or_default();
         let spans = sentence_spans(&synth, &progress);
         for (i, span) in spans.iter().enumerate() {
-            if i >= self.tr_started && played >= span.start_samples {
+            let started = if self.personal_device.is_some() {
+                played > span.start_samples
+            } else {
+                played >= span.start_samples
+            };
+            if i >= self.tr_started && started {
                 self.tr.agent_segment(turn_id, i, &span.text, false);
                 self.tr_started = i + 1;
             }
@@ -3027,7 +3087,8 @@ impl Orchestrator {
         if turn.seg_stage >= 2 || !turn.ctl.audio_started() {
             return;
         }
-        if turn.filler_samples == 0 {
+        let filler_samples = turn.filler_samples.load(AtomicOrdering::Acquire);
+        if filler_samples == 0 {
             // B12：无垫句（跳过或未选中）时，首帧即正文首帧——这是「跳垫句后静默多久」的真值口径。
             turn.seg_stage = 2;
             if self.search_turn {
@@ -3038,12 +3099,12 @@ impl Orchestrator {
             return;
         }
         let played = turn.ctl.played_samples();
-        if turn.seg_stage == 0 && played >= turn.filler_samples {
+        if turn.seg_stage == 0 && played >= filler_samples {
             turn.seg_stage = 1;
-            info!(room = %room, turn_id = turn.id, filler_ms = turn.filler_samples / 24,
+            info!(room = %room, turn_id = turn.id, filler_ms = filler_samples / 24,
                   since_turn_ms = turn.started.elapsed().as_millis() as u64, "filler playout done");
         }
-        if turn.seg_stage == 1 && played > turn.filler_samples {
+        if turn.seg_stage == 1 && played > filler_samples {
             turn.seg_stage = 2;
             crate::personal_timing::record(&room,turn.id,"post_filler_audio",turn.started.elapsed().as_millis() as u64);
             if self.search_turn {
@@ -3115,6 +3176,11 @@ impl Orchestrator {
 
     fn on_turn_event(&mut self, te: TurnEvent) {
         match te {
+            TurnEvent::PersonalCueStarted(id, text) => {
+                if self.agent_turn.as_ref().is_some_and(|turn| turn.id == id) {
+                    self.echo_cur_filler.push_str(&text);
+                }
+            }
             TurnEvent::DevIntent { label, text, turn_id, utterance } => {
                 // codex 复核 §2:旧 turn 的事件在新句后才被消费 → 丢弃,不按「当前」轮次查账
                 let active = self.agent_turn.as_ref().map(|t| t.id);
@@ -3977,10 +4043,11 @@ impl Orchestrator {
             TurnKind::Reply { filler: Some((t, _)), .. } => t.clone(),
             _ => String::new(),
         };
-        let filler_samples = match &kind {
+        let filler_samples = Arc::new(AtomicU64::new(match &kind {
             TurnKind::Reply { filler: Some((_, p)), .. } => (p.len() / 2) as u64,
             _ => 0,
-        };
+        }));
+        let cue_end = filler_samples.clone();
         let turn_started = Instant::now();
         self.next_turn_id += 1;
         let id = self.next_turn_id;
@@ -4043,7 +4110,8 @@ impl Orchestrator {
         });
 
         let mut tts_cfg = self.tts_cfg.clone();
-        if self.personal_night.as_ref().is_some_and(|night| night.enabled()) {
+        let night_volume = self.personal_night.as_ref().is_some_and(|night| night.enabled());
+        if night_volume {
             tts_cfg.set_private_night_volume();
         }
         let llm = self.llm.clone();
@@ -4109,6 +4177,9 @@ impl Orchestrator {
                     s.push_str(sentence);
                 }
                 if let Ok(mut p) = prog2.lock() {
+                    if p.last().is_some_and(|&(_,end)| end == OPEN_CUE_END) {
+                        p.pop();
+                    }
                     p.push((chars_cum, samples_cum));
                 }
             };
@@ -4220,6 +4291,8 @@ impl Orchestrator {
                         let _ = pcm_tx.send(fpcm).await;
                     }
                     // LLM 流:投机命中→消费投机流(需手动落账);未命中→常规 chat(自落账)
+                    let (cue_tx, mut cue_rx) = tokio::sync::oneshot::channel::<String>();
+                    let mut await_cue = personal_device.is_some() && spec.is_none();
                     let (mut delta_rx, llm_join, spec_mode) = match spec {
                         Some(sp) => {
                             {
@@ -4255,7 +4328,7 @@ impl Orchestrator {
                                 } else if let Some(spoken) = pending_amend {
                                     g.set_last_assistant(&spoken);
                                 }
-                                g.chat_with_delivery(&ut, delta_tx, search_context, voice_turn,speech_delivery).await
+                                g.chat_with_delivery(&ut, delta_tx, search_context, voice_turn,speech_delivery,voice_turn.map(|_|cue_tx)).await
                             });
                             (delta_rx, h, false)
                         }
@@ -4277,7 +4350,33 @@ impl Orchestrator {
                     let mut tts_cfg=base_tts.clone();
                     let mut applied_delivery=None;
                     let mut first_sentence = true;
-                    while let Some(delta) = delta_rx.recv().await {
+                    loop {
+                        let delta = tokio::select! {
+                            biased;
+                            cue = &mut cue_rx, if await_cue => {
+                                await_cue = false;
+                                if let (Ok(text), Some(device)) = (cue, personal_device.as_ref()) {
+                                    let prefix = cue_end.swap(OPEN_CUE_END, AtomicOrdering::AcqRel);
+                                    prog2.lock().unwrap_or_else(|e|e.into_inner()).push((0,OPEN_CUE_END));
+                                    let voice = personal_voice_key.as_ref()
+                                        .and_then(|v| v.lock().ok().and_then(|v| v.clone()))
+                                        .filter(|_| !night_volume && crate::filler::personal_cache::is_phrase(&text));
+                                    let started = async {
+                                        crate::personal::send(&lp, device, json!({
+                                            "type":"bridge", "turn":id, "text":text
+                                        })).await?;
+                                        let _ = ev_tx.send(TurnEvent::PersonalCueStarted(id, text.clone())).await;
+                                        anyhow::Ok(())
+                                    };
+                                    let bytes = play_personal_cue(&tts_cfg, &mut warm, voice.as_deref(),
+                                        &text, &ctl_tts, &pcm_tx, started).await;
+                                    track("", bytes);
+                                    cue_end.store(prefix + (bytes / 2) as u64, AtomicOrdering::Release);
+                                }
+                                continue;
+                            }
+                            delta = delta_rx.recv() => match delta { Some(d) => d, None => break },
+                        };
                         let latest=delivery_slot.as_ref().and_then(|s|s.lock().unwrap_or_else(|e|e.into_inner()).clone());
                         if latest!=applied_delivery {
                             if let (Some(d),Some(device))=(&latest,&personal_device) {
@@ -4403,6 +4502,9 @@ impl Orchestrator {
                     if let Some(tail) = seg.flush() {
                         let tail = crate::textproc::strip_stage_directions(&tail);
                         if !tail.trim().is_empty() {
+                            if first_sentence {
+                                crate::personal_timing::record(&room_name,id,"speakable",turn_started.elapsed().as_millis() as u64);
+                            }
                             let synth_t0 = Instant::now();
                             if preview_enabled { set_caption(Some(&tail)); }
                             match tts_cfg
@@ -4608,6 +4710,35 @@ mod tests {
             truncate_spoken(synth, &progress, 99999),
             "你好呀今天天气不错"
         );
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_cue_cannot_be_replayed_as_the_first_answer_sentence() {
+        use crate::personal_playback::{Clock, RoomPlayback};
+        for (boundaries, expected) in [
+            (vec![(0, OPEN_CUE_END)], "unavailable"),
+            (vec![(0, 100), (2, 300)], "paused"),
+        ] {
+            let room = RoomPlayback::default();
+            let (_guards, ctl) = crate::playout::test_control();
+            let clock = Clock::default();
+            clock.captured(160, 0, 0);
+            let gate = room.register(1,
+                NativeAudioSource::new(Default::default(), 24000, 1, 200),
+                ctl.clone(), Arc::new(StdMutex::new(boundaries.clone())), clock);
+            let pause = room.pause("sid", Some(1), "p", Some("p"), -1, 0);
+            assert_eq!(pause.state, expected);
+            if expected == "paused" {
+                assert_eq!(gate.borrow().from, 100);
+                assert_eq!(pause.index, Some(0));
+                let spans = sentence_spans("正文", &boundaries);
+                assert_eq!(spans.len(), 1);
+                assert_eq!((spans[0].text.as_str(),spans[0].start_samples), ("正文",100));
+            } else {
+                assert!(ctl.aborted());
+                assert_eq!(room.resume("sid", Some(1), "r", Some("p")).state, "unavailable");
+            }
+        }
     }
 
     #[test]
