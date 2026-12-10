@@ -766,3 +766,193 @@ mod tests {
         assert!(in_scope(Some(crate::personal::AGENT), "pv-0123456789abcdef0123456789abcdef"));
     }
 }
+
+#[cfg(test)]
+mod live_private_voice {
+    use crate::tts::{Prewarm, TtsCfg};
+    use std::time::Duration;
+
+    fn selected_plan() -> super::SpeechPlan {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let profile =
+            std::env::var_os("PERSONAL_PROVIDERS_FILE").expect("private profile required");
+        let plan = super::prepare_file(std::path::Path::new(&profile), "{}", None)
+            .expect("private voice plan");
+        assert!(
+            matches!(&plan.tts, TtsCfg::SnapshotXfyun { .. }),
+            "private selection must be Xfyun"
+        );
+        plan
+    }
+
+    async fn render(cfg: &TtsCfg, text: &str) -> Vec<u8> {
+        let (_guard, control) = crate::playout::test_control();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let synth = async move {
+            cfg.synthesize(text, &tx, &control, &mut Prewarm::off())
+                .await
+        };
+        let consume = async move {
+            let mut pcm = Vec::new();
+            while let Some(bytes) = rx.recv().await {
+                pcm.extend(bytes);
+            }
+            pcm
+        };
+        let (report, pcm) = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::join!(synth, consume)
+        })
+        .await
+        .expect("private voice timed out");
+        let (_, bytes) = report.map_err(|_| "synthesis unavailable").unwrap();
+        assert_eq!(pcm.len(), bytes);
+        assert_eq!(bytes % 2, 0);
+        pcm
+    }
+    #[tokio::test]
+    #[ignore = "requires the owner's selected private Xfyun cloud voice"]
+    async fn selected_voice_normal_and_slow_return_audible_pcm() {
+        let plan = selected_plan();
+        let sentence = "Please check the AX-17, B2, and 3.5 mm interfaces.";
+        async fn measure(cfg: &TtsCfg, text: &str) -> (usize, usize) {
+            let pcm = Box::pin(render(cfg, text)).await;
+            let bytes = pcm.len();
+            let rate = crate::tts_volc::TTS_SAMPLE_RATE as usize;
+            let mut start = None;
+            let mut end = 0;
+            for (i, segment) in pcm.chunks(2 * rate / 100).enumerate() {
+                let energy = segment
+                    .chunks_exact(2)
+                    .map(|s| {
+                        let v = f64::from(i16::from_le_bytes([s[0], s[1]]));
+                        v * v
+                    })
+                    .sum::<f64>();
+                if energy / (segment.len() / 2).max(1) as f64 > 1600.0 {
+                    start.get_or_insert(i);
+                    end = i + 1;
+                }
+            }
+            let active_ms = 10 * (end - start.expect("silent cloud PCM"));
+            assert!(active_ms > 900, "cloud PCM lacks the spoken sentence");
+            (bytes * 1000 / (2 * rate), active_ms)
+        }
+        let slow = plan.tts.private_rate("slow");
+        assert_eq!(slow.voice(), plan.tts.voice());
+        let mut samples = Vec::new();
+        for cfg in [&plan.tts, &slow, &slow, &plan.tts] {
+            samples.push(Box::pin(measure(cfg, sentence)).await);
+        }
+        for (name, normal, slow_read) in [
+            ("normal-first", samples[0], samples[1]),
+            ("slow-first", samples[3], samples[2]),
+        ] {
+            assert!(
+                slow_read.1 > normal.1 + 120,
+                "same-voice slow PCM span did not increase: {normal:?} {slow_read:?}"
+            );
+            println!(
+                "PRIVATE_CLOUD_PCM order={} normal_ms={} normal_signal_span_ms={} slow_ms={} slow_signal_span_ms={}",
+                name, normal.0, normal.1, slow_read.0, slow_read.1
+            );
+        }
+    }
+    #[tokio::test]
+    #[ignore = "requires private Volcano ASR and Xfyun TTS; synthetic utterances only"]
+    async fn selected_asr_reports_raw_words_from_synthetic_sentences() {
+        use crate::personal_words::WordSnapshot;
+        use crate::stt_volc::{self, AsrEnd, PersonalAsrRoute, SttEvent};
+        use serde_json::{Value, json};
+        let plan = selected_plan();
+        assert_eq!(plan.stt.personal_route, PersonalAsrRoute::Online);
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        struct ReceiptDir(std::path::PathBuf);
+        impl Drop for ReceiptDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir(self.0.clone());
+            }
+        }
+        let _owner = ReceiptDir(dir.clone());
+        let cases = [
+            (2, false, "我想测一下 LiveKit 的语音连接。"),
+            (3, true, "这一次我们用 LiveKit 加入通话。"),
+            (3, true, "茶已经泡好了，请立刻过来。"),
+            (4, false, "这一次我们用 LiveKit 加入通话。"),
+        ];
+        let mut observed = Vec::new();
+        for (revision, published, phrase) in cases {
+            let pcm = Box::pin(render(&plan.tts, phrase)).await;
+            let raw: Vec<i16> = pcm
+                .chunks_exact(2)
+                .map(|s| i16::from_le_bytes([s[0], s[1]]))
+                .collect();
+            // Convert the 24 kHz synthetic waveform to the 16 kHz mono ASR input.
+            let mut samples = Vec::with_capacity(raw.len() * 2 / 3 + 32000);
+            for x in raw.chunks_exact(3) {
+                samples.push(((2 * i32::from(x[0]) + i32::from(x[1])) / 3) as i16);
+                samples.push(((i32::from(x[1]) + 2 * i32::from(x[2])) / 3) as i16);
+            }
+            samples.resize(samples.len() + 32000, 0);
+            let mut cfg = plan.stt.clone();
+            cfg.canon = false;
+            cfg.hotwords.clear();
+            let words = if published { vec!["LiveKit"] } else { vec![] };
+            let snapshot: WordSnapshot =
+                serde_json::from_value(json!({"revision":revision,"words":{"asr":words}})).unwrap();
+            let room = format!("pv-{}", uuid::Uuid::new_v4().simple());
+            snapshot.configure_asr(&mut cfg, &room, Some(&dir.join("status.json")));
+            let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+            let (ev, mut events) = tokio::sync::mpsc::channel(32);
+            let feeder = async move {
+                for chunk in samples.chunks(3200) {
+                    if tx.send(chunk.to_vec()).await.is_err() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            };
+            let collect = async move {
+                let mut finals = Vec::new();
+                while let Some(event) = events.recv().await {
+                    if let SttEvent::Final(text) = event {
+                        finals.push(text);
+                    }
+                }
+                finals.join("")
+            };
+            let (result, (), transcript) = tokio::time::timeout(Duration::from_secs(40), async {
+                tokio::join!(stt_volc::run_asr_stream(cfg, &mut rx, ev), feeder, collect)
+            })
+            .await
+            .expect("cloud ASR timed out");
+            assert!(
+                matches!(result, Ok(AsrEnd::InputDone)),
+                "cloud ASR did not finish"
+            );
+            let path = dir.join("asr-words-receipt.json");
+            let receipt: Value =
+                serde_json::from_slice(&std::fs::read(&path).expect("missing ASR initialization"))
+                    .unwrap();
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(receipt["revision"], revision);
+            assert_eq!(receipt["room"], room);
+            assert_eq!(receipt["words"], json!(words));
+            assert!(!transcript.trim().is_empty(), "empty cloud transcript");
+            println!(
+                "PRIVATE_CLOUD_ASR {}",
+                json!({"revision":revision,"published":published,"spoken":phrase,"rawFinal":transcript})
+            );
+            observed.push(transcript);
+        }
+        let compact = |s: &str| s.to_lowercase().replace([' ', '-'], "");
+        assert!(
+            compact(&observed[1]).contains("livekit"),
+            "second phrase missed the published word"
+        );
+        assert!(
+            observed[2].contains("立刻") && !compact(&observed[2]).contains("livekit"),
+            "ordinary word changed"
+        );
+    }
+}
