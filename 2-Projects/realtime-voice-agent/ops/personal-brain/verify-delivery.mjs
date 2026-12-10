@@ -14,12 +14,13 @@ const key=randomBytes(32).toString('hex'),room='pv-'+randomBytes(16).toString('h
 Object.assign(process.env,{BRAIN_DATA_DIR:dir,BRAIN_OWNER_ID:'delivery-fixture',BRAIN_WORKER_KEY:key,
  BRAIN_UPSTREAM_BASE_URL:'https://text-fixture.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'test-selection'});
 const original=globalThis.fetch,listen=Server.prototype.listen;
-let server,translations=0,turn=0,fixtureTranslations=[];
+let server,modelRequests=0,translations=0,turn=0,fixtureTranslations=[];
 Server.prototype.listen=function(_port,...args){server=this;return listen.call(this,0,'127.0.0.1',...args.slice(1));};
 const english='Check AX-17 and B2 at 3.5 mm.', chinese='请检查 AX-17、B2 和 3.5 毫米接口';
 globalThis.fetch=async(input,init)=>{
  assert.equal(new URL(input).hostname,live?'api.deepseek.com':'text-fixture.invalid');
  const request=JSON.parse(init.body);
+ modelRequests++;
  if(live){
    assert.equal(request.model,'deepseek-v4-flash');
    const isTranslation=request.stream===false && request.messages[0].content.includes('翻译');
@@ -63,11 +64,31 @@ try{
    const output=translation.translated;
    assert.ok(output.includes(model)&&output.includes(part),output);
    assert.match(output,new RegExp(diameter.replace('.','\\.')+'\\s*(?:mm|millimet(?:er|re)s?)','i'));
+   const requestsBeforeReplay=modelRequests;
    const replay=await say('慢读英文');
    const profile=replay.events.findIndex(x=>x.personal_delivery?.bilingual?.translated===output && x.personal_delivery.speech_rate==='slow');
    assert.ok(profile>=0 && profile<replay.events.findIndex(x=>x.choices[0].delta.content?.includes(model)));
    assert.equal(translations,before+1);
    assert.ok(replay.content.includes(output));assert.ok(!replay.content.includes('按慢速朗读'));
+   const natural=await say('把刚才的英文译文读慢一点。');
+   const slowPair=natural.events.find(e=>e.personal_delivery?.bilingual)?.personal_delivery;
+   assert.equal(natural.content,output,'full slow-read command must replay the same translation');
+   assert.equal(slowPair?.speech_rate,'slow');
+   assert.equal(slowPair?.bilingual?.translated,output);
+   assert.equal(translations,before+1);
+   const sourceReplay=await say('请把原文念慢一些');
+   assert.equal(sourceReplay.content,source);
+   assert.ok(sourceReplay.events.some(e=>e.personal_delivery?.bilingual?.source===source && e.personal_delivery.speech_rate==='slow'));
+   assert.equal(translations,before+1);
+   assert.equal(modelRequests,requestsBeforeReplay,'replay must not send a model request');
+   console.log('PASS natural slow replay of the previous translation and source, original text, zero model calls');
+   if(!live){
+     for(const text of ['“慢读英文”是什么意思？','帮我导航去车站','百度英文','请把法文译文读慢一点']){
+       const other=await say(text);
+       assert.ok(!other.events.some(e=>e.personal_delivery?.bilingual),text);
+       assert.ok(!other.content.includes(output),text);
+     }
+   }
    await say('换个译法');assert.equal(translations,before+2);
    pairs.push({source,translated:output,providerRequests:2,slowReplayRequests:0});
  }
