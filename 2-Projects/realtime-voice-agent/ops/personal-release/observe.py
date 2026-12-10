@@ -56,10 +56,14 @@ def observe():
                   'personal-edge-gateway':'nginx.conf', 'personal-edge-sfu-config':'livekit.yaml'}
     paths = [*edge_names.values(), *('public/talk/' + name for name in WEB_FILES)]
     result = subprocess.check_output([sys.executable, str(OPS/'personal-edge/ecs-run.py'), 'read-release'],
-        input='set -eu\ncd /opt/personal-edge\nsha256sum ' + shlex.join(paths), text=True)
+        input='set -eu\ncd /opt/personal-edge\nsha256sum ' + shlex.join(paths) +
+              '\nif grep -q "handoff[.]js" public/talk/index.html; then sha256sum public/talk/handoff.js; fi', text=True)
     edge = parse_sums(result)
     details.update({key:{path:edge[path]} for key,path in edge_names.items()})
     details['personal-browser'] = {name:edge['public/talk/'+name] for name in WEB_FILES}
+
+    if 'public/talk/handoff.js' in edge:
+        details['personal-browser']['handoff.js'] = edge['public/talk/handoff.js']
 
     secret = subprocess.check_output(['vw','get','password','飞牛nas登录信息'],stderr=subprocess.DEVNULL).rstrip() + b'\n'
     commands = ['set -eu']

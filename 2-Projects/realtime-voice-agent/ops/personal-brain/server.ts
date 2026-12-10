@@ -1,3 +1,4 @@
+import {PersonalHandoff, type HandoffContext} from './personal-handoff.js';
 import {nearby,locationEnabled,validPoint} from './personal-places.js';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
@@ -93,6 +94,16 @@ const tempSessions = new TemporarySessionStore();
 const turnDeletion = new TurnDeletionService(dataDir, ownerId);
 const notesStore = new PersonalNotesStore(dataDir, ownerId);
 const listsStore = new PersonalListsStore(dataDir, ownerId);
+const handoff = new PersonalHandoff(dataDir,ownerId);
+function handoffContext(room:string):HandoffContext {
+  return {temporary:tempSessions.isTemporary(room),blocked:tempSessions.isExternalSearchBlocked(room),list:listsStore.selectedList(room)};
+}
+function restoreHandoff(room:string,state:HandoffContext) {
+  tempSessions.setTemporary(room,state.temporary);
+  tempSessions.setExternalSearchBlocked(room,state.blocked);
+  listsStore.restoreSelectedList(room,state.list);
+}
+for(const {room,context} of handoff.openRooms())restoreHandoff(room,context);
 const {OwnerConsole} = await import('./owner-console.js');
 const admin = new OwnerConsole(dataDir,ownerId,memory,recall,{notes:notesStore,lists:listsStore,turnDeletion});
 const searchKey = process.env.BRAIN_DEEPSEEK_SEARCH_KEY;
@@ -453,22 +464,26 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     };
     if (privacyCmd.op === 'temp_start') {
       tempSessions.setTemporary(room, true);
+      handoff.save(room,handoffContext(room));
       background.cancelRoom(room);
       dialogue.clearRoom(room); followups.delete(room);
       return sayPrivacy('已开启临时谈话。' + PRIVACY_BOUNDARIES.temporaryRetentionNotice, true);
     }
     if (privacyCmd.op === 'temp_stop') {
       tempSessions.setTemporary(room, false);
+      handoff.save(room,handoffContext(room));
       dialogue.clearRoom(room); followups.delete(room);
       return sayPrivacy('已退出临时谈话，后续对话恢复正常保存。', true);
     }
     if (privacyCmd.op === 'search_block') {
       tempSessions.setExternalSearchBlocked(room, true);
+      handoff.save(room,handoffContext(room));
       background.cancelRoom(room);
       return sayPrivacy('已关闭本通话的外部搜索，外部查询请求将被阻断。' + PRIVACY_BOUNDARIES.cloudSpeechBoundary, true);
     }
     if (privacyCmd.op === 'search_allow') {
       tempSessions.setExternalSearchBlocked(room, false);
+      handoff.save(room,handoffContext(room));
       return sayPrivacy('已恢复本通话的外部搜索。', true);
     }
     if (privacyCmd.op === 'status') {
@@ -840,7 +855,43 @@ app.use('/v1/*', async (c, next) => {
   if (!timingSafeEqual(digest(c.req.header('authorization') ?? ''), expectedAuth)) {
     return c.json({ error: { message: 'unauthorized', type: 'invalid_request_error' } }, 401);
   }
-  await next();
+  const room=c.req.header('x-personal-session')??c.req.query('room');
+  if(!room || c.req.path==='/v1/handoff')return next();
+  if(process.env.PERSONAL_HANDOFF_ENABLED==='1' && /^pv-[0-9a-f]{32}$/.test(room) && !handoff.enrolled(room))
+    return c.json({error:'room_not_admitted'},409);
+  if(!handoff.enter(room))return c.json({error:'room_retired'},409);
+  try { await next(); }
+  finally { handoff.leave(room); }
+});
+app.post('/v1/handoff',bodyLimit({maxSize:512}),async c=>{
+  const room=c.req.header('x-personal-session')??'';
+  const validRoom=/^pv-[0-9a-f]{32}$/;
+  if(!validRoom.test(room))return c.json({error:'invalid_room'},400);
+  const data=await c.req.json().catch(()=>null);
+  if(data?.op==='open'){
+    const previous=data.previous??null;
+    if(previous!==null && (typeof previous!=='string'||!validRoom.test(previous)||previous===room))return c.json({error:'invalid_previous'},400);
+    const context=handoff.open(room,previous);
+    if(!context)return c.json({error:'handoff_unavailable'},409);
+    if(context.initial)restoreHandoff(room,context.context);
+    return c.json({state:'open'});
+  }
+  if(data?.op!=='retire')return c.json({error:'invalid_request'},400);
+  // A confirmed edge recovery can precede Brain admission if the old Worker
+  // crashed between binding the room and opening the Brain.
+  if(data.recover===true && !handoff.enrolled(room))handoff.open(room,null);
+  handoff.save(room,handoffContext(room));
+  if(handoff.startDrain(room)){
+    active.get(room)?.abort();
+    background.cancelRoom(room);messageDrafts.cancel(room);memory.clearRoomPending(room);
+    listsStore.clearRoomState(room);clearPendingStyle(owner.accountId,room);
+    dialogue.clearRoom(room);documents.clear(room);takeWordCandidate(room);followups.delete(room);
+  }
+  const state=handoff.finishDrain(room);
+  if(state==='missing')return c.json({error:'unknown_room'},409);
+  if(state==='draining')return c.json({state},202);
+  tempSessions.setTemporary(room,false);tempSessions.setExternalSearchBlocked(room,false);
+  return c.json({state});
 });
 app.post('/v1/places',bodyLimit({maxSize:1024}),async c=>{
   const room=c.req.header('x-personal-session')??'';
@@ -862,6 +913,7 @@ app.post('/v1/vision',bodyLimit({maxSize:590_000}),async c=>{
   if(!/^pv-[a-f0-9]{32}$/.test(room))return c.json({error:'invalid_room'},400);
   if(!visionConfigured()||tempSessions.isExternalSearchBlocked(room))return c.json({text:'本通未启用外部视觉服务，可以继续用文字提问。'});
   const payload=await c.req.json().catch(()=>null),image=checkedImage(payload?.image);
+  if(handoff.fenced(room))return c.json({error:'room_retired'},409);
   if(!image || typeof payload?.question!=='string' || !payload.question.trim() || payload.question.length>4096)
     return c.json({text:'这张图没有完整收到，请重新选择或用文字提问。'});
   return c.json({text:await inspectImage(image,payload.question,c.req.raw.signal)});
@@ -870,6 +922,7 @@ app.post('/v1/background',bodyLimit({maxSize:1024}),async c=>{
   const room=c.req.header('x-personal-session')??'';
   if(!/^pv-[0-9a-f]{32}$/.test(room)) return c.json({error:'invalid_room'},400);
   const input=await c.req.json().catch(()=>null);
+  if(handoff.fenced(room))return c.json({error:'room_retired'},409);
   if(typeof input?.worker!=='string' || !/^[a-f0-9-]{36}$/.test(input.worker)) return c.json({error:'invalid_worker'},400);
   if(input?.op==='take'){
     if(!admin.tools().search || tempSessions.isExternalSearchBlocked(room)) background.cancelRoom(room);
@@ -884,6 +937,7 @@ app.put('/v1/document',bodyLimit({maxSize:1_500_000}),async c=>{
   const room=c.req.header('x-personal-session')??'';
   if(!/^pv-[0-9a-f]{32}$/.test(room)) return c.json({error:'invalid_room'},400);
   const pdf=readSelectedPdf(await c.req.json().catch(()=>null));
+  if(handoff.fenced(room))return c.json({error:'room_retired'},409);
   if(!pdf) return c.json({error:'invalid_document'},400);
   if(!documents.set(room,pdf)) return c.json({error:'busy'},429);
   return c.json({version:pdf.version,pages:pdf.pages.length});
@@ -942,11 +996,16 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     active.get(room)!.abort();
     clearPendingStyle(owner.accountId, room);
   }
+  if(!handoff.enter(room))return c.json({error:'room_retired'},409);
   const controller = new AbortController();
   active.set(room, controller);
   const signal = AbortSignal.any([controller.signal, c.req.raw.signal, AbortSignal.timeout(60_000)]);
   const response = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: 'personal-brain' };
-  const finish = () => { if (active.get(room) === controller) active.delete(room); };
+  const finish = () => {
+    if (active.get(room) === controller) active.delete(room);
+    try {handoff.save(room,handoffContext(room));}
+    finally {handoff.leave(room);}
+  };
   let savedReplyId:string|undefined, sentCue:CueReceipt|undefined;
   let emitDelivery:((profile:DeliveryProfile, translation?:{source:string;translated:string})=>Promise<void>)|undefined;
   const run = async (onText: (text: string) => Promise<void>, onSearch?: () => void, suppressCue?: () => void) => {

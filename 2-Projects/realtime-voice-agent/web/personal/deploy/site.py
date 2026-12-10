@@ -12,7 +12,7 @@ base = Path(__file__).resolve().parent
 app = base.parent
 edge_runner = app.parents[1] / "ops/personal-edge/ecs-run.py"
 dist = app / "dist"
-names = ["index.html", "style.css", "voice.js", "LIVEKIT-LICENSE"]
+names = ["index.html", "style.css", "handoff.js", "voice.js", "LIVEKIT-LICENSE"]
 bundle = io.BytesIO()
 with tarfile.open(fileobj=bundle, mode="w:gz") as archive:
     for name in names:
@@ -39,7 +39,7 @@ printf '%s  livekit.js\n' HASH | sha256sum -c -
 rm sdk.tgz
 dest=/opt/personal-edge/clients/RELEASE_ID
 install -d -m 0755 "$dest"
-install -m 0644 index.html style.css voice.js LIVEKIT-LICENSE livekit.js "$dest"
+install -m 0644 index.html style.css handoff.js voice.js LIVEKIT-LICENSE livekit.js "$dest"
 cd /opt/personal-edge
 ln -s "$dest" "$stage/next"
 mv -Tf "$stage/next" public/talk

@@ -37,6 +37,8 @@ async function setupPage(browser, initOpts = {}) {
     window.__test = {
       sent: [],
       openedUrls: [],
+      handoffClaims: [],
+      callStates: [],
       micPermCalls: 0,
       micChanges: [],
       lockCallStates: [],
@@ -59,7 +61,7 @@ async function setupPage(browser, initOpts = {}) {
     window.NightHost = {
       paired: () => true,
       event() {},
-      setCall() {},
+      setCall(active) { window.__test.callStates.push(active); },
       setLockScreenCall(v) { window.__test.lockCallStates.push(Boolean(v)); },
       audioRoute: () => JSON.stringify({ route: 'speaker', headsetConnected: false }),
       networkStatus: () => JSON.stringify({ online: opts.online !== false, metered: false }),
@@ -69,7 +71,13 @@ async function setupPage(browser, initOpts = {}) {
         queueMicrotask(() => window.Voice.onPermission(id, window.__test.micGranted));
       },
       ticket(id) {
-        queueMicrotask(() => window.Voice.onTicket(id, { url: 'wss://pa.hahaxiong.cc:8666', token: 'fixture-token', room: 'pv-testroom' }));
+        const reply = opts.callActive ? {error:'call_active',generation:7} : {url:'wss://pa.hahaxiong.cc:8666',token:'fixture-token',room:'pv-testroom'};
+        queueMicrotask(() => window.Voice.onTicket(id,reply));
+      },
+      handoffTicket(id,generation,claim) {
+        window.__test.handoffClaims.push([generation,claim]);
+        const reply = window.__test.handoffClaims.length===1 ? {state:'releasing'} : {url:'wss://pa.hahaxiong.cc:8666',token:'fixture-token',room:'pv-successor'};
+        queueMicrotask(() => window.Voice.onTicket(id,reply));
       },
       notificationPermissionStatus: () => JSON.stringify({ granted: window.__test.notifGranted, dndActive: false, exactAlarm: true }),
       approxLocation(id){queueMicrotask(()=>window.Voice.onApproxLocation(id,window.__test.mapPoint||null));},
@@ -600,6 +608,21 @@ async function setupPage(browser, initOpts = {}) {
     await pdf.locator('#pdf-clear').waitFor({state:'hidden'});
     assert.deepEqual(pdfTest.errors,[]);
     await pdf.close();
+    const takeover=await setupPage(browser,{callActive:true}),mobile=takeover.page;
+    await mobile.evaluate(()=>{void window.Voice.startText();});
+    await mobile.getByRole('dialog').waitFor();
+    assert.equal(await mobile.evaluate(()=>window.__test.callStates.includes(true)),false);
+    await mobile.getByRole('button',{name:'留在原设备'}).click();
+    assert.equal(await mobile.evaluate(()=>window.__test.handoffClaims.length),0);
+    await mobile.evaluate(()=>{void window.Voice.startText();});
+    await mobile.getByRole('button',{name:'接到此设备',exact:true}).click();
+    await mobile.waitForFunction(()=>window.__test.callStates.includes(true));
+    const claims=await mobile.evaluate(()=>window.__test.handoffClaims);
+    assert.equal(claims.length,2);assert.deepEqual(claims[0],claims[1]);
+    assert.equal(claims[0][0],'7');assert.match(claims[0][1],/^[a-f0-9]{32}$/);
+    assert.equal(await mobile.evaluate(()=>window.__test.micPermCalls),0);
+    assert.deepEqual(takeover.errors,[]);await mobile.close();
+    console.log('PASS Android WebView assets: cancelled move sends zero claims, explicit move polls one claim, text standby never opens microphone');
     console.log('PASS browser fixture interaction checks for 06/13/14/15/16/23/24/26/27/34; native playback and notifications require S24');
   } finally {
     await browser.close();

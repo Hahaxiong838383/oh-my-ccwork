@@ -263,7 +263,7 @@ pub fn voice_brain(config: &LlmConfig) -> bool {
         && std::env::var("AGENT_NAME").is_ok_and(|v| v == AGENT)
 }
 
-fn brain_config(room: &str) -> Result<LlmConfig> {
+pub(crate) fn brain_config(room: &str) -> Result<LlmConfig> {
     let mut config =
         LlmConfig::from_env().ok_or_else(|| anyhow::anyhow!("personal brain unavailable"))?;
     ensure!(brain_route(&config), "unexpected personal brain route");
@@ -324,7 +324,6 @@ async fn serve(
     let mut history: Vec<Value> = Vec::new();
     let mut history_mode = None;
     let mut user_msg = Value::Null;
-    let mut last_text: Option<Instant> = None;
     let mut last_hello: Option<Instant> = None;
     let mut upload=crate::personal_pdf::PdfUpload::default();
     let mut images=crate::personal_image::ImageUpload::default();
@@ -380,13 +379,11 @@ async fn serve(
                         Action::Text { text, store,attachment,attachment_ref,map_point } => {
                             let text = text.trim();
                             if text.is_empty() || text.len() > MAX_TEXT || seen.contains(&id) { continue; }
-                            if seen.len() == MAX_TURNS || current.is_some()
-                                || last_text.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                            if seen.len() == MAX_TURNS || current.is_some() {
                                 let _ = send(&lp, &device, json!({"type":"busy", "id":id})).await;
                                 continue;
                             }
                             seen.insert(id.clone());
-                            last_text = Some(Instant::now());
                             if history_mode != Some(store) {
                                 history.clear();
                                 history_mode = Some(store);
@@ -472,6 +469,11 @@ pub fn in_room(room: &Room, device: &str, sid: &ParticipantSid) -> bool {
 // Temporary data-only participant. Uses the existing ListRooms grant on the NAS;
 // each RTC ticket is limited to data publication in one personal room.
 pub async fn relay(config: Config) -> Result<()> {
+    // The admitted primary Worker also serves text. The polling relay has no signed generation.
+    if config.agent_name==AGENT && crate::personal_floor::required() {
+        tracing::info!("private text is served by the admitted room Worker");
+        return std::future::pending().await;
+    }
     ensure!(
         config.agent_name == AGENT,
         "relay requires the personal agent configuration"

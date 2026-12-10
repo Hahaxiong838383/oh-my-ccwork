@@ -39,6 +39,7 @@ final class TicketClient {
         void onSuccess(String requestId, String url, String token, String room);
 
         void onError(String requestId, String code);
+        void onHandoff(String requestId, JSONObject state);
     }
 
     private final ExecutorService executor;
@@ -56,11 +57,11 @@ final class TicketClient {
         });
     }
 
-    void request(final String bearerKey, final String requestId, final Callback callback) {
+    void request(final String bearerKey, final String requestId, final String generation, final String claim, final Callback callback) {
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                perform(bearerKey, requestId, callback);
+                perform(bearerKey, requestId, generation, claim, callback);
             }
         });
     }
@@ -69,7 +70,7 @@ final class TicketClient {
         executor.shutdownNow();
     }
 
-    private void perform(String bearerKey, String requestId, Callback callback) {
+    private void perform(String bearerKey, String requestId, String generation, String claim, Callback callback) {
         HttpsURLConnection connection = null;
         try {
             URL url = new URL(ENDPOINT);
@@ -87,7 +88,33 @@ final class TicketClient {
             connection.setRequestProperty("Content-Length", "0");
             connection.setRequestProperty("Connection", "close");
 
+            if (generation != null) {
+                connection.setRequestProperty("X-Personal-Handoff-Generation", generation);
+                connection.setRequestProperty("X-Personal-Handoff-Id", claim);
+            }
             int status = connection.getResponseCode();
+            if (status == 409 || status == 202) {
+                String raw = readBody(status == 409 ? connection.getErrorStream() : connection.getInputStream());
+                JSONObject state = raw == null ? new JSONObject() : new JSONObject(raw);
+                JSONObject safe = new JSONObject();
+                String error = state.optString("error");
+                if (status == 202 && generation != null && "releasing".equals(state.optString("state"))) {
+                    safe.put("state", "releasing");
+                } else if (status == 409 && "call_active".equals(error)
+                        && state.optLong("generation", 0) > 0 && state.optLong("generation") < 1000000000000000L) {
+                    safe.put("error", error);
+                    safe.put("generation", state.getLong("generation"));
+                    String retry = state.optString("retry_id");
+                    if (retry.matches("[a-f0-9]{32}")) safe.put("retry_id", retry);
+                } else if (status == 409 && ("call_changed".equals(error) || "handoff_in_progress".equals(error))) {
+                    safe.put("error", error);
+                } else {
+                    callback.onError(requestId, "bad-response");
+                    return;
+                }
+                callback.onHandoff(requestId, safe);
+                return;
+            }
             if (status >= 300 && status < 400) {
                 callback.onError(requestId, "redirect-refused");
                 return;

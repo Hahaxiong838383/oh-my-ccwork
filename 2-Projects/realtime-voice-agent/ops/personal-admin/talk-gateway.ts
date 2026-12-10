@@ -5,17 +5,17 @@ import type {Duplex} from 'node:stream';
 import type {Hono} from 'hono';
 
 const rtc = /^\/rtc(?:\/v1)?(?:\/validate)?$/;
-const files = new Set(['', 'index.html', 'voice.js', 'style.css', 'livekit.js', 'LIVEKIT-LICENSE']);
+const files = new Set(['', 'index.html', 'voice.js', 'handoff.js', 'style.css', 'livekit.js', 'LIVEKIT-LICENSE']);
 
 // The browser trusts the private Lucky site. The NAS independently authenticates
 // the fixed Beijing gateway with its pilot CA. Media still flows directly to Beijing.
-export function privateTalk(app: Hono, health?: string) {
+export function privateTalk(app: Hono, health?: string, caPath='/run/private/edge-ca.crt') {
   const site = process.env.TALK_SITE_ORIGIN;
   if (!health || !site) return;
   const origin = new URL(site);
   const edge = new URL(health);
   if (origin.protocol !== 'https:' || edge.protocol !== 'https:') throw Error('Private talk requires TLS');
-  const ca = readFileSync('/run/private/edge-ca.crt');
+  const ca = readFileSync(caPath);
   const wss = 'wss://' + origin.host;
   const headers = {'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
     'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(self)',
@@ -48,8 +48,15 @@ export function privateTalk(app: Hono, health?: string) {
     const token=c.req.header('Authorization') || '';
     if(!/^Bearer pv1_[a-f0-9]{64}$/.test(token)) return c.json({error:'invalid_device'},401);
     if(c.req.header('Transfer-Encoding') || (c.req.header('Content-Length') || '0') !== '0' || (await c.req.raw.body?.getReader().read())?.value?.length) return c.json({error:'empty_body_required'},400);
+    const generation=c.req.header('X-Personal-Handoff-Generation'),claim=c.req.header('X-Personal-Handoff-Id');
+    const handoff:Record<string,string>={};
+    if(generation!==undefined || claim!==undefined){
+      if(!/^[1-9][0-9]{0,14}$/.test(generation??'') || !/^[0-9a-f]{32}$/.test(claim??''))return c.json({error:'invalid_handoff'},400);
+      handoff['X-Personal-Handoff-Generation']=generation!;
+      handoff['X-Personal-Handoff-Id']=claim!;
+    }
     try {
-      const res=await exchange('/api/voice/ticket','POST',{Authorization:token,Origin:edge.origin,'Content-Length':'0'});
+      const res=await exchange('/api/voice/ticket','POST',{Authorization:token,Origin:edge.origin,'Content-Length':'0',...handoff});
       const data=JSON.parse(res.body.toString('utf8'));
       if(res.status===200) {
         if(typeof data.token!=='string' || typeof data.room!=='string') return c.json({error:'invalid_upstream'},502);

@@ -129,6 +129,21 @@ public final class NightBridge {
 
     @JavascriptInterface
     public void ticket(final String requestId) {
+        requestTicket(requestId, null, null);
+    }
+
+    @JavascriptInterface
+    public void handoffTicket(final String requestId, final String generation, final String claim) {
+        if (!host.pageTrusted() || !isValidRequestId(requestId)) return;
+        if (generation == null || !generation.matches("[1-9][0-9]{0,14}")
+                || claim == null || !claim.matches("[a-f0-9]{32}")) {
+            main.post(() -> deliverTicketError(requestId, "invalid-handoff"));
+            return;
+        }
+        requestTicket(requestId, generation, claim);
+    }
+
+    private void requestTicket(final String requestId, final String generation, final String claim) {
         if (!host.pageTrusted()) {
             return;
         }
@@ -148,7 +163,12 @@ public final class NightBridge {
                     deliverTicketError(requestId, "keystore-unavailable");
                     return;
                 }
-                tickets.request(bearer, requestId, new TicketClient.Callback() {
+                tickets.request(bearer, requestId, generation, claim, new TicketClient.Callback() {
+                    @Override
+                    public void onHandoff(final String rid, final JSONObject state) {
+                        main.post(() -> evalVoice("onTicket", quote(rid) + "," + state.toString()));
+                    }
+
                     @Override
                     public void onSuccess(final String rid, final String url, final String token, final String room) {
                         main.post(new Runnable() {

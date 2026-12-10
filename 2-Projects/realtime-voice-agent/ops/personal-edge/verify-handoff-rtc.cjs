@@ -1,0 +1,195 @@
+// Three HTTPS browser clients, the private ticket service, a real LiveKit SFU, the Rust room Worker
+// and the bundled Brain. All traffic and credentials belong to this disposable loopback run.
+const assert=require('node:assert/strict');
+const {randomBytes}=require('node:crypto');
+const {mkdtempSync,writeFileSync,readFileSync,rmSync,openSync,closeSync}=require('node:fs');
+const {spawn,execFileSync}=require('node:child_process');
+const http=require('node:http'),https=require('node:https'),net=require('node:net');
+const {join,resolve}=require('node:path');
+const {tmpdir}=require('node:os');
+const {DatabaseSync}=require('node:sqlite');
+const {setTimeout:delay}=require('node:timers/promises');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const edgeDir=__dirname,webDir=resolve(edgeDir,'../../web/personal');
+const artifact=key=>{assert.ok(process.env[key],key+' is required');return resolve(process.env[key]);};
+const livekit=artifact('LIVEKIT_SERVER'),binary=artifact('PERSONAL_WORKER_BIN'),brainBundle=artifact('PERSONAL_BRAIN_BUNDLE'),sdk=artifact('LIVEKIT_UMD');
+const dir=mkdtempSync(join(tmpdir(),'xiaoke-rtc-handoff-')), children=[], servers=[];
+const testId='xiaoke-floor-'+randomBytes(5).toString('hex');
+const secret=()=>randomBytes(32).toString('hex');
+const issuer=secret(),worker=secret(),brainKey=secret(),admin=secret();
+const deviceKeys=Object.fromEntries(['phone','web','tablet'].map(id=>[id,'pv1_'+secret()]));
+const sockets=new Set(),observed=[];
+let browser,db;
+function child(name,cmd,args,env={}){
+  const fd=openSync(join(dir,name+'.log'),'w',0o600);
+  const proc=spawn(cmd,args,{env:{...process.env,...env},stdio:['ignore',fd,fd]});
+  closeSync(fd);children.push(proc);return proc;
+}
+async function bind(server,port=0){
+  await new Promise((done,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',done);});
+  return server.address().port;
+}
+async function port(){
+  const socket=net.createServer();const p=await bind(socket);await new Promise(done=>socket.close(done));return p;
+}
+async function until(test,label,ms=18000){
+  const deadline=Date.now()+ms;
+  while(Date.now()<deadline){if(await test().catch(()=>false))return;await delay(100);}
+  throw Error(label);
+}
+async function main(){
+  // The production Brain route is fixed. Leave a pre-existing service alone.
+  const probe=net.createServer();await bind(probe,8080);await new Promise(done=>probe.close(done));
+  const rtcPort=await port(),media=await port(),ticketPort=await port();
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(dir,'tls.key'),'-out',join(dir,'tls.crt'),'-days','1','-subj','/CN=localhost'],{stdio:'ignore'});
+  const paths={'/talk/':'index.html','/talk/voice.js':'voice.js','/talk/handoff.js':'handoff.js','/talk/style.css':'style.css'};
+  function route(req,res){
+    const path=new URL(req.url,'http://localhost').pathname;
+    if(paths[path]||path==='/talk/livekit.js'){
+      const file=paths[path]?join(webDir,paths[path]):sdk;
+      res.setHeader('Content-Type',path.endsWith('.js')?'application/javascript':path.endsWith('.css')?'text/css':'text/html; charset=utf-8');
+      res.end(readFileSync(file));return;
+    }
+    const isEdge=path.startsWith('/api/voice');
+    const forward=http.request({host:'127.0.0.1',port:isEdge?ticketPort:rtcPort,path:req.url,method:req.method,headers:req.headers},up=>{
+      if(isEdge)observed.push({path,status:up.statusCode});
+      res.writeHead(up.statusCode,up.headers);up.pipe(res);
+    });forward.on('error',()=>{res.writeHead(502);res.end();});req.pipe(forward);
+  }
+  function upgrade(req,client,head){
+    const upstream=http.request({host:'127.0.0.1',port:rtcPort,path:req.url,headers:req.headers});
+    sockets.add(client);client.on('close',()=>sockets.delete(client));client.on('error',()=>{});
+    upstream.on('upgrade',(res,stream,extra)=>{
+      client.write('HTTP/1.1 101 Switching Protocols\r\n'+Object.entries(res.headers).map(([k,v])=>k+': '+v).join('\r\n')+'\r\n\r\n');
+      if(extra.length)client.write(extra);if(head.length)stream.write(head);
+      stream.on('error',()=>client.destroy());client.on('close',()=>stream.destroy());stream.on('close',()=>client.destroy());
+      client.pipe(stream).pipe(client);
+    });upstream.on('response',res=>{res.resume();client.end('HTTP/1.1 '+res.statusCode+' Rejected\r\nConnection: close\r\n\r\n');});
+    upstream.on('error',()=>client.destroy());upstream.end();
+  }
+  const internal=http.createServer(route),site=https.createServer({key:readFileSync(join(dir,'tls.key')),cert:readFileSync(join(dir,'tls.crt'))},route);
+  servers.push(internal,site);for(const s of servers)s.on('upgrade',upgrade);
+  const workerPort=await bind(internal),webPort=await bind(site),origin='https://127.0.0.1:'+webPort;
+  writeFileSync(join(dir,'lk.keys'),'fixture-issuer: '+issuer+'\nfixture-worker: '+worker+'\n',{mode:0o600});
+  writeFileSync(join(dir,'rtc.yml'),`port: ${rtcPort}
+bind_addresses: ["127.0.0.1"]
+key_file: ${join(dir,'lk.keys')}
+rtc:
+  node_ip: 127.0.0.1
+  enable_loopback_candidate: true
+  use_external_ip: false
+  tcp_port: ${media}
+  udp_port: ${media}
+room:
+  empty_timeout: 20
+  departure_timeout: 10
+`);
+  child('rtc',livekit,['--config',join(dir,'rtc.yml')]);
+  await until(async()=>(await fetch('http://127.0.0.1:'+rtcPort)).ok,'SFU startup');
+  const initTicket=`import os,sys,json,hmac
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import ticket
+ticket.STATE=Path(sys.argv[2], 'ticket.sqlite')
+with ticket.database() as db:
+    for device,key in json.loads(os.environ['TEST_DEVICES']).items():
+        db.execute("INSERT INTO devices(owner,device,digest) VALUES(?,?,?)",('owner',device,ticket.digest(key)))
+with ticket.TicketServer(('127.0.0.1',int(sys.argv[3])),ticket.TicketHandler) as srv:
+    srv.sfu_port=int(sys.argv[4])
+    srv.api_key='fixture-issuer'
+    srv.api_secret=os.environ['TEST_ISSUER'].encode()
+    srv.worker_scope=hmac.digest(os.environ['TEST_WORKER'].encode(),b'personal-voice/worker-session/v1','sha256')
+    srv.serve_forever()`;
+  child('ticket','python3',['-B','-c',initTicket,edgeDir,dir,String(ticketPort),String(rtcPort)],{TEST_DEVICES:JSON.stringify(deviceKeys),TEST_ISSUER:issuer,TEST_WORKER:worker,
+    PERSONAL_HANDOFF_ENABLED:'1',PERSONAL_EDGE_PUBLIC_URL:origin.replace('https:','wss:')});
+  await until(async()=>(await fetch('http://127.0.0.1:'+ticketPort+'/healthz')).ok,'ticket startup');
+  writeFileSync(join(dir,'admin.key'),admin,{mode:0o600});
+  const brainHost=`import {Server} from 'node:net';import {pathToFileURL} from 'node:url';
+const listen=Server.prototype.listen;Server.prototype.listen=function(port,...args){return listen.call(this,8080,'127.0.0.1',...args.slice(1));};
+globalThis.fetch=async()=>{throw Error('external provider disabled in private test')};
+await import(pathToFileURL(process.argv[1]).href);`;
+  child('brain',process.execPath,['--input-type=module','-e',brainHost,brainBundle],{BRAIN_DATA_DIR:dir,BRAIN_WORKER_KEY:brainKey,BRAIN_OWNER_ID:'owner',
+    BRAIN_CONSOLE_KEY_FILE:join(dir,'admin.key'),BRAIN_UPSTREAM_BASE_URL:'https://fixture.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'fixture',PERSONAL_HANDOFF_ENABLED:'1'});
+  await until(async()=>(await fetch('http://127.0.0.1:8080/health')).ok,'Brain startup');
+  async function startWorker(){
+  child('worker','docker',['run','--rm','--name',testId,'--network','host','--add-host','personal-brain:127.0.0.1','--read-only','--tmpfs','/tmp',
+    '--cap-drop','ALL','--security-opt','no-new-privileges','--user','1000:1000','-v',binary+':/worker:ro',
+    '-v',(process.env.FLOOR_VAD_MODEL || resolve(edgeDir,'../../rust-worker/assets/silero_vad.onnx'))+':/fixture-vad.onnx:ro','-e','VAD_MODEL_PATH=/fixture-vad.onnx',
+    ...Object.keys({LIVEKIT_URL:0,LIVEKIT_API_KEY:0,LIVEKIT_API_SECRET:0,AGENT_NAME:0,PERSONAL_HANDOFF_ENABLED:0,PERSONAL_OWNER_ID:0,LLM_BASE_URL:0,LLM_API_KEY:0,LLM_MODEL:0,WORKER_MAX_JOBS:0}).flatMap(k=>['-e',k]),
+    process.env.FLOOR_TEST_IMAGE || 'docker.m.daocloud.io/library/python:3.12-slim','/worker'],{
+    LIVEKIT_URL:'ws://127.0.0.1:'+workerPort,LIVEKIT_API_KEY:'fixture-worker',LIVEKIT_API_SECRET:worker,AGENT_NAME:'personal-xiaoke',
+    PERSONAL_HANDOFF_ENABLED:'1',PERSONAL_OWNER_ID:'owner',LLM_BASE_URL:'http://personal-brain:8080/v1',LLM_API_KEY:brainKey,LLM_MODEL:'personal-brain',WORKER_MAX_JOBS:'2'});
+  await until(async()=>/registered|已注册/.test(readFileSync(join(dir,'worker.log'),'utf8')),'Worker registration');
+  }
+  await startWorker();
+  db=new DatabaseSync(join(dir,'profile.sqlite'));
+  async function lists(body){const res=await fetch('http://127.0.0.1:8080/internal/console/lists',{method:body?'POST':'GET',headers:{authorization:'Bearer '+admin,'content-type':'application/json'},body:body&&JSON.stringify(body)});assert.ok(res.ok);return res.json();}
+  const list1=(await lists({name:'测试单'})).list.id,list2=(await lists({name:'测试单'})).list.id;
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage','--autoplay-policy=no-user-gesture-required']});
+  const tabs=await Promise.all(Object.keys(deviceKeys).map(async id=>{
+    const p=await browser.newPage({ignoreHTTPSErrors:true});await p.goto(origin+'/talk/');await p.locator('#device').fill(deviceKeys[id]);return p;
+  }));
+  const [phone,...standby]=tabs;
+  let oldTicket;
+  phone.on('response',async res=>{
+    if(res.url()===origin+'/api/voice/ticket' && res.status()===200 && !oldTicket)oldTicket=await res.json();
+  });
+  async function send(p,text,match){
+    const oldCount=await p.locator('#lines li').count();
+    await p.locator('#message').fill(text);await p.locator('#store').check();await p.locator('#send').click({timeout:10000});
+    await until(async()=>await p.locator('#lines li').count()>=oldCount+2 || !!(await p.locator('#error').textContent()),'text result missing');
+    const result=await p.locator('#lines li').last().textContent();
+    assert.match(result,match,text+' -> '+result+' / '+await p.locator('#error').textContent());
+  }
+  await phone.locator('#connect-text').click();await phone.locator('#compose').waitFor({state:'visible',timeout:15000});
+  await send(phone,'测试单加牛奶',/同名/);await send(phone,'选第一份',/牛奶/);
+  assert.deepEqual((await lists()).items.find(v=>v.id===list1).items.map(x=>x.text),['牛奶']);
+  for(const p of standby){await p.locator('#connect-text').click();await p.getByRole('dialog').waitFor();assert.equal(await p.locator('#lines li').count(),0);}
+  assert.equal(await phone.locator('#compose').isVisible(),true);
+  // One device cancels and starts again. Only pressing the positive action submits a claim.
+  await standby[0].getByRole('button',{name:'留在原设备'}).click();await standby[0].locator('#connect-text').click();await standby[0].getByRole('dialog').waitFor();
+  await Promise.all(standby.map(p=>p.getByRole('button',{name:'接到此设备',exact:true}).click()));
+  await until(async()=>(await Promise.all(standby.map(p=>p.locator('#compose').isVisible()))).some(Boolean),'winning client connection');
+  const winner=(await standby[0].locator('#compose').isVisible())?standby[0]:standby[1];
+  const loser=standby.find(p=>p!==winner);
+  await until(async()=>!(await phone.locator('#compose').isVisible()),'old RTC disconnected');
+  assert.equal(await loser.locator('#compose').isVisible(),false);
+  await send(winner,'另加苹果',/苹果/);
+  const rows=(await lists()).items;
+  assert.deepEqual(rows.find(v=>v.id===list1).items.map(x=>x.text),['牛奶','苹果']);assert.deepEqual(rows.find(v=>v.id===list2).items,[]);
+  assert.equal(db.prepare("SELECT count(*) n FROM personal_handoff_room WHERE phase='open'").get().n,1);
+  assert.equal(db.prepare("SELECT count(*) n FROM personal_handoff_room WHERE phase='retired'").get().n,1);
+  assert.ok(observed.some(e=>e.path.endsWith('/worker-session') && e.status===200));assert.ok(observed.some(e=>e.path.endsWith('/ticket')&&e.status===202));
+  assert.equal(await loser.locator('#lines li').count(),0);
+  console.log('PASS real LiveKit, compiled Rust Worker, three Chromium pages: explicit consent, race, old RTC disconnect, single new Worker, selected list readback and empty standby history');
+  // Reconnect the old page with its still-valid short-lived ticket. An SFU join alone
+  // must never grant the former device a new serving Worker or the successor's history.
+  assert.ok(oldTicket?.token);
+  const before=observed.filter(e=>e.path.endsWith('/worker-session')&&e.status===410).length;
+  await phone.evaluate(async ticket=>{
+    const room=new LivekitClient.Room();window.rejoinedOld=room;
+    await room.connect(ticket.url,ticket.token);
+  },oldTicket);
+  await until(async()=>observed.filter(e=>e.path.endsWith('/worker-session')&&e.status===410).length>before,'stale dispatch was not rejected');
+  assert.equal(await phone.evaluate(()=>window.rejoinedOld.remoteParticipants.size),0);
+  assert.equal(db.prepare("SELECT count(*) n FROM personal_handoff_room WHERE phase='open'").get().n,1);
+  await phone.evaluate(()=>window.rejoinedOld.disconnect());oldTicket=undefined;
+  console.log('PASS former device rejoined the SFU using its original unexpired ticket; old dispatch denied, zero serving participants');
+  execFileSync('docker',['kill',testId],{stdio:'ignore'});
+  await until(async()=>{try{execFileSync('docker',['inspect',testId],{stdio:'ignore'});return false;}catch{return true;}},'crashed Worker removed');
+  await startWorker();
+  await loser.locator('#connect-text').click();
+  await loser.getByRole('button',{name:'接到此设备',exact:true}).click();
+  await loser.locator('#compose').waitFor({state:'visible',timeout:25000});
+  assert.equal(await winner.locator('#compose').isVisible(),false);
+  await send(loser,'另加梨子',/梨子/);
+  const afterCrash=(await lists()).items;
+  assert.deepEqual(afterCrash.find(l=>l.id===list1).items.map(i=>i.text),['牛奶','苹果','梨子']);
+  assert.deepEqual(afterCrash.find(l=>l.id===list2).items,[]);
+  assert.equal(db.prepare("SELECT count(*) n FROM personal_handoff_room WHERE phase='open'").get().n,1);
+  console.log('PASS killed the active Worker; explicit takeover closed the original SFU room, fenced its Brain and resumed the same list through a replacement Worker');
+}
+main().catch(e=>{console.error(e.message);if(process.env.FLOOR_KEEP_DIAGNOSTICS==='1')console.error('Private fixture logs:',dir);process.exitCode=1;})
+.finally(async()=>{await browser?.close();db?.close();try{execFileSync('docker',['rm','-f',testId],{stdio:'ignore'});}catch{}
+  for(const child of children)child.kill();for(const socket of sockets)socket.destroy();for(const s of servers){s.closeAllConnections();s.close();}
+  if(process.env.FLOOR_KEEP_DIAGNOSTICS!=='1')rmSync(dir,{recursive:true,force:true});});

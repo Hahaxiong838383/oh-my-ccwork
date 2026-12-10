@@ -10,7 +10,8 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
@@ -44,6 +45,9 @@ def database():
             owner TEXT PRIMARY KEY, epoch INTEGER NOT NULL, room TEXT, device TEXT,
             worker TEXT, reserved_until INTEGER, next_device TEXT, claim TEXT, previous_room TEXT
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS voice_floor_drain (
+            owner TEXT PRIMARY KEY, epoch INTEGER NOT NULL, sid TEXT NOT NULL, probe_after INTEGER
+        )""")
     return db
 
 
@@ -75,10 +79,14 @@ def floor_ticket(db, owner, device, now, expected, claim):
             return 409, {"error":"call_changed"}
         return 200, reserve(db,owner,device,now)
     if waiting:
+        if waiting == device and expected is None:
+            return 409, {"error":"call_active","generation":epoch,"retry_id":saved_claim}
         if waiting == device and saved_claim == claim and epoch == expected:
             return 202, {"state":"releasing"}
         return 409, {"error":"handoff_in_progress"}
     if worker is None and holder == device:
+        if saved_claim is not None and expected is None:
+            return 409, {"error":"call_active","generation":epoch-1,"retry_id":saved_claim}
         if (saved_claim is None and expected is None) or (claim == saved_claim and expected == epoch-1):
             return 200, (room,epoch)
     if worker is None and saved_claim is not None:
@@ -92,6 +100,7 @@ def floor_ticket(db, owner, device, now, expected, claim):
         # ticket for the replaced room cannot start a pipeline after this write.
         return 200, reserve(db,owner,device,now,claim=claim)
     db.execute("UPDATE voice_floor SET next_device=?,claim=? WHERE owner=?", (device,claim,owner))
+    db.execute("UPDATE voice_floor_drain SET probe_after=? WHERE owner=? AND epoch=?",(now+10,owner,epoch))
     return 202, {"state":"releasing"}
 
 
@@ -130,10 +139,12 @@ def worker_session(db, body, now):
         return 400, {"error":"invalid_request"}
     owner,device,room,worker=(body.get(k) for k in ("owner","device","room","instance"))
     epoch,op=body.get("generation"),body.get("op")
+    sid = body.get("room_sid")
     if (not all(isinstance(x,str) for x in (owner,device,room,worker))
         or not ID.fullmatch(owner) or not ID.fullmatch(device) or not ROOM.fullmatch(room)
         or not CLAIM_ID.fullmatch(worker) or type(epoch) is not int or not 0<epoch<2**53
-        or op not in ("begin","poll","release")):
+        or op not in ("begin","poll","release")
+        or not isinstance(sid,str) or not re.fullmatch(r"RM_[A-Za-z0-9_-]{1,80}",sid)):
         return 400, {"error":"invalid_request"}
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -147,8 +158,11 @@ def worker_session(db, body, now):
             if not valid:
                 return 410, {"state":"retired"}
             db.execute("UPDATE voice_floor SET worker=? WHERE owner=?",(worker,owner))
+            db.execute("""INSERT INTO voice_floor_drain(owner,epoch,sid) VALUES(?,?,?) ON CONFLICT(owner)
+                DO UPDATE SET epoch=excluded.epoch,sid=excluded.sid,probe_after=NULL""",(owner,epoch,sid))
             bound=worker
-        if bound!=worker:
+        held = db.execute("SELECT sid FROM voice_floor_drain WHERE owner=? AND epoch=?",(owner,epoch)).fetchone()
+        if bound!=worker or not held or held[0]!=sid:
             return 410, {"state":"retired"}
         if op=="release":
             if waiting:
@@ -163,6 +177,67 @@ def worker_session(db, body, now):
         return 200, {"state":"active",**({"previous_room":previous} if op=="begin" and previous else {})}
 
 
+def recover_abandoned(db, credential, expected, claim, now, close_exact):
+    # A lost Worker cannot acknowledge shutdown. The elected device can retry after
+    # the grace period. Read back the SFU before advancing the generation.
+    query = """SELECT f.owner,f.room,d.sid FROM voice_floor f JOIN voice_floor_drain d
+        ON d.owner=f.owner AND d.epoch=f.epoch JOIN devices dev
+        ON dev.owner=f.owner AND dev.device=f.next_device
+        WHERE dev.digest=? AND dev.revoked_at IS NULL AND f.epoch=? AND f.claim=?
+        AND f.worker IS NOT NULL AND d.probe_after<=?"""
+    key = digest(credential)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(query,(key,expected,claim,now)).fetchone()
+        if not row:
+            return False
+        owner,room,sid = row
+        db.execute("UPDATE voice_floor_drain SET probe_after=? WHERE owner=? AND epoch=?",(now+4,owner,expected))
+    if not close_exact(room,sid):
+        return False
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        waiting = db.execute("""SELECT f.next_device FROM voice_floor f JOIN devices dev
+            ON dev.owner=f.owner AND dev.device=f.next_device WHERE f.owner=? AND f.room=?
+            AND f.epoch=? AND f.claim=? AND dev.digest=? AND dev.revoked_at IS NULL""",
+            (owner,room,expected,claim,key)).fetchone()
+        if not waiting:
+            return False
+        reserve(db,owner,waiting[0],now,previous=room,claim=claim)
+    return True
+
+
+def close_original_room(key, secret, room, sid, port=18780):
+    def call(method, payload):
+        grant = {"roomList":True} if method=="ListRooms" else {"roomCreate":True,"room":room}
+        now = int(time.time())
+        token = jwt({"iss":key,"sub":"personal-handoff","nbf":now-2,"exp":now+15,"video":grant},secret)
+        with closing(HTTPConnection("127.0.0.1",port,timeout=2)) as connection:
+            connection.request("POST","/twirp/livekit.RoomService/"+method,json.dumps(payload),
+                {"Content-Type":"application/json","Authorization":"Bearer "+token})
+            response = connection.getresponse()
+            raw = response.read(8193)
+            if response.status!=200 or len(raw)>8192:
+                raise ValueError("room service unavailable")
+            return json.loads(raw)
+
+    def exists():
+        rooms = call("ListRooms",{"names":[room]}).get("rooms")
+        if rooms==[]:
+            return False
+        if not isinstance(rooms,list) or len(rooms)!=1 or rooms[0].get("name")!=room or rooms[0].get("sid")!=sid:
+            raise ValueError("inconclusive room readback")
+        return True
+
+    try:
+        if not exists():
+            return True
+        call("DeleteRoom",{"room":room})
+        return not exists()
+    except (ValueError,OSError,HTTPException,TypeError,AttributeError):
+        return False
+
+
 def jwt(claims, secret):
     def encode(data):
         return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -174,7 +249,7 @@ def jwt(claims, secret):
     return (unsigned + b"." + encode(hmac.digest(secret, unsigned, "sha256"))).decode("ascii")
 
 
-class TicketServer(HTTPServer):
+class TicketServer(ThreadingHTTPServer):
     def get_request(self):
         client, address = super().get_request()
         client.settimeout(5)
@@ -232,6 +307,9 @@ class TicketHandler(BaseHTTPRequestHandler):
         try:
             with closing(database()) as db:
                 status, identity = issue(db,match[1],now,int(expected[0]) if expected else None,claim[0] if claim else None)
+                if status==202 and expected and claim and recover_abandoned(db,match[1],int(expected[0]),claim[0],now,
+                        lambda room,sid:close_original_room(self.server.api_key,self.server.api_secret,room,sid,getattr(self.server,"sfu_port",18780))):
+                    status,identity=issue(db,match[1],now,int(expected[0]),claim[0])
         except sqlite3.Error:
             self.reply(503, {"error": "ticket_unavailable"})
             return

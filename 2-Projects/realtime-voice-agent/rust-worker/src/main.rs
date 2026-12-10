@@ -36,6 +36,7 @@ mod llm;
 mod ordered_pcm;
 mod pipeline;
 mod personal;
+mod personal_floor;
 mod personal_pdf;
 mod personal_pause;
 mod personal_image;

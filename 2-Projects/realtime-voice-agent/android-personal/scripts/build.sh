@@ -83,6 +83,7 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/assets"
 step "组装 assets"
 [ -d "$PROJECT_DIR/assets" ] || die "缺少同级 assets/ 目录"
 cp -R "$PROJECT_DIR/assets/." "$OUT/assets/"
+cp "$PROJECT_DIR/../web/personal/handoff.js" "$OUT/assets/handoff.js"
 need_file "$OUT/assets/index.html"
 
 resolve_livekit() {

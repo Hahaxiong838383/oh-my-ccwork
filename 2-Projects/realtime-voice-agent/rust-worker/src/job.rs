@@ -106,6 +106,28 @@ async fn next_job_wake<E>(
 }
 
 pub async fn run_job(config: Config, job: proto::Job, url: String, token: String) -> Result<()> {
+    let room=job.room.as_ref().map(|r|r.name.as_str()).unwrap_or_default();
+    let sid=job.room.as_ref().map(|r|r.sid.clone()).unwrap_or_default();
+    let Some(floor)=crate::personal_floor::Floor::from_dispatch(&config,room,&sid,&job.metadata)? else {
+        return run_job_inner(config,job,url,token,None).await;
+    };
+    let room=room.to_owned();
+    let floor=std::sync::Arc::new(floor);
+    floor.begin().await?;
+    let (stop,rx)=tokio::sync::watch::channel(false);
+    let poll=floor.clone();
+    let watch=OwnedTask::new(tokio::spawn(async move {poll.watch().await;let _=stop.send(true);}));
+    let outcome=run_job_inner(config.clone(),job,url.clone(),token,Some(rx)).await;
+    drop(watch);
+    floor.retire().await?;
+    let closed=crate::room_verify::delete_exact(&config,&url,&room,&sid).await;
+    anyhow::ensure!(matches!(closed,crate::room_verify::Outcome::Gone|crate::room_verify::Outcome::Superseded),"private room disconnect unconfirmed");
+    floor.release().await?;
+    outcome
+}
+
+async fn run_job_inner(config:Config,job:proto::Job,url:String,token:String,
+    mut fence:Option<tokio::sync::watch::Receiver<bool>>) -> Result<()> {
     let t0 = Instant::now();
     let room_name = job
         .room
@@ -168,8 +190,13 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
     info!(job_id = %job.id, room = %room_name, elapsed_ms = t0.elapsed().as_millis() as u64, "worker_room_connect_start");
 
     let startup_deadline = business.as_ref().and_then(|w| w.startup_deadline());
-    let connected = crate::business_runtime::within_startup(startup_deadline,
-        async { Room::connect(&url, &token, RoomOptions::default()).await.map_err(Into::into) }).await;
+    let connect=crate::business_runtime::within_startup(startup_deadline,
+        async { Room::connect(&url, &token, RoomOptions::default()).await.map_err(Into::into) });
+    let connected=tokio::select! {
+        biased;
+        _=crate::personal_floor::stopped(&mut fence)=>return Ok(()),
+        value=connect=>value,
+    };
     let (room, mut events) = match connected {
         Ok(value) => value,
         Err(error) => {
@@ -195,7 +222,13 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
     // 队列 200ms 对齐 Python room_io(queue_size_ms=200):pause 时排队尾音 ≤200ms
     // 自然放完(框架不 clear),硬打断才 clear_buffer。
     let source = NativeAudioSource::new(AudioSourceOptions::default(), TTS_SAMPLE_RATE, 1, 200);
-    let mut agent_pub = match crate::business_runtime::within_startup(startup_deadline, publish_output_track(&room, &source)).await {
+    let publish=crate::business_runtime::within_startup(startup_deadline, publish_output_track(&room, &source));
+    let published=tokio::select! {
+        biased;
+        _=crate::personal_floor::stopped(&mut fence)=>return Ok(()),
+        value=publish=>value,
+    };
+    let mut agent_pub = match published {
         Ok(value) => value,
         Err(error) => {
             if business.is_some() {
@@ -267,7 +300,12 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
             })
     };
     loop {
-        let ev = match next_job_wake(events.recv(), &mut pipeline_task, &mut watchdog).await {
+        let wake=tokio::select! {
+            biased;
+            _=crate::personal_floor::stopped(&mut fence)=>break,
+            wake=next_job_wake(events.recv(), &mut pipeline_task, &mut watchdog)=>wake,
+        };
+        let ev = match wake {
             JobWake::Room(Some(ev)) => ev,
             JobWake::Room(None) => break,
             JobWake::Pipeline(result) => {
@@ -564,11 +602,17 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
         }
     }
 
-    drop(personal_text);
+    if let Some(text)=personal_text {
+        text.abort();
+        if fence.is_some() {let _=text.await;}
+    }
     // Both a still-running prebuild and a completed result own their ASR task.
     drop(prebuilt_task.take());
     if let Some(t) = pipeline_task.take() {
-        close_pipeline(t,if graceful_search_close{pipeline_close_tx.take()}else{None}).await;
+        if fence.is_some() {
+            t.abort();let _=t.await;
+            source.clear_buffer();
+        } else {close_pipeline(t,if graceful_search_close{pipeline_close_tx.take()}else{None}).await;}
     }
     if let Some(intent) = close_intent.as_mut() {
         if intent.closing().is_err() {

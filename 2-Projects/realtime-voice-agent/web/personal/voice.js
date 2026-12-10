@@ -222,12 +222,13 @@ el('start').onsubmit = async event => {
   });
   try {
     status('正在申请房间');
-    const res = await fetch('/api/voice/ticket', {
-      method: 'POST', headers: { Authorization: 'Bearer ' + el('device').value.trim() },
-      cache: 'no-store', signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) throw Error([401, 403].includes(res.status) ? '设备凭据无效或已撤销' : '签票服务暂不可用');
-    const { url, token } = await res.json();
+    const {url,token}=await window.PersonalHandoff.ticket(async (generation,claim)=>{
+      const headers={Authorization:'Bearer '+el('device').value.trim()};
+      if(generation){headers['X-Personal-Handoff-Generation']=String(generation);headers['X-Personal-Handoff-Id']=claim;}
+      const res=await fetch('/api/voice/ticket',{method:'POST',headers,cache:'no-store',signal:AbortSignal.timeout(12000)});
+      if(res.status===409 || res.ok)return res.json();
+      throw Error([401,403].includes(res.status)?'设备凭据无效或已撤销':'签票服务暂不可用');
+    },()=>active===session,status);
     if (!url?.startsWith('wss://') || !token) throw Error('签票响应缺少安全连接参数');
     status('正在连接北京语音房间');
     el('lines').replaceChildren();

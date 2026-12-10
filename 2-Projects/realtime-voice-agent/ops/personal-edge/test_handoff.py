@@ -59,7 +59,7 @@ class TicketFloorTest(unittest.TestCase):
 
     def worker(self, op, session, identity, valid=True):
         room, metadata = session
-        message={"op":op,"room":room,"owner":metadata["owner_id"],"device":metadata["device_id"],
+        message={"op":op,"room":room,"room_sid":"RM_"+room[3:],"owner":metadata["owner_id"],"device":metadata["device_id"],
                  "instance":identity,"generation":metadata["generation"]}
         raw=json.dumps(message).encode()
         # Compute independently of the handler's helper.
@@ -96,10 +96,12 @@ class TicketFloorTest(unittest.TestCase):
         self.assertEqual(self.worker("poll",initial,original),(200,{"state":"drain"}))
         self.assertEqual(self.worker("release",initial,secrets.token_hex(16))[0],410)
         self.assertEqual(self.request(winner,epoch,claims[winner]),(202,{"state":"releasing"}))
+        self.assertEqual(self.request(winner),(409,{"error":"call_active","generation":epoch,"retry_id":claims[winner]}))
         other=self.claims(self.request("phone",owner="another"))
         self.assertEqual(other[1]["generation"],1)
         self.assertEqual(self.worker("release",initial,original),(200,{"state":"released"}))
         self.assertEqual(self.request(loser,epoch+1,claims[loser])[0],409)
+        self.assertEqual(self.request(winner),(409,{"error":"call_active","generation":epoch,"retry_id":claims[winner]}))
         next_session=self.claims(self.request(winner,epoch,claims[winner]))
         active=secrets.token_hex(16)
         self.assertNotEqual(next_session[0],initial[0])
@@ -126,6 +128,27 @@ class TicketFloorTest(unittest.TestCase):
         self.assertEqual(self.request("tablet")[0],429)
         self.clock+=4
         self.assertEqual(self.claims(self.request("tablet")),c)
+
+    def test_failed_or_inconclusive_room_readback_never_promotes(self):
+        initial=self.claims(self.request("phone"))
+        worker=secrets.token_hex(16)
+        self.assertEqual(self.worker("begin",initial,worker)[0],200)
+        epoch=initial[1]["generation"]
+        claim=secrets.token_hex(16)
+        self.assertEqual(self.request("web",epoch,claim)[0],202)
+        self.clock+=15
+        with patch.object(ticket,"close_original_room",return_value=False) as read:
+            self.assertEqual(self.request("web",epoch,claim)[0],202)
+            self.assertEqual(read.call_args.args[2:4],(initial[0],"RM_"+initial[0][3:]))
+        self.assertEqual(self.worker("poll",initial,worker),(200,{"state":"drain"}))
+        self.clock+=5
+        with patch.object(ticket,"close_original_room",return_value=True) as read:
+            self.assertEqual(self.request("tablet",epoch,claim)[0],409)
+            read.assert_not_called()
+            successor=self.claims(self.request("web",epoch,claim))
+            read.assert_called_once()
+        self.assertEqual(self.worker("begin",initial,worker)[0],410)
+        self.assertEqual(self.worker("begin",successor,secrets.token_hex(16))[1]["previous_room"],initial[0])
 
     def test_legacy_mode_keeps_existing_ticket_contract(self):
         with patch.object(ticket,"HANDOFF",False):

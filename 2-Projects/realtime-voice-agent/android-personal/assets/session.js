@@ -218,19 +218,21 @@
     const hasTool = typeof metadata.tool === 'string' && metadata.tool.trim().length > 0;
     return hasList || hasTool || Boolean(metadata.document);
   }
-  function nativeRequest(s, method) {
+  function nativeRequest(s, method, ...args) {
     return new Promise((resolve,reject) => {
       const id = uid();
-      const timer = setTimeout(() => { pendingNative.delete(id); reject(Error('请求超时，请重试')); }, method === 'ticket' ? 18000 : 90000);
+      const timer = setTimeout(() => { pendingNative.delete(id); reject(Error('请求超时，请重试')); }, ['ticket','handoffTicket'].includes(method) ? 18000 : 90000);
       pendingNative.set(id, {s, resolve, reject, timer});
-      try { host[method](id); } catch { settleNative(id, {error:'手机服务不可用'}); }
+      try { host[method](id, ...args); } catch { settleNative(id, {error:'手机服务不可用'}); }
     });
   }
   function settleNative(id, value) {
     const p = pendingNative.get(id);
     if (!p) return;
     pendingNative.delete(id); clearTimeout(p.timer);
-    if (value?.error) {
+    if (['call_active','handoff_in_progress','call_changed'].includes(value?.error)) {
+      p.resolve(value);
+    } else if (value?.error) {
       const code = String(value.error);
       p.reject(Error(code==='http-401'?'设备凭据无效，请重新配对':code==='http-429'?'签票过于频繁，请稍后重试':'签票失败，请检查网络后重试'));
     } else p.resolve(value);
@@ -881,9 +883,11 @@
         if(!(await nativeRequest(s,'micPermission')))throw Error('需要麦克风权限才能语音通话，也可点左下角「仅用文字」对话');
         if(!valid(s))return;
       }
-      host?.setCall?.(true);
-      const ticket=await nativeRequest(s,'ticket');
+      const ticket=await window.PersonalHandoff.ticket((generation,claim)=>generation
+        ? nativeRequest(s,'handoffTicket',String(generation),claim) : nativeRequest(s,'ticket'),
+        ()=>valid(s),status=>show({status}));
       if(!valid(s))return;
+      host?.setCall?.(true);
       s.stage='连接语音房间';show({status:'正在连接北京语音房间'});
       if(new URL(ticket.url).origin!==signalUrl || !ticket.token)throw Error('签票地址无效');
       room.on(E.TrackSubscribed,()=>syncOutput(s,workers(s)));
@@ -935,7 +939,10 @@
       }
       syncPeers(s);s.poll=setInterval(()=>syncPeers(s),1200);
       s.deadline=setTimeout(()=>{if(valid(s)&&!s.ready&&!s.textPeer)finish(s,'小可接听超时，请重试');},22000);
-    }catch(e){if(valid(s))mark('transport_error');if(valid(s))finish(s, e?.message?.includes('凭据')?'设备凭据无效，请重新配对':/权限|超时|签票|已结束/.test(e?.message||'')?e.message:(s.stage||'建立通话')+'失败'+connectionHint(e));}
+    }catch(e){
+      if(!valid(s))return;
+      if(e?.message==='通话留在原设备'){finish(s,e.message);return;}
+      mark('transport_error');finish(s, e?.message?.includes('凭据')?'设备凭据无效，请重新配对':/权限|超时|签票|已结束|交接|通话状态已变化/.test(e?.message||'')?e.message:(s.stage||'建立通话')+'失败'+connectionHint(e));}
   }
   async function toggleMic() {
     const s = session;

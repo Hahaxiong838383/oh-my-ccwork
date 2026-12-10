@@ -7,7 +7,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(root, 'dist');
 await mkdir(out, { recursive: true });
 let html = await readFile(path.join(root, 'index.html'), 'utf8');
-for (const name of ['style.css', 'voice.js']) {
+for (const name of ['style.css', 'handoff.js', 'voice.js']) {
   const content = await readFile(path.join(root, name));
   const version = createHash('sha256').update(content).digest('hex').slice(0, 12);
   await writeFile(path.join(out, name), content);

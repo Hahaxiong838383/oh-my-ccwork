@@ -13,6 +13,7 @@ services:
       - ./private/livekit.env
       - ./private/brain.env
     environment:
+      PERSONAL_HANDOFF_ENABLED: ${PERSONAL_HANDOFF_ENABLED:-0}
       TZ: Asia/Shanghai
       AGENT_NAME: personal-xiaoke
       PERSONAL_LOCAL_SPEECH_URL: ${PERSONAL_LOCAL_SPEECH_URL:-}

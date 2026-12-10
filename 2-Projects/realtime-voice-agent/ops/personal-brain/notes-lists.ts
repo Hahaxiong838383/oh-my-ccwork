@@ -448,6 +448,15 @@ export class PersonalListsStore {
 
   close(): void { this.db.close(); }
 
+  selectedList(room:string):string|null {
+    return this.selectedListByRoom.get(room) ?? null;
+  }
+
+  restoreSelectedList(room:string,id:string|null):void {
+    if (id && this.getList(id)?.status==='active') this.selectedListByRoom.set(room,id);
+    else this.selectedListByRoom.delete(room);
+  }
+
   clearRoomState(room: string): void {
     this.selectedListByRoom.delete(room);
     this.pendingChoiceByRoom.delete(room);

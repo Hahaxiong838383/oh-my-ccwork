@@ -15,6 +15,7 @@ services:
       - ../private/livekit.env
       - ../private/brain.env
     environment:
+      PERSONAL_HANDOFF_ENABLED: ${PERSONAL_HANDOFF_ENABLED:-0}
       AGENT_NAME: personal-xiaoke
       SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
       HOME: /tmp
