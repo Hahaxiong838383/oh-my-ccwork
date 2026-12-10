@@ -1090,7 +1090,7 @@ export class PrivateDialogue {
     // -----------------------------------------------------------------------
     // 9. Scenario 19: Bilingual Translation & Slow Playback
     // -----------------------------------------------------------------------
-    const translationIntent = parseTranslationIntent(effectiveText, state.translationSlot);
+    const translationIntent = parseTranslationIntent(effectiveText, state.translationSlot, state.currentTopic === 'translation');
     if (translationIntent) {
       if (!this.translator) {
         return {
@@ -1113,6 +1113,10 @@ export class PrivateDialogue {
       }
       const outcome = await this.translator.handle(translationIntent, signal, state.translationSlot);
       signal.throwIfAborted();
+      if (!outcome.ok && translationIntent.kind === 'translate') {
+        state.currentTopic = 'translation';
+        state.translationSlot = undefined;
+      }
       if (outcome.ok && outcome.nextState) {
         state.currentTopic = 'translation';
         state.translationSlot = outcome.nextState;

@@ -708,6 +708,42 @@ test('场景18: 同值的操作数先问次序，越界再问，新算式清除�
 // ============================================================================
 // Scenario 19: 双语、型号与原文对照
 // ============================================================================
+test('场景19: 型号整词和数值单位成对核对，无法核对的译文不会成为播放内容', async () => {
+  const source = '检查 AX-17、B2，插头 3.5 毫米，电源 12 伏';
+  const wrong = 'Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply.';
+  const correct = 'Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply.';
+  const tokens = extractPreservedTokens(source);
+  assert.deepEqual(verifyPreservedTokens(wrong, tokens), ['AX-17', 'B2', '3.5 毫米', '12 伏']);
+  assert.deepEqual(verifyPreservedTokens(correct, tokens), []);
+  assert.deepEqual(verifyPreservedTokens('AX-17, B2, 13.5 mm, 12 V.', tokens), ['3.5 毫米']);
+  assert.deepEqual(verifyPreservedTokens('AX-17, B2, -3.5 mm, 12 V.', tokens), ['3.5 毫米']);
+  const percent = extractPreservedTokens('50%');
+  assert.deepEqual(verifyPreservedTokens('湿度为百分之50。', percent), []);
+
+  const replies = [correct, wrong, wrong, wrong, correct];
+  let calls = 0;
+  const dialogue = new PrivateDialogue({translationProvider: {
+    translate: async () => ({text: replies[calls++]}),
+  }});
+  const ask = (userText: string) => dialogue.handleTurn({room: 'verified-translation', userText, signal: new AbortController().signal});
+  const first = await ask('把这句翻成英文：' + source);
+  assert.equal(first.metadata.translation.playback.text, correct);
+  const failed = await ask('把这句翻成英文：重新' + source);
+  assert.equal(calls, 3);
+  assert.equal(failed.metadata.translation.ok, false);
+  assert.equal(failed.metadata.translation.playback, undefined);
+  assert.equal(failed.metadata.translation.bilingual, undefined);
+  assert.doesNotMatch(failed.text, /Connect|AX-170/);
+  assert.match(failed.text, /核对/);
+  const replay = await ask('慢读英文');
+  assert.equal(calls, 3);
+  assert.match(replay.text, /没有.*译文|没有.*翻译/);
+  assert.equal(replay.metadata.translation.playback, undefined);
+  const recovered = await ask('把这句翻成英文：' + source);
+  assert.equal(calls, 5);
+  assert.equal(recovered.metadata.translation.playback.text, correct);
+});
+
 test('场景19: 保留 AX-17/B2/3.5毫米、慢读不增模型请求、换个译法才新增、服务关闭不冒充成功', async () => {
   let serviceAvailable = true;
   let translateCalls = 0;

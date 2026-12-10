@@ -14,7 +14,7 @@ const key=randomBytes(32).toString('hex'),room='pv-'+randomBytes(16).toString('h
 Object.assign(process.env,{BRAIN_DATA_DIR:dir,BRAIN_OWNER_ID:'delivery-fixture',BRAIN_WORKER_KEY:key,
  BRAIN_UPSTREAM_BASE_URL:'https://text-fixture.invalid/v1',BRAIN_UPSTREAM_API_KEY:'fixture',BRAIN_UPSTREAM_MODEL:'test-selection'});
 const original=globalThis.fetch,listen=Server.prototype.listen;
-let server,translations=0,turn=0;
+let server,translations=0,turn=0,fixtureTranslations=[];
 Server.prototype.listen=function(_port,...args){server=this;return listen.call(this,0,'127.0.0.1',...args.slice(1));};
 const english='Check AX-17 and B2 at 3.5 mm.', chinese='请检查 AX-17、B2 和 3.5 毫米接口';
 globalThis.fetch=async(input,init)=>{
@@ -29,7 +29,10 @@ globalThis.fetch=async(input,init)=>{
    return upstream;
  }
  if(request.stream===false){
-   if(request.messages[0].content.includes('翻译'))translations++;
+   const isTranslation=request.messages[0].content.includes('翻译');
+   if(isTranslation)translations++;
+   if(isTranslation && fixtureTranslations.length)
+     return Response.json({model:'observed-fixture',choices:[{message:{content:fixtureTranslations.shift()}}]});
    return Response.json({model:'observed-fixture',choices:[{message:{content:english}}]});
  }
  const body={choices:[{delta:{content:'地轴有倾角，地球也绕太阳公转。'},finish_reason:'stop'}]};
@@ -67,6 +70,29 @@ try{
    assert.ok(replay.content.includes(output));assert.ok(!replay.content.includes('按慢速朗读'));
    await say('换个译法');assert.equal(translations,before+2);
    pairs.push({source,translated:output,providerRequests:2,slowReplayRequests:0});
+ }
+ if(!live){
+   const question='把这句翻成英文：检查 AX-17、B2，插头 3.5 毫米，电源 12 伏';
+   const bad='Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply.';
+   const good='Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply.';
+   fixtureTranslations=[bad,bad,bad,good];
+   const start=translations;
+   const failed=await say(question);
+   assert.equal(translations,start+2);
+   assert.match(failed.content,/核对/);
+   assert.doesNotMatch(failed.content,/AX-170|B20|Connect/);
+   assert.ok(!failed.events.some(e=>e.personal_delivery?.bilingual));
+   const stale=await say('慢读英文');
+   assert.match(stale.content,/没有可朗读的译文/);
+   assert.equal(translations,start+2);
+   const fixed=await say(question);
+   assert.equal(translations,start+4);
+   assert.equal(fixed.content,good);
+   assert.equal(fixed.events.find(e=>e.personal_delivery?.bilingual)?.personal_delivery.bilingual.translated,good);
+   const reread=await say('慢读英文');
+   assert.equal(reread.content,good);
+   assert.equal(translations,start+4);
+   console.log('PASS private voice stream rejects both bad outputs without bilingual frames, does not replay an older pair, then speaks only the corrected retry');
  }
  process.env.BRAIN_TRANSLATION_ENABLED='0';
  const count=translations,off=await say('换个译法');

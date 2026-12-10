@@ -151,14 +151,14 @@ export function extractPreservedTokens(sourceText: string, explicitKeep: readonl
   // Alphanumeric model codes & identifiers: AX-17, B2, S24, USB-C, v2.1, Pro-Max2
   const codeRe = /(?<![A-Za-z0-9])(?:[A-Za-z]{1,8}[-_./]?\d+[A-Za-z0-9._-]*|\d+[A-Za-z]{1,4}(?:[-_][A-Za-z0-9]+)?)(?![A-Za-z0-9])/gu;
   for (const m of sourceText.matchAll(codeRe)) {
-    const val = m[0];
+    const val = m[0].replace(/[._-]+$/u, '');
     // Skip pure measurement like 3.5mm handled below
     if (/^\d+(?:\.\d+)?(?:mm|cm|kg|ml|hz)$/iu.test(val)) continue;
     add({ raw: val, kind: 'code' });
   }
 
   // Measurements: 3.5 毫米, 12mm, 50%
-  const measRe = /(\d+(?:\.\d+)?)\s*(毫米|厘米|公里|千米|千克|公斤|毫升|赫兹|米|克|升|伏|安|瓦|度|mm|cm|kg|ml|%)/giu;
+  const measRe = /([+−-]?\d+(?:\.\d+)?)\s*(毫米|厘米|公里|千米|千克|公斤|毫升|赫兹|米|克|升|伏|安|瓦|度|mm|cm|kg|ml|%)/giu;
   for (const m of sourceText.matchAll(measRe)) {
     const raw = m[0].trim();
     const num = m[1];
@@ -175,27 +175,24 @@ export function extractPreservedTokens(sourceText: string, explicitKeep: readonl
 }
 
 export function verifyPreservedTokens(translatedText: string, preserved: readonly PreservedToken[]): string[] {
-  const missing: string[] = [];
-  const lower = translatedText.toLowerCase();
-  for (const tok of preserved) {
-    if (tok.kind === 'code' || tok.kind === 'proper_noun') {
-      if (!translatedText.includes(tok.raw)) {
-        missing.push(tok.raw);
-      }
-    } else if (tok.kind === 'measurement' && tok.number) {
-      const hasNum = new RegExp(`(?<!\\d)${tok.number.replace('.', '\\.')}(?!\\d)`).test(translatedText);
-      const hasUnit = (tok.unitAliases ?? []).some((u) => {
-        if (/^[a-z]+$/i.test(u)) {
-          return new RegExp(`(?:\\d\\s*|\\b)${u}(?:\\b|\\s|[.,;!?])`, 'i').test(lower);
-        }
-        return lower.includes(u.toLowerCase());
-      });
-      if (!hasNum || !hasUnit) {
-        missing.push(tok.raw);
-      }
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const quantityText = translatedText.normalize('NFKC').replace(/−/g, '-');
+  return preserved.filter(token => {
+    if (token.kind !== 'measurement') {
+      const start = /^[a-z0-9_]/i.test(token.raw) ? '(?<![A-Za-z0-9_])' : '';
+      const end = /[a-z0-9_]$/i.test(token.raw) ? '(?![A-Za-z0-9_])' : '';
+      return !new RegExp(start + escape(token.raw) + end, 'u').test(translatedText);
     }
-  }
-  return missing;
+    if (!token.number) return true;
+    const number = escape(token.number.replace(/−/g, '-')).replace('\\.', '[.,]');
+    const hasQuantity = token.unitAliases?.some(unit => {
+      if (unit === '百分之') return new RegExp('百分之\\s*' + number + '(?!\\d|[.,]\\d)', 'u').test(quantityText);
+      // English accepts both “3.5 mm” and attributive “3.5-millimeter”.
+      const suffix = /[a-z]$/i.test(unit) ? '(?![a-z0-9])' : '';
+      return new RegExp('(?<![a-z0-9.+-])(?<!\\d,)' + number + '\\s*[-‐‑]?\\s*' + escape(unit) + suffix, 'iu').test(quantityText);
+    });
+    return !hasQuantity;
+  }).map(token => token.raw);
 }
 
 function guessSourceLang(text: string): LanguageCode {
@@ -216,7 +213,7 @@ const LANG_WORDS = SUPPORTED_LANGUAGES.flatMap((l) => l.aliases)
   .map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   .join('|');
 
-export function parseTranslationIntent(rawText: string, prior?: TranslationState): TranslationIntent | undefined {
+export function parseTranslationIntent(rawText: string, prior?: TranslationState, translationTopic = false): TranslationIntent | undefined {
   const raw = rawText.trim();
   if (!raw || raw.length > 2_000) return undefined;
   const cleaned = raw.normalize('NFKC').replace(/^(?:小可[，,\s]*)/u, '').trim();
@@ -227,13 +224,13 @@ export function parseTranslationIntent(rawText: string, prior?: TranslationState
   }
 
   // 2. Playback-only controls on existing translation (ZERO model requests!)
-  if (prior) {
+  if (prior || translationTopic) {
     const slow = /慢(?:一点|点|些|一些)?(?:读|念|播|说)|放慢(?:速度)?(?:读|念|播)|慢读/u.test(cleaned);
     const playCue = /慢读|慢(?:一点|点|些)?(?:读|念|播)|(?:再|重)?(?:读|念|播)(?:一?遍|一下)|读原文|读译文|读英文|读中文|读日文|读韩文|读法文|读德文/u.test(cleaned);
     if (playCue && !/翻译|翻成|译成|换个译法|重新翻译|重译/u.test(cleaned)) {
       const wantsSource = /原文|原话|原本/u.test(cleaned) ||
-        (prior.sourceLang === 'zh' && /中文|汉语/u.test(cleaned) && prior.targetLang !== 'zh') ||
-        (prior.sourceLang === 'en' && /英文|英语/u.test(cleaned) && prior.targetLang !== 'en');
+        (prior?.sourceLang === 'zh' && /中文|汉语/u.test(cleaned) && prior.targetLang !== 'zh') ||
+        (prior?.sourceLang === 'en' && /英文|英语/u.test(cleaned) && prior.targetLang !== 'en');
       return {
         kind: 'playback',
         target: wantsSource ? 'source' : 'translated',
@@ -405,7 +402,7 @@ export class PrivateTranslator {
         return {
           ok: false,
           action: 'playback',
-          text: '这一通还没有可供朗读的翻译记录。',
+          text: '目前没有可朗读的译文，请再说一次需要翻译的原文。',
           modelCalls: 0,
         };
       }
@@ -537,6 +534,12 @@ export class PrivateTranslator {
       }
     }
 
+    if (missing.length) {
+      return {
+        ok: false, action: intent.kind, modelCalls, modelReceipt: finalReceipt,
+        text: `这次译文里的${missing.join('、')}没有核对上，暂时无法提供可靠的译文。`,
+      };
+    }
     const sourceLang = intent.kind === 'retranslate' ? prior!.sourceLang : guessSourceLang(sourceText);
     const nextState: TranslationState = {
       sourceText,
@@ -550,9 +553,7 @@ export class PrivateTranslator {
     };
 
     const preservedNote = preserved.length
-      ? missing.length === 0
-        ? `\n已保留标记：${preserved.map((t) => t.raw).join('、')}`
-        : `\n注意：以下标记未在译文中逐字核对通过，请复核：${missing.join('、')}`
+      ? `\n已保留标记：${preserved.map((t) => t.raw).join('、')}`
       : '';
     const text = `原文：${sourceText}\n译文（${targetLabel}）：${translated}${preservedNote}`;
     const slowAfter = intent.kind === 'translate' && Boolean(intent.slowAfter);
