@@ -31,7 +31,7 @@ pub fn stop_words() -> HashSet<String> {
 }
 
 const MAX_TEXT: usize = 4096;
-const MAX_TURNS: usize = 256;
+pub(super) const MAX_TURNS: usize = 256;
 const MAX_PACKET: usize = 14_000;
 
 fn slug(id: &str) -> bool {
@@ -248,7 +248,7 @@ enum Action {
     DocumentCommit,
     DocumentClear,
     ImageChunk {attachment_id:String,mime:String,index:usize,total:usize,chunk:String},
-    Text { text: String, store: bool,attachment:Option<Value>,attachment_ref:Option<Value>,map_point:Option<Value> },
+    Text { text: String, store: bool,attachment:Option<Value>,attachment_ref:Option<Value>,image_approval:Option<Value>,map_point:Option<Value> },
     Cancel,
 }
 
@@ -469,7 +469,7 @@ async fn serve(
                             if last_receipt.as_ref().is_some_and(|r| r.id == id && r.sid == p.sid()) {
                                 last_receipt = None;
                             }
-                            images=Default::default();
+                            images.cancel(&id,p.sid().as_str(),!seen.contains(&id));
                             if current.as_ref().is_some_and(|(running, sid, _)| running == &id && *sid == p.sid()) {
                                 current.take();
                                 let _ = send(&lp, &device, json!({"type":"cancelled", "id":id})).await;
@@ -480,7 +480,7 @@ async fn serve(
                                 images.append(&id,p.sid().as_str(),&attachment_id,&mime,index,total,chunk);
                             }
                         }
-                        Action::Text { text, store,attachment,attachment_ref,map_point } => {
+                        Action::Text { text, store,attachment,attachment_ref,image_approval,map_point } => {
                             let text = text.trim();
                             if text.is_empty() || text.len() > MAX_TEXT { continue; }
                             let ordinary = attachment.is_none() && attachment_ref.is_none() && map_point.is_none();
@@ -522,12 +522,12 @@ async fn serve(
                                 })
                             }else if attachment.is_some() || attachment_ref.is_some(){
                                 let image=images.take(&id,p.sid().as_str(),attachment,attachment_ref);
-                                let cfg=config.clone();let http=client.clone();let prompt=text.to_string();
+                                let cfg=config.clone();let http=client.clone();let prompt=text.to_string();let request_id=id.clone();
                                 tokio::spawn(async move{
                                     let result=match image {
                                         _ if !vision_enabled=>"本通没有启用视觉工具，可以继续用文字提问。".into(),
                                         None=>"没有收到完整截图，请重新选择。".into(),
-                                        Some(img)=>crate::personal_image::inspect(&http,&cfg,img,&prompt).await,
+                                        Some(img)=>crate::personal_image::inspect(&http,&cfg,img,&prompt,&request_id,image_approval.as_ref()).await,
                                     };
                                     Ok(TextAnswer{text:result,metadata:None,keep_history:false})
                                 })
