@@ -13,16 +13,28 @@ Object.assign(process.env,{BRAIN_DATA_DIR:dir,BRAIN_OWNER_ID:'map-fixture',BRAIN
 delete process.env.BRAIN_PLACES_PROVIDER;delete process.env.BRAIN_PLACES_NOMINATIM;delete process.env.BRAIN_PLACES_ALLOW_LOCATION;
 if(!live)process.env.BRAIN_TEST_NOW_MS=String(Date.parse('2026-12-10T07:00:00Z'));
 const original=globalThis.fetch,listen=Server.prototype.listen;
-let server,unknown=false;
+let server,unknown=false,primaryOffline=false;
+const photonRequests=[];
 const requests=[];
 Server.prototype.listen=function(_port,...args){server=this;return listen.call(this,0,'127.0.0.1',...args.slice(1));};
 const row=(id,name,lat,type,hours)=>({osm_type:'node',osm_id:id,name,lat:String(lat),lon:'116.315',type,extratags:{opening_hours:hours}});
 globalThis.fetch=async(input,init)=>{
   const u=new URL(input);
   if(u.hostname==='llm.invalid')return new Response('data: '+JSON.stringify({choices:[{delta:{content:'这是另外一轮对话。'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+  if(u.hostname==='photon.komoot.io'){
+    assert.equal(live,false);photonRequests.push(u);
+    const feature=(id,name,lat,kind,hours,key='amenity')=>({type:'Feature',geometry:{type:'Point',coordinates:[116.315,lat]},
+      properties:{name,countrycode:'CN',osm_type:'N',osm_id:id,osm_key:key,osm_value:kind,extra:hours?{opening_hours:hours}:undefined}});
+    const requested=u.searchParams.get('q');
+    const features=requested?[feature(70,requested,39.894,'station','','railway'),feature(71,requested,39.921,'bus_stop','','highway')]:
+      [feature(72,'关门的店',39.8941,'cafe','02:00-03:00'),feature(73,'开门的店',39.895,'cafe','24/7'),
+        feature(74,'资料不足的店',39.8945,'cafe',''),feature(75,'标签错误',39.89401,'cafe','24/7','shop')];
+    return Response.json({type:'FeatureCollection',features});
+  }
   assert.ok(['nominatim.openstreetmap.org','private-map.invalid'].includes(u.hostname),u.hostname);
   requests.push(u);
   if(live){assert.equal(u.hostname,'nominatim.openstreetmap.org');const res=await original(input,init);console.log('public HTTP',res.status,u.searchParams.get('q'));return res;}
+  if(primaryOffline)return new Response('',{status:503});
   if(!u.searchParams.has('viewbox'))return Response.json([row(1,u.searchParams.get('q'),u.searchParams.get('q')==='北京西站'?39.893:39.8938,'station','')]);
   return Response.json([row(2,'A近店',39.8931,'cafe',unknown?'':'00:00-00:01'),row(3,'B营业店',39.894,'cafe',unknown?'':'24/7'),row(4,'C无资料',39.8932,'cafe','')]);
 };
@@ -81,6 +93,36 @@ try{
     await ask('这轮不要联网，北京西站');
     assert.equal(requests.length,n);
     console.log('PASS two-turn public landmark, explicit map choice, private address, new call, intervening clock and network refusal');
+    primaryOffline=true;
+    const retryQuestion='用开放街图查广州南站附近还开门的咖啡店';
+    assert.match(val(await ask(retryQuestion)),/Photon.*广州南站/);
+    assert.equal(photonRequests.length,0);
+    await questionIn(secondRoom,'可以');assert.equal(photonRequests.length,0);
+    const accepted=await ask('可以');
+    assert.match(val(accepted),/开门的店.*直线约.*24\/7/);
+    assert.equal(accepted.sources[0].url,'https://www.openstreetmap.org/node/73');
+    assert.deepEqual(photonRequests.map(u=>u.pathname),['/api/','/reverse']);
+    assert.equal(photonRequests[0].searchParams.get('q'),'广州南站');
+    assert.equal(photonRequests[1].searchParams.get('lat'),'39.894');
+    assert.equal(photonRequests[1].searchParams.get('osm_tag'),'amenity:cafe');
+    const countPhoton=photonRequests.length;
+    const beforeOptIn=requests.length;
+    assert.match(val(await ask('用备用地图查广州南站附近的咖啡店')),/Photon.*广州南站/);
+    assert.equal(requests.length,beforeOptIn);assert.equal(photonRequests.length,countPhoton);
+    assert.match(val(await ask('换用备用地图')),/关门的店.*直线约/);
+    assert.equal(requests.length,beforeOptIn);assert.equal(photonRequests.length,countPhoton);
+    await ask(retryQuestion);await ask('不用了');assert.equal(photonRequests.length,countPhoton);
+    await ask(retryQuestion);await ask('现在几点');await ask('可以');assert.equal(photonRequests.length,countPhoton);
+    await ask('用 Photon 查我家附近的咖啡店');assert.equal(photonRequests.length,countPhoton);
+    const directPhoton=await ask('用 Photon 查广州南站附近的咖啡店');
+    assert.match(val(directPhoton),/关门的店.*直线约/);
+    assert.equal(photonRequests.length,countPhoton,'repeat public landmark should use the cache');
+    await ask(retryQuestion);await ask('这轮不要联网，换用备用地图');assert.equal(photonRequests.length,countPhoton);
+    primaryOffline=false;
+    process.env.BRAIN_PLACES_PROVIDER='nominatim';process.env.BRAIN_PLACES_ALLOW_LOCATION='1';
+    process.env.BRAIN_PLACES_NOMINATIM='https://photon.komoot.io';
+    assert.match((await post('/places',point)).text,/未启用/);assert.equal(photonRequests.length,countPhoton);
+    console.log('PASS named public Photon opt-in, declined/offline and cross-room zero calls, nearest/open and no handset coordinates');
     process.env.BRAIN_PLACES_PROVIDER='nominatim';process.env.BRAIN_PLACES_NOMINATIM='https://private-map.invalid';process.env.BRAIN_PLACES_ALLOW_LOCATION='1';
     unknown=true;
     assert.match((await post('/places',point)).text,/无法确认/);
@@ -88,7 +130,7 @@ try{
     await ask('关闭外部搜索');assert.match((await post('/places',point)).text,/关闭/);assert.equal(requests.length,count);
     let files=0;
     for(const f of readdirSync(dir).filter(f=>f.includes('sqlite'))){const bytes=readFileSync(join(dir,f));files++;
-      for(const marker of ['39.894329','我家附近','安宁小区','翠园小区','B营业店'])assert.ok(!bytes.includes(Buffer.from(marker)),f+' persisted '+marker);}
+      for(const marker of ['39.894329','我家附近','安宁小区','翠园小区','B营业店','开门的店'])assert.ok(!bytes.includes(Buffer.from(marker)),f+' persisted '+marker);}
     assert.ok(files>0);console.log('PASS A near closed/B open/C unknown, straight line and dated hours, cache, all unknown, blocked/disabled/house address zero outflow, coordinates and results absent from disposable SQLite');
   }
 }finally{

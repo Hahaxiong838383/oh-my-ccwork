@@ -147,4 +147,6 @@ Brain 的去重仅保留近期房间的请求编号，退房即清。请求已�
 
 公共 Nominatim 仅用于主动发起的单次地标搜索，查询共用限频队列，间隔至少 1.1 秒，公开地标结果在内存缓存 15 分钟。仅接受公共地标，手机坐标不会发给公共端点。公开地图数据归属 © OpenStreetMap contributors。[Nominatim 使用政策](https://operations.osmfoundation.org/policies/nominatim/) · [搜索接口](https://nominatim.org/release-docs/latest/api/Search/)
 
+地名服务无法连接时，小可会询问是否改用 Photon（komoot 提供的开放街图查询服务）。在同一通话紧接着答“可以”，即可沿用刚才的地标和店铺类型。也可说“用备用地图查北京西站附近的咖啡店”，听到服务名后确认。Photon 只接收公共地标名，以及该地标在公开地图上的坐标；返回资料缺少营业时间时，小可会明确说无法确认。[Photon 接口文档](https://github.com/komoot/photon/blob/master/docs/api-v1.md)
+
 主人选定自己管理的 Nominatim 实例后可设置 `BRAIN_PLACES_PROVIDER=nominatim`、`BRAIN_PLACES_NOMINATIM` 为该实例的 HTTPS 根地址、`BRAIN_PLACES_ALLOW_LOCATION=1`。接通后点“仅这次用大致位置查询”才会申请系统的大致定位权限。定位未获准时仍可口述公共地标。坐标经独立请求处理，跳过记忆和对话存储；手机断线后丢弃本次位置。
