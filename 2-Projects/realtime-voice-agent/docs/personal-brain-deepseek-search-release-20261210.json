@@ -237,6 +237,38 @@
       "temporaryRoomRetired": true,
       "qaCredentialRevoked": true,
       "physicalS24Tested": false
+    },
+    {
+      "workerSource": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+      "brainSource": "7b6065dc463d3f9d75cdffc27f38475334648628",
+      "client": "私人公网网页通话，Chromium，文字查询与指定网址。",
+      "questions": [
+        "帮我查一下 DeepSeek 官方网页抓取接口返回哪种格式的正文，优先看官方文档",
+        "读一下这个网页，Fetch 接口返回什么格式的正文？ https://api-docs.deepseek.com/zh-cn/guides/search/"
+      ],
+      "toolWindows": [
+        {
+          "label": "guide via query",
+          "startUtc": "2026-12-10T19:26:44.130Z",
+          "endUtc": "2026-12-10T19:26:45.513Z",
+          "counts": {
+            "deepseek_search_evidence": 1
+          }
+        },
+        {
+          "label": "guide via URL",
+          "startUtc": "2026-12-10T19:26:45.514Z",
+          "endUtc": "2026-12-10T19:26:46.679Z",
+          "counts": {
+            "deepseek_fetch_content": 1
+          }
+        }
+      ],
+      "result": "回答均为 Markdown；Worker 元数据和可见来源卡均含指定中文原文。",
+      "temporaryRoomRetired": true,
+      "qaCredentialRevoked": true,
+      "physicalS24Tested": false,
+      "receipt": "personal-verified-translation-release-20261211.json"
     }
   ]
 }

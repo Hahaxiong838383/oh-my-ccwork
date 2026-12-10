@@ -1,0 +1,730 @@
+{
+  "scope": "personal-voice",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "7b6065dc463d3f9d75cdffc27f38475334648628",
+      "source_ref": "refs/tags/release/personal-voice/translated-unit-symbols-20261211",
+      "sha256": "2a3f0f9da15ae600484c323511771403b547a08241f5ad5f87d8502140affeee",
+      "image_id": "sha256:aebfe91b52734a4ca140880b99b1e537fdba73af02ecd6fd0addb111ebf7a5bd",
+      "previous_image_id": "sha256:00dcfcef6a967b6a7fa2548d437b1876001d4a529ee54804acee9ce34d831738",
+      "started_at": "2026-12-10T19:26:07.651428432Z",
+      "sampled_at": "2026-12-10T19:26:59+00:00",
+      "health": "healthy",
+      "strictModel": "deepseek-v4-flash",
+      "preconditions": {
+        "privateRooms": 0,
+        "participants": 0,
+        "jobs": 0,
+        "workerSource": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+        "workerBinary": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+        "queued": 0,
+        "running": 0,
+        "recentSearchAgeSeconds": 21790.7
+      },
+      "comparison": {
+        "components": 13,
+        "changed": [
+          "personal-brain"
+        ]
+      },
+      "rehearsal": {
+        "databases": 3,
+        "tables": 42,
+        "baselineRows": {
+          "search.sqlite": 1,
+          "profile.sqlite": 5,
+          "conversations.sqlite": 1
+        },
+        "network": "none",
+        "disk": "tmpfs",
+        "productionImageAndStartUnchanged": true,
+        "phases": [
+          {
+            "phase": "upgrade",
+            "image": "sha256:aebfe91b52734a4ca140880b99b1e537fdba73af02ecd6fd0addb111ebf7a5bd",
+            "clock": true,
+            "handoffOpenedAndRetired": true,
+            "retainedLegacyRows": 7,
+            "seedListPresent": true,
+            "candidateListPresent": true
+          },
+          {
+            "phase": "rollback",
+            "image": "sha256:00dcfcef6a967b6a7fa2548d437b1876001d4a529ee54804acee9ce34d831738",
+            "clock": true,
+            "handoffOpenedAndRetired": true,
+            "retainedLegacyRows": 7,
+            "seedListPresent": true,
+            "candidateListPresent": true
+          },
+          {
+            "phase": "reupgrade",
+            "image": "sha256:aebfe91b52734a4ca140880b99b1e537fdba73af02ecd6fd0addb111ebf7a5bd",
+            "clock": true,
+            "handoffOpenedAndRetired": true,
+            "retainedLegacyRows": 7,
+            "seedListPresent": true,
+            "candidateListPresent": true
+          }
+        ]
+      },
+      "releaseProbe": {
+        "clockTool": "clock",
+        "conversions": [
+          176.7,
+          190.6
+        ],
+        "locked": "deepseek-v4-flash",
+        "requested": "deepseek-v4-flash",
+        "reported": "deepseek-flash",
+        "replyReceived": true,
+        "store": false,
+        "handoffOpened": true,
+        "handoffRetired": true
+      }
+    }
+  },
+  "previousDeploymentThisTurn": {
+    "source_commit": "b7b8dfd35998d215c7f498378dcf42f15b6b98f7",
+    "source_ref": "refs/tags/release/personal-voice/verified-translation-20261211",
+    "sha256": "df44809184214492ec58eb9902db917e375c793ab9811f0d056207bc4b0322ed",
+    "image_id": "sha256:00dcfcef6a967b6a7fa2548d437b1876001d4a529ee54804acee9ce34d831738",
+    "previous_image_id": "sha256:4f14c63d89a7b0aa6e38128fd56038e59164cd8b45ce099166e9db650f55d2cf",
+    "started_at": "2026-12-10T19:20:10.841194017Z",
+    "sampled_at": "2026-12-10T19:21:52+00:00",
+    "health": "healthy",
+    "strictModel": "deepseek-v4-flash",
+    "preconditions": {
+      "privateRooms": 0,
+      "participants": 0,
+      "jobs": 0,
+      "workerSource": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+      "workerBinary": "aaf15801f7a5babc586d1960b835e758a6b26e740182015fb2250548a5c12ef4",
+      "queued": 0,
+      "running": 0,
+      "recentSearchAgeSeconds": 21433.9
+    },
+    "comparison": {
+      "components": 13,
+      "changed": [
+        "personal-brain"
+      ]
+    },
+    "rehearsal": {
+      "databases": 3,
+      "tables": 42,
+      "baselineRows": {
+        "conversations.sqlite": 1,
+        "search.sqlite": 1,
+        "profile.sqlite": 5
+      },
+      "network": "none",
+      "disk": "tmpfs",
+      "productionImageAndStartUnchanged": true,
+      "phases": [
+        {
+          "phase": "upgrade",
+          "image": "sha256:00dcfcef6a967b6a7fa2548d437b1876001d4a529ee54804acee9ce34d831738",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        },
+        {
+          "phase": "rollback",
+          "image": "sha256:4f14c63d89a7b0aa6e38128fd56038e59164cd8b45ce099166e9db650f55d2cf",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        },
+        {
+          "phase": "reupgrade",
+          "image": "sha256:00dcfcef6a967b6a7fa2548d437b1876001d4a529ee54804acee9ce34d831738",
+          "clock": true,
+          "handoffOpenedAndRetired": true,
+          "retainedLegacyRows": 7,
+          "seedListPresent": true,
+          "candidateListPresent": true
+        }
+      ]
+    },
+    "releaseProbe": {
+      "clockTool": "clock",
+      "conversions": [
+        176.7,
+        190.6
+      ],
+      "locked": "deepseek-v4-flash",
+      "requested": "deepseek-v4-flash",
+      "reported": "deepseek-flash",
+      "replyReceived": true,
+      "store": false,
+      "handoffOpened": true,
+      "handoffRetired": true
+    }
+  },
+  "stagedRegression": {
+    "方法": "相同的私人 HTTP 流式入口、隔离库和受控模型回包，逐次核对送合成的正文、双语字段、模型调用次数与再次慢读。",
+    "old": {
+      "positive": {
+        "body": "Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply.",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply."
+        }
+      },
+      "wrongUnitsAndIds": {
+        "body": "Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply.",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply."
+        }
+      },
+      "slowAfterWrong": {
+        "body": "Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply.",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply."
+        }
+      },
+      "repeatedOmission": {
+        "body": "Use the wrong connector.",
+        "providerCalls": 2,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Use the wrong connector."
+        }
+      },
+      "recovery": {
+        "body": "Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply.",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply."
+        }
+      },
+      "slowRecovered": {
+        "body": "Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply.",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Connect AX-170 and B20 with a 3.5-volt plug and a 12-millimeter supply."
+        }
+      }
+    },
+    "afterQuantityChecks": {
+      "positive": {
+        "body": "Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply.",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply."
+        }
+      },
+      "wrongUnitsAndIds": {
+        "body": "这次译文里的AX-17、B2、3.5 毫米、12 伏没有核对上，暂时无法提供可靠的译文。",
+        "providerCalls": 2,
+        "displayedPair": null
+      },
+      "slowAfterWrong": {
+        "body": "目前没有可朗读的译文，请再说一次需要翻译的原文。",
+        "providerCalls": 0,
+        "displayedPair": null
+      },
+      "repeatedOmission": {
+        "body": "这次译文里的AX-17、B2、3.5 毫米、12 伏没有核对上，暂时无法提供可靠的译文。",
+        "providerCalls": 2,
+        "displayedPair": null
+      },
+      "recovery": {
+        "body": "Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply.",
+        "providerCalls": 2,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply."
+        }
+      },
+      "slowRecovered": {
+        "body": "Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply.",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "检查 AX-17、B2,插头 3.5 毫米,电源 12 伏",
+          "translated": "Connect AX-17 and B2 with a 3.5-millimeter plug and a 12-volt supply."
+        }
+      }
+    },
+    "oldEnglishToChinese": {
+      "positive": {
+        "body": "使用 AX-17，插头是 3.5 毫米，电压为 12 伏。",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "使用 AX-17，插头是 3.5 毫米，电压为 12 伏。"
+        }
+      },
+      "wrongUnitsAndIds": {
+        "body": "使用 AX-17，插头是 3.5 毫米，电压为 21 伏。",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "使用 AX-17，插头是 3.5 毫米，电压为 21 伏。"
+        }
+      },
+      "slowAfterWrong": {
+        "body": "使用 AX-17，插头是 3.5 毫米，电压为 21 伏。",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "使用 AX-17，插头是 3.5 毫米，电压为 21 伏。"
+        }
+      },
+      "repeatedOmission": {
+        "body": "请核对插头。",
+        "providerCalls": 2,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "请核对插头。"
+        }
+      },
+      "recovery": {
+        "body": "使用 AX-17，插头是 3.5 毫米，电压为 21 伏。",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "使用 AX-17，插头是 3.5 毫米，电压为 21 伏。"
+        }
+      },
+      "slowRecovered": {
+        "body": "使用 AX-17，插头是 3.5 毫米，电压为 21 伏。",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "使用 AX-17，插头是 3.5 毫米，电压为 21 伏。"
+        }
+      }
+    },
+    "afterEnglishToChinese": {
+      "positive": {
+        "body": "使用 AX-17，插头是 3.5 毫米，电压为 12 伏。",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "使用 AX-17，插头是 3.5 毫米，电压为 12 伏。"
+        }
+      },
+      "wrongUnitsAndIds": {
+        "body": "这次译文里的12 V没有核对上，暂时无法提供可靠的译文。",
+        "providerCalls": 2,
+        "displayedPair": null
+      },
+      "slowAfterWrong": {
+        "body": "目前没有可朗读的译文，请再说一次需要翻译的原文。",
+        "providerCalls": 0,
+        "displayedPair": null
+      },
+      "repeatedOmission": {
+        "body": "这次译文里的AX-17、3.5 mm、12 V没有核对上，暂时无法提供可靠的译文。",
+        "providerCalls": 2,
+        "displayedPair": null
+      },
+      "recovery": {
+        "body": "使用 AX-17，插头是 3.5 毫米，电压为 12 伏。",
+        "providerCalls": 2,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "使用 AX-17，插头是 3.5 毫米，电压为 12 伏。"
+        }
+      },
+      "slowRecovered": {
+        "body": "使用 AX-17，插头是 3.5 毫米，电压为 12 伏。",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+          "translated": "使用 AX-17，插头是 3.5 毫米，电压为 12 伏。"
+        }
+      }
+    },
+    "capturedMixedUnitBefore": {
+      "actual": {
+        "body": "Check the 3.5毫米 interfaces of X17 and B2.",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "检查X17和B2的3.5毫米接口",
+          "translated": "Check the 3.5毫米 interfaces of X17 and B2."
+        }
+      },
+      "slow": {
+        "body": "Check the 3.5毫米 interfaces of X17 and B2.",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "检查X17和B2的3.5毫米接口",
+          "translated": "Check the 3.5毫米 interfaces of X17 and B2."
+        }
+      },
+      "original": {
+        "body": "检查X17和B2的3.5毫米接口",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "检查X17和B2的3.5毫米接口",
+          "translated": "Check the 3.5毫米 interfaces of X17 and B2."
+        }
+      }
+    },
+    "capturedMixedUnitAfter": {
+      "actual": {
+        "body": "Check the 3.5 mm interfaces of X17 and B2.",
+        "providerCalls": 1,
+        "displayedPair": {
+          "source": "检查X17和B2的3.5毫米接口",
+          "translated": "Check the 3.5 mm interfaces of X17 and B2."
+        }
+      },
+      "slow": {
+        "body": "Check the 3.5 mm interfaces of X17 and B2.",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "检查X17和B2的3.5毫米接口",
+          "translated": "Check the 3.5 mm interfaces of X17 and B2."
+        }
+      },
+      "original": {
+        "body": "检查X17和B2的3.5毫米接口",
+        "providerCalls": 0,
+        "displayedPair": {
+          "source": "检查X17和B2的3.5毫米接口",
+          "translated": "Check the 3.5 mm interfaces of X17 and B2."
+        }
+      }
+    }
+  },
+  "liveModelOnFinalImage": [
+    {
+      "reverse": "使用 AX-17 时，请搭配 3.5 mm 插头和 12 V 电源。",
+      "modelCalls": 1,
+      "sourceRead": "Use AX-17 with a 3.5 mm plug and a 12 V supply.",
+      "replayCalls": 0
+    },
+    {
+      "passed": true,
+      "requested": "deepseek-v4-flash",
+      "reported": [
+        "deepseek-flash",
+        "deepseek-flash",
+        "deepseek-flash",
+        "deepseek-flash",
+        "deepseek-flash"
+      ],
+      "pairs": [
+        {
+          "source": "请检查 AX-17、B2 和 3.5 毫米接口",
+          "translated": "Please check the AX-17, B2, and 3.5 mm interfaces.",
+          "providerRequests": 2,
+          "slowReplayRequests": 0
+        },
+        {
+          "source": "请核对 ZX-42 和 C7 的 2.5 毫米插头",
+          "translated": "Please check the 2.5 mm plugs for ZX-42 and C7.",
+          "providerRequests": 2,
+          "slowReplayRequests": 0
+        }
+      ],
+      "disabled": "unavailable"
+    }
+  ],
+  "signedPageBeforeUnitNormalization": {
+    "sourceCommit": "b7b8dfd35998d215c7f498378dcf42f15b6b98f7",
+    "version": "1.0.29",
+    "mode": "Chromium 加载正式签名页面，合成语音送实际 ASR，WebRTC 接收端采样，真实私人 Brain 和 TTS。",
+    "voice": {
+      "startedAt": 1392.5,
+      "asr": "你把检查X17和B2的3.5毫米接口翻译成英文",
+      "users": [
+        {
+          "id": "SG_ec2064b926a8",
+          "text": "你把检查X17和B2的3.5毫米接口翻译成英文",
+          "t": 7081.5
+        }
+      ],
+      "delivery": {
+        "t": 8035.599999904633,
+        "turn": 2,
+        "profile": {
+          "bilingual": {
+            "source": "检查X17和B2的3.5毫米接口",
+            "translated": "Check the 3.5毫米 interfaces of X17 and B2."
+          },
+          "motion": "normal",
+          "speech_rate": "normal"
+        }
+      },
+      "firstFormal": {
+        "turn": 2,
+        "idx": 0,
+        "text": "Check the 3.5毫米 interfaces of X17 and B2.",
+        "t": 8899.799999713898
+      },
+      "agents": [
+        {
+          "turn": 2,
+          "idx": 0,
+          "text": "Check the 3.5毫米 interfaces of X17 and B2.",
+          "t": 14483.5
+        }
+      ],
+      "panel": {
+        "visible": true,
+        "source": "检查X17和B2的3.5毫米接口",
+        "translated": "Check the 3.5毫米 interfaces of X17 and B2."
+      },
+      "ratedAudioMs": 4032,
+      "remoteEnergySpanMs": 4822,
+      "sampleRate": 48000,
+      "error": null
+    },
+    "typed": {
+      "id": "b881027a9ef5984e400c420448bae8f1",
+      "query": "把这句翻成英文：请检查 AX-17 和 B2 的 3.5 毫米接口。",
+      "reply": "原文：请检查 AX-17 和 B2 的 3.5 毫米接口。\n译文（英文）：Please check the 3.5 mm connectors on the AX-17 and B2.\n已保留标记：AX-17、B2、3.5 毫米"
+    },
+    "normal": {
+      "startedAt": 18622.400000095367,
+      "asr": "我要去大坪时代天街",
+      "users": [
+        {
+          "id": "SG_cfafe6c77e99",
+          "text": "我要去大坪时代天街",
+          "t": 20448.900000095367
+        }
+      ],
+      "delivery": null,
+      "firstFormal": null,
+      "agents": [],
+      "panel": {
+        "visible": false,
+        "source": "",
+        "translated": ""
+      },
+      "ratedAudioMs": 0,
+      "remoteEnergySpanMs": 0,
+      "sampleRate": 48000,
+      "error": "timed out waiting for ASR, bilingual panel, current-turn caption and remote PCM, or idle"
+    },
+    "slow": {
+      "startedAt": 73950.90000009537,
+      "asr": "慢读英文",
+      "users": [
+        {
+          "id": "SG_12d3e9b2e911",
+          "text": "慢读英文",
+          "t": 75897
+        }
+      ],
+      "delivery": {
+        "t": 75909,
+        "turn": 4,
+        "profile": {
+          "bilingual": {
+            "source": "请检查 AX-17 和 B2 的 3.5 毫米接口。",
+            "translated": "Please check the 3.5 mm connectors on the AX-17 and B2."
+          },
+          "motion": "normal",
+          "speech_rate": "slow"
+        }
+      },
+      "firstFormal": {
+        "turn": 4,
+        "idx": 0,
+        "text": "Please check the 3.5 mm connectors on the AX-17 and B2.",
+        "t": 76199.2999997139
+      },
+      "agents": [
+        {
+          "turn": 4,
+          "idx": 0,
+          "text": "Please check the 3.5 mm connectors on the AX-17 and B2.",
+          "t": 84146.5
+        }
+      ],
+      "panel": {
+        "visible": true,
+        "source": "请检查 AX-17 和 B2 的 3.5 毫米接口。",
+        "translated": "Please check the 3.5 mm connectors on the AX-17 and B2."
+      },
+      "ratedAudioMs": 5675,
+      "remoteEnergySpanMs": 6997,
+      "sampleRate": 48000,
+      "error": null
+    },
+    "cleanup": {
+      "temporaryIdentityRevoked": true,
+      "roomRetentionVerified": true,
+      "harnessExit": 1
+    }
+  },
+  "officialWebAfterFinalSwitch": {
+    "windows": [
+      {
+        "label": "guide via query",
+        "startUtc": "2026-12-10T19:26:44.130Z",
+        "endUtc": "2026-12-10T19:26:45.513Z",
+        "counts": {
+          "deepseek_search_evidence": 1
+        }
+      },
+      {
+        "label": "guide via URL",
+        "startUtc": "2026-12-10T19:26:45.514Z",
+        "endUtc": "2026-12-10T19:26:46.679Z",
+        "counts": {
+          "deepseek_fetch_content": 1
+        }
+      }
+    ],
+    "answer": "Markdown",
+    "expectedUrl": "https://api-docs.deepseek.com/zh-cn/guides/search/",
+    "workerAndRenderedCitations": true,
+    "temporaryRoomRetired": true,
+    "credentialRevoked": true
+  },
+  "pairedS24": {
+    "at": "2026-12-11T03:26:17+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "since0120": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  },
+  "publicApk": {
+    "version": "1.0.23",
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "physicalSpeakerTested": false,
+  "archive": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-translation-and-speech-20261211",
+  "publicRtcAfterFinalRelease": {
+    "method": "正式签名 V1.0.29 的页面运行于 Chromium。合成录音经实际公网房间、火山 ASR、私人 Brain、讯飞及远端音轨，另测同房精确键入。原文音轨的独立转写用于辨别语言与词语，不作真人听评。",
+    "observations": {
+      "voiceTech": {
+        "ok": true,
+        "asr": "你把检查X17和B2的3.5毫米接口翻译成英文",
+        "source": "检查X17和B2的3.5毫米接口",
+        "translated": "Check the 3.5-millimeter interface of X17 and B2.",
+        "markers": {
+          "ax17": false,
+          "b2": true,
+          "measurement": true,
+          "literalChineseMeasurementInEnglish": false
+        },
+        "allThreeIntended": false,
+        "turn": 2,
+        "rate": "normal",
+        "span": 4903
+      },
+      "slowSpokenTarget": {
+        "ok": false,
+        "asr": "百度导航去大湾夜市",
+        "normalSpan": 4903,
+        "slowSpan": 0,
+        "measuredSlower": false
+      },
+      "regular": {
+        "ok": true,
+        "asr": "你按照正常语速朗读英文",
+        "ratedSpan": 4907,
+        "slowSpan": 0,
+        "measuredSlower": false
+      },
+      "actualRetranslate": {
+        "ok": true,
+        "id": "3f65c68727eb3d00737c7bfeab138268",
+        "source": "检查X17和B2的3.5毫米接口",
+        "translated": "Inspect the 3.5-millimeter interface on X17 and B2."
+      },
+      "typedTechnical": {
+        "ok": true,
+        "id": "074f1e633cf0bf2bacdc1e12bdf5d690",
+        "source": "请检查 AX-17 和 B2 的 3.5 毫米接口。",
+        "translated": "Please check the 3.5 mm connectors on the AX-17 and B2."
+      },
+      "readSource": {
+        "ok": true,
+        "asr": "朗读原文",
+        "caption": "请检查 AX-17 和 B2 的 3.5 毫米接口。",
+        "turn": 5,
+        "source": "请检查 AX-17 和 B2 的 3.5 毫米接口。",
+        "translated": "Please check the 3.5 mm connectors on the AX-17 and B2.",
+        "span": 4164
+      },
+      "reverse": {
+        "source": "Check AX-17 and B2, with a 3.5 mm plug and a 12 V supply.",
+        "translated": "检查 AX-17 和 B2，使用 3.5 mm 插头和 12 V 电源。",
+        "models": {
+          "ax17": true,
+          "b2": true
+        },
+        "measurements": {
+          "plug3_5mm": true,
+          "supply12V": true
+        },
+        "ok": true
+      },
+      "originalAllMarkersVerified": false,
+      "measuredSlow": false
+    },
+    "originalAcoustic": {
+      "remoteOrControlWav": "read-source-remote.wav",
+      "wavSha256": "49e934870857854060c090f7e66a791ec19525e21981e9085e9802a590888201",
+      "recognizer": "sherpa-onnx-streaming-zipformer-multi-zh-hans-int8-2023-12-13",
+      "hotwords": false,
+      "acousticText": "请检查AX姚七和B二的三点五毫米接口",
+      "sourceAnchors": {
+        "检查": true,
+        "毫米": true,
+        "接口": true
+      },
+      "identifiedChineseSource": true,
+      "modelSha256": {
+        "encoder": "d6380c74c75aaf37a739061a9197440fc5ca3f73ee339e588268eff2e9d3bf84",
+        "decoder": "93f0df50c2834fe225bbabd664d59fc2488b15736fbc6acaabddec3188dea9b4",
+        "joiner": "7fa442b8b35b1ab217dbceadb57a7da5388ee445c6c722eab576a57071e0dcea",
+        "tokens": "6722bd1585f46f84456b29c3550a343a3cc375b971645773c02ed8e0b4e2405c"
+      }
+    },
+    "typedReverse": {
+      "id": "5aa5c0d16bf4ece65fead2d70bdd44f5",
+      "query": "把这句翻成中文：Check AX-17 and B2, with a 3.5 mm plug and a 12 V supply.",
+      "reply": "原文：Check AX-17 and B2, with a 3.5 mm plug and a 12 V supply.\n译文（中文）：检查 AX-17 和 B2，使用 3.5 mm 插头和 12 V 电源。\n已保留标记：AX-17、B2、3.5 mm、12 V"
+    },
+    "receipt": {
+      "temporaryIdentityRevoked": true,
+      "roomRetentionVerified": true,
+      "harnessExit": 1
+    },
+    "retention": "PASS temporary-room readback {\"temporary\": 1, \"roomPhase\": \"retired\", \"conversationRows\": 0, \"turnTraces\": 0, \"searchLedgerRows\": 0, \"toolResults\": 0}",
+    "sourceWavDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-translation-and-speech-20261211/final/public"
+  },
+  "signedPageCompatibility": {
+    "method": "验证签名及 APK SHA 后，从两个包提取原始资源，把最新联网通话中的 voice_delivery 和同轮正式字幕送入模拟 RTC 的页面，核对原文与译文并换轮清空。",
+    "V23": {
+      "pair": {
+        "source": "检查X17和B2的3.5毫米接口",
+        "translated": "Check the 3.5-millimeter interface of X17 and B2."
+      },
+      "nextTurnCleared": true,
+      "errors": []
+    },
+    "V29": {
+      "pair": {
+        "source": "检查X17和B2的3.5毫米接口",
+        "translated": "Check the 3.5-millimeter interface of X17 and B2."
+      },
+      "nextTurnCleared": true,
+      "errors": []
+    }
+  }
+}

@@ -559,5 +559,59 @@
       ],
       "sourceSha256": "73ab3e6a10f394839fdcf948439fb1f06b0763318cc7ad57d3a1ba12bb2b9336"
     }
-  ]
+  ],
+  "contextComparison": {
+    "workerSource": "c1036d609fe0da6b1fb674fb5ea85cea164b207f",
+    "routeBrainSource": "38420e7fcaff9ed7301c3111fb9fd8533810808f",
+    "syntheticOnly": true,
+    "cloudCalls": 58,
+    "cloudCallsByTest": {
+      "word-compatible": 20,
+      "effective": 26,
+      "topicOnly": 12
+    },
+    "isolatedHttpResponses": 72,
+    "singleStreamRuntimeInjection": false,
+    "lowExposureTopic": "上一轮查询了天气预报。",
+    "effectiveControl": {
+      "asr": "doubao_asr",
+      "resource": "volc.seedasr.sauc.duration",
+      "nonstream": true,
+      "ddc": true,
+      "endWindowMs": 300,
+      "providerRevision": 29,
+      "publishedRevisionEffective": 0,
+      "workerReceiptRevision": 0,
+      "wireReceiptRevision": 0,
+      "workerRecognitionCount": 0,
+      "wireRecognitionCount": 0,
+      "publicationPresentAtSampling": false,
+      "samePublishedLocation": true,
+      "checkedDrafts": false,
+      "sampleAtUtc": "2026-12-10T19:16:08.055183+00:00"
+    },
+    "classification": {
+      "topicWeatherB08": "two copies of one synthetic waveform: baseline wrong twice, fixed low-exposure topic led to Beijing weather twice; no population estimate",
+      "i10": "two full-file comparisons and one byte-verified object-only comparison still ended 宜康地图",
+      "negatives": "Guangzhou stayed Guangzhou, navigation stayed verbatim with no weather route, time remained clock. Two normal objects unchanged in full-context arms.",
+      "runtime": "c103 sends a single configuration before its audio loop and has no Brain-to-ASR topic channel. A preexisting connection cannot take an updated topic through this code. No product change or production deployment."
+    },
+    "boundaries": [
+      "One synthesized speaker, actual Volc ASR, fresh WebSocket per arm, single lane. Brain isolated HTTP uses real production bundle with simulated weather/model.",
+      "This is an opt-in test-only wire serializer. No phone, real user rooms, production media, real user speech, or personal vocabulary was used.",
+      "No measurement of fresh ASR handshakes, interruption/dropped audio or first useful audio under normal ongoing RTC. Cloud response does not echo context."
+    ],
+    "source": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-translation-and-speech-20261211/asr-context/qa03-context-evidence.tar.gz",
+    "sha256": "b703d8b6889e9a9b828af63f3d8d5fe91bf4aaf9afdedbf24c458ab7e6ebf0a3",
+    "deployed": false,
+    "subsequentBrainReplay": {
+      "sourceCommit": "b7b8dfd35998d215c7f498378dcf42f15b6b98f7",
+      "serverSha256": "df44809184214492ec58eb9902db917e375c793ab9811f0d056207bc4b0322ed",
+      "pairs": 22,
+      "responses": 44,
+      "agreedWithPrevious": 22,
+      "newCloudCalls": 0,
+      "network": "docker --network none; loopback only; synthetic weather and generic model"
+    }
+  }
 }
