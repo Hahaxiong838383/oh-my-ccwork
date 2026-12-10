@@ -1,0 +1,172 @@
+{
+  "scope": "private only; isolated release candidate",
+  "apk": {
+    "version": "V1.0.28",
+    "source": "70939d2b8fb11acd3f72f312377ecc68698a444c",
+    "sha256": "0475fb215c72070b81c114ca64ce2c0ba173ea09b91510d6b551d2c0a6b0f227",
+    "apkChecks": 88,
+    "apkFailed": 0,
+    "publicOta": "V1.0.23"
+  },
+  "worker": {
+    "source": "6d773c86a30af4633d1c7fe4919a60ce1ccfd6ad",
+    "tree": "e1fc30b082dc8ff376a4ce7c7bb4ca4a6504445b",
+    "sha256": "32411be64998707a720bf1af286c605fe7163c29399d0b7a71753d69e7f976da",
+    "unitTests": {
+      "passed": 693,
+      "failed": 0,
+      "ignored": 6
+    },
+    "rtcEvidenceSha256": "d3af53785ba5fcc50f757219f4618c467f54b0541b2ba3fec54e754615d69d6d",
+    "deployed": false
+  },
+  "dictionary": {
+    "v23Px": 0,
+    "v27Px": 0,
+    "v28GlyphCssPx": 49.44,
+    "captionCssPx": 18,
+    "characters": [
+      "添",
+      "填",
+      "行"
+    ],
+    "ordinaryAnswerHidesGlyph": true
+  },
+  "signedPageOverWebRTC": {
+    "publicPair": {
+      "before": [
+        94,
+        64,
+        6,
+        0
+      ],
+      "pausedOutput": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "pausedRaw": [
+        0,
+        0,
+        39,
+        96
+      ],
+      "after": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "afterOrder": [],
+      "banner": "",
+      "caption": "晨光照在一扇刚刚打开的窗户上。小河静静地经过院子旁边的木桥。",
+      "rxAudio": true
+    },
+    "v23WithCandidate": {
+      "before": [
+        32,
+        27,
+        6,
+        0
+      ],
+      "pausedOutput": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "pausedRaw": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "after": [
+        0,
+        40,
+        44,
+        95
+      ],
+      "afterOrder": [
+        600,
+        800,
+        1000
+      ],
+      "banner": "",
+      "caption": "晨光照在一扇刚刚打开的窗户上。小河静静地经过院子旁边的木桥。高山上的白云缓缓飘向更远的天空。",
+      "rxAudio": true
+    },
+    "v28WithCandidate": {
+      "before": [
+        28,
+        26,
+        6,
+        0
+      ],
+      "pausedOutput": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "pausedRaw": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "after": [
+        0,
+        37,
+        42,
+        96
+      ],
+      "afterOrder": [
+        600,
+        800,
+        1000
+      ],
+      "banner": "",
+      "caption": "晨光照在一扇刚刚打开的窗户上。小河静静地经过院子旁边的木桥。高山上的白云缓缓飘向更远的天空。",
+      "rxAudio": true
+    }
+  },
+  "workerPCM": {
+    "sampleFrameMs": 10,
+    "excludedPauseTransitionMs": 350,
+    "postResumeMarkers": [
+      "first sentence",
+      "second sentence start",
+      "second sentence end",
+      "third sentence"
+    ],
+    "legacy": {
+      "first": 0,
+      "secondStart": 95,
+      "secondEnd": 95,
+      "third": 143
+    },
+    "tagged": {
+      "first": 0,
+      "secondStart": 95,
+      "secondEnd": 95,
+      "third": 143
+    },
+    "crossRoom": {
+      "msSinceStaleResume": 4224,
+      "frames": 580,
+      "toneFrames": 0,
+      "captions": 0,
+      "completions": 0,
+      "responses": [
+        {
+          "requestIdPrefix": "7",
+          "state": "unavailable"
+        }
+      ]
+    }
+  },
+  "physicalS24Tested": false,
+  "fixture": "Signed web assets in Chromium with Android bridge events, real isolated LiveKit/Worker, synthetic speech services and marked downstream audio. Android audio hardware not exercised."
+}
