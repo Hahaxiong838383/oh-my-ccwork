@@ -1,0 +1,154 @@
+{
+  "scope": "personal-voice",
+  "scenario": 26,
+  "status": "candidate",
+  "integratedSource": "572b88c425c8db7a3fb7cdd64e7edc46238ffe5e",
+  "checkedAt": "2026-12-10T20:42:50+00:00",
+  "activated": false,
+  "otaPublished": false,
+  "physicalS24Tested": false,
+  "publicVersion": "V1.0.23",
+  "candidateVersion": "V1.0.31",
+  "candidates": {
+    "Android": {
+      "sourceCommit": "fa4937156f431718bd2c86aab2d8c204b6a3d3a0",
+      "sha256": "0156817fd066d642536de6a8dacfa42c529094f6316cba97572b2d24a319673b"
+    },
+    "Worker": {
+      "sourceCommit": "02c2f4de6062ec86fd1393103aa0473401702cd4",
+      "sha256": "cb82578f0087b3328a816939d9484614b8b0caf04061a00a7938cdd11a19286e"
+    },
+    "Brain": {
+      "sourceCommit": "d63ed9b8bb9dce0624c780958cadda081452b147",
+      "sha256": "0cb6a81f46c1ca3f49c5e83a31e4a27617cc1276054cfb24eae486e0bf0e1517"
+    }
+  },
+  "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+  "productionComponentsVerifiedUnchanged": 13,
+  "nativeGallery": {
+    "device": "Android 15 API 35 emulator",
+    "physicalS24": false,
+    "upgrade": "signed V1.0.23 -> V1.0.31 / 1000031, install -r",
+    "selected": "PrivateQA26.png",
+    "source": "synthetic image",
+    "checks": {
+      "androidDocumentsUiOpened": true,
+      "imagePreview": true,
+      "previewDimensions": true,
+      "backendDisabledMessage": true,
+      "backKeptPreviousSelection": true,
+      "clearRemovedImage": true,
+      "qaCredentialRevoked": true,
+      "qaEmulatorRetired": true,
+      "qaNetworkRetired": true
+    }
+  },
+  "signedPageRtc": {
+    "supplier": "隔离替身，实际签名包的 WebView 页面、LiveKit 房间、Worker 和 Brain",
+    "casesPerRoom": 12,
+    "rooms": [
+      {
+        "version": 23,
+        "control": "candidate",
+        "supplierCalls": 0,
+        "retired": true
+      },
+      {
+        "version": 29,
+        "control": "candidate",
+        "supplierCalls": 0,
+        "retired": true
+      },
+      {
+        "version": 30,
+        "control": "candidate",
+        "supplierCalls": 0,
+        "retired": true
+      },
+      {
+        "version": 31,
+        "control": "candidate",
+        "supplierCalls": 3,
+        "retired": true
+      },
+      {
+        "version": 23,
+        "control": "previous",
+        "supplierCalls": 3,
+        "retired": true
+      },
+      {
+        "version": 30,
+        "control": "previous",
+        "supplierCalls": 3,
+        "retired": true
+      }
+    ],
+    "approvedImages": [
+      {
+        "item": "small",
+        "bytes": 596,
+        "previewMatchesSupplier": true
+      },
+      {
+        "item": "large",
+        "bytes": 136799,
+        "previewMatchesSupplier": true
+      },
+      {
+        "item": "blur",
+        "bytes": 12930,
+        "previewMatchesSupplier": true
+      }
+    ],
+    "previewOnlyOrCancelledTransfers": 0
+  },
+  "workerTests": {
+    "rust": {
+      "passed": 701,
+      "failed": 0,
+      "ignored": 6
+    },
+    "rtcCasesPerVersion": 13
+  },
+  "brainHttp": {
+    "casesPerVersion": 15,
+    "previousCalls": 14,
+    "candidateCalls": 4
+  },
+  "realDeepSeek": {
+    "cases": 8,
+    "httpRequests": 3,
+    "origin": "https://api.deepseek.com",
+    "checks": {
+      "candidateShaMatchesFile": true,
+      "originalQuestion": true,
+      "originalImageHashes": true,
+      "realHttp200Stop": true,
+      "onlyExpectedTransfers": true,
+      "rightSwitchLeftCode": true,
+      "leftSwitchRightCode": true,
+      "blurRequestsLargerImage": true,
+      "roomRetired": true
+    },
+    "syntheticImagesOnly": true,
+    "sameNeutralQuestion": "这张图的开关和代码分别在哪一边？请抄录代码。底部的灰框里写了什么？"
+  },
+  "androidRegression": {
+    "apkChecksPassed": 88,
+    "apkChecksFailed": 0,
+    "otherSignedAssetChecks": [
+      "OTA 提示",
+      "WebRTC 回放与打断",
+      "字形",
+      "同房交互与中途取消上传"
+    ]
+  },
+  "boundaries": [
+    "正式 V23 的旧回调仍可把撤销的图片放回预览。线上视觉关闭。当前第 26 项保留失败。",
+    "模拟器核实系统图库到预览和取消。真实 S24 的系统选择、外放和发送仍缺测。",
+    "请求和图片标识用于绑定本次发送。服务端重放与撤销记录在进程内。未到达服务端的首次有效确认无法仅按随机标识判出先后。"
+  ],
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-image-approval-20261211",
+  "manifestSha256": "00eb2300ff6e6d558fa87c69fca475e4e2452cb94faf9fea482c6ebb14b60a85"
+}
