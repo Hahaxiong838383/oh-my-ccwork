@@ -247,3 +247,9 @@ journalctl --user -u wordpath-ocr.service --since '-5min' --no-pager
 - 进度图要让人读出「下一站在哪里、还差多少、做什么能前进」。用当前站、锁定站和已探索站各验一次。到锁定站点开说明时，确认目标、差额和可执行的练习与小队实际关卡对应。
 - 从小程序底栏进入，连续左滑、右滑，再用翻页按钮切换。在每次动画结束时对照场景原画、站名、锁定说明和主按钮。发现画面与文案错位时，同时取原生轮播的当前项、视口内的卡片位置和页面选中索引；检查手势与程序切页各自的 change 回调。把会弹出剪贴板提示的读数放在连续操作结束后。若工程文件与模拟器画面不一致，重新编译并读回刚改过的原生组件属性。
 - 用服务端测试验每日首次贡献、重复回执和能量芯晋级，再用连续快照验页面结转。例如温室 7/8 时队友首练贡献 3 枚，进入溪谷后应为 2/12。分别跑游客试放、同机换号、离队换队、第四程及后续轮换地图，核对各自的进度和提示。记录截图来自模拟器还是真机。
+
+## 开发环境内存护栏与继续开发接手（2026-12-10）
+
+- **当前版本与代码基线（承接会话 #625）**：小程序（AppID `wx55e19a8ad4ffc774`，线上名「哈哈熊成长学伴小助手」／简称「哈哈熊学伴」，开发代号「词途 WordPath / 星芽世界」）最新提审版为 **`0.4.36`**（2026-12-07 20:53:32 提交审核，当时线上版 `0.4.27`，按约定不设自动轮询，等川哥通知审核结果后再发布并只读回查）。提审源码锁定在 MyAgent 标签 `wordpath-mp-v0.4.36-review`（`4b9ddaa`，验收归档 `3eab3fc`）。继续开发从 `~/MyAgent/2-Projects/P02-英语学习App/` 接手，先读 `56-微信小程序回归验收规范.md` 与 `miniprogram/VERSION.md`，必跑三组回归（前端 `node --test tools/mp-tests/*.test.cjs` 339 项基线、`node tools/mp-tests/parity.test.js` 38 项、小队/家庭服务测试）。
+- **`wxdt-ide`（`:3002`）阶段 0 现行状态**：2026-12-10 OOM 排障证实，微信开发者工具 IDE 本体（`electron`）仅占 ~1.8 GiB，真凶是同容器内常驻 10 天未关的公众平台 `cft-chrome(:9333)` 与失控 `wxdt-mp-keepalive`（占 21.5+ GiB）。现已清理 `cft-chrome`、停用 `wxdt-mp-keepalive.timer`，并为 `wxdt-ide` 在线热设硬上限 **`memory.max=6 GiB`、`memory.swap.max=4 GiB`**。IDE 本体零中断在线（`loginStatus=SUCCESS`），`wxdt-ide-ensure.timer` 与 `wxdt-ide-backup.timer` 保持启用。
+- **日常开发与重建禁忌**：日常改码、同步 `/data/home-studio/wxdt-ide/config/projects/wordpath`（容器内 `/config/projects/...`）、编译、模拟器预览及出体验二维码**直接使用 3002 IDE 或 `wxdt-cli`，无需启动后台 `cft-chrome`**。阶段 1–2 固化完成前，容器内 `/tmp/cft`（379M）与 `/tmp/pw-core`（14M）仍在容器临时层，**严禁随意执行 `wxdt-ide reset` / `docker rm -f wxdt-ide`**；确需重建前须先将二者迁入 `/data/home-studio/wxdt-ide/config/tools/` 并在 `bin/wxdt-ide` 固化 `--memory=6g --memory-swap=10g --shm-size=512m`。
