@@ -118,13 +118,24 @@ const UNIT_EQUIVALENTS: Readonly<Record<string, string[]>> = Object.freeze({
   '安': ['安', 'a', 'amp', 'amps', 'ampere', 'amperes'],
   '瓦': ['瓦', 'w', 'watt', 'watts'],
   '赫兹': ['赫兹', 'hz', 'hertz'],
-  '度': ['度', '°', 'deg', 'degree', 'degrees', '°c', '°f'],
-  'mm': ['mm', '毫米', 'millimeter', 'millimeters', 'millimetre', 'millimetres'],
-  'cm': ['cm', '厘米', 'centimeter', 'centimeters', 'centimetre', 'centimetres'],
-  'kg': ['kg', '公斤', '千克', 'kilogram', 'kilograms'],
-  'ml': ['ml', '毫升', 'milliliter', 'milliliters'],
+  '度': ['度', '°', 'deg', 'degree', 'degrees'],
+  '摄氏度': ['摄氏度', '°c', 'degrees Celsius', 'degree Celsius'],
+  '华氏度': ['华氏度', '°f', 'degrees Fahrenheit', 'degree Fahrenheit'],
   '%': ['%', 'percent', '百分之'],
 });
+
+const unitsByAlias = new Map<string, readonly string[]>();
+for (const aliases of Object.values(UNIT_EQUIVALENTS)) {
+  for (const alias of aliases) unitsByAlias.set(alias.toLowerCase(), aliases);
+}
+const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const unitPattern = [...unitsByAlias.keys()].filter(unit => unit !== '百分之')
+  .sort((a, b) => b.length - a.length)
+  .map(unit => escapePattern(unit) + (/[a-z]$/i.test(unit) ? '(?![a-z0-9])' : ''))
+  .join('|');
+const numberPattern = '[+−-]?\\d+(?:[.,]\\d+)?';
+const quantityPattern = new RegExp('(?<![a-z0-9_.+\\-])(' + numberPattern + ')\\s*[-‐‑]?\\s*(' + unitPattern
+  + ')|百分之\\s*(' + numberPattern + ')', 'giu');
 
 export function lookupLanguage(raw: string): LanguageInfo | undefined {
   const key = raw.trim().toLowerCase();
@@ -148,26 +159,23 @@ export function extractPreservedTokens(sourceText: string, explicitKeep: readonl
     if (cleaned) add({ raw: cleaned, kind: 'proper_noun' });
   }
 
+  const measurements = [...sourceText.matchAll(quantityPattern)];
   // Alphanumeric model codes & identifiers: AX-17, B2, S24, USB-C, v2.1, Pro-Max2
   const codeRe = /(?<![A-Za-z0-9])(?:[A-Za-z]{1,8}[-_./]?\d+[A-Za-z0-9._-]*|\d+[A-Za-z]{1,4}(?:[-_][A-Za-z0-9]+)?)(?![A-Za-z0-9])/gu;
   for (const m of sourceText.matchAll(codeRe)) {
     const val = m[0].replace(/[._-]+$/u, '');
-    // Skip pure measurement like 3.5mm handled below
-    if (/^\d+(?:\.\d+)?(?:mm|cm|kg|ml|hz)$/iu.test(val)) continue;
+    // A compact unit such as 12V is a quantity, and may be translated as 12 伏.
+    if (measurements.some(q => m.index >= q.index && m.index < q.index + q[0].length)) continue;
     add({ raw: val, kind: 'code' });
   }
 
-  // Measurements: 3.5 毫米, 12mm, 50%
-  const measRe = /([+−-]?\d+(?:\.\d+)?)\s*(毫米|厘米|公里|千米|千克|公斤|毫升|赫兹|米|克|升|伏|安|瓦|度|mm|cm|kg|ml|%)/giu;
-  for (const m of sourceText.matchAll(measRe)) {
-    const raw = m[0].trim();
-    const num = m[1];
-    const unitKey = m[2].toLowerCase();
+  for (const m of measurements) {
+    const unit = m[2] ?? '百分之';
     add({
-      raw,
+      raw: m[0],
       kind: 'measurement',
-      number: num,
-      unitAliases: UNIT_EQUIVALENTS[unitKey] ?? [m[2]],
+      number: m[1] ?? m[3],
+      unitAliases: [...unitsByAlias.get(unit.toLowerCase())!],
     });
   }
 
@@ -175,21 +183,20 @@ export function extractPreservedTokens(sourceText: string, explicitKeep: readonl
 }
 
 export function verifyPreservedTokens(translatedText: string, preserved: readonly PreservedToken[]): string[] {
-  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const quantityText = translatedText.normalize('NFKC').replace(/−/g, '-');
   return preserved.filter(token => {
     if (token.kind !== 'measurement') {
       const start = /^[a-z0-9_]/i.test(token.raw) ? '(?<![A-Za-z0-9_])' : '';
       const end = /[a-z0-9_]$/i.test(token.raw) ? '(?![A-Za-z0-9_])' : '';
-      return !new RegExp(start + escape(token.raw) + end, 'u').test(translatedText);
+      return !new RegExp(start + escapePattern(token.raw) + end, 'u').test(translatedText);
     }
     if (!token.number) return true;
-    const number = escape(token.number.replace(/−/g, '-')).replace('\\.', '[.,]');
+    const number = escapePattern(token.number.replace(/−/g, '-').replace(',', '.')).replace('\\.', '[.,]');
     const hasQuantity = token.unitAliases?.some(unit => {
       if (unit === '百分之') return new RegExp('百分之\\s*' + number + '(?!\\d|[.,]\\d)', 'u').test(quantityText);
       // English accepts both “3.5 mm” and attributive “3.5-millimeter”.
       const suffix = /[a-z]$/i.test(unit) ? '(?![a-z0-9])' : '';
-      return new RegExp('(?<![a-z0-9.+-])(?<!\\d,)' + number + '\\s*[-‐‑]?\\s*' + escape(unit) + suffix, 'iu').test(quantityText);
+      return new RegExp('(?<![a-z0-9.+-])(?<!\\d,)' + number + '\\s*[-‐‑]?\\s*' + escapePattern(unit) + suffix, 'iu').test(quantityText);
     });
     return !hasQuantity;
   }).map(token => token.raw);

@@ -717,6 +717,11 @@ test('场景19: 型号整词和数值单位成对核对，无法核对的译文�
   assert.deepEqual(verifyPreservedTokens(correct, tokens), []);
   assert.deepEqual(verifyPreservedTokens('AX-17, B2, 13.5 mm, 12 V.', tokens), ['3.5 毫米']);
   assert.deepEqual(verifyPreservedTokens('AX-17, B2, -3.5 mm, 12 V.', tokens), ['3.5 毫米']);
+  for (const supply of ['12 V', '12V', '12 volts', '12-volt']) {
+    const english = extractPreservedTokens('Use AX-17 with 3.5 mm and a ' + supply + ' supply.');
+    assert.deepEqual(verifyPreservedTokens('AX-17，插头3.5毫米，电源12伏。', english), []);
+    assert.deepEqual(verifyPreservedTokens('AX-17，插头3.5毫米，电源21伏。', english), [supply]);
+  }
   const percent = extractPreservedTokens('50%');
   assert.deepEqual(verifyPreservedTokens('湿度为百分之50。', percent), []);
 
