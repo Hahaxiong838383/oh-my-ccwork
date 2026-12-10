@@ -1,0 +1,84 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T11:14:58+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "5fbd5a4f33614d56d4f8f4db9d7ace561eae1dc1",
+      "source_ref": "refs/tags/release/personal-voice/brain-scenarios34-20261210",
+      "sha256": "aa3ba69ecaac700c5e0ec3821843d9d8d218fc2df568018f543ee606be5fca35",
+      "files": {
+        "/app/server.mjs": "aa3ba69ecaac700c5e0ec3821843d9d8d218fc2df568018f543ee606be5fca35"
+      },
+      "image": "personal-brain:rc34-5fbd5a4f3361",
+      "image_id": "sha256:597c1a0955bcfa7e61e25dc9fe2919003fbb6faea1d92cb675fd4ffdd3e07d56",
+      "previous_image_id": "sha256:aaadc94bebd6dd8bba738696140a4821b3c75ca50efbbb75c5c8ec71ef511da7",
+      "health": "healthy"
+    }
+  },
+  "acceptance": {
+    "production_copy_rehearsal": {
+      "databases": 3,
+      "tables": 25,
+      "baselineRows": 1009,
+      "imageOld": "sha256:aaadc94bebd6dd8bba738696140a4821b3c75ca50efbbb75c5c8ec71ef511da7",
+      "imageCandidate": "sha256:597c1a0955bcfa7e61e25dc9fe2919003fbb6faea1d92cb675fd4ffdd3e07d56",
+      "phases": [
+        {
+          "phase": "upgrade",
+          "legacyRowsPreserved": 1009,
+          "clock": true,
+          "todaysObservationTimestampChanged": false,
+          "syntheticListRead": true
+        },
+        {
+          "phase": "rollback",
+          "legacyRowsPreserved": 1009,
+          "clock": true,
+          "todaysObservationTimestampChanged": true,
+          "syntheticListRead": false
+        },
+        {
+          "phase": "reupgrade",
+          "legacyRowsPreserved": 1009,
+          "clock": true,
+          "todaysObservationTimestampChanged": false,
+          "syntheticListRead": true
+        }
+      ],
+      "productionStartTimeUnchanged": true,
+      "network": "none",
+      "disk": "tmpfs",
+      "sameOwnerAsProduction": true
+    },
+    "five_process_growth_regression": "Unchanged restarts preserve sample time, a changed style updates it, and Beijing midnight creates a new day.",
+    "predeploy_encrypted_restore_database_count": 6,
+    "live_room_service_and_worker": {
+      "privateRooms": 0,
+      "participants": 0,
+      "jobs": 0
+    },
+    "live_original_rows_preserved": 1009,
+    "live_original_tables": 25,
+    "live_worker_chat": {
+      "clockTool": "clock",
+      "conversions": [
+        176.7,
+        190.6
+      ],
+      "locked": "deepseek-v4-flash",
+      "requested": "deepseek-v4-flash",
+      "reported": "deepseek-flash",
+      "replyReceived": true,
+      "store": false
+    },
+    "handoff_enabled": false,
+    "deploy_comparison": {
+      "components_sampled": 13,
+      "changed": [
+        "personal-brain"
+      ]
+    },
+    "current_ota_version_code": 1000021,
+    "s24_candidate_test": "awaiting natural app telemetry and owner feedback"
+  }
+}
