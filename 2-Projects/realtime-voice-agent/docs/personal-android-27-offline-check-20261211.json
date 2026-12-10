@@ -1,0 +1,67 @@
+{
+  "scope": "personal-voice",
+  "actualSourceCommit": "a3fb25f50528ef20fa0ba8738e1d8baa044e15b3",
+  "candidate": {
+    "version": "V1.0.27",
+    "sha256": "625114d02992dd273353319c21a8bf88029ca60df36a5d295d91b2388348b5e5",
+    "signatureSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+    "packageChecks": 88,
+    "sizeBytes": 1171077
+  },
+  "officialPublicOta": {
+    "sampledAt": "2026-12-10T17:20:06+00:00",
+    "version": "V1.0.23",
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+  },
+  "android15": {
+    "device": "isolated Android 15 / API 35 AVD, outbound network disabled",
+    "signedV27": "625114d02992dd273353319c21a8bf88029ca60df36a5d295d91b2388348b5e5",
+    "patchSha256": "8b87206eded76b947b3b0b986d146682819123ec85c4a1bd63fde76b63370c5f",
+    "upgrade": {
+      "beforeOtaPhase": "error",
+      "afterOtaPhase": "success",
+      "afterOtaText": "已更新至 V1.0.27",
+      "reminder": "QA33V27KEEP",
+      "triggerAtMs": 1796923903305,
+      "identicalReminderPrefsSha256": "8afd3273f9fe2382e042cd8d6d3072ebe989aef738b7c012872d7cd3b81b10fa",
+      "bothSystemAlarmReceipts": true
+    },
+    "newAndroidUserFirstLaunch": "尚未连接网络，联网后可重新检查。",
+    "freshManualAndCold": {
+      "os": 35,
+      "apkSha256": "625114d02992dd273353319c21a8bf88029ca60df36a5d295d91b2388348b5e5",
+      "temporaryAndroidUser": 10,
+      "first": "尚未连接网络，联网后可重新检查。",
+      "manual": "尚未连接网络，联网后可重新检查。",
+      "manualCompleted": true,
+      "cold": "尚未连接网络，联网后可重新检查。",
+      "homepageCard": false,
+      "installerSession": -1,
+      "downloadedBytes": 0,
+      "retryEnabled": true
+    },
+    "boundary": "Synthetic QA state was reset for first-install testing. QA33V27KEEP was scheduled through the signed V26 application before this specific V26-to-V27 in-place upgrade. Earlier QA33OFFLINE was tested separately on V26."
+  },
+  "speechRecheck": {
+    "activeRtpPackets": 115,
+    "mutedWindowMs": 2421,
+    "mutedRtpPackets": 0,
+    "mutedPlaybackPeaks": 0,
+    "mutedClockRecognized": false,
+    "finalVoiceWithAudio": true,
+    "tickets": 1
+  },
+  "evidence": {
+    "apkAndRtc": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-android-27-offline",
+    "nativeUiAndControlledTransport": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-ota-33-v27",
+    "nativeReceiptSha256": "19eecccdc509f9acd42566c0ad4a0bbe5752d0cac37a8965a316f4c6c224430a"
+  },
+  "s24": {
+    "at": "2026-12-11T01:20:02+08:00",
+    "version": 1000023,
+    "phase": "idle",
+    "sincePreviousCheckpoint": {},
+    "versionConnections": 1,
+    "lastConnection": "2026-12-10T21:20:23+08:00"
+  }
+}
