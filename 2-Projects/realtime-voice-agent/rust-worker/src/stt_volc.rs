@@ -47,8 +47,7 @@ pub struct SttConfig {
     pub resource_id: String,
     pub end_window_ms: u32,
     pub enable_ddc: bool,
-    /// preflight 开(生产默认)→ 转写全走 canonical(去标点,S1 投机命中的前提);
-    /// 关 → 原样 trim(火山原始带标点行为)。对齐 volc_stt._canon。
+    /// 启用规范化。私人在线识别保留含英文字母或数字的原文格式；关闭时仅去除两端空白。
     pub canon: bool,
     /// 热词表(request.corpus.context.hotwords):火山话语检测对孤立短指令(停/好/对)
     /// 经常整段丢弃(2026-08-12 矩阵实验:ddc/force_to_speech_time/增益全无效,唯热词
@@ -78,6 +77,19 @@ pub struct SttConfig {
 pub const ASYNC_ASR_URL: &str = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async";
 
 impl SttConfig {
+    fn transcript_text(&self, raw: &str) -> String {
+        if !self.canon {
+            return raw.trim().to_owned();
+        }
+        // Spaces, width and punctuation can carry meaning in model numbers, units and English.
+        if self.personal_route == PersonalAsrRoute::Online && raw.chars().any(|c| {
+            c.is_ascii_alphabetic() || c.is_numeric() || matches!(c, 'Ａ'..='Ｚ' | 'ａ'..='ｚ')
+        }) {
+            return raw.to_owned();
+        }
+        crate::textproc::canon_transcript(raw)
+    }
+
     /// Candidate-only: retain short backchannels instead of asking DDC to
     /// delete them. Does not change model, endpoint, endpointing or hotwords.
     pub fn preserve_search_ack(&mut self, candidate: bool, enabled: bool) {
@@ -424,7 +436,7 @@ async fn run_asr_stream_inner(
                     let ended = is_last_frame(frame.flag);
                     if let Some(payload) = frame.json_payload() {
                         observed.response(&payload);
-                        handle_result_observed(&payload, &mut finals_emitted, &event_tx, cfg.canon, ended, observed).await;
+                        handle_result_observed(&payload, &mut finals_emitted, &event_tx, &cfg, ended, observed).await;
                     } else {observed.stats.invalid_json+=1;}
                     observed.stage="receive";
                     if ended {
@@ -445,20 +457,13 @@ async fn run_asr_stream_inner(
 
 async fn handle_result_observed(
     payload: &serde_json::Value, finals_emitted: &mut usize, event_tx: &mpsc::Sender<SttEvent>,
-    canon: bool, ended: bool, observed: &mut crate::asr_diagnostics::Observation,
+    cfg: &SttConfig, ended: bool, observed: &mut crate::asr_diagnostics::Observation,
 ) {
     let Some(result) = payload.get("result") else { return };
-    let norm = |raw: &str| -> String {
-        if canon {
-            crate::textproc::canon_transcript(raw)
-        } else {
-            raw.trim().to_string()
-        }
-    };
     let utterances = result.get("utterances").and_then(|u| u.as_array());
     let Some(utts) = utterances else {
         // 无 utterances 的响应:顶层 text 兜底发 Interim(对齐 volc_stt.py `elif not utts`)
-        let top = norm(result.get("text").and_then(|t| t.as_str()).unwrap_or(""));
+        let top = cfg.transcript_text(result.get("text").and_then(|t| t.as_str()).unwrap_or(""));
         if !top.is_empty() {
             observed.emit(event_tx,SttEvent::Interim(top)).await;
         }
@@ -470,7 +475,7 @@ async fn handle_result_observed(
     let mut tail_interim: Option<String> = None;
     for u in utts {
         let raw = u.get("text").and_then(|t| t.as_str()).unwrap_or("");
-        let text = norm(raw);
+        let text = cfg.transcript_text(raw);
         let definite = u.get("definite").and_then(|d| d.as_bool()).unwrap_or(false);
         if definite {
             definite_count += 1;
@@ -530,14 +535,15 @@ mod tests {
     #[tokio::test]
     async fn diagnostic_parser_boundaries_and_closed_event_consumer_do_not_invent_finals() {
         use crate::asr_diagnostics::{InputDiagnostic,Observation};
+        let config=cfg(vec![]);
         let (tx,mut rx)=mpsc::channel(8);let mut n=0;let mut o=Observation::new("synthetic-shapes".into(),Some(InputDiagnostic::new()));
         for (payload,ended) in [(json!({"result":{"text":"顶层尾句"}}),true),(json!({"result":{"text":"空数组尾句","utterances":[]}}),true),(json!({"result":{"utterances":[{"text":"数值标志","definite":1}]}}),false)] {
-            o.response(&payload);handle_result_observed(&payload,&mut n,&tx,true,ended,&mut o).await;
+            o.response(&payload);handle_result_observed(&payload,&mut n,&tx,&config,ended,&mut o).await;
         }
         assert_eq!(o.stats.final_delivered,0);assert_eq!(o.stats.interim_delivered,2);
         // Preserve existing behavior, expose the shape for diagnosis, do not silently "fix" protocol assumptions.
         assert!(matches!(rx.recv().await,Some(SttEvent::Interim(_))));assert!(matches!(rx.recv().await,Some(SttEvent::Interim(_))));
-        drop(rx);handle_result_observed(&json!({"result":{"utterances":[{"text":"合成验证","definite":true}]}}),&mut n,&tx,true,false,&mut o).await;
+        drop(rx);handle_result_observed(&json!({"result":{"utterances":[{"text":"合成验证","definite":true}]}}),&mut n,&tx,&config,false,&mut o).await;
         assert_eq!(o.stats.event_receiver_closed,1);assert_eq!(o.stats.final_delivered,0);
     }
 
@@ -845,6 +851,60 @@ mod tests {
             personal_route: PersonalAsrRoute::Inherit,
             word_receipt: None,
         }
+    }
+
+    #[test]
+    fn private_online_technical_text_preserves_only_the_supplied_format() {
+        let mut config = cfg(vec![]);
+        config.personal_route = PersonalAsrRoute::Online;
+        for text in [
+            "Check AX-17 and B2 at 3.5 mm.",
+            "请把检查 X -17和 B2的3.5毫米接口翻译成英文。",
+            "检查 ＡＸ－１７　和　Ｂ２，３．５ 毫米。",
+            "  Ａ Ｚ  ａ ｚ  ",
+            "电源：１２　伏。",
+            "温度：12 °C，±0.5。",
+        ] {
+            assert_eq!(config.transcript_text(text), text);
+        }
+        assert_eq!(config.transcript_text(" 上海， 天气呢？ "), "上海天气呢");
+        assert!(config.transcript_text("　，。").is_empty());
+        for route in [PersonalAsrRoute::Inherit, PersonalAsrRoute::Local { base: "local".into() }] {
+            config.personal_route = route;
+            assert_eq!(config.transcript_text("Check Ｘ－１７."), "CheckX17");
+        }
+        config.personal_route = PersonalAsrRoute::Online;
+        config.canon = false;
+        assert_eq!(config.transcript_text("  Ｘ -１７。  "), "Ｘ -１７。");
+        assert_eq!(config.transcript_text("  好， 慢慢说。  "), "好， 慢慢说。");
+    }
+
+    #[tokio::test]
+    async fn private_technical_text_survives_each_provider_event_shape() {
+        let mut config = cfg(vec![]);
+        config.personal_route = PersonalAsrRoute::Online;
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut observed = crate::asr_diagnostics::Observation::new("technical-text".into(), None);
+        let text = "Check X -17 and Ｂ２ at 3.5 mm.";
+        let partial = json!({"text":text,"definite":false});
+        let definite = json!({"text":text,"definite":true});
+        let mut n = 0;
+        for (result, ended) in [
+            (json!({"text":text}), false),
+            (json!({"utterances":[partial]}), false),
+            (json!({"utterances":[definite]}), false),
+            (json!({"utterances":[definite,partial]}), true),
+        ] {
+            handle_result_observed(&json!({"result":result}), &mut n, &tx, &config, ended, &mut observed).await;
+        }
+        drop(tx);
+        for _ in 0..2 {
+            assert!(matches!(rx.recv().await, Some(SttEvent::Interim(s)) if s == text));
+        }
+        for _ in 0..2 {
+            assert!(matches!(rx.recv().await, Some(SttEvent::Final(s)) if s == text));
+        }
+        assert!(rx.recv().await.is_none());
     }
 
     /// 二遍识别开关进 init payload(灰度命中时 pipeline 置 true+切 async 端点)。
