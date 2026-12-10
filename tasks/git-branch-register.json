@@ -338,12 +338,12 @@
     },
     "personal-admin": {
       "scope": "personal-voice",
-      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
-      "source_ref": "refs/tags/release/personal-voice/scene-library-20261130",
-      "maintainer_branch": "main",
-      "sha256": "674842d038ec4240d151bb71f9a66111dc25c9920ff117d1ef6624fcd1dde851",
+      "source_commit": "8d64c551fb8d836037174feac86ca4bbc09f626b",
+      "source_ref": "refs/tags/release/personal-voice/admin-scenarios34-20261210",
+      "maintainer_branch": "personal/date-recall-20261210",
+      "sha256": "39c8c36dc50780bd58b06f7fc5e0523a2a314f0d8656b9278265be00387aa543",
       "proof": {
-        "object": "b50f93d90ddcbb780cd903473cff427d68483963:2-Projects/realtime-voice-agent/docs/personal-scene-library-release-20261130.json",
+        "object": "1c236b8e355292ff089365d1e6b10bf5cd8bb8f0:2-Projects/realtime-voice-agent/docs/personal-admin-scenarios34-release-20261210.json",
         "keys": [
           "deployments",
           "personal-admin"
