@@ -110,6 +110,7 @@ module.exports = async function verifyApkHandoff({browser,origin,ticketPort,devi
   await voiceReady(newer);
   await web.locator('#compose').waitFor({state:'hidden'});
   assert.equal(await standby.locator('#lines li').count(),0);
+  await require('./verify-apk-reconnect.cjs')(newer,lists);
   const previousAudio=await old.evaluate(()=>testState.audioPeaks.length);
   await speak(newer,'create.wav','旅行清单','已创建|建好|新建了');
   assert.equal(await old.evaluate(()=>testState.audioPeaks.length),previousAudio);

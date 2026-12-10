@@ -8,6 +8,7 @@ use anyhow::{Result, ensure};
 use livekit::{participant::ParticipantKind, prelude::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -249,6 +250,26 @@ enum Action {
     Cancel,
 }
 
+// Keep the last ordinary text receipt only for its authenticated participant in this room.
+// Audio, attachments and precise location are never retained here.
+struct TextReceipt {
+    id: String,
+    sid: ParticipantSid,
+    store: bool,
+    text_hash: [u8; 32],
+    frame: Option<Value>,
+}
+
+impl TextReceipt {
+    fn reply_to(&self, id: &str, sid: &ParticipantSid, text: &str, store: bool) -> Option<&Value> {
+        if self.id != id || &self.sid != sid || self.store != store {
+            return None;
+        }
+        let hash: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        if self.text_hash == hash { self.frame.as_ref() } else { None }
+    }
+}
+
 fn valid_map_point(v:&Value)->bool {
     v.as_object().is_some_and(|o|o.len()==3) &&
         v["lat"].as_f64().is_some_and(|n|(-85.0..=85.0).contains(&n)) &&
@@ -366,6 +387,7 @@ async fn serve(
         .build()
         .expect("personal brain HTTP client");
     let mut seen = HashSet::new();
+    let mut last_receipt: Option<TextReceipt> = None;
     let mut current: Option<(String, ParticipantSid, OwnedTask<Result<TextAnswer>>)> = None;
     let mut history: Vec<Value> = Vec::new();
     let mut history_mode = None;
@@ -423,6 +445,9 @@ async fn serve(
                             let _=send(&lp,&device,json!({"type":"document_result","id":id,"ok":receipt.is_some(),"document":receipt})).await;
                         }
                         Action::Cancel => {
+                            if last_receipt.as_ref().is_some_and(|r| r.id == id && r.sid == p.sid()) {
+                                last_receipt = None;
+                            }
                             images=Default::default();
                             if current.as_ref().is_some_and(|(running, sid, _)| running == &id && *sid == p.sid()) {
                                 current.take();
@@ -436,12 +461,25 @@ async fn serve(
                         }
                         Action::Text { text, store,attachment,attachment_ref,map_point } => {
                             let text = text.trim();
-                            if text.is_empty() || text.len() > MAX_TEXT || seen.contains(&id) { continue; }
+                            if text.is_empty() || text.len() > MAX_TEXT { continue; }
+                            let ordinary = attachment.is_none() && attachment_ref.is_none() && map_point.is_none();
+                            if seen.contains(&id) {
+                                if ordinary {
+                                    let reply = last_receipt.as_ref().and_then(|r| r.reply_to(&id, &p.sid(), text, store));
+                                    if let Some(frame) = reply {
+                                        let _ = send(&lp, &device, frame.clone()).await;
+                                    }
+                                }
+                                continue;
+                            }
                             if seen.len() == MAX_TURNS || current.is_some() {
                                 let _ = send(&lp, &device, json!({"type":"busy", "id":id})).await;
                                 continue;
                             }
                             seen.insert(id.clone());
+                            last_receipt = ordinary.then(|| TextReceipt {
+                                id: id.clone(), sid: p.sid(), store, text_hash: Sha256::digest(text.as_bytes()).into(), frame: None,
+                            });
                             if history_mode != Some(store) {
                                 history.clear();
                                 history_mode = Some(store);
@@ -479,6 +517,7 @@ async fn serve(
                 }
                 Some(RoomEvent::ParticipantDisconnected(p)) => {
                     if p.identity().as_str() == device {
+                        if last_receipt.as_ref().is_some_and(|r| r.sid == p.sid()) { last_receipt = None; }
                         history.clear();
                         upload=Default::default();
                         images=Default::default();
@@ -509,6 +548,9 @@ async fn serve(
                     }
                     _ => json!({"type":"error", "id":id}),
                 };
+                if let Some(receipt) = last_receipt.as_mut().filter(|r| r.id == id && r.sid == sid) {
+                    receipt.frame = Some(frame.clone());
+                }
                 let _ = send(&lp, &device, frame).await;
             }
         }
