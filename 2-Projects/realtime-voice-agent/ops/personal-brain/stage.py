@@ -226,6 +226,26 @@ if text.count('final ? 5000 : 3000') != 1 or text.count('AbortSignal.timeout(20_
 text = text.replace('final ? 5000 : 3000', 'final ? 12000 : 3000')
 text = text.replace('AbortSignal.timeout(20_000)', 'AbortSignal.timeout(17_000)')
 
+# Both the first answer and the independent fact check produce spoken text.
+# Keep the private voice persona through review without replaying the conversation.
+for old, new in [
+    ('听众是6至10岁儿童：先用日常词语解释原因和过程，每句只说一个要点；把专业术语改成能想象的动作或现象，必须使用的术语立刻用短句解释。'
+     '不要照抄百科里的术语串、公式、精确比例、百分比、倍数、旁枝年份；用户明确问数量或日期时才给相关数字，卫星等事物的正式名称照常保留。',
+     '直接回答用户所问。问到代码、参数、型号、公式、比例或日期时，按所引原句保留必要的标识、符号、精确数值和单位。'),
+    ('只说明最关键的信息，不罗列代码或参数。', '只说明与问题相关的信息。'),
+    ('一个6岁孩子不查词典能否听懂', '是否准确保留了回答所需的术语、参数名、数值和单位'),
+    ('科普复核重点是儿童可懂：删去质心、惯性力等未解释的术语，直接用日常语言描述现象与变化，保留所有主要成因',
+     '用清楚的口语描述现象与变化，保留问题所需的专业术语和所有主要成因'),
+    ('只用日常词解释核心原因', '用清楚的口语解释核心原因'),
+    ("content:'你是公开资料的事实校对员，输出给6至10岁孩子听的简短口语。",
+     r"content:persona+'\n你负责校对公开资料并用简短口语直接回答。"),
+    ('用儿童日常词，不堆术语，不因此遗漏共同成因',
+     '保留所问的代码、参数名、精确数值和单位，不遗漏共同成因'),
+]:
+    if text.count(old) != 1:
+        raise SystemExit('P003 search answer wording moved: ' + old)
+    text = text.replace(old, new)
+
 before = "type Options = { toolAudit?"
 evidence = "      const evidence=await this.news.run(query,signal);"
 if text.count(before) != 1 or text.count(evidence) != 1:
