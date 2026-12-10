@@ -139,14 +139,21 @@ try {
   const failed=(await white(strictRoom)).turns.at(-1);
   assert.equal(failed.route,'model_unavailable');assert.equal(failed.modelReceipt.requested,okModel.requested);
   assert.equal(failed.modelReceipt.reported,null);
+  const duringOutage=requests.length;
+  assert.match(await say(strictRoom,'上海现在几点？',9),/点/);
+  assert.equal((await white(strictRoom)).turns.at(-1).tool.tool,'clock');
+  assert.equal(requests.length,duringOutage);
+  failSelected=false;
+  assert.match(await say(strictRoom,'讲一个关于海边的小故事。',10),/小浪花/);
+  assert.deepEqual((await white(strictRoom)).turns.at(-1).modelReceipt,okModel);
   writeFileSync(providers,'{');
   assert.match(await say(strictRoom,'聊聊清晨的山谷。',3),/锁定的模型暂时不可用/);
   assert.equal((await white(strictRoom)).turns.at(-1).modelReceipt.requested,null);
   await say(strictRoom,'北京现在几点了？',4);
   const localClock=(await white(strictRoom)).turns.at(-1);
   assert.equal(localClock.tool.tool,'clock');assert.equal(localClock.modelReceipt,null);
-  assert.deepEqual(requests,[1,2].map(()=>({host:'api.deepseek.com',model:'deepseek-v4-flash'})));
-  console.log('PASS strict-model: selected chat, provider failure, invalid selection (zero fallback requests), independent clock, observed alias and missing legacy receipt.');
+  assert.deepEqual(requests,[1,2,3].map(()=>({host:'api.deepseek.com',model:'deepseek-v4-flash'})));
+  console.log('PASS strict-model: selected chat, provider failure with independent clock, explicit recovery on the same model, invalid selection (zero fallback requests), independent clock, observed alias and missing legacy receipt.');
   console.log('PASS whitebox: 2 independent rooms; exact voice IDs; tool, source, growth and recall receipts; pagination and duplicate native counters; erased versions; missing legacy anchors; owner authentication.');
 } finally {
   globalThis.fetch=fetchLocal;Server.prototype.listen=listen;chat?.close();

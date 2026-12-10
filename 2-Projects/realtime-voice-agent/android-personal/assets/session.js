@@ -68,12 +68,14 @@
     return navigator.onLine !== false;
   }
 
+  const offlineStatus = '当前离线，语音和联网查询暂不可用。点「日程」可查看本机时间与提醒。';
+  const initiallyOffline = !isDeviceOnline();
   const model = {
-    phase: 'idle', status: '准备就绪', mine: '', reply: '',
+    phase: 'idle', status: initiallyOffline ? offlineStatus : '准备就绪', mine: '', reply: '',
     muted: false, micMuted: false, active: false, paired: !!host?.paired(), level: 0,
     sources: null, bargeMode: prefs.bargeMode, nightMode: false, lockScreenCall: prefs.lockScreenCall,
     canInterrupt: false, textPending: false, textReady: false, visionEnabled: false,
-    pendingImage: null, paused: null, actionFeedback: null, offline: !isDeviceOnline()
+    pendingImage: null, paused: null, actionFeedback: null, offline: initiallyOffline
   };
   if (prefs.largeText) document.getElementById('app')?.classList.add('large-text');
   if (typeof host?.setLockScreenCall === 'function') {
@@ -803,6 +805,7 @@
   }
   async function start(opts = {}) {
     if(session||!model.paired)return;
+    if (!updateOnlineState()) return;
     const textOnly = Boolean(opts && opts.textOnly);
     const room=new LivekitClient.Room({stopMicTrackOnMute:true,audioCaptureDefaults:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
     window.NightLetters?.beginCall();
@@ -898,6 +901,7 @@
       room.on(E.ParticipantConnected,()=>syncPeers(s));
       room.on(E.ParticipantDisconnected,p=>{s.hellos.delete(p.sid);syncPeers(s);});
       room.on(E.Reconnecting,()=>{
+        if (!valid(s)) return;
         s.reconnecting=true;
         if(s.textPending?.privatePoint){
           clearTimeout(s.textPending.timer);markCompletedRequest(s,s.textPending.id);s.textPending=null;
@@ -906,6 +910,7 @@
         refresh(s);
       });
       room.on(E.Reconnected,()=>{
+        if (!valid(s)) return;
         s.reconnecting=false;
         syncPeers(s);
         // Scenario 16: resend in-flight text/write request with the EXACT SAME client_request_id.
@@ -1043,7 +1048,7 @@
   async function sendText(rawText, opts = {}) {
     const s = session;
     const peer = s?.textPeer || s?.peer;
-    if (!s || !peer || s.textPending || s.reconnecting) return false;
+    if (!s || !updateOnlineState() || !peer || s.textPending || s.reconnecting) return false;
     const text = String(rawText || '').trim();
     if(!s.pendingImage && window.NightReminderVoice && window.NightTools) {
       const response=window.NightReminderVoice.handle(text,opts.requestId||uid(),window.NightTools,false);
@@ -1399,12 +1404,16 @@
   }
   function updateOnlineState() {
     const online = isDeviceOnline();
-    if (model.offline !== !online) {
-      show({ offline: !online });
-      if (!online && !session) {
-        show({ status: '当前离线，可点右上角「日程」查看本机时间与提醒' });
+    if (!online) {
+      if (session) {
+        mark('transport_error');
+        finish(session, offlineStatus);
       }
+      show({ offline: true, status: offlineStatus });
+    } else if (model.offline) {
+      show({ offline: false, status: '网络已恢复，可以开始通话或文字会话' });
     }
+    return online;
   }
   window.addEventListener('online', updateOnlineState);
   window.addEventListener('offline', updateOnlineState);

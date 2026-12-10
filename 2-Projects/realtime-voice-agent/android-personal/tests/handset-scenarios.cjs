@@ -40,6 +40,8 @@ async function setupPage(browser, initOpts = {}) {
       handoffClaims: [],
       callStates: [],
       micPermCalls: 0,
+      tickets: 0,
+      online: opts.online !== false,
       micChanges: [],
       lockCallStates: [],
       confirmChimes: 0,
@@ -64,13 +66,14 @@ async function setupPage(browser, initOpts = {}) {
       setCall(active) { window.__test.callStates.push(active); },
       setLockScreenCall(v) { window.__test.lockCallStates.push(Boolean(v)); },
       audioRoute: () => JSON.stringify({ route: 'speaker', headsetConnected: false }),
-      networkStatus: () => JSON.stringify({ online: opts.online !== false, metered: false }),
+      networkStatus: () => JSON.stringify({ online: window.__test.online, metered: false }),
       openSourceUrl(url) { window.__test.openedUrls.push(url); return true; },
       micPermission(id) {
         window.__test.micPermCalls++;
         queueMicrotask(() => window.Voice.onPermission(id, window.__test.micGranted));
       },
       ticket(id) {
+        window.__test.tickets++;
         const reply = opts.callActive ? {error:'call_active',generation:7} : {url:'wss://pa.hahaxiong.cc:8666',token:'fixture-token',room:'pv-testroom'};
         queueMicrotask(() => window.Voice.onTicket(id,reply));
       },
@@ -550,6 +553,21 @@ async function setupPage(browser, initOpts = {}) {
     assert.ok((await t2.page.locator('#reminder-perm-status').textContent()).includes('未开启系统通知权限'), 'Scenario 23: denied notification permission reported immediately');
     await t2.page.locator('#tools-close').click();
 
+    // Open both cloud entry points while truly offline. Neither should acquire
+    // the microphone, request a ticket or begin an RTC room.
+    await t2.page.locator('#btn-call').click();
+    await t2.page.locator('#btn-text-start').click();
+    assert.deepEqual(await t2.page.evaluate(() => [window.__test.micPermCalls,window.__test.tickets,window.Voice.debugState().active]),
+      [0,0,false], 'offline controls must never start capture or ask for an online ticket');
+    assert.match(await t2.page.locator('#status-text').textContent(), /离线.*(新闻|联网查询).*日程/);
+    const changeNetwork = online => t2.page.evaluate(value => {
+      window.__test.online=value;
+      window.dispatchEvent(new Event(value ? 'online' : 'offline'));
+    },online);
+    await changeNetwork(true);
+    assert.equal(await t2.page.locator('#net-badge').isVisible(), false);
+    assert.equal(await t2.page.evaluate(() => window.__test.tickets),0,'restoring the network does not auto-start a call');
+
     // Zero-mic text entry (Scenario 15)
     await t2.page.locator('#btn-text-start').click();
     await t2.page.waitForFunction(() => document.getElementById('app').dataset.active === 'true' && !document.getElementById('btn-text-send').disabled);
@@ -565,7 +583,20 @@ async function setupPage(browser, initOpts = {}) {
     const noVisionSend = await t2.page.evaluate(() => window.__test.sent.filter(x => x.frame.type === 'text').at(-1));
     assert.equal(noVisionSend.frame.attachment, undefined, 'Scenario 26: zero attachments sent when vision disabled');
     assert.equal(noVisionSend.frame.text, '只用文字问天气', 'Scenario 26: text question still sent');
+    await changeNetwork(false);
+    assert.equal(await t2.page.evaluate(() => window.Voice.debugState().active),false,'full network loss ends the old room');
+    await t2.page.evaluate(() => window.emitAgentTranscript([['SG_a99_0','过期回答',true]]));
+    assert.doesNotMatch(await t2.page.locator('#app').innerText(),/过期回答/);
+    await changeNetwork(true);
+    assert.equal(await t2.page.evaluate(() => window.__test.tickets),1);
+    await t2.page.locator('#btn-text-start').click();
+    await t2.page.waitForFunction(() => !document.getElementById('btn-text-send').disabled);
+    await t2.page.locator('#text-input').fill('重新查新闻');
+    await t2.page.locator('#btn-text-send').click();
+    assert.deepEqual(await t2.page.evaluate(() => window.__test.sent.filter(x => x.frame.type==='text').map(x=>x.frame.text)),
+      ['只用文字问天气','重新查新闻'], 'restoration sends only the new query and never replays old actions');
     assert.deepEqual(t2.errors, [], 'no page errors in text-only / offline test');
+    console.log('PASS offline WebView: local clock, zero microphone and ticket requests, late old transcript ignored after disconnect, explicit new session sends only the new text');
     await t2.page.close();
 
     const pdfTest=await setupPage(browser);
@@ -609,12 +640,13 @@ async function setupPage(browser, initOpts = {}) {
     assert.deepEqual(pdfTest.errors,[]);
     await pdf.close();
     const takeover=await setupPage(browser,{callActive:true}),mobile=takeover.page;
-    await mobile.evaluate(()=>{void window.Voice.startText();});
+    await mobile.locator('#btn-text-start').click();
     await mobile.getByRole('dialog').waitFor();
     assert.equal(await mobile.evaluate(()=>window.__test.callStates.includes(true)),false);
     await mobile.getByRole('button',{name:'留在原设备'}).click();
+    await mobile.waitForFunction(()=>!window.Voice.debugState().active);
     assert.equal(await mobile.evaluate(()=>window.__test.handoffClaims.length),0);
-    await mobile.evaluate(()=>{void window.Voice.startText();});
+    await mobile.locator('#btn-text-start').click();
     await mobile.getByRole('button',{name:'接到此设备',exact:true}).click();
     await mobile.waitForFunction(()=>window.__test.callStates.includes(true));
     const claims=await mobile.evaluate(()=>window.__test.handoffClaims);
@@ -623,7 +655,7 @@ async function setupPage(browser, initOpts = {}) {
     assert.equal(await mobile.evaluate(()=>window.__test.micPermCalls),0);
     assert.deepEqual(takeover.errors,[]);await mobile.close();
     console.log('PASS Android WebView assets: cancelled move sends zero claims, explicit move polls one claim, text standby never opens microphone');
-    console.log('PASS browser fixture interaction checks for 06/13/14/15/16/23/24/26/27/34; native playback and notifications require S24');
+    console.log('PASS browser fixture interaction checks for 06/13/14/15/16/23/24/26/27/33/34; native playback and notifications require S24');
   } finally {
     await browser.close();
   }

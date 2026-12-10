@@ -23,7 +23,7 @@ if(!live){
   Date.now=()=>clock()+timeOffset;
   globalThis.fetch=async (input,opts)=>{
     const u=String(input);external++;
-    if(mode==='timeout') await new Promise((_,reject)=>{
+    if(mode==='timeout' && ['www.stcn.com','finance.eastmoney.com'].includes(new URL(u).hostname)) await new Promise((_,reject)=>{
       opts.signal.throwIfAborted();opts.signal.addEventListener('abort',()=>reject(opts.signal.reason),{once:true});
     });
     if(mode==='empty')return new Response('missing',{status:404});
@@ -93,7 +93,18 @@ try {
       assert.match(failed.text,fail==='timeout'?/超时/:fail==='old'?/早于/:/没有查到/);
       assert.match((await ask('哪天发生的')).text,/没有可核对/);
     }
-    console.log('PASS stale/empty/timeout clear prior citations');
+    const quoteDuringNewsOutage=await ask('查一下上证指数行情');
+    assert.equal(quoteDuringNewsOutage.sources.length,3);
+    assert.equal(quoteDuringNewsOutage.sources[0].sampled_at,quote.sources[0].sampled_at);
+    assert.match(quoteDuringNewsOutage.text,/12月4日15点/);
+    const beforeRecovery=external;
+    event='2026年12月03日';mode='ok';
+    const recovered=await ask('查一下最近国内股市新闻');
+    assert.ok(external>beforeRecovery);
+    assert.equal(recovered.sources[0].event_date,'2026-12-03');
+    assert.equal(recovered.sources[0].url,story);
+    assert.match((await ask('哪天发生的')).text,/12月3日/);
+    console.log('PASS stale/empty/timeout clear prior citations; independent quote during news outage; fresh Dec 3 event after recovery');
   }
 }finally{
   Date.now=clock;globalThis.fetch=realFetch;Server.prototype.listen=listen;
