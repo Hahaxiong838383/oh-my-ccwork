@@ -1598,13 +1598,13 @@
     const cardSteps = get('ota-card-steps');
     const ACK_KEY = 'xiaoke.night.ota.ack.v1';
     const phases = {
-      idle: '等待检查更新', checking: '正在检查更新', current: '已是最新版本', available: '发现新版本',
+      idle: '等待检查更新', checking: '正在检查更新', check_unavailable: '暂时无法检查更新', current: '已是最新版本', available: '发现新版本',
       downloading: '正在下载', verifying: '正在校验安装包', ready: '新版已就绪', wait_permission: '等待安装授权',
       preparing_install: '正在准备安装', pending_confirmation: '等待系统确认', installing: '系统正在安装',
       success: '升级成功', cancelled: '已取消安装', error: '更新未完成'
     };
     const DISMISSABLE = new Set(['available', 'ready', 'success', 'cancelled', 'error']);
-    const QUIET = new Set(['idle', 'current', 'checking']);
+    const QUIET = new Set(['idle', 'current', 'checking', 'check_unavailable']);
     const IN_FLIGHT_BUSY = new Set(['checking', 'verifying', 'preparing_install', 'pending_confirmation', 'installing']);
     const RETURN_GUIDE = '确认安装后，小可会短暂退出。完成后点桌面「小可 · 暗夜剧场」或通知栏「小可更新完成」回来。';
     let snapshot, timer, opener, pending = null, dismissed = '';

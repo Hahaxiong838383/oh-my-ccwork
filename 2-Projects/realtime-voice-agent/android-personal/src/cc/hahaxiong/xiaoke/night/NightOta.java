@@ -15,6 +15,7 @@ import android.os.SystemClock;
 import java.io.File;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import javax.net.ssl.SSLException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONException;
@@ -367,13 +368,49 @@ public final class NightOta {
     boolean onJob(JobService job, JobParameters params) { return fetch(false, false, job, params); }
     synchronized void stopJob() { if (jobFetch) cancel.stop(); }
 
+    private synchronized void manifestUnavailable(boolean manual, boolean preserve, String priorState, String priorMessage, String notice) {
+        if (!preserve) {
+            show("check_unavailable", notice);
+        } else if (manual) {
+            show(priorState, priorMessage);
+            NightHostActivity activity = resumed.get();
+            if (activity != null) main.post(() -> android.widget.Toast.makeText(activity, notice, android.widget.Toast.LENGTH_LONG).show());
+        }
+    }
+
     private void run(boolean manual) {
         String previousState, previousMessage;
-        synchronized (this) { previousState = state; previousMessage = message; }
+        boolean preserve;
+        synchronized (this) {
+            previousState = state;
+            previousMessage = message;
+            preserve = cached || target > installed || state.equals("success")
+                    || state.equals("cancelled") || state.equals("error");
+        }
         try {
-            if (!OtaConfig.online(app)) throw new IOException("offline");
-            show("checking", "正在检查新版本");
-            OtaManifest manifest = OtaNet.manifest(cancel);
+            if (!OtaConfig.online(app)) {
+                manifestUnavailable(manual, preserve, previousState, previousMessage, "尚未连接网络，联网后可重新检查。");
+                return;
+            }
+            if (manual || !preserve) show("checking", "正在检查新版本");
+            OtaManifest manifest;
+            try {
+                manifest = OtaNet.manifest(cancel);
+            } catch (OtaNet.ManifestHttp response) {
+                manifestUnavailable(manual, preserve, previousState, previousMessage,
+                        "更新清单服务返回 HTTP " + response.code + "，可稍后重新检查。");
+                return;
+            } catch (SSLException invalidPeer) {
+                show("error", "更新服务的安全连接未通过验证，已停止检查。");
+                return;
+            } catch (OtaNet.Refused invalidManifest) {
+                throw invalidManifest;
+            } catch (IOException unavailable) {
+                String notice = cancel.stopped() || "stopped".equals(unavailable.getMessage())
+                        ? "本次更新检查已停止，可重新检查。" : "暂时无法连接更新服务，联网后可重新检查。";
+                manifestUnavailable(manual, preserve, previousState, previousMessage, notice);
+                return;
+            }
             prefs.edit().putLong("checked", System.currentTimeMillis()).apply();
             synchronized (this) {
                 if (manifest.versionCode <= installed) {
@@ -420,7 +457,7 @@ public final class NightOta {
             synchronized (this) { cached = true; downloaded = total; show("ready", "新版本已下载并通过校验，可安装 " + targetName); }
         } catch (Exception ex) {
             String why = ex.getMessage();
-            show("error", "offline".equals(why) ? "未连接网络，恢复网络后可重试" : OtaFiles.userNote(why));
+            show("error", OtaFiles.userNote(why));
         }
     }
 }

@@ -47,6 +47,15 @@ const screen = {width: 412, height: 860};
       assert.ok(!(await homeLabel.innerText()).includes('%'), s+' must not show fake percent');
     }
 
+    await state('check_unavailable',{message:'暂时无法连接更新服务，联网后可重新检查。',canRetry:true});
+    await equalText('ota-home-text','暂时无法检查更新');
+    assert.ok(await card.isHidden(),'a manifest connection failure does not open an install failure card');
+    await home.tap();
+    await equalText('ota-status','暂时无法连接更新服务，联网后可重新检查。');
+    assert.ok(await el('ota-check').isEnabled());
+    assert.ok(await el('ota-install').isHidden());
+    await el('service-close').click();
+
     // 2. Non-downloading actionable/in-flight states surface prominent card and NEVER invent percentages.
     for (const [s,text] of Object.entries({available:'发现新版本',verifying:'正在校验安装包',ready:'新版已就绪',wait_permission:'等待安装授权',preparing_install:'正在准备安装',pending_confirmation:'等待系统确认',installing:'系统正在安装',success:'升级成功',cancelled:'已取消安装',error:'更新未完成'})) {
       await state(s,{percent:87,canInstall:['ready','wait_permission','cancelled'].includes(s),canRetry:s==='error',busy:['verifying','preparing_install','pending_confirmation','installing'].includes(s)});

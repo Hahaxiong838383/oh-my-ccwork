@@ -17,11 +17,20 @@ import javax.net.ssl.HttpsURLConnection;
  */
 final class OtaNet {
     /** 明确拒绝（策略/协议不符），重试没有意义。 */
-    static final class Refused extends IOException {
+    static class Refused extends IOException {
         private static final long serialVersionUID = 1L;
 
         Refused(String reason) {
             super(reason);
+        }
+    }
+
+    static final class ManifestHttp extends Refused {
+        private static final long serialVersionUID = 1L;
+        final int code;
+        ManifestHttp(int code) {
+            super("manifest response " + code);
+            this.code = code;
         }
     }
 
@@ -64,7 +73,7 @@ final class OtaNet {
             Response response = null;
             try {
                 response = open(OtaContract.MANIFEST_URL, 0L, null, true, cancel);
-                if (response.code != 200) throw new Refused("manifest response " + response.code);
+                if (response.code != 200) throw new ManifestHttp(response.code);
                 return OtaManifest.parse(read(response.stream));
             } catch (IllegalArgumentException ex) {
                 throw new Refused("manifest");
