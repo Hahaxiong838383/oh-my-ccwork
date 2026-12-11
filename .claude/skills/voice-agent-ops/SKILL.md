@@ -49,6 +49,7 @@ S24 暗夜剧场说话时表情单一、补报城市后查询失败、或已听�
 - [后台搜索与指定 SN 灰度：实施和验收约束](references/background-search-canary.md)
 - [限时语音灰度：延窗、产物与验收交接](references/bounded-canary-handoff.md)
 - [小可报时、开放时间与上线验收](references/clock-routing-and-release.md)
+- [P003 实时语音提速、投机隔离与双路赛马真值](references/p003-latency-speculative-race-20261211.md)
 - [后台搜索与语音延迟验收](references/search-latency-acceptance.md)
 - [P003 衔接概率、知识召回与多版本发布](references/style-filler-and-local-knowledge.md)
 - [TTS 建连长等待与流中停顿](references/tts-transport-recovery.md)

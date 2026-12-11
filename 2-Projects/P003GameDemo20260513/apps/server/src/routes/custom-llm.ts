@@ -1,3 +1,4 @@
+import '../net-tuning.js';
 import {resolveClock,answerClock,stripClockTurns} from '../tools/clock-query.js';
 import {arkConversationPolicy,unfinishedUtterance,createArkControlFilter} from '../ark/language.js';
 import {answerArk,arkDirectReplyAllowed} from '../ark/answer.js';
@@ -69,6 +70,10 @@ function extractText(content: unknown): string {
 
 customLlmRoute.post('/chat/completions', async (c) => {
   const requestStarted = performance.now();
+  // P1-4b (2026-12-11): rust-worker 投机预热请求带 X-Xiaoke-Speculative: 1。
+  // 投机流在未命中被取消时绝不落 conversation.db、绝不触发记忆/onboarding 抽取、绝不消费一次性吐槽开关，
+  // 且客户端断开时立即 abort 上游双路 LLM；真正命中播完后由 worker 回调 /internal/speculative-persist 补落库。
+  const isSpeculative = c.req.header('x-xiaoke-speculative') === '1';
   // 可选鉴权：配了 CUSTOM_LLM_API_KEY 就校验 Bearer（须与火山 CustomLLM.APIKey 一致）；未配则放行（本地验证方便）。
   const requiredKey = process.env.CUSTOM_LLM_API_KEY?.trim();
   if (requiredKey) {
@@ -118,23 +123,25 @@ customLlmRoute.post('/chat/completions', async (c) => {
   // 它自带变量/世界观/场景，故不叠加记忆/onboarding/召回，也不触发 onboarding 抽取（不污染真实 profile）。
   const overridePrompt = getPromptOverride(c.req.query('session'));
   // 吐槽模式（docs/37）：前端点「我要吐槽」arm 过 → 本轮一次性消费走吐槽（落反馈库 + 吐槽人格回应）。
-  // 吐槽优先：不走 onboarding 引导、不召回世界观，专注接住孩子的吐槽。
-  const isFeedback = authContext ? consumeFeedbackArmed(authContext.accountId) : false;
+  // 吐槽优先：不走 onboarding 引导、不召回世界观，专注接住孩子的吐槽；投机预热轮不提前消费一次性开关。
+  const isFeedback = (!isSpeculative && authContext) ? consumeFeedbackArmed(authContext.accountId) : false;
   const clock = process.env.P003_CLOCK_ENABLED !== '0' && !overridePrompt && !isFeedback && workerAuth?.role === 'device' && authContext?.role === 'device'
     ? resolveClock(userText,rawHistory.filter(t=>t.role==='user').map(t=>t.content)) : null;
   if(clock){
     // Capture time when producing the reply, never reuse historical answer digits.
     const now=Date.now(),answer=answerClock(clock,now),id=`chatcmpl-clock-${now}-${Math.random().toString(36).slice(2,8)}`;
-    console.info('[clock-direct]',JSON.stringify({response_id:id,room:c.req.query('room'),kind:clock.kind,iana:clock.kind==='clock'?clock.iana:undefined,at_ms:now}));
+    console.info('[clock-direct]',JSON.stringify({response_id:id,room:c.req.query('room'),kind:clock.kind,iana:clock.kind==='clock'?clock.iana:undefined,at_ms:now,speculative:isSpeculative}));
     return streamSSE(c,async stream=>{
       if(stream.aborted||c.req.raw.signal.aborted)return;
       const chunk=(delta:Record<string,unknown>,finish:string|null)=>JSON.stringify({id,object:'chat.completion.chunk',created:Math.floor(now/1000),model:body.model??'xiaoke-ark',choices:[{index:0,delta,finish_reason:finish}]});
       await stream.writeSSE({data:chunk({role:'assistant',content:answer},null)});
       await stream.writeSSE({data:chunk({},'stop')});
       if(stream.aborted||c.req.raw.signal.aborted)return;
-      try{
-        for(const [role,text] of [['user',userText],['assistant',answer]] as const)conversationStore.add({account_id:authContext!.accountId,session_id:'rtc',role,text,memory_excluded:true});
-      }catch{/* Audit failure does not interrupt speech. Clock facts never become profile memory. */}
+      if(!isSpeculative){
+        try{
+          for(const [role,text] of [['user',userText],['assistant',answer]] as const)conversationStore.add({account_id:authContext!.accountId,session_id:'rtc',role,text,memory_excluded:true});
+        }catch{/* Audit failure does not interrupt speech. Clock facts never become profile memory. */}
+      }
       await stream.writeSSE({data:'[DONE]'});
     });
   }
@@ -158,12 +165,15 @@ customLlmRoute.post('/chat/completions', async (c) => {
   const onboardingGuide = inOnboarding ? buildOnboardingGuide(profile) : null;
   // 世界观知识按需召回（xiaoke-kb，对齐 pipeline）：孩子本轮聊到经济/身世/藏品/生态缸/夜航等才召回；吐槽/override 时不召回。
   const knowledgeRecall = (overridePrompt || isFeedback) ? null : buildKnowledgeRecall(dynamicArk ? '当前方舟进度 '+userText : userText, rawHistory);
-  // L_companion（对齐 pipeline 的互斥链 K12>AI 启蒙>companion）：RTC 回调无 interim 预热条件 → allowSync
-  // 同步算 query 向量（超时上限 400ms，超时/失败降级不注入）。override/吐槽轮不注入。真机验收 2026-07-13 补挂。
-  const companionGuardrail = (directArkQuestion || overridePrompt || isFeedback || curriculumGuardrail || aiLiteracyGuide)
-    ? null
-    : await companionKG.buildGuardrail(userText, true);
-  console.log(`[custom-llm] ${authContext ? '记忆注入 account=' + authContext.accountId : '匿名（无 token）'}${overridePrompt ? ' [override]' : ''}${isFeedback ? ' [feedback]' : ''}${inOnboarding ? ' [onboarding]' : ''}${knowledgeRecall ? ' [kb]' : ''}`);
+  // P1-1 (2026-12-11): companionKG 向量检索与 arkContext 互不依赖，改为 Promise.all 并发等待，消除串行叠加。
+  const companionPromise = (directArkQuestion || overridePrompt || isFeedback || curriculumGuardrail || aiLiteracyGuide)
+    ? Promise.resolve<string | null>(null)
+    : companionKG.buildGuardrail(userText, true);
+  const arkPromise = staticArkAnswer
+    ? Promise.resolve<{ prompt: string; facts_v1: undefined }>({ prompt: '', facts_v1: undefined })
+    : arkContext({ auth: workerAuth, room: c.req.query('room') ?? '', text: userText, history: rawHistory, override: Boolean(overridePrompt), feedback: isFeedback });
+  const [companionGuardrail, ark] = await Promise.all([companionPromise, arkPromise]);
+  console.log(`[custom-llm] ${authContext ? '记忆注入 account=' + authContext.accountId : '匿名（无 token）'}${isSpeculative ? ' [spec]' : ''}${overridePrompt ? ' [override]' : ''}${isFeedback ? ' [feedback]' : ''}${inOnboarding ? ' [onboarding]' : ''}${knowledgeRecall ? ' [kb]' : ''}`);
   // override（工作台调的 prompt）优先：直接用它（自带完整内容）；否则走固定大脑组装。
   let systemPrompt = overridePrompt
     ? overridePrompt
@@ -171,7 +181,6 @@ customLlmRoute.post('/chat/completions', async (c) => {
   // per-device 附加规则（Worker Brain 编辑 tab）：拼在护栏之后（吐槽后缀仍保持绝对最末）。
   const addendumText = overridePrompt ? '' : deviceAddendum(deviceCfg);
   if (addendumText) systemPrompt += `\n\n${addendumText}`;
-  const ark = staticArkAnswer ? {prompt:'',facts_v1:undefined} : await arkContext({auth:workerAuth,room:c.req.query('room')??'',text:userText,history:rawHistory,override:Boolean(overridePrompt),feedback:isFeedback});
   if(ark.prompt) systemPrompt += '\n\n'+ark.prompt;
   const arkPolicy=(!overridePrompt&&!isFeedback)?arkConversationPolicy(userText,rawHistory):'';
   if(arkPolicy)systemPrompt+='\n\n'+arkPolicy;
@@ -211,7 +220,7 @@ customLlmRoute.post('/chat/completions', async (c) => {
       console.log(`[custom-llm][feedback] 落库失败(不阻断): ${(e as Error)?.message ?? e}`);
     }
   }
-  if (inOnboarding && authContext) {
+  if (inOnboarding && authContext && !isSpeculative) {
     const convo = [...history, { role: 'user' as const, content: userText }];
     void extractOnboarding(convo, profile)
       .then((patch) => {
@@ -256,7 +265,13 @@ customLlmRoute.post('/chat/completions', async (c) => {
     // Phase 1(docs/43 §8 F1):RTC 链路补齐对话落库 + 画像/情景记忆抽取——此前只有 WS 链路有,
     // 手机端 /m 的对话既无审计历史也无记忆抽取。累积 assistant 全文,onDone 后 fire-and-forget。
     let assistantText = '';
+    const abortUpstream = (): void => {
+      if ('abort' in llm && typeof (llm as { abort?: () => void }).abort === 'function') {
+        (llm as { abort: () => void }).abort();
+      }
+    };
     const persistTurn = (): void => {
+      if (isSpeculative || stream.aborted || c.req.raw.signal.aborted) return;
       if (!authContext || overridePrompt || isFeedback) return; // override/吐槽不落库不抽取(不污染真实 profile)
       const finalAssistant = assistantText.trim();
       // R2 证据链（2026-09-03）：本轮两条消息的 conversation.id 随快照传给抽取器（窗口内旧消息由抽取器按原话反查）
@@ -326,6 +341,12 @@ customLlmRoute.post('/chat/completions', async (c) => {
       }));
     };
 
+    if (c.req.raw.signal.aborted || stream.aborted) {
+      abortUpstream();
+      return;
+    }
+    stream.onAbort(abortUpstream);
+    c.req.raw.signal.addEventListener('abort', abortUpstream, { once: true });
     // OpenAI 规范：首 chunk 带 delta.role=assistant。
     enqueue(chunk({ role: 'assistant', content: '' }, null));
     try {
@@ -334,6 +355,7 @@ customLlmRoute.post('/chat/completions', async (c) => {
         userText,
         history,
         onDelta: (delta) => {
+          if (stream.aborted || c.req.raw.signal.aborted) return;
           if (delta && firstUpstreamAt === null) firstUpstreamAt = performance.now();
           const clean = searchClaimFilter.feed(parenFilter.feed(exitStripper.feed(arkControlFilter.feed(delta)).text)); // EXIT → 括号 两级串联
           if (!clean) return; // 整个 delta 都在过滤器扣留中
@@ -342,6 +364,7 @@ customLlmRoute.post('/chat/completions', async (c) => {
           enqueue(chunk({ content: clean }, null));
         },
         onDone: () => {
+          if (stream.aborted || c.req.raw.signal.aborted) return;
           // 两级过滤器收尾:EXIT 残余 → 括号 feed,再括号 flush(未闭合原样放行,绝不吞正文)
           const tail = searchClaimFilter.feed(parenFilter.feed(exitStripper.feed(arkControlFilter.flush()).text+exitStripper.flush().text) + parenFilter.flush()) + searchClaimFilter.flush();
           if (tail) {
@@ -352,14 +375,126 @@ customLlmRoute.post('/chat/completions', async (c) => {
           enqueue(chunk({}, 'stop'));
           persistTurn();
         },
-        onError: (err) => enqueue(chunk({ content: `（小可有点累了：${err.message}）` }, 'stop')),
+        onError: (err) => {
+          if (stream.aborted || c.req.raw.signal.aborted) return;
+          enqueue(chunk({ content: `（小可有点累了：${err.message}）` }, 'stop'));
+        },
       });
     } catch (err) {
-      enqueue(chunk({ content: `（小可暂时连不上大脑：${(err as Error)?.message ?? err}）` }, 'stop'));
+      if (!stream.aborted && !c.req.raw.signal.aborted) {
+        enqueue(chunk({ content: `（小可暂时连不上大脑：${(err as Error)?.message ?? err}）` }, 'stop'));
+      }
+    } finally {
+      c.req.raw.signal.removeEventListener('abort', abortUpstream);
     }
+    if (stream.aborted || c.req.raw.signal.aborted) return;
     enqueue('[DONE]'); // 火山要求的终止符
     await chain;
   });
+});
+
+// P1-4b (2026-12-11, 收口 release_todo #2):
+// 投机请求在 /chat/completions 阶段带 X-Xiaoke-Speculative: 1 不落库不抽记忆；
+// 当且仅当 worker 侧判定投机命中并实际采纳回复后，异步回调本端点补落 conversation.db 与触发记忆/onboarding 抽取。
+customLlmRoute.post('/internal/speculative-persist', async (c) => {
+  const requiredKey = process.env.CUSTOM_LLM_API_KEY?.trim();
+  if (requiredKey) {
+    const auth = c.req.header('authorization') ?? '';
+    const m = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    if (!m || m[1]?.trim() !== requiredKey) {
+      return c.json({ error: { message: 'unauthorized', type: 'invalid_request_error' } }, 401);
+    }
+  }
+  const workerAuth = await verifyAuthToken(c.req.query('token'));
+  const authContext = resolveDeviceIdentity(workerAuth, c.req.query('room'));
+  if (!authContext) return c.json({ error: 'unauthorized' }, 401);
+
+  const overridePrompt = getPromptOverride(c.req.query('session'));
+  if (overridePrompt) return c.json({ ok: true, persisted: false, reason: 'override' });
+
+  let body: { user_text?: unknown; assistant_text?: unknown; history?: OpenAiMessage[] };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'invalid json body' }, 400);
+  }
+  const userText = typeof body.user_text === 'string' ? body.user_text.trim() : '';
+  const finalAssistant = typeof body.assistant_text === 'string' ? body.assistant_text.trim() : '';
+  if (!userText || !finalAssistant) {
+    return c.json({ error: 'user_text and assistant_text required' }, 400);
+  }
+
+  const rawHistory: ChatHistoryTurn[] = (Array.isArray(body.history) ? body.history : [])
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+    .map((m) => ({ role: m.role as 'user' | 'assistant', content: extractText(m.content) }));
+  const history = unfinishedUtterance(userText) ? [] : stripArkDynamicTurns(stripClockTurns(rawHistory));
+
+  const clockHit =
+    process.env.P003_CLOCK_ENABLED !== '0' &&
+    workerAuth?.role === 'device' &&
+    authContext.role === 'device' &&
+    Boolean(resolveClock(userText, rawHistory.filter((t) => t.role === 'user').map((t) => t.content)));
+  const dynamicArk = isArkStateQuestion(userText) || isArkFollowup(userText, rawHistory);
+  const staticArkAnswer =
+    workerAuth?.role === 'device' && authContext.role === 'device' ? answerArkResourceUse(userText, rawHistory) : null;
+  const directArkQuestion =
+    Boolean(staticArkAnswer) ||
+    (arkDirectReplyAllowed(workerAuth, c.req.query('room') ?? '', false, false) &&
+      answerArk(userText, undefined, rawHistory) !== null);
+  const memoryExcluded = clockHit || dynamicArk || directArkQuestion;
+
+  let userMsgId: string | undefined;
+  let assistantMsgId: string | undefined;
+  try {
+    userMsgId = conversationStore.add({
+      account_id: authContext.accountId,
+      session_id: 'rtc',
+      role: 'user',
+      text: userText,
+      memory_excluded: memoryExcluded,
+    }).id;
+    assistantMsgId = conversationStore.add({
+      account_id: authContext.accountId,
+      session_id: 'rtc',
+      role: 'assistant',
+      text: finalAssistant,
+      memory_excluded: memoryExcluded,
+    }).id;
+  } catch {
+    /* 审计落库失败不阻断 */
+  }
+
+  if (!memoryExcluded) {
+    const profile = profileStore.getProfile(authContext.accountId);
+    if (needsOnboarding(profile)) {
+      const convo = [...history, { role: 'user' as const, content: userText }];
+      void extractOnboarding(convo, profile)
+        .then((patch) => {
+          if (patch) {
+            console.log(`[custom-llm][onboarding] account=${authContext.accountId} patch=${JSON.stringify(patch)}`);
+            profileStore.upsertBasics(authContext.accountId, patch);
+          }
+        })
+        .catch(() => {});
+    }
+    if (process.env.MEMORY_EXTRACT_ENABLED !== '0') {
+      const full = [
+        ...history,
+        { role: 'user' as const, content: userText, id: userMsgId },
+        { role: 'assistant' as const, content: finalAssistant, id: assistantMsgId },
+      ];
+      const userTurns = full.filter((t) => t.role === 'user').length;
+      const decision = extractScheduler.onTurn(authContext.accountId, authContext.role, userText, userTurns);
+      if (decision.run) {
+        void extractAndPersist(authContext.accountId, full.slice(-decision.windowMessages), 'rtc', {
+          reason: decision.reason,
+        });
+      }
+    }
+  }
+
+  console.log(`[custom-llm][speculative-persist] account=${authContext.accountId} memory_excluded=${memoryExcluded}`);
+  return c.json({ ok: true, persisted: true, memory_excluded: memoryExcluded });
 });
 
 // worker 回声对撞库拉取（2026-09-01 招呼语回声第三次实证「刚打了个盹儿」幽灵轮后）：
