@@ -1,0 +1,203 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-11T11:06:32+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "3f9661d9ead59350a8bff398a70e6d97e5d4e46a",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch3-20261211",
+      "sha256": "3bc2a340779d3823fee625738590ff2ec92d2baaf2ad254145f159db1176c167",
+      "previous_sha256": "2e63bd485c73957195a32f8f9fed29b566c13d6ced1aa38e705e7d352874dfc0",
+      "image_id": "sha256:9f534f3d9c03b8d3bc80750665f95d180f43f1ee881aa12fac927de1e7c8d64a",
+      "previous_image_id": "sha256:a29c3e3bfa49befca69fd1fbd00765094b2ff58cf4b7d4cf9aa78a1e3a57125a",
+      "health": "healthy",
+      "build": "batch3-3bc2a340779d"
+    },
+    "personal-worker": {
+      "source_commit": "3f9661d9ead59350a8bff398a70e6d97e5d4e46a",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch3-20261211",
+      "sha256": "880b0f402ebe73d8c2e92c1cf23b6d0a297ac080d8e0f54d657e1d02be2e3df7",
+      "previous_sha256": "979976d1ae1f6d073a8830252e08c1dd45a11620564f16cabccbb54af5aa1214",
+      "image_id": "sha256:339257cf3d70b65d56d9d807cf8f301bca526c180b6e1f675d4c81afa77179d9",
+      "previous_image_id": "sha256:0bd58f1f4a9540d6fe7caa7e2e7a7e713464d58b9d00a7802651473c5b157448",
+      "registered": true
+    }
+  },
+  "runtimeConfig": {
+    "volcAsrSegmentMs": 40,
+    "minEndpointingDelaySec": 0.3,
+    "maxEndpointingDelaySec": 0.58,
+    "ttsFirstClauseMinChars": 3,
+    "ttsLookaheadSentences": 1,
+    "brainExtractIdleMs": 2200,
+    "personalHandoffEnabled": true,
+    "personalSpeculativeReadOnlyS1v3": true,
+    "twoPassDefiniteFastCommit": true,
+    "preflight40msUnchangedInterimDecoupled": true,
+    "preflightVadComfortNoiseGuard": true,
+    "colloquialWeatherPrepositions": [
+      "去",
+      "到",
+      "那去",
+      "那到",
+      "那在"
+    ],
+    "colloquialStopWordsAdded": [
+      "等一下",
+      "先等一下",
+      "稍等",
+      "稍等一下",
+      "等会",
+      "等会儿",
+      "等会等会",
+      "等会儿等会儿",
+      "先等会",
+      "先等会儿"
+    ]
+  },
+  "verification": {
+    "unitTests": {
+      "personalBrainTypecheckAndSuites": {
+        "passed": true,
+        "suites": [
+          "strict-tsc-and-esbuild-boundary",
+          "weather-fallback",
+          "private-dialogue"
+        ]
+      },
+      "rustWorker": {
+        "passed": true,
+        "suites": [
+          "preflight::tests (6/6)",
+          "personal::tests (8/8)",
+          "personal_log::tests (1/1)",
+          "textproc::colloquial_modal_prefixes (1/1)",
+          "personal_pause::tests"
+        ]
+      }
+    },
+    "liveFeiniu2Probes": {
+      "healthBuild": "batch3-3bc2a340779d",
+      "rowsBefore": 794,
+      "rowsAfter": 794,
+      "weatherFollowup": {
+        "今天天气怎么样": {
+          "ms": 70.7,
+          "reply": "你想查哪个城市的天气？"
+        },
+        "去北京呢_speculative204": {
+          "ms": 4.5,
+          "status": 204
+        },
+        "去北京呢_committed": {
+          "ms": 305.8,
+          "reply": "百度天气预报，北京今天12月11日，白天多云，夜间阴，-9到-1摄氏度。预报会变化。"
+        },
+        "啊不用不用": {
+          "ms": 5.1,
+          "reply": "好，那先不查天气啦。"
+        }
+      },
+      "enrolledRoomSpeculativeS1v3": {
+        "spec200FirstChunkMs": 336.3,
+        "spec200FirstChunk": "好呀，来",
+        "spec200TotalMs": 682.9,
+        "spec204SkipMs": 35.9
+      }
+    }
+  },
+  "rollback": {
+    "feiniu2RollbackScript": "/vol1/1000/docker/personal-voice-runtime/backups/batch3-20261211/rollback.sh",
+    "previousBrainImage": "personal-brain:batch2-2e63bd485c73",
+    "previousWorkerImage": "personal-voice-worker:batch2-979976d1ae1f"
+  },
+  "comparison": {
+    "scope": "personal-voice",
+    "before": "2026-12-11T08:58:30+00:00",
+    "after": "2026-12-11T11:06:32+00:00",
+    "count": 13,
+    "changedComponents": [
+      "personal-brain",
+      "personal-worker"
+    ],
+    "rows": [
+      {
+        "component": "personal-edge-livekit",
+        "before": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52",
+        "after": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52",
+        "changed": false
+      },
+      {
+        "component": "personal-edge-ticket",
+        "before": "852656cc66f55538eafaa19216a3a7f181082c1aa0da4832bd6b3fc90d880378",
+        "after": "852656cc66f55538eafaa19216a3a7f181082c1aa0da4832bd6b3fc90d880378",
+        "changed": false
+      },
+      {
+        "component": "personal-edge-gateway",
+        "before": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+        "after": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+        "changed": false
+      },
+      {
+        "component": "personal-edge-sfu-config",
+        "before": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9",
+        "after": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9",
+        "changed": false
+      },
+      {
+        "component": "personal-browser",
+        "before": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+        "after": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+        "changed": false
+      },
+      {
+        "component": "s24-night-server",
+        "before": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+        "after": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+        "changed": false
+      },
+      {
+        "component": "personal-admin",
+        "before": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+        "after": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+        "changed": false
+      },
+      {
+        "component": "personal-brain",
+        "before": "2e63bd485c73957195a32f8f9fed29b566c13d6ced1aa38e705e7d352874dfc0",
+        "after": "3bc2a340779d3823fee625738590ff2ec92d2baaf2ad254145f159db1176c167",
+        "changed": true
+      },
+      {
+        "component": "personal-worker",
+        "before": "979976d1ae1f6d073a8830252e08c1dd45a11620564f16cabccbb54af5aa1214",
+        "after": "880b0f402ebe73d8c2e92c1cf23b6d0a297ac080d8e0f54d657e1d02be2e3df7",
+        "changed": true
+      },
+      {
+        "component": "personal-worker-eot",
+        "before": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+        "after": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+        "changed": false
+      },
+      {
+        "component": "personal-local-speech",
+        "before": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f",
+        "after": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f",
+        "changed": false
+      },
+      {
+        "component": "personal-speech-models",
+        "before": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e",
+        "after": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e",
+        "changed": false
+      },
+      {
+        "component": "s24-night-apk",
+        "before": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+        "after": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+        "changed": false
+      }
+    ]
+  }
+}
