@@ -221,7 +221,12 @@ impl FillerBank {
         info!(room = room, style = ?policy.style, probability = policy.probability, version = policy.version, "filler_policy_applied");
     }
     fn effective_probability(&self, bucket: &str, boost: bool) -> f64 {
-        self.style_probability.unwrap_or_else(|| if boost { 1.0 } else { self.bucket_prob(bucket) })
+        match self.style_probability {
+            Some(p) if p <= 0.0 => 0.0,
+            Some(_) if boost || bucket == "device" => 1.0,
+            Some(p) => p,
+            None => if boost { 1.0 } else { self.bucket_prob(bucket) },
+        }
     }
 
     /// 桶级概率覆盖(greet/thanks 0.5,结构性重复场景降频;device 1.0=设备句必出承接音(D1);其余全局)。
@@ -233,7 +238,7 @@ impl FillerBank {
         }
     }
 
-    /// 语义桶(空桶回退 gen)+ 概率门控 + 滑窗防重复;boost=打断轮优先短资产，新风格策略不强制播。
+    /// 语义桶(空桶回退 gen)+ 概率门控 + 滑窗防重复;boost=打断轮优先短资产，非零风格策略下打断与 device 桶必播(p=0 全禁除外)。
     /// 返回 (文案, pcm 24k bytes)。room 只用于日志——picked/skip 行历史上不带 room,
     /// 按房 grep 数它们必得 0,两次误判(2026-08-16/17)后补上;skip 结构化日志为
     /// codex trace 对撞要求(无它则"没看到 picked"区分不了概率跳过/资产缺/功能关)。
@@ -357,13 +362,16 @@ mod tests {
     fn style_ark_legacy_and_probabilities_are_preserved() {
         let mut b = bank_with(vec![clip("好呀",200)]);
         assert_eq!(b.effective_probability("greet",false),0.5);
+        assert_eq!(b.effective_probability("device",false),1.0);
         assert_eq!(b.effective_probability("gen",true),1.0);
         for p in [0.1,0.25,0.35,0.45] {
             b.apply_policy(FillerPolicy {version:1,style:FillerStyle::Default,probability:p}, DEVICE_ROOM);
-            for bucket in ["greet","thanks","device","gen"] {
+            for bucket in ["greet","thanks","ask","gen"] {
                 assert_eq!(b.effective_probability(bucket,false),p);
-                assert_eq!(b.effective_probability(bucket,true),p);
+                assert_eq!(b.effective_probability(bucket,true),1.0);
             }
+            assert_eq!(b.effective_probability("device",false),1.0);
+            assert_eq!(b.effective_probability("device",true),1.0);
         }
     }
 
