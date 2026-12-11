@@ -19,6 +19,7 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 - [小程序真实数据与历史授权对账](references/miniapp-realdata-reconciliation.md)
 - [家长任务联调与到账对账](references/parent-task-reconciliation.md)
 - [P003 PRnas 检查点与容量验证](references/prnas-checkpoint-capacity.md)
+- [P003 实时语音提速、投机隔离与双路赛马真值](../voice-agent-ops/references/p003-latency-speculative-race-20261211.md)
 - [周报计算与验收](references/weekly-report-reconciliation.md)
 
 > 2026-06-16 沉淀。配套项目记忆 `project_p003_3end_integration`。场景美术化另见 `p003-scene-art`（主题不同）。
