@@ -562,6 +562,29 @@ pub mod personal_cache {
         ctl: &PlayoutControl,
         warm: &mut Prewarm,
     ) -> Result<(u64, usize, bool)> {
+        synthesize_and_cache_inner(tts_cfg, voice_key, phrase, pcm_tx, ctl, warm, true).await
+    }
+
+    pub async fn synthesize_and_cache_owned(
+        tts_cfg: &TtsCfg,
+        voice_key: &str,
+        phrase: &str,
+        pcm_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        mut warm: Prewarm,
+    ) -> Result<(u64, usize, bool)> {
+        synthesize_and_cache_inner(tts_cfg, voice_key, phrase, pcm_tx, ctl, &mut warm, false).await
+    }
+
+    async fn synthesize_and_cache_inner(
+        tts_cfg: &TtsCfg,
+        voice_key: &str,
+        phrase: &str,
+        pcm_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        warm: &mut Prewarm,
+        rearm: bool,
+    ) -> Result<(u64, usize, bool)> {
         let (tee_tx, mut tee_rx) = mpsc::channel::<Vec<u8>>(32);
         let out_tx = pcm_tx.clone();
         let tee_ctl = ctl.clone();
@@ -590,7 +613,12 @@ pub mod personal_cache {
                 (t, b, actual_key)
             }
             _ => {
-                let (t, b) = tts_cfg.synthesize(phrase, &tee_tx, ctl, warm).await?;
+                let (t, b) = if rearm {
+                    tts_cfg.synthesize(phrase, &tee_tx, ctl, warm).await?
+                } else {
+                    let owned = std::mem::replace(warm, Prewarm::off());
+                    tts_cfg.synthesize_with_owned_warm(phrase, &tee_tx, ctl, owned).await?
+                };
                 (t, b, Some(voice_key.to_string()))
             }
         };
