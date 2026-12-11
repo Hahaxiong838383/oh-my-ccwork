@@ -452,8 +452,9 @@ struct Orchestrator {
     ordered_end_stream_pending: bool,
     /// B9 #2：本 job 是否已记过候选日志（ack 字段幂等，只记第一次）。
     ordered_end_candidate_logged: bool,
-    /// B12：ordered held final 时提前预建的 TTS 连接（真机 …1684：commit 后 TTS 预热 632 ms + 首块 410 ms = 1.04 s 静默）；start_turn 取走。
+    /// B12 + P2-0B：ordered held final 与 RTC S1v3 preflight 提前预建的 TTS 连接；start_turn 取走。
     pending_tts_warm: Option<crate::tts::Prewarm>,
+    pending_tts_warm_at: Option<Instant>,
     /// 本地承接 v1：设备 end 被接受的时刻（worker 单调钟）= 正文门截止锚。
     ordered_end_seen_at: Option<Instant>,
     /// 本地承接 v1：commit 时定下的正文门截止；start_turn 取走并包装本轮 PCM 管道（只对该轮生效）。
@@ -1094,6 +1095,7 @@ pub async fn run_pipeline(
         ordered_end_stream_pending: false,
         ordered_end_candidate_logged: false,
         pending_tts_warm: None,
+        pending_tts_warm_at: None,
         ordered_end_seen_at: None,
         pending_local_receipt_deadline: None,
         local_receipt_release: None,
@@ -1927,6 +1929,19 @@ impl Orchestrator {
             task,
             rx,
         });
+        // P2-0B (2026-12-11): RTC S1v3 preflight 与 ordered 同享 TTS 预建连，
+        // 消除投机命中轮 commit 后仍冷等 190~422ms 讯飞 DNS+TLS+WS 握手。
+        self.ensure_tts_prewarm();
+    }
+
+    fn ensure_tts_prewarm(&mut self) {
+        let stale = self
+            .pending_tts_warm_at
+            .is_some_and(|t| t.elapsed() >= Duration::from_secs(9));
+        if self.pending_tts_warm.is_none() || stale {
+            self.pending_tts_warm = Some(self.tts_cfg.start_prewarm());
+            self.pending_tts_warm_at = Some(Instant::now());
+        }
     }
 
     /// B9 #3：ordered 模式 held final 到达即投机 LLM（RTC 路径的 preflight 在此模式旁路，故显式挂钩）。
@@ -1941,10 +1956,8 @@ impl Orchestrator {
         }
         info!(room = %self.room_name, chars = text.chars().count(), "ordered_pcm speculation on held final");
         self.start_speculation(text).await;
-        // B12：TTS 预建连也提前到这里（原来在 start_turn 才起，commit 后要等 225–632 ms 握手）。
-        if self.pending_tts_warm.is_none() {
-            self.pending_tts_warm = Some(self.tts_cfg.start_prewarm());
-        }
+        // B12：即使 start_speculation 因搜索意图/锁忙提前返回，ordered 模式仍兜底预建连 TTS。
+        self.ensure_tts_prewarm();
     }
 
     fn aec_active(&self, now: Instant) -> bool {
@@ -3167,6 +3180,7 @@ impl Orchestrator {
         if let Some(mut search) = self.search.take() { search.close(); }
         if let Some(sp) = self.spec.take() { sp.task.abort(); }
         self.pending_tts_warm = None;
+        self.pending_tts_warm_at = None;
         self.false_deadline = None;
         self.paused = None;
         self.resume_grace = None;
@@ -3889,6 +3903,7 @@ impl Orchestrator {
         // 等第一句文本出来时握手早已完成 → 首句省掉 ~220ms 建连。
         // (火山线返回关闭态,行为不变)
         // B12：held final 时已预热的连接优先；没有就按原样现起。
+        self.pending_tts_warm_at = None;
         let mut warm = if matches!(&kind,TurnKind::BackgroundClip(..)) {
             // Prepared PCM needs no provider connection. Drop any unused prewarm.
             self.pending_tts_warm.take();

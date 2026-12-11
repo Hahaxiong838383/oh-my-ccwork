@@ -131,8 +131,8 @@ fn weather_place_words(q: &str) -> String {
     // Peel grammar only at the edges. Global replacement corrupts names such as
     // 冷水江/会同 and turns request words into fake places. Keep unknown names
     // intact for the server's exact, ambiguity-aware catalog validation.
-    const WORDS:&[&str]=&["天气预报","需不需要带伞","要不要带伞","会不会下雨","下不下雨","会下雨","空气质量","会不会","怎么样","是多少","多少度","这里","这边","本地","当地","实时","现在","今天","明天","后天","天气","气温","温度","下雨","降雨","带伞","需要","怎么","如何","好不好","不会","一下","小可","啊","的","会","吗","呢","呀","好","不","冷","热","有","没","？","?","。","，"," "];
-    const PREFIXES:&[&str]=&["请你告诉我","请你提供一下","请你提供","请告诉我","请提供一下","请提供","你只说说","请查一下","请查查","请查询","请查","告诉我","提供一下","只说说","就查","查一下","查一查","查查","查询","查","呃","额"];
+    const WORDS:&[&str]=&["天气预报","需不需要带伞","要不要带伞","会不会下雨","下不下雨","会下雨","空气质量","会不会","怎么样","是多少","多少度","这里","这边","本地","当地","外面","外边","外头","室外","户外","窗外","实时","现在","今天","明天","后天","天气","气温","温度","下雨","降雨","带伞","需要","怎么","如何","好不好","不会","一下","小可","啊","的","会","吗","呢","呀","好","不","冷","热","有","没","？","?","。","，"," "];
+    const PREFIXES:&[&str]=&["请你告诉我","请你提供一下","请你提供","请告诉我","请提供一下","请提供","你只说说","请查一下","请查查","请查询","请查","告诉我","提供一下","只说说","就查","查一下","查一查","查查","查询","查","那个","呃","额","嗯","唔","诶","唉","噢","哦"];
     const SUFFIXES:&[&str]=&["你找不着","你查不到","快一点","快点","吧"];
     let mut rest=weather_request_core(q);
     loop {
@@ -150,8 +150,19 @@ fn expanded_weather(q:&str)->Option<PlaceWeatherRequest>{
     if !known_weather_place(&place) && ["告诉我","天气","帮我","要不要","需不需要","今天","明天","后天"].iter().any(|s|place.contains(s)) { return None; }
     Some(PlaceWeatherRequest{place,day_offset:p.day_offset,metric:p.metric})
 }
+fn strip_followup_modal(t: &str) -> &str {
+    let mut s = t;
+    for _ in 0..2 {
+        if let Some(rest) = ['啊', '嗯', '呃', '额', '哦', '噢'].iter().find_map(|c| s.strip_prefix(*c)) {
+            s = rest.trim_start_matches(|c: char| "，,:： ".contains(c));
+        } else {
+            break;
+        }
+    }
+    s
+}
 fn known_weather_place(t:&str)->bool {
-    weather_place_names().contains(t.strip_prefix('啊').unwrap_or(t))
+    weather_place_names().contains(strip_followup_modal(t))
 }
 pub fn prepare_weather_places() -> usize { weather_place_names().len() }
 fn weather_place_names() -> &'static HashSet<String> {
@@ -207,12 +218,13 @@ impl RoutingSession {
         if t.is_empty() || t.chars().count()>128 || t.chars().any(char::is_control) || protected(t) {self.clear();return Decision::new("chat","protected","普通聊天或保护表达");}
         if let Some((at,question,replace))=pending {
             if now.saturating_sub(at)<=10000 {
-                let city=CITIES.iter().find(|(_,name)| t==*name || t==format!("{name}市") || t==format!("啊{name}") );
+                let normalized_followup = strip_followup_modal(t);
+                let city=CITIES.iter().find(|(_,name)| normalized_followup==*name || normalized_followup==format!("{name}市") );
                 if let Some((_,name))=city {
                     let q=format!("{name}{question}");
                     return self.from_intent(if replace{Intent::Replace(q)}else{Intent::Search(q)},"weather-city-followup",now,Some(config));
                 }
-                if config.baidu_weather_enabled&&known_weather_place(t){let q=format!("{}{question}",t.strip_prefix('啊').unwrap_or(t));return self.from_intent(if replace{Intent::Replace(q)}else{Intent::Search(q)},"weather-city-followup",now,Some(config));}
+                if config.baidu_weather_enabled&&known_weather_place(t){let q=format!("{normalized_followup}{question}");return self.from_intent(if replace{Intent::Replace(q)}else{Intent::Search(q)},"weather-city-followup",now,Some(config));}
             }
         }
         if let Some(action)=self.legacy.route(text,now) {return self.from_intent(action,"builtin-explicit",now,Some(config));}
@@ -361,9 +373,30 @@ mod p1_weather_hotfix_tests {
     }
     #[test]
     fn p1_weather_forecast_without_city_uses_location() {
-        for text in ["天气预报","今天天气预报","请你告诉我明天的天气预报","这里今天会不会下雨"] {
+        for text in [
+            "天气预报",
+            "今天天气预报",
+            "请你告诉我明天的天气预报",
+            "这里今天会不会下雨",
+            "嗯今天天气",
+            "嗯明天天气怎么样",
+            "外面天气怎么样",
+            "外边今天多少度",
+            "窗外会不会下雨",
+            "室外空气质量怎么样",
+            "那个今天天气",
+        ] {
             let d=route(text);assert_eq!(d.action,"search","{text}");
             assert!(d.auto_weather.is_some(),"{text}");assert!(d.place_weather.is_none(),"{text}");
+        }
+        for (text, place) in [
+            ("嗯北京今天天气", "北京"),
+            ("那个上海明天天气", "上海"),
+            ("那曲明天天气", "那曲"),
+        ] {
+            let d=route(text);assert_eq!(d.action,"search","{text}");
+            assert_eq!(d.place_weather.as_ref().map(|p|p.place.as_str()),Some(place),"{text}");
+            assert!(d.auto_weather.is_none(),"{text}");
         }
         assert_eq!(route("天天气预报").action,"clarify_city");
     }

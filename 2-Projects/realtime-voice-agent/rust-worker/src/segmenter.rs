@@ -2,8 +2,9 @@
 //! 句末标点触发 flush,但累计不足 min_len 先攒(防孤立短段打碎 TTS);流结束余量整段 flush。
 
 const SENTENCE_ENDINGS: &[char] = &['。', '！', '？', '；', '!', '?', ';', '…', '~', '～', '\n'];
-/// B17 首句逗号切：只认全角逗号（半角逗号会切「1,000」，顿号会切并列词，都不算）。
-const CLAUSE_ENDINGS: &[char] = &['，'];
+/// B17 + P2-1B 首句子句早切：认全角逗号、全角冒号及完整中文双破折号 `——`
+/// （半角逗号会切「1,000」、半角冒号会切「14:55」、顿号会切并列词，一律不切）。
+const CLAUSE_ENDINGS: &[char] = &['，', '：'];
 
 pub struct Segmenter {
     min_len: usize,
@@ -39,9 +40,11 @@ impl Segmenter {
             self.buf.push(ch);
             let n = self.buf.chars().count();
             let sentence_end = SENTENCE_ENDINGS.contains(&ch) && n >= self.min_len;
+            let clause_boundary = CLAUSE_ENDINGS.contains(&ch)
+                || (ch == '—' && self.buf.ends_with("——"));
             let clause_end = !self.flushed_any
                 && self.first_clause_min > 0
-                && CLAUSE_ENDINGS.contains(&ch)
+                && clause_boundary
                 && n >= self.first_clause_min;
             if sentence_end || clause_end {
                 let s = std::mem::take(&mut self.buf);
@@ -132,11 +135,27 @@ mod tests {
         assert_eq!(seg.take_clause_split(), None);
     }
 
-    /// B17：半角逗号/顿号不算子句边界（「1,000」「苹果、香蕉」不被切）。
+    /// B17：半角逗号/顿号/半角冒号不算子句边界（「1,000」「14:55」「苹果、香蕉」不被切）。
     #[test]
     fn b17_ascii_comma_and_enumeration_comma_do_not_split() {
         let mut seg = Segmenter::new(6).with_first_clause_min(4);
-        assert!(seg.feed("大概有1,000个苹果、香蕉和橘子").is_empty());
+        assert!(seg.feed("大概14:55有1,000个苹果、香蕉和橘子").is_empty());
         assert_eq!(seg.take_clause_split(), None);
+    }
+
+    /// P2-1B：真机高频句式「讲一个方舟上的小故事——桂花星球的迷路灯笼。」与全角冒号「好呀小可这就讲：…」
+    /// 在首段达到阈值后于完整 `——` 或 `：` 处提前切出首句（跨 delta 拆开的 `—`+`—` 也不会在单破折号处误切）。
+    #[test]
+    fn p2_first_clause_splits_on_fullwidth_colon_and_double_em_dash() {
+        let mut seg = Segmenter::new(6).with_first_clause_min(4);
+        assert!(seg.feed("讲一个方舟上的小故事—").is_empty(), "单破折号不提前切，避免下句残留孤立破折号");
+        let out = seg.feed("—桂花星球的迷路灯笼。");
+        assert_eq!(out, vec!["讲一个方舟上的小故事——", "桂花星球的迷路灯笼。"]);
+        assert_eq!(seg.take_clause_split(), Some(12));
+
+        let mut seg2 = Segmenter::new(6).with_first_clause_min(4);
+        let out2 = seg2.feed("小可讲个太空故事：星星们在开派对。");
+        assert_eq!(out2, vec!["小可讲个太空故事：", "星星们在开派对。"]);
+        assert_eq!(seg2.take_clause_split(), Some(9));
     }
 }
