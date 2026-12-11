@@ -1,0 +1,303 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-11T08:09:03+08:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "b37b4530a2420623e3c51ecb1a4c7283e03ff654",
+      "source_ref": "refs/tags/release/personal-voice/voice-spoken-lookup-20261211",
+      "sha256": "35342139da6c02cf650461518810275b264c6a9e58bf6a40fdca9189226d4f1b",
+      "image_id": "sha256:55ee396d7781fbc534b40c921f4460bd3194bde3beb16ffa0ceec05fc27a7371",
+      "health": "healthy"
+    }
+  },
+  "previousCanary": {
+    "deployedSource": "1d2f137374243e5885b4509f4892af42eb06667b",
+    "firstPublicVoiceMarket": {
+      "name": "market",
+      "transcript": [
+        "我要搜搜最新的股市"
+      ],
+      "captions": [
+        "好，你想看哪一块？",
+        "A股大盘，还是具体某只股票，或者美股、港股？",
+        "另外我这边能帮你联网查最新的公开行情信息，你定个范围我就去查。"
+      ],
+      "remoteAudioFrames": 530,
+      "tools": [],
+      "phase": "listening",
+      "sources": [],
+      "issue": "some end-of-turn evidence did not arrive before deadline",
+      "passed": false
+    },
+    "fix": "虚拟麦克风送入啊搜搜最新的股市，ASR 转成我要搜搜最新的股市。给口语前缀和重复动词补了正反例，复测以实际转写和最终工具行为计。"
+  },
+  "reportedCall": {
+    "observed": "2026-12-11 07:47 北京时间",
+    "handset": "S24，正式 V1.0.23",
+    "evidence": "配对手机收到音频，出现收发字幕；私人对话库与工具日志中可见咖啡厅请求走 model，省会天气两次走 weather_clarify，中间补地点走 search。行业行情回复使用网页搜索。只保留排障结论。"
+  },
+  "historicalQuote": {
+    "url": "https://www.itiger.com/hans/news/2678453904",
+    "timestampField": "pubTime",
+    "timestamp": "2026-10-28 15:10",
+    "matchedThreeIndexChanges": true,
+    "independentCloseReport": "https://www.thepaper.cn/newsDetail_forward_34350476"
+  },
+  "positiveNegative": {
+    "unitWeather": {
+      "pass": 23,
+      "skipOptIn": 1
+    },
+    "geography": "省会与自治区首府可映射到站点；无省名、多省和故事不猜具体站点。",
+    "place": "咖啡厅及既有咖啡店、咖啡馆进入同一类地点查询。询问公共地标并确认服务；小说和无关回答不发地图请求。",
+    "market": "口语请求未指定市场先问市场；模拟 A 股报价源 503 后回复无法核实，未调用通用搜索或模型编行情。"
+  },
+  "publicText": [
+    {
+      "query": "你帮我找找附近的咖啡厅",
+      "reply": "你附近有哪些车站、公园之类的公共地标？告诉我一个名字，我可以用开放街图查附近的咖啡厅。",
+      "tool": "search",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "query": "北京西站",
+      "reply": "要用开放街图查这个地标附近的咖啡厅吗？可以说“用开放街图”。",
+      "tool": "search",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "query": "可以",
+      "reply": "开放街图地名服务暂不可用。可以改用 Photon，用公共地标“北京西站”查附近的咖啡厅。要换用吗？",
+      "tool": "search",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "query": "可以",
+      "reply": "本次地图结果中，瑞幸咖啡距起点直线约373米。营业状态未知。",
+      "tool": "search",
+      "sources": [
+        {
+          "title": "瑞幸咖啡 · Photon · © OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/node/6528684285"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "query": "啊搜搜最新的股市",
+      "reply": "你想了解哪个市场？比如 A 股、港股还是美股。",
+      "tool": null,
+      "sources": [],
+      "passed": true
+    },
+    {
+      "query": "A股",
+      "reply": "腾讯行情截至12月10日16点14分，上证指数3652.71点，涨0.49%；深证成指10795.10点，涨1.2%；创业板指2339.31点，涨1.52%。",
+      "tool": "search",
+      "sources": [
+        {
+          "title": "腾讯行情 · 上证指数",
+          "url": "https://gu.qq.com/sh000001/zs"
+        },
+        {
+          "title": "腾讯行情 · 深证成指",
+          "url": "https://gu.qq.com/sz399001/zs"
+        },
+        {
+          "title": "腾讯行情 · 创业板指",
+          "url": "https://gu.qq.com/sz399006/zs"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "query": "湖北的省会是啥",
+      "reply": "武汉。",
+      "tool": null,
+      "sources": [],
+      "passed": true
+    },
+    {
+      "query": "那湖北省会的天气怎么样",
+      "reply": "百度天气预报，湖北武汉今天12月11日，白天多云，夜间阴，4到11摄氏度。预报会变化。",
+      "tool": "weather",
+      "sources": [
+        {
+          "title": "百度天气 · 湖北武汉",
+          "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E6%B9%96%E5%8C%97%E6%AD%A6%E6%B1%89%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "query": "湖北省会的天气呢",
+      "reply": "百度天气预报，湖北武汉今天12月11日，白天多云，夜间阴，4到11摄氏度。预报会变化。",
+      "tool": "weather",
+      "sources": [
+        {
+          "title": "百度天气 · 湖北武汉",
+          "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E6%B9%96%E5%8C%97%E6%AD%A6%E6%B1%89%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "query": "换个话题，现在几点",
+      "reply": "现在是北京时间早上八点零八分。",
+      "tool": "clock",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "query": "明天天气怎么样",
+      "reply": "你想查哪个城市的天气？",
+      "tool": "weather",
+      "sources": [],
+      "passed": true
+    },
+    {
+      "query": "湖北省会",
+      "reply": "百度天气预报，湖北武汉明天12月12日，白天小雨，夜间中雨，4到7摄氏度。预报会变化。",
+      "tool": "weather",
+      "sources": [
+        {
+          "title": "百度天气 · 湖北武汉",
+          "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E6%B9%96%E5%8C%97%E6%AD%A6%E6%B1%89%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "query": "那湖南省会的天气呢",
+      "reply": "百度天气预报，湖南长沙今天12月11日，白天小雨，夜间小雨，5到9摄氏度。预报会变化。",
+      "tool": "weather",
+      "sources": [
+        {
+          "title": "百度天气 · 湖南长沙",
+          "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E6%B9%96%E5%8D%97%E9%95%BF%E6%B2%99%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+        }
+      ],
+      "passed": true
+    }
+  ],
+  "publicVoice": [
+    {
+      "name": "weather",
+      "transcript": [
+        "湖北省会的天气怎么样"
+      ],
+      "matching": {
+        "turn": 2,
+        "text": "百度天气预报，湖北武汉今天12月11日，白天多云，夜间阴，4到11摄氏度。预报会变化。",
+        "audioFramesSinceFirstCaption": 322
+      },
+      "tools": [
+        "weather"
+      ],
+      "sources": [
+        {
+          "title": "百度天气 · 湖北武汉",
+          "url": "https://weathernew.pae.baidu.com/weathernew/pc?query=%E6%B9%96%E5%8C%97%E6%AD%A6%E6%B1%89%E5%A4%A9%E6%B0%94&srcid=4982&forecast=long_day_forecast"
+        }
+      ],
+      "passed": true,
+      "issue": null
+    },
+    {
+      "name": "coffee",
+      "transcript": [
+        "你帮我找找附近的咖啡厅"
+      ],
+      "matching": {
+        "turn": 3,
+        "text": "你附近有哪些车站、公园之类的公共地标？告诉我一个名字，我可以用开放街图查附近的咖啡厅。",
+        "audioFramesSinceFirstCaption": 305
+      },
+      "tools": [
+        "search"
+      ],
+      "sources": [],
+      "passed": true,
+      "issue": null
+    },
+    {
+      "name": "market",
+      "transcript": [
+        "我要搜搜最新的股市"
+      ],
+      "matching": {
+        "turn": 4,
+        "text": "你想了解哪个市场？比如 A 股、港股还是美股。",
+        "audioFramesSinceFirstCaption": 128
+      },
+      "tools": [],
+      "sources": [],
+      "passed": true,
+      "issue": null
+    }
+  ],
+  "audioTest": "虚拟麦克风输入合成普通话，经真实公网私人通话、云识别及下行音轨。天气来源卡在回合结束后取证。未将其他轮次的语音与当前轮拼接。",
+  "physicalRetest": false,
+  "handsetRetestScope": "上线后的自动回归使用正式签名页面和合成麦克风，用户的真实 S24 通话用于复现故障。",
+  "officialWeb": [
+    {
+      "name": "关键词查询",
+      "passed": true,
+      "observedServiceEvents": [
+        "deepseek_search_evidence"
+      ]
+    },
+    {
+      "name": "读取给定链接",
+      "passed": true,
+      "observedServiceEvents": [
+        "deepseek_fetch_content"
+      ]
+    },
+    {
+      "name": "按序号追读",
+      "passed": true,
+      "observedServiceEvents": [
+        "deepseek_fetch_content"
+      ]
+    },
+    {
+      "name": "禁止联网",
+      "passed": true,
+      "observedServiceEvents": []
+    }
+  ],
+  "release": {
+    "scopeChecked": 13,
+    "changed": [
+      "personal-brain"
+    ],
+    "roomsBefore": 0,
+    "retainedDatabaseRows": 1306,
+    "rehearsalPhases": [
+      "upgrade",
+      "rollback",
+      "reupgrade"
+    ],
+    "cleanup": {
+      "text": {
+        "harnessExit": 0,
+        "temporaryIdentityRevoked": true,
+        "roomRetentionVerified": true
+      },
+      "voice": {
+        "harnessExit": 0,
+        "temporaryIdentityRevoked": true,
+        "roomRetentionVerified": true
+      }
+    }
+  },
+  "ota": {
+    "name": "V1.0.23",
+    "sha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0",
+    "newApkPublished": false
+  }
+}
