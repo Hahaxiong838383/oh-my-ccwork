@@ -1,10 +1,11 @@
-"""Read the official account's version page in a disposable background tab."""
+"""Read the official account's version page in a disposable background tab and strictly clean up leaked tabs."""
 import json
 import os
 import sys
 import time
 import urllib.request
 
+sys.path.insert(0, "/config/tools/py-site")
 import websocket
 
 
@@ -39,6 +40,25 @@ PAGE_STATE = r"""(() => {
 })()"""
 
 
+def http_close_target(endpoint, target_id):
+    if not target_id:
+        return
+    try:
+        urllib.request.urlopen(f"{endpoint.rstrip('/')}/json/close/{target_id}", timeout=4).read()
+    except Exception:
+        pass
+
+
+def prune_excess_tabs(endpoint, keep_max=2):
+    try:
+        with urllib.request.urlopen(f"{endpoint.rstrip('/')}/json/list", timeout=4) as res:
+            pages = [t for t in json.load(res) if t.get("type") == "page"]
+        for t in pages[keep_max:]:
+            http_close_target(endpoint, t.get("id"))
+    except Exception:
+        pass
+
+
 class Browser:
     def __init__(self, endpoint):
         with urllib.request.urlopen(endpoint.rstrip("/") + "/json/version", timeout=5) as res:
@@ -70,7 +90,7 @@ def check_tab(browser, session):
     browser.call("Network.setCacheDisabled", {"cacheDisabled": True}, session)
     navigate(PORTAL)
     previous_login_document = None
-    deadline = time.monotonic() + 35
+    deadline = time.monotonic() + 25
     while time.monotonic() < deadline:
         reply = browser.call("Runtime.evaluate", {
             "expression": "[performance.timeOrigin, " + PAGE_STATE + "]", "returnByValue": True,
@@ -88,7 +108,6 @@ def check_tab(browser, session):
                     return "EXPIRED"
                 time.sleep(0.4)
                 continue
-            # A login widget on the public landing page alone is insufficient.
             navigate(PROTECTED)
             previous_login_document = document_id
         time.sleep(0.4)
@@ -96,7 +115,8 @@ def check_tab(browser, session):
 
 
 def probe():
-    browser = Browser(os.environ.get("WXDT_CDP", "http://127.0.0.1:9333"))
+    endpoint = os.environ.get("WXDT_CDP", "http://127.0.0.1:9333")
+    browser = Browser(endpoint)
     target = None
     try:
         target = browser.call("Target.createTarget", {"url": "about:blank", "background": True})["targetId"]
@@ -104,17 +124,18 @@ def probe():
         return check_tab(browser, session)
     finally:
         try:
-            if target:
-                browser.call("Target.closeTarget", {"targetId": target})
-        finally:
             browser.ws.close()
+        except Exception:
+            pass
+        # Always close via independent HTTP connection so timed-out WebSocket never leaks tabs
+        http_close_target(endpoint, target)
+        prune_excess_tabs(endpoint, keep_max=2)
 
 
 if __name__ == "__main__":
     try:
         status = probe()
     except Exception:
-        # Browser errors may contain a full URL. Only write the state to the journal.
         status = "UNKNOWN"
     print(status)
     sys.exit({"LOGGED_IN": 0, "EXPIRED": 3, "UNKNOWN": 2}[status])

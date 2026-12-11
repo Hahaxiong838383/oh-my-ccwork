@@ -1,0 +1,9 @@
+[Unit]
+Description=WeChat MP backend keepalive (on-demand CDP check + auto-stop on expiry)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/hahaxiong83/mycc/2-Projects/wechat-mp-env/bin/wxdt-mp-keepalive
+TimeoutStartSec=45
+KillMode=control-group

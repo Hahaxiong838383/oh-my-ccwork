@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# 微信公众平台后台保活 + 自愈
+# 微信公众平台后台会话核验与防漏内存收口（2026-12-10 修订）
 #
-# 三层：
-#   1. profile 持久化 —— 浏览器 user-data-dir 放在挂载卷 /config 下，容器重建登录态不丢
-#   2. 心跳 —— 每 20 分钟用 CDP 访问一次后台，保持 session 活跃、降低过期频率
-#   3. 自愈 —— 若探测到「登录超时」，用 ~/.mycc-secrets/wechat-mp-register.env 里的
-#              WX_REG_PASSWORD 自动账号密码登录（未存密码则只告警）
+# 设计原则：
+#   1. 公众平台强制管理员微信扫码确认，账号密码无法自动重登；禁止无效的 relogin.js 循环。
+#   2. 后台 Chrome 改为按需运行（wxdt-ide mp-browser up/down）：未运行时静默跳过。
+#   3. 一旦检测到登录态已过期（EXPIRED），在非 --check-only 模式下自动关闭后台 Chrome 释放内存。
 set -uo pipefail
+MP_ENV="${MP_ENV:-$HOME/mycc/2-Projects/wechat-mp-env}"
 NAME="${WXDT_NAME:-wxdt-ide}"
 CDP="${WXDT_CDP:-http://127.0.0.1:9333}"
 LOG="${WXDT_MP_KEEPALIVE_LOG:-/data/home-studio/wxdt-mp-keepalive.log}"
-SECRETS="$HOME/.mycc-secrets/wechat-mp-register.env"
-PROBE="$(dirname "$0")/../scripts/mp-session-probe.py"
+PROBE="$MP_ENV/scripts/mp-session-probe.py"
 check_only=false
 case "${1:-}" in
   --check-only) check_only=true ;;
@@ -22,24 +21,35 @@ esac
 ts() { date '+%F %T'; }
 say() { echo "[$(ts)] $*" | tee -a "$LOG"; }
 
-# Use the same probe in production and in read-only acceptance checks.
+if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$NAME"; then
+  "$check_only" && { echo "UNKNOWN"; exit 2; }
+  exit 0
+fi
+
+if ! timeout 8 docker exec "$NAME" curl -s --max-time 3 "$CDP/json/version" >/dev/null 2>&1; then
+  if "$check_only"; then
+    say "UNKNOWN 后台浏览器未启动（按需休眠态）"
+    exit 2
+  fi
+  exit 0
+fi
+
 rc=0
-OUT=$(docker exec -i -u abc -e "WXDT_CDP=$CDP" "$NAME" python3 - < "$PROBE") || rc=$?
+OUT=$(timeout 35 docker exec -i -u abc -e "WXDT_CDP=$CDP" "$NAME" python3 - < "$PROBE") || rc=$?
 case "$rc:$OUT" in
-  0:LOGGED_IN) say "LOGGED_IN 登录态正常"; exit 0 ;;
-  3:EXPIRED)
-    say "EXPIRED 公众平台要求重新登录"
-    if "$check_only"; then exit 3; fi
-    if [[ -f "$SECRETS" ]] && grep -q '^WX_REG_PASSWORD=' "$SECRETS" 2>/dev/null; then
-      say "登录过期，尝试自动重登"
-      docker cp "$(dirname "$0")/../../../tmp/mpauto/relogin.js" "$NAME:/tmp/mpauto/relogin.js" >/dev/null 2>&1 || true
-      docker exec -u abc -e "WX_REG_EMAIL=$(grep '^WX_REG_EMAIL=' "$SECRETS" | cut -d= -f2-)" \
-        -e "WX_REG_PASSWORD=$(grep '^WX_REG_PASSWORD=' "$SECRETS" | cut -d= -f2-)" \
-        "$NAME" /usr/local/bin/node /tmp/mpauto/relogin.js >/dev/null 2>&1
-      say "重登已尝试，等待下次后台页面核验"
-    else
-      say "登录过期，且未存密码 —— 需要人工登录（见 ~/.mycc-secrets/wechat-mp-register.env 加 WX_REG_PASSWORD）"
-    fi
+  0:LOGGED_IN)
+    say "LOGGED_IN 登录态正常"
+    exit 0
     ;;
-  *) say "UNKNOWN 无法核实登录态"; exit 2 ;;
+  3:EXPIRED)
+    say "EXPIRED 公众平台要求重新扫码登录"
+    if "$check_only"; then exit 3; fi
+    say "自动关闭已过期的后台 Chrome 释放内存（下次提审用 wxdt-ide mp-browser up 按需拉起）"
+    "$MP_ENV/bin/wxdt-ide" mp-browser down >/dev/null 2>&1 || true
+    exit 0
+    ;;
+  *)
+    say "UNKNOWN 无法核实登录态(rc=$rc)"
+    exit 2
+    ;;
 esac

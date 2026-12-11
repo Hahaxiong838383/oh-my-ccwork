@@ -16,8 +16,9 @@
 #   wxdt-ide logs          # IDE 主进程日志（尾部）
 #   wxdt-ide ensure        # 静默自愈（systemd timer 用）
 #   wxdt-ide backup [N]    # 备份登录态，保留 N 份（默认 7）
+#   wxdt-ide mp-browser [up|down|status] # 按需启停公众平台后台 Chrome（用完即关防漏内存）
 #   wxdt-ide down          # 停容器（不删；登录态在 /data 卷里）
-#   wxdt-ide reset         # 停并删除容器（登录态仍保留）
+#   wxdt-ide reset         # 停并删除容器（登录态与 /config/tools 仍保留）
 set -uo pipefail
 
 MP_ENV="${MP_ENV:-$HOME/mycc/2-Projects/wechat-mp-env}"
@@ -32,6 +33,12 @@ PASSFILE="${WXDT_IDE_PASSFILE:-$HOME/.mycc-secrets/wxdt-ide.pass}"
 # 超过 Xvfb 的 -screen 尺寸就报 BadMatch，连接直接崩（表现为浏览器"一直转圈/连不上"）。
 # 客户端若用 Retina 屏，浏览器请求可到 3500x2000+，所以别按 1080p 卡。
 MAXRES="${WXDT_IDE_MAXRES:-7680x4320}"
+# 容器资源护栏（2026-12-10 实测预算：IDE 常驻 ~1.8G、预览峰值 ~3.5G、叠加按需后台浏览器峰值 ~5G；
+# 硬限 6G RAM + 4G Swap 防止任何浏览器泄漏拖垮宿主机 SSH / Codeg；shm 512m 防重页面渲染崩溃）
+MEM_LIMIT="${WXDT_IDE_MEMORY:-6g}"
+MEMSWAP_LIMIT="${WXDT_IDE_MEMSWAP:-10g}"
+SHM_SIZE="${WXDT_IDE_SHM:-512m}"
+OOM_ADJ="${WXDT_IDE_OOM_ADJ:-300}"
 
 die() { echo "[x] $*" >&2; exit 1; }
 need_docker() { docker info >/dev/null 2>&1 || die "docker 不可用"; }
@@ -51,12 +58,38 @@ pw() {
 }
 
 container_running() { [[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" == "true" ]]; }
-ide_running() { docker exec "$NAME" sh -c 'pgrep -f "[r]esources/app" >/dev/null' 2>/dev/null; }
+# 返回码区分：0=IDE运行中，3=容器响应正常但无IDE进程，其他=docker exec超时或守护繁忙（禁止误判重拉）
+ide_state() {
+  timeout 15 docker exec "$NAME" sh -c 'if pgrep -f "[r]esources/app" >/dev/null; then exit 0; else exit 3; fi' 2>/dev/null
+}
+ide_running() { ide_state; [[ $? -eq 0 ]]; }
+
+# 重建容器后自动把持久卷 /config/tools 下的 cft / pw-core / mpauto / node / websocket 挂回原兼容路径
+sync_tools_links() {
+  container_running || return 0
+  docker exec "$NAME" sh -c '
+    for d in cft pw-core mpauto; do
+      if [ -d "/config/tools/$d" ] && [ ! -e "/tmp/$d" ]; then
+        ln -s "/config/tools/$d" "/tmp/$d"
+      fi
+    done
+    if [ -x /config/tools/bin/node ] && [ ! -x /usr/local/bin/node ]; then
+      ln -sf /config/tools/bin/node /usr/local/bin/node
+    fi
+    if [ -d /config/tools/py-site/websocket ] && [ ! -d /lsiopy/lib/python3.12/site-packages/websocket ]; then
+      cp -a /config/tools/py-site/websocket* /lsiopy/lib/python3.12/site-packages/ 2>/dev/null || true
+    fi
+  ' >/dev/null 2>&1 || true
+}
 
 ensure_container() {
   need_docker
   if docker inspect "$NAME" >/dev/null 2>&1; then
     if ! container_running; then docker start "$NAME" >/dev/null || die "启动容器失败"; fi
+    if [[ "$(docker inspect -f '{{.HostConfig.Memory}}' "$NAME" 2>/dev/null)" == "0" ]]; then
+      docker update --memory "$MEM_LIMIT" --memory-swap "$MEMSWAP_LIMIT" "$NAME" >/dev/null 2>&1 || true
+    fi
+    sync_tools_links
     return
   fi
   [[ -d "$APP" ]] || die "找不到 IDE 目录：$APP（先跑 scripts/install-devtools.sh）"
@@ -65,7 +98,9 @@ ensure_container() {
   # 有 GPU 就映射进去：没有 /dev/dri 时 Xvfb 只能软件渲染，Electron 会白屏
   local gpu=()
   [[ -e /dev/dri ]] && gpu=(--device /dev/dri)
-  docker run -d --name "$NAME" --restart unless-stopped \
+  docker run -d --name "$NAME" --hostname "$NAME" --restart unless-stopped \
+    --memory="$MEM_LIMIT" --memory-swap="$MEMSWAP_LIMIT" \
+    --oom-score-adj="$OOM_ADJ" --shm-size="$SHM_SIZE" \
     -p "$HOSTIP:$PORT:3001" \
     -e CUSTOM_USER=hahaxiong83 -e PASSWORD="$p" \
     -e TITLE='WX DevTools' -e PUID="$(id -u)" -e PGID="$(id -g)" \
@@ -84,11 +119,13 @@ ensure_container() {
     docker exec "$NAME" sh -c 'pgrep -x Xvfb >/dev/null' 2>/dev/null && break
     sleep 1
   done
+  sync_tools_links
 }
 
 ensure_ide() {
   container_running || die "容器未运行：wxdt-ide up"
   if ide_running; then echo "[=] IDE 已在运行"; return; fi
+  docker exec "$NAME" rm -f /config/.config/wechat-devtools/SingletonLock /config/.config/wechat-devtools/SingletonSocket /config/.config/wechat-devtools/SingletonCookie >/dev/null 2>&1 || true
   docker exec -d -u abc -e DISPLAY=:1 -e HOME=/config \
     -e LANG=zh_CN.UTF-8 -e LANGUAGE=zh_CN.UTF-8 -e LC_ALL=zh_CN.UTF-8 \
     "$NAME" /opt/wxdt/bin/bin/wechat-devtools --lang zh || die "启动 IDE 失败"
@@ -112,6 +149,10 @@ cmd_status() {
   echo "Xvfb上限: $(docker exec "$NAME" sh -c 'xrandr -display :1 2>/dev/null | head -1' 2>/dev/null | grep -o "maximum [0-9]* x [0-9]*" || echo '?')"
   echo "Xvfb: $(docker exec "$NAME" sh -c 'pgrep -a -x Xvfb 2>/dev/null | sed "s/.*-screen 0 //;s/ .*//"' 2>/dev/null || true) （上限，给不够会让浏览器端 resize 报 BadMatch）"
   echo "IDE : $(ide_running && echo 运行中 || echo 未启动（wxdt-ide ide）)"
+  local mp_cnt
+  mp_cnt="$(docker exec "$NAME" sh -c 'pgrep -fc "[c]hrome-linux64/chrome" 2>/dev/null || true' 2>/dev/null | tr -d '[:space:]')"
+  echo "后台Chrome(:9333): $([[ "${mp_cnt:-0}" -gt 0 ]] && echo "运行中（${mp_cnt} 进程，用完请 wxdt-ide mp-browser down）" || echo "未启动（按需省内存）")"
+  echo "限额: $(docker inspect -f 'Memory={{.HostConfig.Memory}} MemorySwap={{.HostConfig.MemorySwap}} ShmSize={{.HostConfig.ShmSize}} OomScoreAdj={{.HostConfig.OomScoreAdj}}' "$NAME" 2>/dev/null)"
   local st="$CFGDIR/.config/wechat-devtools"
   if [[ -f "$st/app/.install_path" ]] || ls "$st/app" >/dev/null 2>&1; then
     echo "登录态: 配置目录已生成 $st/app（是否已登录用 wxdt-cli islogin 或登录页判断）"
@@ -198,18 +239,98 @@ cmd_ensure() {
     echo "[$(date '+%F %T')] 容器停了，拉起"; docker start "$NAME" >/dev/null; acted=1
   fi
   if container_running; then
-    if ! docker exec "$NAME" sh -c 'pgrep -x Xvfb >/dev/null' 2>/dev/null; then
+    sync_tools_links
+    local xrc=0
+    timeout 15 docker exec "$NAME" sh -c 'if pgrep -x Xvfb >/dev/null; then exit 0; else exit 3; fi' 2>/dev/null || xrc=$?
+    if [[ "$xrc" -eq 3 ]]; then
       echo "[$(date '+%F %T')] Xvfb 未就绪，等容器自恢复"; acted=1
-    elif ! ide_running; then
-      echo "[$(date '+%F %T')] IDE 不在跑，拉起"
-      docker exec -d -u abc -e DISPLAY=:1 -e HOME=/config \
-        -e LANG=zh_CN.UTF-8 -e LANGUAGE=zh_CN.UTF-8 -e LC_ALL=zh_CN.UTF-8 \
-        "$NAME" /opt/wxdt/bin/bin/wechat-devtools --lang zh
-      acted=1
+    elif [[ "$xrc" -ne 0 ]]; then
+      echo "[$(date '+%F %T')] docker exec 超时或繁忙(rc=$xrc)，跳过本次检查"; acted=1
+    else
+      local irc=0
+      ide_state || irc=$?
+      if [[ "$irc" -eq 3 ]]; then
+        echo "[$(date '+%F %T')] IDE 不在跑，拉起"
+        docker exec -d -u abc -e DISPLAY=:1 -e HOME=/config \
+          -e LANG=zh_CN.UTF-8 -e LANGUAGE=zh_CN.UTF-8 -e LC_ALL=zh_CN.UTF-8 \
+          "$NAME" /opt/wxdt/bin/bin/wechat-devtools --lang zh
+        acted=1
+      elif [[ "$irc" -ne 0 ]]; then
+        echo "[$(date '+%F %T')] IDE 状态检查超时(rc=$irc)，跳过避免误拉起"; acted=1
+      fi
     fi
   fi
   [[ "$acted" == "0" ]] && echo "[$(date '+%F %T')] ok"
   return 0
+}
+
+# 按需启停公众平台后台 Chrome（带渲染进程上限、V8 堆上限与 100MB 磁盘缓存上限；用完即关）
+cmd_mp_browser() {
+  container_running || die "容器未运行：先跑 wxdt-ide up"
+  sync_tools_links
+  local sub="${1:-status}"
+  local CHROME_BIN="/config/tools/cft/chrome-linux64/chrome"
+  case "$sub" in
+    up)
+      if docker exec "$NAME" sh -c 'pgrep -f "[c]hrome-linux64/chrome.*--remote-debugging-port=9333" >/dev/null' 2>/dev/null; then
+        echo "[=] 后台 Chrome(:9333) 已在运行"
+        return 0
+      fi
+      docker exec "$NAME" test -x "$CHROME_BIN" || die "找不到 $CHROME_BIN"
+      docker exec "$NAME" rm -f /config/.config/cft-mp-5/SingletonLock /config/.config/cft-mp-5/SingletonSocket /config/.config/cft-mp-5/SingletonCookie >/dev/null 2>&1 || true
+      docker exec -d "$NAME" sh -c "su abc -s /bin/sh -c 'DISPLAY=:1 setsid $CHROME_BIN \
+        --no-sandbox --disable-dev-shm-usage --disable-gpu --disable-crash-reporter \
+        --no-first-run --no-default-browser-check --disable-fre --disable-sync \
+        --disable-save-password-bubble --password-store=basic \
+        --renderer-process-limit=4 --js-flags=--max-old-space-size=1024 \
+        --disk-cache-size=104857600 \
+        --remote-debugging-port=9333 --remote-allow-origins=* \
+        --user-data-dir=/config/.config/cft-mp-5 --window-size=1600,1000 \
+        https://mp.weixin.qq.com/ >/tmp/chrome-mp.log 2>&1 < /dev/null &'"
+      for _ in $(seq 1 20); do
+        if docker exec "$NAME" curl -s --max-time 2 http://127.0.0.1:9333/json/version >/dev/null 2>&1; then
+          # 自动关掉 Chrome Session Restore 恢复的历史残留标签页，严格只留 1 个当前页，保留 Cookies 不丢
+          docker exec -u abc "$NAME" python3 -c '
+import json, urllib.request
+pages = [t for t in json.loads(urllib.request.urlopen("http://127.0.0.1:9333/json/list", timeout=3).read()) if t.get("type") == "page"]
+for t in pages[1:]:
+    try: urllib.request.urlopen("http://127.0.0.1:9333/json/close/" + t["id"], timeout=3).read()
+    except Exception: pass
+' >/dev/null 2>&1 || true
+          echo "[✓] 后台 Chrome(:9333) 已就绪（提审/回读完成后请务必执行 wxdt-ide mp-browser down 释放内存）"
+          return 0
+        fi
+        sleep 1
+      done
+      die "后台 Chrome 20s 内未就绪，查看容器内 /tmp/chrome-mp.log"
+      ;;
+    down)
+      docker exec "$NAME" sh -c '
+        pids=$(pgrep -f "[c]hrome-linux64/chrome" 2>/dev/null || true)
+        if [ -z "$pids" ]; then echo "[=] 后台 Chrome 本来就没在跑"; exit 0; fi
+        kill -TERM $pids 2>/dev/null || true
+        for _ in 1 2 3 4 5 6; do
+          pgrep -f "[c]hrome-linux64/chrome" >/dev/null 2>&1 || { echo "[✓] 后台 Chrome 已优雅关闭"; exit 0; }
+          sleep 0.5
+        done
+        rem=$(pgrep -f "[c]hrome-linux64/chrome" 2>/dev/null || true)
+        [ -n "$rem" ] && kill -KILL $rem 2>/dev/null || true
+        echo "[✓] 后台 Chrome 已强制清理"
+      '
+      ;;
+    status)
+      docker exec "$NAME" sh -c '
+        cnt=$(pgrep -fc "[c]hrome-linux64/chrome" 2>/dev/null || true)
+        if [ "${cnt:-0}" -eq 0 ]; then
+          echo "后台 Chrome(:9333): 未启动（按需休眠态）"
+        else
+          tabs=$(curl -s --max-time 3 http://127.0.0.1:9333/json/list 2>/dev/null | grep -c "\"type\": \"page\"" || true)
+          echo "后台 Chrome(:9333): 运行中（进程数=$cnt, Page标签数=${tabs:-?}）"
+        fi
+      '
+      ;;
+    *) die "用法: wxdt-ide mp-browser [up|down|status]" ;;
+  esac
 }
 
 # 登录态备份（保留最近 N 份）
@@ -237,5 +358,6 @@ case "${1:-status}" in
   login)  cmd_login ;;
   ensure) cmd_ensure ;;
   backup) shift; cmd_backup "${1:-7}" ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+  mp-browser) shift; cmd_mp_browser "${1:-status}" ;;
+  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
