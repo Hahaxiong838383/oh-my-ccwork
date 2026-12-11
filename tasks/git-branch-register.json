@@ -2,9 +2,9 @@
   "default_branch": "main",
   "branches": {
     "personal/date-recall-20261210": {
-      "task": "私人小可 V1.0.34 3D 字幕透视、语音响应提速第一批（预建房派工 / 首逗直出 / 静音保活 / 19热词）与 S24 真机验收",
+      "task": "私人小可 V1.0.34 3D 字幕透视、语音响应提速第一批与第二批（只读 S1v3 预生成 / 3字首逗+TTS Lookahead=1 / 二遍 definite 快提交 / 口语槽位直回 / 抽取禁思防抖）及 S24 实测验收",
       "state": "keep",
-      "until": "2026-12-11 第一批语音延迟优化已上线。待川哥 S24 真机体验与 turn-timing 对账复盘后推进第二批优化或收口。"
+      "until": "2026-12-11 第二批语音低时延优化已上线飞牛 2。待川哥 S24 真人体验与 turn-timing 对账复核后收口。"
     },
     "personal/s24-night-apk": {
       "task": "私人暗夜剧场 S24 头像、交互与 APK 发布维护",
@@ -358,12 +358,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "239d19fe38354fd65e18f10b9095b3cbaa5e6622",
-      "source_ref": "refs/tags/release/personal-voice/latency-batch1-20261211",
+      "source_commit": "5b60b6cdf0f0ed84f52c25d401322cc68708cc72",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch2-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "d36e759c4be5a3d88b42ccc4745c7b94b18392f886f8e04732cce73e7f0eb58a",
+      "sha256": "2e63bd485c73957195a32f8f9fed29b566c13d6ced1aa38e705e7d352874dfc0",
       "proof": {
-        "object": "9986bd1c437c32aadd33460d28228439f6a99be1:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch1-release-20261211.json",
+        "object": "5fc0783de056f7f0778b43180d7addf655f9535e:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch2-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -373,12 +373,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "239d19fe38354fd65e18f10b9095b3cbaa5e6622",
-      "source_ref": "refs/tags/release/personal-voice/latency-batch1-20261211",
+      "source_commit": "5b60b6cdf0f0ed84f52c25d401322cc68708cc72",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch2-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "197b1c73b3824e94aa88b6c1ecb8a0004e3abaaa272b720f1d02f539c96192b3",
+      "sha256": "979976d1ae1f6d073a8830252e08c1dd45a11620564f16cabccbb54af5aa1214",
       "proof": {
-        "object": "9986bd1c437c32aadd33460d28228439f6a99be1:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch1-release-20261211.json",
+        "object": "5fc0783de056f7f0778b43180d7addf655f9535e:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch2-release-20261211.json",
         "keys": [
           "deployments",
           "personal-worker"
