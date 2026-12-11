@@ -1,7 +1,38 @@
+import dns from 'node:dns';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { planChat, planResponses, resolvePersonalLlm, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import type { SearchResult } from './p003/tools/search-tasks.js';
+
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {
+  // ignore on runtimes without setDefaultResultOrder
+}
+
+const UNDICI_GLOBAL_DISPATCHER = Symbol.for('undici.globalDispatcher.1');
+void (async () => {
+  try {
+    const g = globalThis as Record<symbol, unknown>;
+    if (!g[UNDICI_GLOBAL_DISPATCHER] && typeof fetch === 'function') {
+      const ac = new AbortController();
+      ac.abort();
+      await fetch('http://127.0.0.1:1/', { signal: ac.signal }).catch(() => {});
+    }
+    const current = g[UNDICI_GLOBAL_DISPATCHER] as
+      | { constructor?: new (o: Record<string, unknown>) => unknown; close?: () => Promise<unknown> }
+      | undefined;
+    if (!current || typeof current.constructor !== 'function' || current.constructor === Object) return;
+    g[UNDICI_GLOBAL_DISPATCHER] = new current.constructor({
+      keepAliveTimeout: 60_000,
+      keepAliveMaxTimeout: 180_000,
+      connections: 32,
+    });
+    await current.close?.().catch(() => {});
+  } catch {
+    // fallback silently to default fetch pool
+  }
+})();
 
 export type TextTurn = { role: 'user' | 'assistant'; content: string };
 const upstream = new URL(process.env.BRAIN_UPSTREAM_BASE_URL ?? '');

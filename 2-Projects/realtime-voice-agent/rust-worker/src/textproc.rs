@@ -457,10 +457,23 @@ pub fn opening_echo_with_search_ack<'a>(
     control_outlet: Option<&'static str>,
     search_ack: bool,
 ) -> Option<&'a str> {
-    if search_ack {
+    opening_echo_with_single_char_gate(commit_norm, bank, control_outlet, search_ack, true)
+}
+
+pub fn opening_echo_with_single_char_gate<'a>(
+    commit_norm: &str,
+    bank: &'a [(String, String)],
+    control_outlet: Option<&'static str>,
+    search_ack: bool,
+    allow_single_char_swallow: bool,
+) -> Option<&'a str> {
+    if search_ack || control_outlet.is_some() {
         return None;
     }
-    opening_echo_verdict(commit_norm, bank, control_outlet)
+    if commit_norm.chars().count() == 1 {
+        return if allow_single_char_swallow { Some("single-char") } else { None };
+    }
+    local_audio_echo_hit(commit_norm, bank)
 }
 
 pub fn lcs_char_ratio(needle: &str, hay: &str) -> f32 {
@@ -983,5 +996,16 @@ mod opening_echo_verdict_tests {
         assert!(opening_overlap_decision(Some(1_000), 900, false, "退出", &b).is_some());
         assert_eq!(outlet("退出"), Some("exit_exact"));
         assert_eq!(outlet("不用了"), Some("exit_tail"));
+    }
+
+    #[test]
+    fn single_char_gate_allows_personal_empty_bank_single_char_answers() {
+        let empty: Vec<(String, String)> = Vec::new();
+        assert_eq!(opening_echo_with_single_char_gate("好", &empty, None, false, false), None);
+        assert_eq!(opening_echo_with_single_char_gate("对", &empty, None, false, false), None);
+        let b = greeting_bank();
+        assert_eq!(opening_echo_with_single_char_gate("好", &b, None, false, true), Some("single-char"));
+        assert_eq!(opening_echo_with_single_char_gate("好", &b, None, false, false), None);
+        assert_eq!(opening_echo_with_single_char_gate("来啦", &b, None, false, false), Some("greeting.nap"));
     }
 }

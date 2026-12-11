@@ -10,6 +10,7 @@ services:
     env_file: ./private/service.env
     environment:
       PERSONAL_HANDOFF_ENABLED: ${PERSONAL_HANDOFF_ENABLED:-0}
+      NODE_OPTIONS: "--dns-result-order=ipv4first"
       TZ: Asia/Shanghai
       BRAIN_CONSOLE_KEY_FILE: /run/private/brain-console.key
       BRAIN_DATA_DIR: /data

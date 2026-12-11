@@ -355,6 +355,12 @@ async fn run_asr_stream_inner(
     let mut ping_tick = tokio::time::interval(Duration::from_secs(20));
     ping_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping_tick.reset(); // 首跳从 20s 后开始,不在连接建立瞬间发
+    // 火山 seedasr 空闲 8s 未收到 AudioOnlyClient 会主动踢线 45000081(闭麦或预派单等开口期):
+    // 空闲满 5s 自动补发 100ms(1600 零样本,gzip 后 ~28B)静音保活帧,维持热连接 0ms 响应。
+    let keepalive_silence = !matches!(cfg.personal_route, PersonalAsrRoute::Local { .. });
+    let mut silence_tick = tokio::time::interval(Duration::from_millis(5_000));
+    silence_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    silence_tick.reset();
 
     loop {
         tokio::select! {
@@ -363,9 +369,26 @@ async fn run_asr_stream_inner(
                 tx.send(WsMessage::Ping(Vec::new().into())).await.context("asr keepalive ping")?;
                 observed.stage="receive";
             }
+            _ = silence_tick.tick(), if keepalive_silence && !input_done => {
+                seq += 1;
+                let frame = Frame {
+                    msg_type: MsgType::AudioOnlyClient,
+                    flag: Flags::PositiveSeq,
+                    serialization: SER_JSON,
+                    compression: COMP_GZIP,
+                    sequence: seq,
+                    payload: gzip(&[0u8; 3200]),
+                    ..Default::default()
+                };
+                observed.stage="audio_keepalive";
+                tx.send(WsMessage::Binary(frame.marshal().into())).await.context("asr silence keepalive")?;
+                observed.stage="receive";
+                audio_sent = true;
+            }
             pcm = pcm_rx.recv(), if !input_done => match pcm {
                 Some(samples) => {
                     if samples.is_empty() { continue; }
+                    silence_tick.reset();
                     if observed.enabled() {observed.stats.taken.push(&samples);}
                     seq += 1;
                     let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();

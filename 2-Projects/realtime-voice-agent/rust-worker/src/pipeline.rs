@@ -129,6 +129,8 @@ pub struct PipelineConfig {
     pub exit_tail_match: bool,
     /// 播放中附和词(2026-09-14):词表/模式/长文本阈值,见 backchannel.rs
     pub backchannel: crate::backchannel::BackchannelCfg,
+    /// 火山 ASR 上行分块样本数(16kHz,默认 100ms=1600 样本,env VOLC_ASR_SEGMENT_MS 范围 80..=200)。
+    pub stt_segment_samples: usize,
 }
 
 /// 是否播开场白。抽成函数是为了让**生产用的那条判据**能被单测直接调用——
@@ -248,6 +250,12 @@ impl PipelineConfig {
             ),
             exit_tail_match: parse_flag(std::env::var("EXIT_TAIL_MATCH").ok().as_deref(), true),
             backchannel: crate::backchannel::BackchannelCfg::from_env(),
+            stt_segment_samples: (std::env::var("VOLC_ASR_SEGMENT_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(100)
+                .clamp(80, 200) as usize)
+                * 16,
         }
     }
 }
@@ -418,6 +426,7 @@ async fn play_personal_cue(
     tts: &TtsCfg,
     warm: &mut crate::tts::Prewarm,
     voice_key: Option<&str>,
+    night_volume: bool,
     text: &str,
     ctl: &PlayoutControl,
     out: &mpsc::Sender<Vec<u8>>,
@@ -427,11 +436,22 @@ async fn play_personal_cue(
     let synth = async {
         let result = if let Some(key) = voice_key {
             if let Some(pcm) = crate::filler::personal_cache::get(key, text) {
-                crate::filler::personal_cache::send_cached_or_abort(&pcm, &tx, ctl)
+                let adjusted: Option<Vec<u8>> = night_volume.then(|| {
+                    pcm.chunks_exact(2)
+                        .flat_map(|b| {
+                            let s = i16::from_le_bytes([b[0], b[1]]);
+                            (((i32::from(s) * 32) / 100) as i16).to_le_bytes()
+                        })
+                        .collect()
+                });
+                let slice = adjusted.as_deref().unwrap_or(pcm.as_slice());
+                crate::filler::personal_cache::send_cached_or_abort(slice, &tx, ctl)
                     .await.map_err(anyhow::Error::msg)
-            } else {
+            } else if !night_volume {
                 crate::filler::personal_cache::synthesize_and_cache(tts, key, text, &tx, ctl, warm)
                     .await.map(|_| ())
+            } else {
+                tts.synthesize(text, &tx, ctl, warm).await.map(|_| ())
             }
         } else {
             tts.synthesize(text, &tx, ctl, warm).await.map(|_| ())
@@ -838,13 +858,17 @@ pub fn spawn_stt(stt_cfg: SttConfig, room_name: &str) -> SttPre {
             // A closed input is terminal, including provider rejection of its
             // final empty packet. Never reconnect an abandoned prewarm stream.
             if pcm_rx.is_closed() || stt_ev_tx.is_closed() { break; }
-            if started.elapsed() > Duration::from_secs(10) {
-                fails = 0; // 长稳连接后的断开不算连败
+            if started.elapsed() >= Duration::from_secs(6) {
+                fails = 0; // 长稳连接(含 8s 空闲超时重连)不算连败,避免长闭麦累计永久失聪
             }
             fails += 1;
             if fails > 5 {
-                warn!(room = %rn, "asr 连续 {fails} 次失败,放弃重连");
-                break;
+                if crate::personal::is_room(&rn) {
+                    fails = 4; // 私人活跃通话房维持有界 2s 重连兜底,不永久放弃麦克风
+                } else {
+                    warn!(room = %rn, "asr 连续 {fails} 次失败,放弃重连");
+                    break;
+                }
             }
             let backoff = Duration::from_millis(500 * 2u64.pow((fails - 1).min(3)));
             warn!(room = %rn, attempt = fails, backoff_ms = backoff.as_millis() as u64, "asr 断线重连");
@@ -1258,9 +1282,9 @@ pub async fn run_pipeline(
     let ring_keep = crate::eot_snapshot::SnapshotSink::ring_keep(orch.snap.is_some(), EOT_MAX_SAMPLES);
     let mut eot_ring: VecDeque<i16> = VecDeque::with_capacity(ring_keep + WINDOW);
     let mut vad_buf: Vec<i16> = Vec::with_capacity(WINDOW * 2);
-    // 火山按段消化音频:攒 200ms(3200 样本)一发,对齐 Python segment_duration_ms=200。
-    const STT_SEGMENT_SAMPLES: usize = 3200;
-    let mut stt_buf: Vec<i16> = Vec::with_capacity(STT_SEGMENT_SAMPLES * 2);
+    // 火山按段消化音频:默认 100ms(1600 样本,VOLC_ASR_SEGMENT_MS=80..200),较 200ms 停说定稿稳省 ~77ms。
+    let stt_segment_samples: usize = orch.cfg.stt_segment_samples;
+    let mut stt_buf: Vec<i16> = Vec::with_capacity(stt_segment_samples * 2);
     let mut commit_tick = tokio::time::interval(Duration::from_millis(50));
 
     // greeting(session.say 语义:入历史、可被打断、走同一播放机)
@@ -1486,10 +1510,11 @@ pub async fn run_pipeline(
                         / samples.len() as u64;
                 }
                 stt_buf.extend_from_slice(&samples); // Exit grammar remains available during local cues; onboarding gates all profile answers.
-                if stt_buf.len() >= STT_SEGMENT_SAMPLES {
-                    // 满则丢段不阻塞热路径(channel 128 段 ≈ 25s 缓冲,正常永远不满)
+                if stt_buf.len() >= stt_segment_samples {
+                    // 满则丢段不阻塞热路径(channel 128 段 ≈ 12.8-25s 缓冲,正常永远不满)
                     if let Some(tx) = &stt_pcm_tx {
                         let _ = tx.try_send(std::mem::take(&mut stt_buf));
+                        stt_buf.reserve(stt_segment_samples * 2);
                     }
                 }
                 eot_ring.extend(samples.iter().copied());
@@ -1558,10 +1583,15 @@ pub async fn run_pipeline(
                     }
                 }
                 Some(SttEvent::Interrupted) => {
-                    // 现役:连接由 stt 任务重连,这里只记日志;ordered_pcm:代次作废(意外 EOF/断连 ≠ LastNoSeq,不得提交半段 final)
+                    // 现役:连接由 stt 任务重连;若用户已停说且已有非空 interim(二遍 final 未回即断流),提升为兜底 final 防丢句
                     if orch.ordered_first_turn_active() {
                         let acts = orch.ordered.as_mut().map(|o| o.on_stream_interrupted()).unwrap_or_default();
                         orch.apply_ordered_actions(acts);
+                    } else if !orch.turn_gate.is_user_speaking() && orch.latest_interim.trim().chars().count() >= 2 {
+                        let rescued = std::mem::take(&mut orch.latest_interim);
+                        info!(room = %room_name, chars = rescued.chars().count(), "stt 中断兜底救援已停说 interim");
+                        if let Some(w) = &ready.business { w.asr_final(Instant::now()); }
+                        orch.on_final(rescued);
                     } else {
                         info!(room = %room_name, "stt 连接中断(现役:等待 stt 任务重连)");
                     }
@@ -2117,6 +2147,8 @@ impl Orchestrator {
         match ev {
             VadEvent::SpeechStart => {
                 self.first_speech_onset_at.get_or_insert(now);
+                // 用户继续说话:丢弃上一段静音间隙预建的 TTS 连接,等真正停说再建新鲜连接
+                self.pending_tts_warm = None;
                 self.turn_gate.on_speech_start();
                 // v3.1 账本:停说 ≥ NEW_UTTERANCE_GAP 后再开口 = 新句;上一句若从未 commit(ASR 缺失),其芯片观测作孤儿(只诊断)
                 let gate_has_pending = !self.turn_gate.pending().is_empty();
@@ -2150,6 +2182,10 @@ impl Orchestrator {
                 self.ledger
                     .on_speech_end(now.checked_sub(Duration::from_secs_f32(gate.min_silence_s())).unwrap_or(now));
                 self.eot_requested = false;
+                // 停说瞬间提前启动讯飞 TTS 握手,将其完全藏进 320ms 判停窗(快路轮与短首句同样 0ms 建连等待)
+                if self.pending_tts_warm.is_none() {
+                    self.pending_tts_warm = Some(self.tts_cfg.start_prewarm());
+                }
                 if let Some(timeout) = self.paused {
                     self.false_deadline = Some(now + timeout);
                 }
@@ -3507,13 +3543,17 @@ impl Orchestrator {
                 // 字幕发了、在途播放不停,假打断超时后还会续播。
                 let hit = {
                     let bank = self.echo_local_texts.lock().unwrap();
+                    let allow_single_char_swallow = !bank.is_empty()
+                        && self.user_commit_count <= 1
+                        && self.session_started_at.elapsed() <= Duration::from_millis(4_500);
                     // R15: a real result can start before the greeting echo window
                     // expires. Exact, ended result acknowledgments must reach the
                     // search-only continue branch below; ordinary input keeps the
                     // original echo verdict and controls keep their priority.
-                    crate::textproc::opening_echo_with_search_ack(
+                    crate::textproc::opening_echo_with_single_char_gate(
                         &nu, &bank, control_outlet,
                         self.search_ack(&user_text, self.search_user_speaking),
+                        allow_single_char_swallow,
                     ).map(str::to_string)
                 };
                 if let Some(slot) = hit {
@@ -3614,8 +3654,12 @@ impl Orchestrator {
             // 回答轮(02:54 真机实证,当时靠 Android 泛化 vad_no_asr cancel 巧合补刀;
             // 该泛化 cancel 按生命周期合同删除后无人兜底)。契约链上该句只有
             // UserTranscriptFinal 无 UserTurnCommitted——即「这句没发生」。
+            let barge_active = self.agent_turn.is_some()
+                || self.last_interrupt_at.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
             let swallow_kind = if let Some(path) = crate::textproc::session_exit_path(&self.cfg.exit_hotwords, &user_text, self.cfg.exit_tail_match) {
                     Some((if self.personal_device.is_some() { "personal_stop" } else { "session_exit" }, path))
+                } else if self.personal_device.is_some() && barge_active && crate::personal::is_barge_clipped_stop(&user_text) {
+                    Some(("personal_stop", "barge_clipped"))
                 } else if self.personal_device.is_none() && crate::textproc::is_turn_stop(&self.cfg.hotwords, &user_text) {
                     Some(("stop_only", "exact"))
                 } else { None };
@@ -3681,7 +3725,7 @@ impl Orchestrator {
             // 不 commit、不起 LLM、不投机,只记日志;控制词在上面的吞句分支已先行,这里永远轮不到「停/退出」。
             // 位置=急停/退出之后、TTS 回声对撞之前。observe 只记候选行为不变;enforce 才真吞并续播。
             let backchannel = match &self.agent_turn {
-                Some(turn) if !turn.task.is_finished() => {
+                Some(turn) if !turn.task.is_finished() || (turn.ctl.audio_started() && !turn.ctl.aborted()) => {
                     let reply_chars = turn.llm_chars.load(AtomicOrdering::Relaxed);
                     Some((self.cfg.backchannel.decide(&user_text, reply_chars), reply_chars, turn.ctl.played_samples(), turn.ctl.clone()))
                 }
@@ -4380,7 +4424,7 @@ impl Orchestrator {
                                     prog2.lock().unwrap_or_else(|e|e.into_inner()).push((0,OPEN_CUE_END));
                                     let voice = personal_voice_key.as_ref()
                                         .and_then(|v| v.lock().ok().and_then(|v| v.clone()))
-                                        .filter(|_| !night_volume && crate::filler::personal_cache::is_phrase(&text));
+                                        .filter(|_| crate::filler::personal_cache::is_phrase(&text));
                                     let started = async {
                                         crate::personal::send(&lp, device, json!({
                                             "type":"bridge", "turn":id, "text":text
@@ -4388,7 +4432,7 @@ impl Orchestrator {
                                         let _ = ev_tx.send(TurnEvent::PersonalCueStarted(id, text.clone())).await;
                                         anyhow::Ok(())
                                     };
-                                    let bytes = play_personal_cue(&tts_cfg, &mut warm, voice.as_deref(),
+                                    let bytes = play_personal_cue(&tts_cfg, &mut warm, voice.as_deref(), night_volume,
                                         &text, &ctl_tts, &pcm_tx, started).await;
                                     track("", bytes);
                                     cue_end.store(prefix + (bytes / 2) as u64, AtomicOrdering::Release);

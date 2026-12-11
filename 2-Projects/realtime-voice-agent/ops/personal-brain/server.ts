@@ -72,7 +72,7 @@ const { SearchTasks, validateQuery } = await import('./p003/tools/search-tasks.j
 const { FixedWeather } = await import('./p003/tools/fixed-weather.js');
 const { cctvNews } = await import('./p003/tools/cctv-news.js');
 const { searchDialogueClarification } = await import('./p003/tools/search-dialogue-context.js');
-const { createSearchClaimFilter } = await import('./p003/tools/search-claim-stream.js');
+const { createSearchClaimFilter } = await import('./search-claim-stream.js');
 const { createParenFilter } = await import('./p003/paren-filter.js');
 const { createExitMarkerStripper } = await import('./p003/exit-intent.js');
 import type { SearchOwner, SearchResult } from './p003/tools/search-tasks.js';

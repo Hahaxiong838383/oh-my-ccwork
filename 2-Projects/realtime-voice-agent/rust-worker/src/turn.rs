@@ -43,6 +43,10 @@ impl TurnGate {
         &self.pending
     }
 
+    pub fn is_user_speaking(&self) -> bool {
+        self.user_speaking
+    }
+
     pub fn on_final(&mut self, text: &str, now: Instant) {
         if text.is_empty() {
             return;

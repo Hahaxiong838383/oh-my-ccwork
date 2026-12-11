@@ -100,7 +100,7 @@ test('interrupting before and after acknowledgement never writes late audio', as
 });
 
 test('default wait windows shorten slow chat and search waits while fast replies still cancel before firing', async () => {
-  assert.deepEqual(DEFAULT_VOICE_PROGRESS_WINDOWS, {chatWaitMs: 350, searchWaitMs: 250});
+  assert.deepEqual(DEFAULT_VOICE_PROGRESS_WINDOWS, {chatWaitMs: 950, searchWaitMs: 250});
   const fastRoom = 'pv-' + 'd'.repeat(32);
   const out: string[] = [];
   const reply = await withVoiceProgress(fastRoom, async say => {

@@ -13,6 +13,7 @@ from contextlib import closing
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 
 STATE = Path("/var/lib/personal-edge-ticket/devices.sqlite3")
@@ -238,6 +239,31 @@ def close_original_room(key, secret, room, sid, port=18780):
         return False
 
 
+def precreate_room_and_dispatch(key, secret, room, agent, metadata_json, port=18780):
+    try:
+        now = int(time.time())
+        token = jwt({
+            "iss": key,
+            "sub": "personal-predispatch",
+            "nbf": now - 5,
+            "exp": now + 20,
+            "video": {"roomCreate": True, "roomAdmin": True, "room": room},
+        }, secret)
+        payload = json.dumps({
+            "name": room,
+            "empty_timeout": 20,
+            "agents": [{"agent_name": agent, "metadata": metadata_json}],
+        }, separators=(",", ":"))
+        with closing(HTTPConnection("127.0.0.1", port, timeout=0.8)) as connection:
+            connection.request("POST", "/twirp/livekit.RoomService/CreateRoom", payload,
+                {"Content-Type": "application/json", "Authorization": "Bearer " + token})
+            response = connection.getresponse()
+            response.read(8193)
+            return response.status == 200
+    except (ValueError, OSError, HTTPException, TypeError, AttributeError):
+        return False
+
+
 def jwt(claims, secret):
     def encode(data):
         return base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -320,6 +346,7 @@ class TicketHandler(BaseHTTPRequestHandler):
         metadata = {"owner_id":owner,"device_id":device}
         if epoch is not None:
             metadata["generation"] = epoch
+        metadata_json = json.dumps(metadata)
         token = jwt({
             "iss": self.server.api_key,
             "sub": f"personal:{owner}:{device}",
@@ -333,10 +360,17 @@ class TicketHandler(BaseHTTPRequestHandler):
             "roomConfig": {
                 "agents": [{
                     "agentName": AGENT,
-                    "metadata": json.dumps(metadata),
+                    "metadata": metadata_json,
                 }],
             },
         }, self.server.api_secret)
+        sfu_port = getattr(self.server, "sfu_port", None)
+        if sfu_port and os.environ.get("PERSONAL_TICKET_PREDISPATCH", "1") != "0":
+            Thread(
+                target=precreate_room_and_dispatch,
+                args=(self.server.api_key, self.server.api_secret, room, AGENT, metadata_json, sfu_port),
+                daemon=True,
+            ).start()
         self.reply(200, {"url": URL, "token": token, "room": room})
 
     def handle_worker_session(self):
@@ -373,6 +407,7 @@ def serve():
     with TicketServer(("127.0.0.1", 18781), TicketHandler) as server:
         server.api_key = api_key
         server.api_secret = api_secret.encode("ascii")
+        server.sfu_port = 18780
         if HANDOFF:
             server.worker_scope = Path(os.environ["CREDENTIALS_DIRECTORY"], "worker-session.scope").read_bytes()
             if len(server.worker_scope) != 32:

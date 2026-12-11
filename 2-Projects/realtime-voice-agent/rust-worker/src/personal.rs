@@ -27,7 +27,16 @@ pub const OUTPUT: &str = "personal.v1.output";
 /// Phone interaction policy. Each phrase stops a reply while retaining the microphone.
 pub fn stop_words() -> HashSet<String> {
     crate::textproc::parse_hotwords_with(None,
-        "退出,退出吧,退出对话,结束对话,结束聊天,不聊了,我不想聊了,停,停下,停一下,先停一下,别说了,别说话,闭嘴,小可退出,小可停一下")
+        "退出,退出吧,退出对话,结束对话,结束聊天,不聊了,不想聊了,我不想聊了,停,停下,停一下,先停一下,别说了,先别说了,算了别说了,别说话,闭嘴,小可退出,小可停一下")
+}
+
+/// Barge-in AEC onset can clip weak leading negations ("不/别") off "不聊了/别说了".
+/// Only applied while interrupting active agent playback so normal conversation is untouched.
+pub fn is_barge_clipped_stop(text: &str) -> bool {
+    matches!(
+        crate::textproc::normalize_utterance(text).as_str(),
+        "聊了" | "说了"
+    )
 }
 
 const MAX_TEXT: usize = 4096;
@@ -825,5 +834,15 @@ mod tests {
         assert_eq!(sources[0]["quote"],"11月27日收盘。");
         assert_eq!(sources[1]["sampled_at"],"2026-12-04T15:00:00+08:00");
         assert!(sources[1].get("event_date").is_none());
+    }
+
+    #[test]
+    fn barge_clipped_stop_only_matches_isolated_clipped_stop_tails() {
+        assert!(stop_words().contains("不想聊了"));
+        assert!(is_barge_clipped_stop("聊了。"));
+        assert!(is_barge_clipped_stop("说了！"));
+        for normal in ["我们刚才聊了什么", "他说了不算", "继续聊", "再说一点"] {
+            assert!(!is_barge_clipped_stop(normal), "{normal}");
+        }
     }
 }

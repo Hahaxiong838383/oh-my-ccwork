@@ -3,12 +3,12 @@ import {z} from 'zod';
 
 const revision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER-1);
 const wait = z.number().int().min(100).max(3000);
-const phrase = z.string().trim().min(6).max(40).regex(/^[^\p{Cc}<>。！？!?]+[。！？!?]$/u);
+const phrase = z.string().trim().min(4).max(40).regex(/^[^\p{Cc}<>。！？!?]+[。！？!?]$/u);
 const phrases = z.array(phrase).max(12);
 const label = z.string().trim().min(1).max(32).regex(/^[^\p{Cc}<>]+$/u);
 export const cuesSchema = z.object({revision, chat:phrases, search:phrases, chatWaitMs:wait, searchWaitMs:wait}).strict();
 export type VoiceCues = z.infer<typeof cuesSchema>;
-export const DEFAULT_VOICE_PROGRESS_WINDOWS = {chatWaitMs:350, searchWaitMs:250} as const;
+export const DEFAULT_VOICE_PROGRESS_WINDOWS = {chatWaitMs:950, searchWaitMs:250} as const;
 export const defaultVoiceCues:VoiceCues = {...DEFAULT_VOICE_PROGRESS_WINDOWS,revision:0,
   chat:['让我想一想。','我想一下啊。','这个我想想。'],search:['我来查一下。','让我查一查。','我看下资料。']};
 
@@ -25,7 +25,7 @@ export type SceneLibrary = z.infer<typeof scenesSchema>;
 export type CueScene = SceneLibrary['scenes'][number];
 export type CueReceipt = {sceneId:string;sceneName:string;revision:number;trigger:'keyword'|'lookup'|'default';keyword:string|null;phrase:string;at:number};
 
-function preset(id:string,name:string,keywords:string[],lines:string[],waitMs=350):CueScene {
+function preset(id:string,name:string,keywords:string[],lines:string[],waitMs=950):CueScene {
   return {id,name,keywords,phrases:lines,waitMs,enabled:true};
 }
 const presets = [

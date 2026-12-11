@@ -64,7 +64,9 @@ output.replace("private/worker-session.scope")
 PY_SCOPE
 cat private/ticket.keys private/worker.keys > private/livekit.keys.new
 mv -T private/livekit.keys.new private/livekit.keys
+systemctl daemon-reload
 systemctl enable --now /opt/personal-edge/personal-edge-{livekit,ticket,gateway}.service
+systemctl restart personal-edge-ticket.service
 for _ in {1..15}; do
     if curl -fsS --max-time 2 http://127.0.0.1:18780/ >/dev/null &&
        curl -fsS --max-time 2 --cacert pki/ca.crt \

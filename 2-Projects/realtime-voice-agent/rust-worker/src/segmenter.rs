@@ -2,8 +2,8 @@
 //! 句末标点触发 flush,但累计不足 min_len 先攒(防孤立短段打碎 TTS);流结束余量整段 flush。
 
 const SENTENCE_ENDINGS: &[char] = &['。', '！', '？', '；', '!', '?', ';', '…', '~', '～', '\n'];
-/// B17 首句逗号切：只认全角逗号（半角逗号会切「1,000」，顿号会切并列词，都不算）。
-const CLAUSE_ENDINGS: &[char] = &['，'];
+/// B17 首句短子句切：认全角逗号与全角冒号（半角逗号会切「1,000」，半角冒号会切「12:30」，顿号会切并列词，都不算）。
+const CLAUSE_ENDINGS: &[char] = &['，', '：'];
 
 pub struct Segmenter {
     min_len: usize,
@@ -138,5 +138,18 @@ mod tests {
         let mut seg = Segmenter::new(6).with_first_clause_min(4);
         assert!(seg.feed("大概有1,000个苹果、香蕉和橘子").is_empty());
         assert_eq!(seg.take_clause_split(), None);
+    }
+
+    #[test]
+    fn b17_fullwidth_colon_splits_first_clause_while_ascii_time_colon_does_not() {
+        let mut seg = Segmenter::new(6).with_first_clause_min(5);
+        assert!(seg.feed("12:30").is_empty());
+        assert_eq!(seg.take_clause_split(), None);
+
+        let mut seg2 = Segmenter::new(6).with_first_clause_min(5);
+        let out = seg2.feed("简单来说呢：这件事可以先试第一步");
+        assert_eq!(out, vec!["简单来说呢："]);
+        assert_eq!(seg2.take_clause_split(), Some(6));
+        assert_eq!(seg2.flush(), Some("这件事可以先试第一步".to_string()));
     }
 }

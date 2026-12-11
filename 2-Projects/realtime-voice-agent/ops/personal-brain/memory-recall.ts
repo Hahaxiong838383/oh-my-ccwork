@@ -107,6 +107,7 @@ function saySource(e: Evidence) {
 export class PersonalRecall {
   private db: DatabaseSync;
   private readonly lastRecalledByRoom = new Map<string, Evidence[]>();
+  private evidenceCache: { key: string; expiresAt: number; items: Evidence[] } | null = null;
   constructor(dataDir: string) {
     this.db = new DatabaseSync(join(dataDir,'profile.sqlite'), {readOnly:true});
     this.db.exec('PRAGMA query_only=ON');
@@ -116,6 +117,13 @@ export class PersonalRecall {
 
   clearRoomCache(room: string): void {
     this.lastRecalledByRoom.delete(room);
+    this.evidenceCache = null;
+  }
+
+  private dbVersionKey(owner: string): string {
+    const mainVer = (this.db.prepare('PRAGMA data_version').get() as { data_version?: number } | undefined)?.data_version ?? 0;
+    const convVer = (this.db.prepare('PRAGMA conv.data_version').get() as { data_version?: number } | undefined)?.data_version ?? 0;
+    return `${owner}:${mainVer}:${convVer}`;
   }
 
   private hasMetaTable(): boolean {
@@ -123,6 +131,10 @@ export class PersonalRecall {
   }
 
   evidence(owner: string, now = Date.now()): Evidence[] {
+    const cacheKey = this.dbVersionKey(owner);
+    if (this.evidenceCache && this.evidenceCache.key === cacheKey && now < this.evidenceCache.expiresAt) {
+      return this.evidenceCache.items;
+    }
     const withMeta = this.hasMetaTable();
     const explicit = (withMeta
       ? this.db.prepare(`SELECT c.id AS sourceMsgId,f.kind,f.topic,f.value,f.source_quote,f.updated_at AS updatedAt,c.text AS original,
@@ -208,6 +220,12 @@ export class PersonalRecall {
         }
       }
     }
+    const nextExpiry = result.reduce((min, e) => (
+      typeof e.validUntil === 'number' && Number.isFinite(e.validUntil) && e.validUntil > now
+        ? Math.min(min, e.validUntil)
+        : min
+    ), now + 15_000);
+    this.evidenceCache = { key: cacheKey, expiresAt: nextExpiry, items: result };
     return result;
   }
 

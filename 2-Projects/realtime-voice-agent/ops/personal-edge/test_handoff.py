@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import secrets
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
@@ -156,6 +156,56 @@ class TicketFloorTest(unittest.TestCase):
             self.clock+=4
             self.assertNotEqual(old[0],self.claims(self.request("phone"))[0])
             self.assertEqual(self.request("web",1,secrets.token_hex(16))[0],400)
+
+    def test_ticket_predispatches_room_and_fails_open_when_sfu_unreachable(self):
+        captured = []
+        dispatched = Event()
+
+        class MockSfuHandler(ticket.BaseHTTPRequestHandler):
+            def log_message(self, _fmt, *_args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length)
+                captured.append((self.path, self.headers.get("Authorization"), json.loads(raw)))
+                body = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                dispatched.set()
+
+        mock_sfu = ThreadingHTTPServer(("127.0.0.1", 0), MockSfuHandler)
+        sfu_thread = Thread(target=mock_sfu.serve_forever, daemon=True)
+        sfu_thread.start()
+        closed = False
+        def cleanup_sfu():
+            nonlocal closed
+            if not closed:
+                mock_sfu.shutdown()
+                mock_sfu.server_close()
+                closed = True
+        self.addCleanup(cleanup_sfu)
+
+        self.server.sfu_port = mock_sfu.server_address[1]
+        room, meta = self.claims(self.request("phone"))
+        self.assertTrue(dispatched.wait(1.5))
+        self.assertEqual(len(captured), 1)
+        path, auth, payload = captured[0]
+        self.assertEqual(path, "/twirp/livekit.RoomService/CreateRoom")
+        self.assertTrue(auth and auth.startswith("Bearer "))
+        self.assertEqual(payload["name"], room)
+        self.assertEqual(payload["empty_timeout"], 20)
+        self.assertEqual(len(payload["agents"]), 1)
+        self.assertEqual(payload["agents"][0]["agent_name"], ticket.AGENT)
+        self.assertEqual(json.loads(payload["agents"][0]["metadata"]), meta)
+
+        # Fail-open when SFU port is unreachable: ticket issuance must still return 200 immediately
+        self.clock += 4
+        cleanup_sfu()
+        self.assertEqual(self.request("phone")[0], 200)
 
 if __name__ == "__main__":
     unittest.main()
