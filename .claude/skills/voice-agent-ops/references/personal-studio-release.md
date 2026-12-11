@@ -39,3 +39,31 @@
 - **从旧包走一次用户的更新入口。** 先选一个非默认头像、皮肤和自定义色，再从旧版点「安装新版」，经系统安装器确认后重开。用 `adb shell pm path cc.hahaxiong.xiaoke.night` 定位实际安装的基础 APK，回拉整包并同公网 APK 核对 SHA256，核对签名证书。进入外观面板，逐一切四个系列，核对高亮卡片、主头像与保存色。把覆盖安装、应用内 OTA、模拟器记录和 S24 使用者反馈分别标明。
 
 在 `android-personal/` 中，`tests/avatar-halo.cjs`、`tests/appearance-restore.cjs` 和 `tests/letter-field.cjs` 都可用 `node <脚本> <APK解包目录>/assets` 对发布资产回归。已验版本的样本、安装流程与整包摘要见 [V1.0.21 发布回执](../../../../2-Projects/realtime-voice-agent/docs/personal-s24-stardust-v121-release-20261207.json)。
+
+## S24 外放路由抢占与 WebView 回放失声排障
+
+**典型症状**：S24 通话双方字幕正常滚动、Worker 日志 `tts_xfyun` 与 `playout` 全播完、边缘 `SUBSCRIBER` UDP 无丢包、系统通话/媒体音量均非 0，但手机扬声器外放无声（`V1.0.22` 与 `V1.0.34` 曾两次出现，根治于 `V1.0.35` / `1000035`）。
+
+- **根因三咬合（禁止只测 JVM 桩就宣称修完）**：
+  1. **开麦前过早锁死 `selectedSpeaker`**：`enterCall()` 在 `getUserMedia` 前调用 `setCommunicationDevice(speaker)` 只是采集前默认路由；约 1.2s 后同进程 Chromium `AudioManagerAndroid` 打开原生 WebRTC `AudioRecord`（`VOICE_COMMUNICATION` + `echoCancellation:true`）时，在带听筒手机（`hasEarpiece()==true` 如 S24）上会重置通话路由偏向听筒。若 `captureStarted()` 因 `selectedSpeaker && route==SPEAKER` 直接短路返回，外放绑定立即失效。
+  2. **超过 450ms 的迟到抢占与点按打断重开麦**：单次延迟检查管不住通话中途 AEC/系统切回听筒，且 `Room({stopMicTrackOnMute:true})` 在点按打断模式每次关开麦都会销毁重建 `AudioRecord`。`AudioGuard.java` 必须区分 `postCaptureSpeakerPinned` 与 `nativeRecordingActive`，在 `captureStarted`、`AudioRecordingCallback` 原生录音首次激活、`OnCommunicationDeviceChangedListener` 捕获到非拔耳机掉回 `EARPIECE/null`（带 120ms 防重入节流）、以及每轮新回复开口前 `NightBridge.observePlayback()` 四处闭环重绑扬声器；**耳机拔出（`speakerBlockedAfterUnplug=true`）严禁自动恢复外放**。
+  3. **WebView 切通话 HAL 半途抢挂 `<audio>` 与 `rx_audio` 假阳性**：Agent 音轨比手机开麦早约 600ms 入房。若在 `setMicrophoneEnabled(true)` 切换 Android 全双工音频 HAL 的 ~220ms 窗口内抢先挂载 `<audio>`，且 `room.startAudio()` 在 `<audio>` 创建前空跑，三星 WebView 的 `WebRtcAudioRenderer` 会偶发冻结（`audio.paused===false` 但 `audio.currentTime` 停滞）；而用 SFU 远端 `peer.isSpeaking` 兜底能量表会伪造 `rx_audio`。`session.js` 必须用 `playbackArmed` 门控，等 `setMicrophoneEnabled(true)` + `captureStarted(false)` 完成后再 `syncPeers` 挂载 `<audio>` → `room.startAudio()`；`rx_audio` 须校验本地 PCM 或 `audio.currentTime > 0`；播放期若 `currentTime` 冻结 `>=950ms` 自动 detach/attach 重建一次输出流。
+- **三层必过验收门**：
+  1. `python3 android-personal/tests/speaker-route.py`（含 `--compare-notification`，覆盖开麦前锁死回归、迟到切听筒夺回、每轮 `observePlayback` 自愈、蓝牙优先、拔耳机防外放）+ `node tests/playback.cjs build/assets`（验证 `getUserMedia` 未完成前 `<audio>` 数为 0、完成后立即挂载并发 `observePlayback`）。
+  2. 解包正式签名 APK 的 `assets/`，在 `home-studio` 起独立 PipeWire `null-audio-sink` + Chromium（禁用 `--mute-audio`）直连公网 `wss://pa.hahaxiong.cc:8666` 实测混音 PCM：核对时序 `captureStarted:false → mic_on → connected → rx_audio → observePlayback`，有声轮 `peak > 10000` / `msWithVoice >= 1000`，App 静音轮 `msWithVoice == 0`，`finally` 必吊销临时测试凭据。
+  3. S24 真机 OTA 升级后回读飞牛 2 `night-ota` 的 `diagnostics.sqlite3`，确认 `version = 1000035+`、首秒上报 `out_speaker` 且整通零 `out_earpiece/out_unknown`。
+
+证据与完整回执见 [V1.0.35 发布回执](../../../../2-Projects/realtime-voice-agent/docs/personal-s24-v135-speaker-fix-release-20261211.json) 与[复盘报告](../../../../2-Projects/realtime-voice-agent/docs/personal-s24-v135-retro-and-latency-acceptance-20261211.md)。
+
+## 私人版三批低时延优化与实测基线
+
+2026-12-11 完成私人版三批低时延改造 + `V1.0.34` 3D 纵深透视字幕（背景字符从远景 `#letter-field` 按近大远小穿入前景 `#letter-front` 汇聚成字）+ `V1.0.35` 外放根治；S24 真机 12 轮连续对话（`pv-8ef71771debcd6c1f00b7ef705484fb0`，含 6 次自然语音打断 + 1 轮联网检索）实测：**10 轮常规对话从火山 ASR 定稿到首帧音频入队最快 `267ms`、均值 `667ms`、中位数 `705ms`**；讯飞 TTS 全通 28 句 `provider_ttfb_ms` `145–229ms`（中位数 `187ms`，23/28 句热池 `prewarm_wait_ms=0ms`）。
+
+- **高杠杆组合与排障锚点**：
+  1. **签票预派单**（北京边缘 `ticket.py` `PERSONAL_TICKET_PREDISPATCH=1`）：签票即建房派单，将 Worker 入房（~104ms）藏入手机 WebRTC 建连窗（~800ms）。
+  2. **只读 `S1v3` 静音投机 + `PreflightGate` 双时钟解耦**：用户句末停顿窗口提前向 `personal-brain` 发只读预生成，命中轮定稿后 `134–147ms` 即出首句、整轮首音 `410–424ms`。⚠️ **两坑勿复犯**：① `PreflightGate` 的文本静默时钟与音频静默时钟必须独立，混用同一时间戳会让投机静默失效；② 手机 WebRTC 采集带舒适底噪（`mean_amp ~350–560`），固定低阈值会永远判“仍在说话”，须保留舒适底噪自适应门限。
+  3. **3 字首逗放行 + 讯飞 `PrewarmPool` + `Lookahead=1` 双句并发合成**：`Semaphore(2)` 在播第 N 句时并发预合成第 N+1 句，消除多句回复句间停顿；`spokenLead` 须包含「去/到/那去」等口语起手词，`stop_words()` 须排除「等会等会/等会儿」防误吞正常追问。
+  4. **火山二遍 ASR `definite` 快提交 + `40ms` 分包 + `end_window_ms=180` + 19 项高频短词热词**，叠加 `personal-brain` 口语槽位直回与记忆抽取 `thinking:disabled` + `2200ms` 防抖（避免后台抽取占满连接拖慢下一轮主对话）。
+- **诊断库与隐私日志判读铁律**：
+  - `night-ota` 的 `diagnostics.sqlite3` 中 `events.ts` 是 **10 位秒级时间戳**，且 `events` 表为 `PRIMARY KEY (device, id) WITHOUT ROWID`（`id` 为随机 UUIDv4）——**同一秒内的 `mic_on`、`connected`、`rx_audio` 排序由随机 UUID 决定，严禁按 SQLite 行序推断亚秒先后**。
+  - 私人版 `rust-worker/src/personal_log.rs` 会擦除自由文本，新增性能埋点必须走白名单数值字段（`key=123`），否则生产容器日志只剩行号。

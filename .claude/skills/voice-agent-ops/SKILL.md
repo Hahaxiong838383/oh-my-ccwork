@@ -1,9 +1,35 @@
 ---
 name: voice-agent-ops
-description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + 排障 SOP。触发词:"/voice-ops"、"voice 部署"、"voice-agent 排障"、"voice-hk 连不上/无声/没反应"、"语音 agent 无声"、"部署 voice worker"、"热词增减/改热词"、"说单个字没反应"、"没有字幕"、"rust 灰度线/voice-worker-rust"、"小可暗夜剧场表情/搜索/响应慢"、"私人小可头像中文名/实时换色"、"小可呼吸星尘/字幕飞字/安卓 OTA 验收"。涵盖:HK ECS 部署链(rsync editable+systemd)、排障决策树(通话中无声/重连无反应/局部无声/5G 直连不通/单字被上游丢弃)、rtc_probe 验收姿势(三通道:音频/字幕/metrics)、延迟分解四锚点、TURN relay、承接音与 bench 工具、热词增减 SOP、Rust 灰度线运维。
+description: realtime-voice-agent(自建 LiveKit cascade 中文语音)部署 + 排障 SOP。触发词:"/voice-ops"、"voice 部署"、"voice-agent 排障"、"voice-hk 连不上/无声/没反应"、"语音 agent 无声"、"部署 voice worker"、"热词增减/改热词"、"说单个字没反应"、"没有字幕"、"rust 灰度线/voice-worker-rust"、"小可暗夜剧场表情/搜索/响应慢"、"私人小可头像中文名/实时换色"、"小可呼吸星尘/字幕飞字/安卓 OTA 验收"、"S24有字幕没声音/手机外放无声"、"私人小可低时延/S1v3投机"。涵盖:HK ECS 部署链(rsync editable+systemd)、排障决策树(通话中无声/重连无反应/局部无声/5G 直连不通/单字被上游丢弃/安卓 WebView 开麦抢听筒外放失声)、rtc_probe 与 PipeWire 混音真声验收姿势、延迟分解四锚点、私人版三批低时延基线、TURN relay、承接音与 bench 工具、热词增减 SOP、Rust 灰度线运维。
 ---
 
 # voice-agent-ops — 部署与排障 SOP
+
+## 方舟收益、道具、真实数据与配表问答
+
+涉及资源回复、用户逐条裁定或“是否读取各设备实际数据”，先读[方舟事实与回复验收](references/ark-facts-and-product-replies.md)。产品知识、设备事实、版本配表和代操作能力分别核验；文本PASS不能冒充各设备数据已通。
+
+## Worker可达性与倾听验收收口
+
+遇到SSH超时/认证拒绝、监控误报不可达、其他会话已修复或安卓倾听退出回执，读[Worker可达性与收口取证](references/worker-reachability-and-closeout.md)。按实际成功路径复核认证位置；区分Brain模式关闭、Worker删房和Android消费证据，补验完成后更新当前结论并保留旧失败。
+
+## 衔接概率、方舟知识与多版本修复
+
+遇到衔接太密/重复、按风格配置、资源用途误答或普通与候选两池同时修复，读[衔接概率与本地知识](references/style-filler-and-local-knowledge.md)。旧章节的1.0/boost等是历史快照；当前策略以可信会话快照和最新上线回执为准，倾听模式另行设计。
+
+## 后台搜索、拆句与TTS延迟验收
+
+遇到搜索后聊天变慢、重复回答、跨会话续讲、取消/退出归因、备用模型失效、搭建独立语音验证副本或准备真人验收，读[搜索与语音延迟验收](references/search-latency-acceptance.md)。普通聊天延迟优先；预连接等待、正文首帧和承接音分开计时，服务端完成与真人听到分开取证。具体部署/开窗看最新项目记录，以下历史快照不能当当前状态。
+
+遇到计时归属纠正、候选HTTP/2、首音预算或安装后回滚，读[计时归属与发布收尾](references/voice-canary-release-evidence.md)。
+
+## 天气数据源与调用额度
+
+接入天气 Key、展示剩余调用量、补额/校准或回退带计量版本时，读[天气接口与调用额度](references/weather-quota-operations.md)。
+
+## 限时搜索灰度与延窗交接
+
+先读 [限时语音灰度操作与交接](references/bounded-canary-handoff.md)：核最新授权与完整SN，逐层校验截止，完整产物SHA通过才安装，到期关闭已有会话；开窗、服务端发送、真人实听分别验收。
 
 ## 小可私人版（北京 ECS／飞牛 2）
 
@@ -17,12 +43,17 @@ S24 暗夜剧场说话时表情单一、补报城市后查询失败、或已听�
 
 维护私人版头像环绕、字幕飞字或安卓 OTA 时，查看[头像动效与 OTA 验收](references/personal-studio-release.md#头像动效与-ota-验收)，按实际头像、实际播放和已安装包分别取证。
 
+S24 出现「有双向字幕、手机外放没声音」时，先排服务端 PCM 与边缘 UDP，再按开麦后外放重绑、迟到听筒夺回和 `<audio>` 挂载门控逐层核对：[S24 外放路由抢占与 WebView 回放失声排障](references/personal-studio-release.md#s24-外放路由抢占与-webview-回放失声排障)。
+
+排查私人版语音响应慢、只读 `S1v3` 投机未触发、首句切句或诊断库事件乱序时，按[私人版三批低时延优化与实测基线](references/personal-studio-release.md#私人版三批低时延优化与实测基线)核对。
+
 ## 已归档的 P003 运维记录
 
 - [方舟产品回复、设备事实与配表核验](references/ark-facts-and-product-replies.md)
 - [后台搜索与指定 SN 灰度：实施和验收约束](references/background-search-canary.md)
 - [限时语音灰度：延窗、产物与验收交接](references/bounded-canary-handoff.md)
 - [小可报时、开放时间与上线验收](references/clock-routing-and-release.md)
+- [P003 实时语音提速、投机隔离与双路赛马真值](references/p003-latency-speculative-race-20261211.md)
 - [后台搜索与语音延迟验收](references/search-latency-acceptance.md)
 - [P003 衔接概率、知识召回与多版本发布](references/style-filler-and-local-knowledge.md)
 - [TTS 建连长等待与流中停顿](references/tts-transport-recovery.md)
@@ -951,3 +982,4 @@ cd /root/realtime-voice-agent && set -a && . .env && set +a &&   PROBE_AGENT=jav
 - **部署档案 2026-09-12 06:27 UTC（B48/B49，灰度）**：`feat/ordered-pcm-input` `9918038f4` → sha256 `241585162416cfcde4d0d7d632b477a7fa29d1d6e6e70326cc263b6e5bb90fef`，PID 2714944，上一版 `.prev`=`4ba3b3a8…`（B37），备份 `/root/b48-backup/`。灰度专属 env 加 `ONESHOT_READY_CONFIRM_ENABLED=1`（13→14 键；三个共享 env 命中 0，配 37/11/41 键数正锚）。⚠️ **灰度不能用 `deploy-worker-bin.sh`**——那脚本只认生产路径 `/root/rust-worker/voice-rust-worker.new`；灰度是 `/root/rust-worker-firstturn/`，手动 `install -m 755`。
 - **部署档案 2026-09-13 06:06:48 UTC（B78/B79，灰度 firstturn）**：`feat/ordered-pcm-input` `299b074ba`（**16:3x 已合 main d8eb1187a，此后 rust-worker 直接在 main 上改**） → sha256 `c2b84b2ec88b3bcfe7d69d767d43a5130b432d630e38a61a7f67d440bc9677c8`（home-studio build-local.sh，72,569,768 B）；旧 `71e42ab0…`（PID 2734957）→ 新 PID **2892651**；空闲守卫=`job request`==`process exiting`(9=9)+`ss -tnp` 仅注册连接；回滚件 `voice-rust-worker.rollback-71e42ab0-20260912T083440Z`（`cp -p`，不覆盖 `.prev`）；生产 rust `2720004/f3707e7e…` 未动；脚本 `scripts/b78-deploy-firstturn-20260913.sh`。⚠️ 自动模式闸门：写+scp+执行的复合命令被拒，拆成 scp + 单条 `ssh 'bash /root/x.sh'` 即过。
 - **部署档案 2026-09-12 03:56 UTC（B37）**：`feat/ordered-pcm-input` `cee396f52` → sha256 `4ba3b3a8a834…3685`… 见 memory project_p003_oneshot；**候选 B46**：`be68f91b` → sha256 `11d3b82220f0126af6e3fed8ee0241be2d0ac2df087d6048efb646acc8083685`（未部署）。
+- **部署档案 2026-12-11 08:48 UTC（P0/P1/P2 全链语音提速与双缓冲 TTS 收口，生产主线）**：合入 `origin/main`（P0/P1 `0aec3db0` + P2 `18de7971`）；Worker 二进制 sha256 `a045c27f3944a01cc9792387cd2013aaebebef9c2c7a3d465b8d7752b0194cef`（`MainPID=2938589`，回滚 `/root/rust-worker/backups/p2-stage2-voice-opt-20261211/rollback-worker-p2-stage2.sh`），Brain 回滚 `/opt/p003/server/backups/p2-voice-opt-20261211/rollback-brain-p2.sh`。新增生产开关：`TTS_LOOKAHEAD_ENABLED=1`（句间双缓冲并行预合成，`0006` 真机 19.2s 7 句长故事 `underrun_count=0`）、`DEVICE_GRAMMAR_MODE=execute`（`L1g` 槽位语法控设）、`P003_DNS_KEEPWARM_V1=1`（45s TTL 约束 DNS 预热，`keepwarm_cache dns_ms=0`）、Brain `net.setDefaultAutoSelectFamily(false)` + `/v1/device/session` 上游 TLS 预热。排障与不变量真值详见 `references/p003-latency-speculative-race-20261211.md`。
