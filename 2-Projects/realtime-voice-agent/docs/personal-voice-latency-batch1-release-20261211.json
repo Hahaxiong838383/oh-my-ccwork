@@ -1,0 +1,169 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-11T07:28:18+00:00",
+  "deployments": {
+    "personal-edge-ticket": {
+      "source_commit": "239d19fe38354fd65e18f10b9095b3cbaa5e6622",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch1-20261211",
+      "sha256": "852656cc66f55538eafaa19216a3a7f181082c1aa0da4832bd6b3fc90d880378",
+      "previous_sha256": "0a93b9fc4938e9e51ec04dbe1127c438f258d73ee67337f57c31d05fff272b43",
+      "files": {
+        "ticket.py": "852656cc66f55538eafaa19216a3a7f181082c1aa0da4832bd6b3fc90d880378"
+      }
+    },
+    "personal-brain": {
+      "source_commit": "239d19fe38354fd65e18f10b9095b3cbaa5e6622",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch1-20261211",
+      "sha256": "d36e759c4be5a3d88b42ccc4745c7b94b18392f886f8e04732cce73e7f0eb58a",
+      "previous_sha256": "35342139da6c02cf650461518810275b264c6a9e58bf6a40fdca9189226d4f1b",
+      "image_id": "sha256:99c3e560e879ae04d2c31e3d222007e276e5a3fc41d0eb6afe3eaba2e3e1d545",
+      "previous_image_id": "sha256:55ee396d7781fbc534b40c921f4460bd3194bde3beb16ffa0ceec05fc27a7371",
+      "health": "healthy"
+    },
+    "personal-worker": {
+      "source_commit": "239d19fe38354fd65e18f10b9095b3cbaa5e6622",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch1-20261211",
+      "sha256": "197b1c73b3824e94aa88b6c1ecb8a0004e3abaaa272b720f1d02f539c96192b3",
+      "previous_sha256": "61c6cb20ea0171bf030137783ca9f4278573d40349bf26c213785d0cb87baac7",
+      "image_id": "sha256:f3f2c9d8b53a093b37ac9ea6de5321fbd8a4d37744d36028b6422196b73f8c6f",
+      "previous_image_id": "sha256:6715e7fe33d5bb9b744368fa7122cb66926cf34e1d783fb64b47bbebbf9d181e",
+      "registered": true
+    }
+  },
+  "runtimeConfig": {
+    "providersRevision": 30,
+    "volcAsrEndWindowMs": 180,
+    "volcAsrSegmentMs": 100,
+    "minEndpointingDelaySec": 0.32,
+    "maxEndpointingDelaySec": 0.65,
+    "ttsFirstClauseMinChars": 5,
+    "cueScenesRevision": 4,
+    "nonSearchCueWaitMs": 950,
+    "searchCueWaitMs": 250,
+    "interactionWordsRevision": 1,
+    "publishedAsrHotwordsCount": 19
+  },
+  "verification": {
+    "unitTests": {
+      "personalEdgeHandoff": {
+        "passed": 5,
+        "failed": 0
+      },
+      "personalBrainTypecheckAndSuites": {
+        "passed": true
+      },
+      "rustWorker": {
+        "passed": 701,
+        "failed": 0
+      }
+    },
+    "liveBrainStreamingProbesMs": {
+      "localClockFirstClauseMs": 42.1,
+      "modelWarmFirstClauseMs": 245.7,
+      "modelAfter5_5sIdleWoPrefixFirstClauseMs": 315.2,
+      "previousWoPrefixBaselineMs": "893-1147"
+    },
+    "livePredispatchAndAsrReceipt": {
+      "workerReadyAfterTicketWithoutClient": true,
+      "wordsReceiptRevision": 1,
+      "asrWordsSentCount": 19,
+      "asrIdleDisconnectWarns": 0,
+      "postCleanupActiveJobs": 0
+    }
+  },
+  "rollback": {
+    "beijingEdgeBackupDir": "/opt/personal-edge/backups/batch1-20261211",
+    "feiniu2RollbackScript": "/vol1/1000/docker/personal-voice-runtime/backups/batch1-20261211/rollback.sh"
+  },
+  "comparison": {
+    "scope": "personal-voice",
+    "before": "2026-12-11T07:15:10+00:00",
+    "after": "2026-12-11T07:28:18+00:00",
+    "count": 13,
+    "changedComponents": [
+      "personal-edge-ticket",
+      "personal-brain",
+      "personal-worker"
+    ],
+    "rows": [
+      {
+        "component": "personal-edge-livekit",
+        "before": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52",
+        "after": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52",
+        "changed": false
+      },
+      {
+        "component": "personal-edge-ticket",
+        "before": "0a93b9fc4938e9e51ec04dbe1127c438f258d73ee67337f57c31d05fff272b43",
+        "after": "852656cc66f55538eafaa19216a3a7f181082c1aa0da4832bd6b3fc90d880378",
+        "changed": true
+      },
+      {
+        "component": "personal-edge-gateway",
+        "before": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+        "after": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+        "changed": false
+      },
+      {
+        "component": "personal-edge-sfu-config",
+        "before": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9",
+        "after": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9",
+        "changed": false
+      },
+      {
+        "component": "personal-browser",
+        "before": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+        "after": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+        "changed": false
+      },
+      {
+        "component": "s24-night-server",
+        "before": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+        "after": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+        "changed": false
+      },
+      {
+        "component": "personal-admin",
+        "before": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+        "after": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+        "changed": false
+      },
+      {
+        "component": "personal-brain",
+        "before": "35342139da6c02cf650461518810275b264c6a9e58bf6a40fdca9189226d4f1b",
+        "after": "d36e759c4be5a3d88b42ccc4745c7b94b18392f886f8e04732cce73e7f0eb58a",
+        "changed": true
+      },
+      {
+        "component": "personal-worker",
+        "before": "61c6cb20ea0171bf030137783ca9f4278573d40349bf26c213785d0cb87baac7",
+        "after": "197b1c73b3824e94aa88b6c1ecb8a0004e3abaaa272b720f1d02f539c96192b3",
+        "changed": true
+      },
+      {
+        "component": "personal-worker-eot",
+        "before": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+        "after": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+        "changed": false
+      },
+      {
+        "component": "personal-local-speech",
+        "before": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f",
+        "after": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f",
+        "changed": false
+      },
+      {
+        "component": "personal-speech-models",
+        "before": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e",
+        "after": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e",
+        "changed": false
+      },
+      {
+        "component": "s24-night-apk",
+        "before": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+        "after": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+        "changed": false
+      }
+    ]
+  }
+}
