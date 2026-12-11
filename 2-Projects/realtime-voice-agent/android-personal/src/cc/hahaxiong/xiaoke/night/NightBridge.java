@@ -236,6 +236,11 @@ public final class NightBridge {
     }
 
     @JavascriptInterface
+    public void observePlayback() {
+        if (host.pageTrusted()) main.post(host::observePlayback);
+    }
+
+    @JavascriptInterface
     public String audioRoute() {
         return host.pageTrusted() ? host.audioRouteJson() : "{\"route\":\"speaker\",\"headsetConnected\":false}";
     }

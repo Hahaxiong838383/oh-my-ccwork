@@ -3,14 +3,14 @@
 #
 #   bash scripts/verify.sh [apk 路径]
 #
-# 默认校验 build/xiaoke-night-host-V1.0.34.apk。
+# 默认校验 build/xiaoke-night-host-V1.0.35.apk。
 # 任一条断言不成立即非零退出。
 set -uo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-APK="${1:-$PROJECT_DIR/build/xiaoke-night-host-V1.0.34.apk}"
+APK="${1:-$PROJECT_DIR/build/xiaoke-night-host-V1.0.35.apk}"
 TOOLCHAIN="${NIGHT_ANDROID_TOOLCHAIN:-$HOME/.local/share/codeg-android-toolchain}"
 SDK="${NIGHT_ANDROID_SDK:-$TOOLCHAIN/android-sdk}"
 BT="${SDK}/build-tools/${NIGHT_BUILD_TOOLS:-35.0.0}"
@@ -18,8 +18,8 @@ JAVA_HOME="${NIGHT_JAVA_HOME:-$TOOLCHAIN/jdk-21}"
 export JAVA_HOME PATH="$JAVA_HOME/bin:$PATH"
 
 EXPECT_PKG="cc.hahaxiong.xiaoke.night"
-EXPECT_VERSION_NAME="V1.0.34"
-EXPECT_VERSION_CODE="1000034"
+EXPECT_VERSION_NAME="V1.0.35"
+EXPECT_VERSION_CODE="1000035"
 EXPECT_MIN_SDK="26"
 EXPECT_TARGET_SDK="34"
 EXPECT_ORIGIN="https://pa.hahaxiong.cc:8666/night-app/index.html"
@@ -150,7 +150,7 @@ printf '\n— 原生契约（dex 常量）\n'
 DEX_STRINGS="$("$JAVA_HOME/bin/java" -version >/dev/null 2>&1; strings "$WORK/apk/classes.dex" 2>/dev/null || cat "$WORK/apk/classes.dex")"
 has "NightHostActivity 在 dex" "$DEX_STRINGS" "NightHostActivity"
 has "JS 接口名 NightHost" "$DEX_STRINGS" "NightHost"
-for m in paired pair forget ticket setCall setLockScreenCall audioRoute networkStatus openSourceUrl pickImage micPermission reminderSchedule calendarCreate calendarUpdate diagnostics syncDiagnostics checkUpdate installUpdate; do
+for m in paired pair forget ticket setCall setLockScreenCall captureStarted observePlayback audioRoute networkStatus openSourceUrl pickImage micPermission reminderSchedule calendarCreate calendarUpdate diagnostics syncDiagnostics checkUpdate installUpdate; do
   has "桥接方法 $m" "$DEX_STRINGS" "$m"
 done
 has "票据端点（固定宿主）" "$DEX_STRINGS" "$EXPECT_ENDPOINT"

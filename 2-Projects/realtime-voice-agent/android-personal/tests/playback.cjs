@@ -35,6 +35,7 @@ const sdkPath = process.env.LIVEKIT_UMD || path.resolve(__dirname, '../../web/pe
           document.getElementById('status-banner').hidden=!s.status;
         },level(v){audit.level=v;},speech(patch){ audit.speech.push({t:performance.now(),patch}); }};
       window.NightHost = {paired:()=>true,event:e=>events.push(e),setCall(){},captureStarted:resumed=>events.push('route_after_mic_'+resumed),
+        observePlayback:()=>events.push('observe_playback'),
         micPermission:id=>queueMicrotask(()=>Voice.onPermission(id,true)),
         ticket:id=>queueMicrotask(()=>Voice.onTicket(id,{url:'wss://pa.hahaxiong.cc:8666',token:'fixture'}))};
       window.setName = name => {
@@ -201,6 +202,33 @@ const sdkPath = process.env.LIVEKIT_UMD || path.resolve(__dirname, '../../web/pe
     const fresh=await page.evaluate(()=>({reply:display.reply,last:audit.speech.at(-1)?.patch??null}));
     assert.equal(fresh.reply,''); assert.equal(fresh.last,null);
     await page.evaluate(()=>Voice.stop());
-    console.log('PASS early subscription, identity gate/revocation, PCM playback, stable element, reconnect recovery, gesture retry, worker-timed captions/semantics, interrupt cleanup, new-call reset, teardown');
+    // Audio playback must wait until setMicrophoneEnabled(true) + captureStarted(false) finish,
+    // preventing mid-getUserMedia HAL attachment races on Samsung S24 WebView, and observePlayback()
+    // must run at the start of every assistant voice turn.
+    await page.evaluate(()=>{
+      events.length = 0;
+      setName('personal-xiaoke');
+      window.releaseMicGate = null;
+      const origConnect = window.LivekitClient.Room;
+      window.LivekitClient.Room = class extends origConnect {
+        constructor(opts) {
+          super(opts);
+          this.localParticipant.setMicrophoneEnabled = enabled => new Promise(resolve => {
+            micChanges.push(enabled);
+            window.releaseMicGate = resolve;
+          });
+        }
+      };
+      window.pendingStart = Voice.start();
+    });
+    await page.waitForFunction(()=>typeof window.releaseMicGate === 'function',null,{timeout:3500});
+    assert.equal(await page.locator('audio').count(),0,'<audio> must not attach mid-getUserMedia HAL transition');
+    await page.evaluate(()=>{ window.releaseMicGate(); return window.pendingStart; });
+    await page.waitForFunction(()=>events.includes('route_after_mic_false') && events.includes('connected'),null,{timeout:3500});
+    assert.equal(await page.locator('audio').count(),1,'<audio> attaches immediately once mic capture and speaker route settle');
+    await page.evaluate(()=>emitTranscript([['SG_a1_0','你好，我在。',false]]));
+    assert.ok(await page.evaluate(()=>events.includes('observe_playback')),'new assistant turn verifies native speaker route');
+    await page.evaluate(()=>Voice.stop());
+    console.log('PASS early subscription, identity gate/revocation, post-capture audio attach, PCM playback, stable element, reconnect recovery, gesture retry, worker-timed captions/semantics, interrupt cleanup, new-call reset, teardown');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

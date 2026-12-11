@@ -196,12 +196,36 @@
     audio.volume = shouldMute ? 0 : vol;
     audio.muted = shouldMute;
   }
+  function ensureOutputPlaying(s, notifyNative = true) {
+    if (!valid(s) || !s.connected) return;
+    if (notifyNative && !s.paused && !model.muted) host?.observePlayback?.();
+    if (s.paused || model.muted) return;
+    if (s.ctx?.state === 'suspended') {
+      void s.ctx.resume().catch(() => {});
+    }
+    const audio = s.output?.audio;
+    if (!audio) return;
+    applyOutputVolume(s);
+    if (audio.paused && !s.retryPlayback) {
+      audio.play().catch(() => {
+        if (valid(s) && s.output?.audio === audio && audio.paused && !s.paused) {
+          promptPlayback(s);
+        }
+      });
+    }
+  }
   function syncTapMicGate(s) {
     if (!valid(s) || !s.connected || !s.room?.localParticipant) return;
+    const afterReopen = () => {
+      if (valid(s) && s.connected && !s.paused && !s.userMicMuted) {
+        host?.captureStarted?.(false);
+        ensureOutputPlaying(s, false);
+      }
+    };
     if (prefs.bargeMode !== 'tap' || s.userMicMuted || s.paused) {
       if (s.tapGatedMic && !s.userMicMuted && !s.paused) {
         s.tapGatedMic = false;
-        void s.room.localParticipant.setMicrophoneEnabled(true).catch(() => {});
+        void s.room.localParticipant.setMicrophoneEnabled(true).then(afterReopen).catch(() => {});
       }
       return;
     }
@@ -211,7 +235,7 @@
       void s.room.localParticipant.setMicrophoneEnabled(false).catch(() => {});
     } else if (!xiaokePlaying && s.tapGatedMic) {
       s.tapGatedMic = false;
-      void s.room.localParticipant.setMicrophoneEnabled(true).catch(() => {});
+      void s.room.localParticipant.setMicrophoneEnabled(true).then(afterReopen).catch(() => {});
     }
   }
   function hasValidSources(metadata) {
@@ -340,7 +364,7 @@
     const current = () => valid(s) && s.output === output;
     audio.onplaying = () => { if (current()) { clearPlaybackPrompt(s); refresh(s); } };
     audio.onpause = () => { if (current() && audio.paused && !s.paused) promptPlayback(s); };
-    let env = 0, audibleAt = 0, lastPcmAt = -Infinity;
+    let env = 0, audibleAt = 0, lastPcmAt = -Infinity, stallSince = 0, lastAudioTime = -1;
     function measure() {
       if (!valid(s) || s.output !== output) return;
       const now = performance.now();
@@ -351,10 +375,28 @@
       const rtcLevel = peer.isSpeaking ? peer.audioLevel || 0 : 0;
       const strength = now - lastPcmAt < 180 ? Math.max(0, pcm - .002) * 8 : rtcLevel * 2;
       const playing = !model.muted && !s.paused && !s.duckCancelled && !audio.paused && !audio.muted && audio.readyState >= 2 && !track.isMuted;
+      const curTime = Number(audio.currentTime) || 0;
+      if (!playing || now - lastPcmAt < 180 || curTime !== lastAudioTime) {
+        lastAudioTime = curTime;
+        stallSince = 0;
+      } else if (s.speaking || peer.isSpeaking) {
+        if (!stallSince) stallSince = now;
+        else if (now - stallSince >= 950 && !s.reboundTrackIds?.has(track.sid || 'default')) {
+          (s.reboundTrackIds || (s.reboundTrackIds = new Set())).add(track.sid || 'default');
+          host?.observePlayback?.();
+          detach(s);
+          attach(s, track, peer);
+          void s.room.startAudio?.().catch(() => {});
+          return;
+        }
+      } else {
+        stallSince = 0;
+      }
       const target = playing ? Math.min(1, strength) : 0;
       env+=(target-env)*(target>env?.62:.24);
       level(env<.001?0:env);
-      if (target > .025 && !s.hadAudio) { mark('rx_audio'); s.hadAudio=true; }
+      const mediaAdvancing = now - lastPcmAt < 180 || curTime > 0;
+      if (target > .025 && mediaAdvancing && !s.hadAudio) { mark('rx_audio'); s.hadAudio=true; }
       if (target>.025) { audibleAt=now; if(!s.audible){s.audible=true;syncTapMicGate(s);refresh(s);} }
       else if(s.audible && now-audibleAt>320){s.audible=false;syncTapMicGate(s);refresh(s);}
       advanceSpeech(s, now, target, playing);
@@ -398,6 +440,10 @@
   }
   function syncOutput(s, peers, removed) {
     if (!valid(s) || !s.connected) return;
+    if (!s.playbackArmed) {
+      if (s.output) detach(s);
+      return;
+    }
     const peer = peers.find(p => p.sid === s.peer?.sid) || peers[0];
     // The SDK fires Unsubscribed before replacing publication.track. Skip the
     // removed object explicitly if it is still visible during that callback.
@@ -807,6 +853,7 @@
           s.awaitFreshTurn = false;
           s.duckCancelled = false;
           applyOutputVolume(s);
+          ensureOutputPlaying(s);
           if (!s.turnTiming || s.turnTiming.formalCaptionAt || (s.turnTiming.turn !== null && s.turnTiming.turn !== turn)) {
             rememberTurnTiming(s);
             s.turnTiming = { turn, userEndAt: 0, bridgeCaptionAt: 0, bridgeAudioAt: 0, formalCaptionAt: performance.now(), formalAudioAt: 0 };
@@ -883,7 +930,7 @@
       seq:0, trace:uid(), speech:{index:-1,seq:0,pending:null,lastId:null,lastKind:''},
       workerDone:false, speechActive:false, lastVoiceAt:0, searching:false, inBridge:false,
       duckCancelled:false, awaitFreshTurn:false, tapGatedMic:false, suppressedBargeCount:0,
-      textOnlyStart:textOnly, userMicMuted:textOnly, micEnabled:false, textPeer:null, textPending:null,
+      textOnlyStart:textOnly, playbackArmed:textOnly, userMicMuted:textOnly, micEnabled:false, textPeer:null, textPending:null,
       pendingImage:null, paused:null, turnTiming:null, timingHistory:[], hotwordVersion:'', hotwordCount:0,
       lastInterruptAudit:null, lastActionReceipt:null, confirmedActions:new Set(),
       letterVoiceAt:-Infinity, letterOverlap:false, letterHasUser:false, letterHasReply:false, letterSegment:null, letterManual:false
@@ -1008,10 +1055,8 @@
       }
       if(!valid(s)){await room.disconnect();return;}
       s.originalRoomSid=room.getSid().catch(()=>'');
-      s.joined=true;s.connected=true;s.stage='打开回放';show({status:'已入房，正在打开回放'});
+      s.joined=true;s.connected=true;
       if (!textOnly) {
-        await room.startAudio().catch(()=>promptPlayback(s));
-        if(!valid(s))return;
         s.stage='开启麦克风';show({status:'正在开启麦克风'});
         await room.localParticipant.setMicrophoneEnabled(true);
         if(!valid(s))return;
@@ -1019,7 +1064,17 @@
         s.micEnabled=true; s.userMicMuted=false;
         startMicMeter(s);mark('mic_on');
       }
-      syncPeers(s);s.poll=setInterval(()=>syncPeers(s),1200);
+      s.playbackArmed=true;
+      s.stage='打开回放';show({status:'已入房，正在打开回放'});
+      await s.ctx.resume().catch(()=>{});
+      if(!valid(s))return;
+      syncPeers(s);
+      if (!textOnly) {
+        await room.startAudio?.().catch(()=>promptPlayback(s));
+        if(!valid(s))return;
+        ensureOutputPlaying(s, false);
+      }
+      s.poll=setInterval(()=>syncPeers(s),1200);
       s.deadline=setTimeout(()=>{if(valid(s)&&!s.ready&&!s.textPeer)finish(s,'小可接听超时，请重试');},22000);
     }catch(e){
       if(!valid(s))return;
@@ -1078,6 +1133,7 @@
         s.micEnabled = true;
         startMicMeter(s);
         mark('mic_on');
+        ensureOutputPlaying(s, false);
       }
       show({ micMuted: false });
       refresh(s);
@@ -1139,7 +1195,12 @@
     endSpeech(s); s.speaking=false; s.workerDone=false; s.speechActive=false; s.thinking=false;
     if (s.tapGatedMic && !s.userMicMuted && !s.paused) {
       s.tapGatedMic = false;
-      void s.room.localParticipant.setMicrophoneEnabled(true).catch(() => {});
+      void s.room.localParticipant.setMicrophoneEnabled(true).then(() => {
+        if (valid(s) && s.connected && !s.paused && !s.userMicMuted) {
+          host?.captureStarted?.(false);
+          ensureOutputPlaying(s, false);
+        }
+      }).catch(() => {});
     }
     show({ sources: null });
     s.cancel={seq,timer:setTimeout(()=>{if(valid(s)&&s.cancel?.seq===seq){s.cancel=null;refresh(s);show({status:'打断未获确认，可以继续说话'});}},3500)};
@@ -1453,6 +1514,7 @@
         s.micEnabled = true;
         startMicMeter(s);
         syncTapMicGate(s);
+        ensureOutputPlaying(s, false);
       }
     } catch {
       if (valid(s)) finish(s, '麦克风恢复失败，通话已结束');
@@ -1483,12 +1545,16 @@
   function onNativeAudioEvent(ev) {
     if (!ev || typeof ev !== 'object') return;
     if (ev.type === 'route' && typeof ev.route === 'string') {
+      const prevRoute = audioRoute.route;
       const lostHeadset = audioRoute.headsetConnected && ev.headsetConnected === false;
       audioRoute = { route: ev.route, headsetConnected: Boolean(ev.headsetConnected) };
       if (session && lostHeadset && (!session.paused || session.paused.resumeId)) {
         pauseCallForAudioInterrupt(session, 'headset_disconnected');
       } else if (session) {
         applyOutputVolume(session);
+        if ((prevRoute === 'earpiece' || prevRoute === 'unknown') && ev.route === 'speaker') {
+          ensureOutputPlaying(session, false);
+        }
       }
       window.dispatchEvent(new Event('night-config-change'));
       return;

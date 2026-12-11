@@ -42,12 +42,12 @@ stubs = {
         public static class AudioRecordingCallback {public void onRecordingConfigChanged(java.util.List<AudioRecordingConfiguration> l){}}
         public AudioDeviceInfo speaker=new AudioDeviceInfo(2,true),ear=new AudioDeviceInfo(1,true),
             bt=new AudioDeviceInfo(7,true),route=speaker,selected; public boolean headset,reject;
-        public AudioDeviceCallback callback; public int mode;
+        public AudioDeviceCallback callback; public OnCommunicationDeviceChangedListener commListener; public int mode,setCalls;
         public java.util.List<AudioDeviceInfo> getAvailableCommunicationDevices(){return headset?
             java.util.List.of(speaker,ear,bt):java.util.List.of(speaker,ear);}
         public AudioDeviceInfo[] getDevices(int mask){return getAvailableCommunicationDevices().toArray(new AudioDeviceInfo[0]);}
         public AudioDeviceInfo getCommunicationDevice(){return route;}
-        public boolean setCommunicationDevice(AudioDeviceInfo d){if(reject)return false;route=selected=d;return true;}
+        public boolean setCommunicationDevice(AudioDeviceInfo d){if(reject)return false;setCalls++;route=selected=d;return true;}
         public void clearCommunicationDevice(){selected=null;}
         public void setMode(int m){mode=m;} public int getMode(){return mode;}
         public boolean isSpeakerphoneOn(){return route==speaker;}
@@ -59,8 +59,8 @@ stubs = {
         public void unregisterAudioRecordingCallback(AudioRecordingCallback c){}
         public void addOnModeChangedListener(java.util.concurrent.Executor e,OnModeChangedListener l){}
         public void removeOnModeChangedListener(OnModeChangedListener l){}
-        public void addOnCommunicationDeviceChangedListener(java.util.concurrent.Executor e,OnCommunicationDeviceChangedListener l){}
-        public void removeOnCommunicationDeviceChangedListener(OnCommunicationDeviceChangedListener l){}''',
+        public void addOnCommunicationDeviceChangedListener(java.util.concurrent.Executor e,OnCommunicationDeviceChangedListener l){commListener=l;}
+        public void removeOnCommunicationDeviceChangedListener(OnCommunicationDeviceChangedListener l){if(commListener==l)commListener=null;}''',
     'cc.hahaxiong.xiaoke.night.NightDiagnostics': 'static void event(android.content.Context c,String k){}',
 }
 test = '''package cc.hahaxiong.xiaoke.night;
@@ -100,6 +100,35 @@ public class RouteReplay {
         manager.callback.onAudioDevicesRemoved(new AudioDeviceInfo[]{manager.bt});
         capture(guard,false);check(manager.selected==null,"unplug unexpectedly enabled the speaker");
         capture(guard,true);check(manager.route==manager.speaker,"explicit resume did not restore speaker");
+        guard.exitCall();
+        // V1.0.34 regression: selectedSpeaker latched before capture while route transiently still reads speaker,
+        // then Chromium AudioRecord clears native selection without updating pre-capture route yet.
+        manager.headset=false; manager.route=manager.speaker; manager.selected=null;
+        guard.enterCall();
+        check(manager.selected==manager.speaker,"enterCall should request speaker before capture");
+        manager.selected=null;
+        capture(guard,false);
+        check(manager.selected==manager.speaker && manager.route==manager.speaker,
+            "captureStarted must re-pin speaker even when selectedSpeaker was latched pre-capture");
+        // Late (>450ms) earpiece switch by Chromium/OneUI must immediately reclaim speaker.
+        Thread.sleep(130);
+        manager.selected=null; manager.route=manager.ear;
+        if(manager.commListener!=null) manager.commListener.onCommunicationDeviceChanged(manager.ear);
+        check(manager.selected==manager.speaker && manager.route==manager.speaker,
+            "late earpiece switch was not reclaimed by OnCommunicationDeviceChangedListener");
+        // Per-turn observePlayback() must self-heal drifted earpiece route.
+        manager.selected=null; manager.route=manager.ear;
+        guard.observePlayback();
+        check(manager.selected==manager.speaker && manager.route==manager.speaker,
+            "observePlayback did not self-heal drifted earpiece route");
+        // Headset unplug must block commListener from reclaiming speaker.
+        manager.headset=false; manager.route=manager.ear;
+        manager.callback.onAudioDevicesRemoved(new AudioDeviceInfo[]{manager.bt});
+        Thread.sleep(130);
+        if(manager.commListener!=null) manager.commListener.onCommunicationDeviceChanged(manager.ear);
+        check(manager.selected==null,"commListener unexpectedly enabled speaker after headset unplug");
+        capture(guard,true);
+        check(manager.route==manager.speaker && manager.selected==manager.speaker,"explicit resume after unplug commListener check");
         guard.exitCall();check(Handler.pending==null && manager.selected==null,"call retained a pending route");
         System.out.println("PASS speaker before capture, rejected selection retry, input-only change, Bluetooth, unplug, explicit resume and hangup");
     }

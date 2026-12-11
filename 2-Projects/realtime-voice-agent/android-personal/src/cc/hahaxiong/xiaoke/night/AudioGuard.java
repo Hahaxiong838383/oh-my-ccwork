@@ -46,15 +46,38 @@ final class AudioGuard {
     private boolean previousSpeaker;
     private int previousMode;
     private boolean selectedSpeaker;
+    private boolean postCaptureSpeakerPinned;
+    private boolean recordingActive;
+    private boolean nativeRecordingActive;
     private boolean speakerBlockedAfterUnplug;
+    private boolean reclaimingSpeaker;
+    private boolean hasReclaimTimestamp;
+    private long lastSpeakerReclaimNs;
+    private int pendingFollowUps;
     private String lastReportedOutput = "";
     // Routing settles asynchronously when Chromium starts capture.
-    private final Runnable checkOutput = () -> {
-        if (!active) return;
-        try {
-            if (!speakerBlockedAfterUnplug) selectSpeakerIfNoHeadset();
-            notifyRouteChanged();
-        } catch (RuntimeException ignored) { }
+    private final Runnable checkOutput = new Runnable() {
+        @Override
+        public void run() {
+            if (!active) {
+                pendingFollowUps = 0;
+                return;
+            }
+            try {
+                if (!speakerBlockedAfterUnplug) {
+                    String route = currentRoute();
+                    boolean force = !postCaptureSpeakerPinned
+                            || "earpiece".equals(route)
+                            || "unknown".equals(route);
+                    selectSpeakerIfNoHeadset(force);
+                }
+                notifyRouteChanged();
+            } catch (RuntimeException ignored) { }
+            if (active && !speakerBlockedAfterUnplug && pendingFollowUps > 0) {
+                pendingFollowUps--;
+                main.postDelayed(this, 600);
+            }
+        }
     };
     private boolean noisyRegistered;
     private boolean deviceCallbackRegistered;
@@ -100,11 +123,29 @@ final class AudioGuard {
         @Override
         public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
             if (!active || configs == null || Build.VERSION.SDK_INT < 29) return;
+            boolean hasActiveClientRecord = false;
             for (AudioRecordingConfiguration cfg : configs) {
-                if (cfg != null && cfg.isClientSilenced()) {
+                if (cfg == null) continue;
+                if (cfg.isClientSilenced()) {
                     notifyInterrupted("audio_focus_lost");
-                    break;
+                    return;
                 }
+                hasActiveClientRecord = true;
+            }
+            if (hasActiveClientRecord) {
+                if (!nativeRecordingActive) {
+                    nativeRecordingActive = true;
+                    recordingActive = true;
+                    postCaptureSpeakerPinned = false;
+                    if (!speakerBlockedAfterUnplug) {
+                        scheduleSpeakerChecks(true);
+                    } else {
+                        notifyRouteChanged();
+                    }
+                }
+            } else {
+                nativeRecordingActive = false;
+                postCaptureSpeakerPinned = false;
             }
         }
     };
@@ -123,11 +164,18 @@ final class AudioGuard {
         previousMode = audio.getMode();
         previousSpeaker = audio.isSpeakerphoneOn();
         active = true;
+        selectedSpeaker = false;
+        postCaptureSpeakerPinned = false;
+        recordingActive = false;
+        nativeRecordingActive = false;
         speakerBlockedAfterUnplug = false;
+        reclaimingSpeaker = false;
+        hasReclaimTimestamp = false;
+        pendingFollowUps = 0;
         lastReportedOutput = "";
         try {
             audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
-            selectSpeakerIfNoHeadset();
+            selectSpeakerIfNoHeadset(false);
         } catch (RuntimeException ignored) { }
         registerMonitors();
         notifyRouteChanged();
@@ -136,11 +184,15 @@ final class AudioGuard {
     void exitCall() {
         if (!active || audio == null) return;
         active = false;
+        pendingFollowUps = 0;
         main.removeCallbacks(checkOutput);
         unregisterMonitors();
         releaseSpeakerOverride();
         try { audio.setMode(previousMode); } catch (RuntimeException ignored) { }
         selectedSpeaker = false;
+        postCaptureSpeakerPinned = false;
+        recordingActive = false;
+        nativeRecordingActive = false;
     }
 
     String currentRoute() {
@@ -191,35 +243,94 @@ final class AudioGuard {
     }
 
     private void selectSpeakerIfNoHeadset() {
+        selectSpeakerIfNoHeadset(false);
+    }
+
+    private void selectSpeakerIfNoHeadset(boolean force) {
+        if (audio == null || speakerBlockedAfterUnplug) return;
+        if (active) {
+            int mode = audio.getMode();
+            if (mode != AudioManager.MODE_IN_COMMUNICATION
+                    && mode != AudioManager.MODE_RINGTONE
+                    && mode != AudioManager.MODE_IN_CALL) {
+                try {
+                    audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                } catch (RuntimeException ignored) { }
+            }
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             AudioDeviceInfo route = audio.getCommunicationDevice();
             if (route != null && route.getType() != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                     && route.getType() != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) return;
-            if (selectedSpeaker && route != null && route.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) return;
             AudioDeviceInfo speaker = null;
             for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
+                if (device == null) continue;
                 if (isBluetoothDevice(device.getType()) || isWiredHeadsetDevice(device.getType())) return;
                 if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) speaker = device;
             }
-            // A speaker reported before capture is only the current default. Request it
-            // explicitly so the WebRTC recorder cannot select the handset receiver later.
-            if (speaker != null && audio.setCommunicationDevice(speaker)) selectedSpeaker = true;
+            if (!force && postCaptureSpeakerPinned && selectedSpeaker
+                    && route != null && route.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                return;
+            }
+            // A speaker reported before capture is only the current default, and Chromium's
+            // WebRTC AudioRecord startup can switch communication output to the handset receiver.
+            // Re-assert speaker explicitly after capture opens or whenever forced.
+            if (speaker != null && audio.setCommunicationDevice(speaker)) {
+                selectedSpeaker = true;
+                if (recordingActive || nativeRecordingActive) {
+                    postCaptureSpeakerPinned = true;
+                }
+            }
         } else if (!audio.isBluetoothScoOn() && !audio.isWiredHeadsetOn()) {
-            audio.setSpeakerphoneOn(true);
-            selectedSpeaker = true;
+            if (force || !postCaptureSpeakerPinned || !selectedSpeaker || !audio.isSpeakerphoneOn()) {
+                audio.setSpeakerphoneOn(true);
+                selectedSpeaker = true;
+                if (recordingActive || nativeRecordingActive) {
+                    postCaptureSpeakerPinned = true;
+                }
+            }
+        }
+    }
+
+    private void scheduleSpeakerChecks(boolean forceImmediate) {
+        pendingFollowUps = 0;
+        main.removeCallbacks(checkOutput);
+        try {
+            if (!speakerBlockedAfterUnplug) {
+                selectSpeakerIfNoHeadset(forceImmediate);
+            }
+            notifyRouteChanged();
+        } catch (RuntimeException ignored) { }
+        if (active && !speakerBlockedAfterUnplug) {
+            pendingFollowUps = 1;
+            main.postDelayed(checkOutput, 350);
         }
     }
 
     void captureStarted(boolean userResumed) {
         if (!active) return;
         if (userResumed) speakerBlockedAfterUnplug = false;
-        main.removeCallbacks(checkOutput);
-        checkOutput.run();
-        main.postDelayed(checkOutput, 450);
+        recordingActive = true;
+        postCaptureSpeakerPinned = false;
+        if (!speakerBlockedAfterUnplug) {
+            scheduleSpeakerChecks(true);
+        } else {
+            pendingFollowUps = 0;
+            main.removeCallbacks(checkOutput);
+            notifyRouteChanged();
+        }
     }
 
     void observePlayback() {
-        if (!active) return;
+        if (!active || audio == null) return;
+        try {
+            if (!speakerBlockedAfterUnplug) {
+                String route = currentRoute();
+                if (!postCaptureSpeakerPinned || "earpiece".equals(route) || "unknown".equals(route)) {
+                    selectSpeakerIfNoHeadset(true);
+                }
+            }
+        } catch (RuntimeException ignored) { }
         notifyRouteChanged();
         try {
             if (audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL) == 0)
@@ -230,7 +341,10 @@ final class AudioGuard {
     }
 
     private void releaseSpeakerOverride() {
-        if (audio == null || !selectedSpeaker) return;
+        if (audio == null || !selectedSpeaker) {
+            postCaptureSpeakerPinned = false;
+            return;
+        }
         try {
             if (Build.VERSION.SDK_INT >= 31) {
                 audio.clearCommunicationDevice();
@@ -239,10 +353,12 @@ final class AudioGuard {
             }
         } catch (RuntimeException ignored) { }
         selectedSpeaker = false;
+        postCaptureSpeakerPinned = false;
     }
 
     private void suppressSpeakerAfterHeadsetDrop() {
         speakerBlockedAfterUnplug = true;
+        pendingFollowUps = 0;
         main.removeCallbacks(checkOutput);
         if (audio == null) return;
         try {
@@ -253,6 +369,7 @@ final class AudioGuard {
             }
         } catch (RuntimeException ignored) { }
         selectedSpeaker = false;
+        postCaptureSpeakerPinned = false;
     }
 
     private void registerMonitors() {
@@ -282,7 +399,28 @@ final class AudioGuard {
         if (Build.VERSION.SDK_INT >= 31 && communicationListener == null && audio != null) {
             try {
                 AudioManager.OnCommunicationDeviceChangedListener changed = device -> {
-                    if (active) notifyRouteChanged();
+                    if (!active) return;
+                    if (!speakerBlockedAfterUnplug && !reclaimingSpeaker
+                            && (device == null || device.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)) {
+                        postCaptureSpeakerPinned = false;
+                        long nowNs = System.nanoTime();
+                        if (!hasReclaimTimestamp || nowNs - lastSpeakerReclaimNs >= 120_000_000L) {
+                            hasReclaimTimestamp = true;
+                            lastSpeakerReclaimNs = nowNs;
+                            reclaimingSpeaker = true;
+                            try {
+                                selectSpeakerIfNoHeadset(true);
+                            } finally {
+                                reclaimingSpeaker = false;
+                            }
+                            if (active && !speakerBlockedAfterUnplug) {
+                                pendingFollowUps = 1;
+                                main.removeCallbacks(checkOutput);
+                                main.postDelayed(checkOutput, 350);
+                            }
+                        }
+                    }
+                    notifyRouteChanged();
                 };
                 audio.addOnCommunicationDeviceChangedListener(mainExecutor, changed);
                 communicationListener = changed;
