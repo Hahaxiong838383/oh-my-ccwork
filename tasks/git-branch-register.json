@@ -358,12 +358,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "5b60b6cdf0f0ed84f52c25d401322cc68708cc72",
-      "source_ref": "refs/tags/release/personal-voice/latency-batch2-20261211",
+      "source_commit": "3f9661d9ead59350a8bff398a70e6d97e5d4e46a",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch3-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "2e63bd485c73957195a32f8f9fed29b566c13d6ced1aa38e705e7d352874dfc0",
+      "sha256": "3bc2a340779d3823fee625738590ff2ec92d2baaf2ad254145f159db1176c167",
       "proof": {
-        "object": "5fc0783de056f7f0778b43180d7addf655f9535e:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch2-release-20261211.json",
+        "object": "166949beb896afe8f04c224fcefd649acdbff14b:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch3-release-20261211.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -373,12 +373,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "5b60b6cdf0f0ed84f52c25d401322cc68708cc72",
-      "source_ref": "refs/tags/release/personal-voice/latency-batch2-20261211",
+      "source_commit": "3f9661d9ead59350a8bff398a70e6d97e5d4e46a",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch3-20261211",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "979976d1ae1f6d073a8830252e08c1dd45a11620564f16cabccbb54af5aa1214",
+      "sha256": "880b0f402ebe73d8c2e92c1cf23b6d0a297ac080d8e0f54d657e1d02be2e3df7",
       "proof": {
-        "object": "5fc0783de056f7f0778b43180d7addf655f9535e:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch2-release-20261211.json",
+        "object": "166949beb896afe8f04c224fcefd649acdbff14b:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch3-release-20261211.json",
         "keys": [
           "deployments",
           "personal-worker"
