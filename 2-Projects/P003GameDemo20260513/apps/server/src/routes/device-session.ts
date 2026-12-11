@@ -13,6 +13,7 @@ import { searchCanarySelection } from '../search-canary-runtime.js';
 import { searchDeviceAllowed } from '../tools/search-runtime.js';
 import { captureDeviceLocation } from '../tools/device-location-runtime.js';
 import { issueSessionListening } from '../listening-runtime.js';
+import { prewarmUpstreamPools } from '../net-tuning.js';
 
 /**
  * P003 S2-B1 设备 Session API（codex 联调合同：CC_S2B1_MCU_SN_TOKEN_SESSION_API_PROMPT_20260815）。
@@ -45,6 +46,13 @@ export function shouldPredispatchSession(): boolean {
   if (raw === '1') return true;
   // 默认：显式配置了 LIVEKIT_URL（生产/预发）时自动启用建房预派单；
   // 离线单测未设 LIVEKIT_URL 时不向公网发合成房间请求。
+  return Boolean(process.env.LIVEKIT_URL?.trim());
+}
+
+export function shouldPrewarmUpstreamSession(): boolean {
+  const raw = process.env.P003_SESSION_UPSTREAM_PREWARM?.trim();
+  if (raw === '0') return false;
+  if (raw === '1') return true;
   return Boolean(process.env.LIVEKIT_URL?.trim());
 }
 
@@ -538,6 +546,9 @@ deviceSessionRoute.post('/session', async (c) => {
       metadata: agentMetadata,
     });
   }
+  if (shouldPrewarmUpstreamSession()) {
+    void prewarmUpstreamPools();
+  }
 
   if(canary.canary) captureDeviceLocation(c,sn as string,roomName,expSec*1000);
   else if(searchDeviceAllowed(sn as string)) captureDeviceLocation(c,sn as string,roomName,expSec*1000,'p1');
@@ -575,6 +586,10 @@ deviceSessionRoute.post('/session/prefetch', async (c) => {
   const exp = Date.now() + 10 * 60_000;
   prefetches.set(prefetchId, { sn: cred.sn, exp });
   for (const [k, v] of prefetches) if (v.exp < Date.now()) prefetches.delete(k);
+
+  if (shouldPrewarmUpstreamSession()) {
+    void prewarmUpstreamPools();
+  }
 
   console.log(`[device-session] prefetch sn=${cred.sn} prefetch=${prefetchId}`);
   logQuiet({ sn: cred.sn, room: '', session_id: prefetchId, trace_id: '', status: 'prefetch', ttl_s: 0, ms: 0 });

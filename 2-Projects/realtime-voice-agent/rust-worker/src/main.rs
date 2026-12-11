@@ -88,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
     // Build the shared place dictionary before accepting jobs, including P1.
     // First-turn weather parsing must not allocate it on the audio event loop.
     search_routing::prepare_weather_places();
+    voice_connect::spawn_dns_keepwarm_if_enabled();
     tracing::info!(
         agent_name = %cfg.agent_name,
         url = %cfg.ws_url,

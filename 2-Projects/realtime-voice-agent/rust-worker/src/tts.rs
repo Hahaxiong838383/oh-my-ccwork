@@ -135,6 +135,30 @@ impl TtsCfg {
         ctl: &PlayoutControl,
         warm: &mut Prewarm,
     ) -> Result<(u64, usize)> {
+        self.synthesize_with_rearm(text, audio_tx, ctl, warm, true).await
+    }
+
+    /// P2-1 (2026-12-11): Lookahead=1 句间双缓冲并行预合成入口。
+    /// 调用方在投递本句时已在主协程取走 `warm` 并立即 arm 下一句的 `Prewarm`，
+    /// 本方法只消费传入的 `warm` 而不二次重复 arm 冗余连接。
+    pub async fn synthesize_with_owned_warm(
+        &self,
+        text: &str,
+        audio_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        mut warm: Prewarm,
+    ) -> Result<(u64, usize)> {
+        self.synthesize_with_rearm(text, audio_tx, ctl, &mut warm, false).await
+    }
+
+    async fn synthesize_with_rearm(
+        &self,
+        text: &str,
+        audio_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        warm: &mut Prewarm,
+        rearm: bool,
+    ) -> Result<(u64, usize)> {
         match self {
             Self::PersonalLocal(base) => {
                 let delivered = crate::stt_volc::personal_local_speech::synthesize(base, text, audio_tx).await?;
@@ -146,13 +170,13 @@ impl TtsCfg {
                 log_audio_delivered(self.provider_name(), delivered.1);
                 Ok(delivered)
             }
-            Self::SnapshotXfyun { config, .. } => self.synthesize_xfyun(config, text, audio_tx, ctl, warm, true).await,
+            Self::SnapshotXfyun { config, .. } => self.synthesize_xfyun(config, text, audio_tx, ctl, warm, true, rearm).await,
             Self::Volc(_) | Self::Xfyun(_) if crate::stt_volc::personal_local_speech::endpoint().is_some() => {
                 let url = crate::stt_volc::personal_local_speech::endpoint().expect("checked");
                 crate::stt_volc::personal_local_speech::synthesize(&url, text, audio_tx).await
             }
             Self::Volc(config) => tts_volc::synthesize(config, text, audio_tx).await,
-            Self::Xfyun(config) => self.synthesize_xfyun(config, text, audio_tx, ctl, warm, false).await,
+            Self::Xfyun(config) => self.synthesize_xfyun(config, text, audio_tx, ctl, warm, false, rearm).await,
         }
     }
 
@@ -164,6 +188,7 @@ impl TtsCfg {
         ctl: &PlayoutControl,
         warm: &mut Prewarm,
         personal_snapshot: bool,
+        rearm: bool,
     ) -> Result<(u64, usize)> {
         let waiting = std::time::Instant::now();
         let (room, turn) = ctl.trace_identity();
@@ -171,14 +196,14 @@ impl TtsCfg {
         let recovery = connection_recovery_mode();
         let conn = if recovery {
             let acquired = warm.take_for_sentence(config).await;
-            *warm = self.start_prewarm();
+            if rearm { *warm = self.start_prewarm(); }
             Some(acquired?)
         } else {
             warm.take().await
         };
         let wait_ms = waiting.elapsed().as_millis() as u64;
         timing.prewarm_ms = Some(wait_ms);
-        if !recovery { *warm = self.start_prewarm(); }
+        if !recovery && rearm { *warm = self.start_prewarm(); }
         let (provider_ms, bytes) = if recovery {
             tts_xfyun::synthesize_connected(config, text, audio_tx, ctl, conn.expect("acquired connection")).await?
         } else {

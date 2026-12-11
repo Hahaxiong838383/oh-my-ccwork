@@ -133,6 +133,8 @@ pub struct PipelineConfig {
     pub stt_segment_samples: usize,
     /// P1-4c (2026-12-11): 慢轮自适应兜底垫音触发延迟（ms，默认 580，0=关闭，env FILLER_HEDGE_DELAY_MS）。
     pub filler_hedge_delay_ms: u64,
+    /// P2-1 (2026-12-11): 讯飞 TTS 句间 Lookahead=1 双缓冲并行预合成开关（默认开启，置 0 秒退串行，env TTS_LOOKAHEAD_ENABLED）。
+    pub tts_lookahead_enabled: bool,
 }
 
 /// 是否播开场白。抽成函数是为了让**生产用的那条判据**能被单测直接调用——
@@ -262,6 +264,10 @@ impl PipelineConfig {
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(580),
+            tts_lookahead_enabled: parse_flag(
+                std::env::var("TTS_LOOKAHEAD_ENABLED").ok().as_deref(),
+                true,
+            ),
         }
     }
 }
@@ -4030,6 +4036,7 @@ impl Orchestrator {
         let min_len = self.cfg.tts_min_sentence_len;
         let first_clause_min = self.turn_first_clause_min;
         let hedge_delay_ms = self.cfg.filler_hedge_delay_ms;
+        let tts_lookahead_enabled = self.cfg.tts_lookahead_enabled;
         let filler_samples_task = filler_samples.clone();
         let echo_cur_filler_task = self.echo_cur_filler.clone();
         let synth2 = synth_text.clone();
@@ -4075,7 +4082,7 @@ impl Orchestrator {
                     *slot.lock().unwrap_or_else(|e| e.into_inner()) = pending;
                 }
             };
-            let mut preview_enabled = caption_slot.is_some();
+            let preview_enabled = caption_slot.is_some();
             let mut samples_cum: u64 = 0;
             let mut chars_cum: usize = 0;
             let mut track = |sentence: &str, bytes: usize| {
@@ -4214,192 +4221,206 @@ impl Orchestrator {
                         }
                     }
                     let _personal_cancel = AbortPersonal(personal_device.as_ref().map(|_| llm_join.abort_handle()));
-                    let mut seg = Segmenter::new(min_len).with_first_clause_min(first_clause_min);
-                    // 2b(2026-09-03):[[DEV:N]] 在流里一解析到就派发(带内 token,见 llm::dev_inband),
-                    // 不再等整段回复合成完——动作跟着回复开头走。一轮只派首个,其余 multi_label 记 suppressed。
-                    let mut l2_sent = false;
-                    // B 观测:正文首段 ready(TTS 首块)只记一次;tail 路径同样覆盖。
-                    let mut body_ready_logged = false;
-                    let mut first_sentence = true;
-                    loop {
-                        let next_delta = if let Some((_, _, deadline)) = &pending_hedge {
-                            tokio::select! {
-                                biased;
-                                d = delta_rx.recv() => Some(d),
-                                _ = tokio::time::sleep_until(*deadline) => None,
-                            }
-                        } else {
-                            Some(delta_rx.recv().await)
-                        };
-                        let delta = match next_delta {
-                            None => {
-                                // P1-4c: 超过 hedge_delay_ms 首句仍未切出 → 喂入超短兜底思考音，随后继续收 delta
-                                if let Some((htext, hpcm, _)) = pending_hedge.take()
-                                    && !ctl_tts.aborted()
-                                {
-                                    *echo_cur_filler_task.lock().unwrap_or_else(|e| e.into_inner()) =
-                                        htext.clone();
-                                    filler_samples_task
-                                        .store((hpcm.len() / 2) as u64, AtomicOrdering::Release);
-                                    track("", hpcm.len());
-                                    let _ = pcm_tx.send(hpcm).await;
-                                    info!(
-                                        room = %room_name,
-                                        turn_id = id,
-                                        elapsed_ms = turn_started.elapsed().as_millis() as u64,
-                                        text = %htext,
-                                        "filler hedge triggered (slow first clause)"
-                                    );
-                                }
-                                continue;
-                            }
-                            Some(Some(d)) => d,
-                            Some(None) => {
-                                // LLM 流已结束（短句将由 seg.flush() 直接合成），退出循环
+                    let (prep_tx, prep_rx) = mpsc::channel::<PreparedAudio>(1);
+
+                    let producer = async {
+                        let prep_tx = prep_tx;
+                        let mut seg = Segmenter::new(min_len).with_first_clause_min(first_clause_min);
+                        // 2b(2026-09-03):[[DEV:N]] 在流里一解析到就派发(带内 token,见 llm::dev_inband),
+                        // 不再等整段回复合成完——动作跟着回复开头走。一轮只派首个,其余 multi_label 记 suppressed。
+                        let mut l2_sent = false;
+                        let mut first_sentence = true;
+                        'delta_loop: loop {
+                            if ctl_tts.aborted() {
                                 break;
                             }
-                        };
-                        let (early_labels, delta) = crate::llm::split_dev_inband(&delta);
-                        for label in early_labels {
-                            if label == crate::device_intent::SESSION_EXIT_LABEL {
-                                continue; // 慢路退出意图仍只观察(流末统一打点)
-                            }
-                            if l2_sent {
-                                info!(room = %room_name, label, reason = "multi_label", "llm device intent suppressed");
-                                continue;
-                            }
-                            l2_sent = true;
-                            let _ = ev_tx.try_send(TurnEvent::DevIntent {
-                                label,
-                                text: user_text.clone(),
-                                turn_id: id,
-                                utterance: utterance_at_start,
-                            });
-                        }
-                        if delta.is_empty() {
-                            continue;
-                        }
-                        llm_chars2.fetch_add(delta.chars().count(), AtomicOrdering::Relaxed);
-                        let sentences = seg.feed(&delta);
-                        // B17：首段由逗号切出时打点（对账「首句 TTS 提前了多少」用：与 body first sentence ready 配对）
-                        if let Some(chars) = seg.take_clause_split() {
-                            info!(room = %room_name, turn_id = id, chars, first_clause_min,
-                                  "tts first clause split (comma, before sentence end)");
-                        }
-                        for sentence in sentences {
-                            // 舞台指示剥离(「（笑）」被 TTS 整句念出,2026-08-16 实测):
-                            // TTS/track(字幕+历史+截断映射)统一用净文本;整句是描述则跳过
-                            let sentence = crate::textproc::strip_stage_directions(&sentence);
-                            if sentence.trim().is_empty() {
-                                continue;
-                            }
-                            // 首句已切出进入 TTS → 解除慢轮兜底垫音定时器（快轮零垫音直出正文）
-                            pending_hedge = None;
-                            let is_first = std::mem::replace(&mut first_sentence, false);
-                            if is_first { crate::personal_timing::record(&room_name,id,"speakable",turn_started.elapsed().as_millis() as u64); }
-                            let filler_voice = if is_first && crate::filler::personal_cache::is_phrase(&sentence) {
-                                personal_voice_key.as_ref().and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+                            let next_delta = if let Some((_, _, deadline)) = &pending_hedge {
+                                tokio::select! {
+                                    biased;
+                                    d = delta_rx.recv() => Some(d),
+                                    _ = tokio::time::sleep_until(*deadline) => None,
+                                }
                             } else {
-                                None
+                                Some(delta_rx.recv().await)
                             };
-                            if let Some(vk) = filler_voice {
-                                if let Some(cached) = crate::filler::personal_cache::get(&vk, &sentence) {
-                                    if crate::filler::personal_cache::send_cached_or_abort(&cached, &pcm_tx, &ctl_tts).await.is_ok() {
-                                        let bytes = cached.len();
-                                        info!(
-                                            room = %room_name,
-                                            turn_id = id,
-                                            voice = %vk,
-                                            phrase = %sentence,
-                                            bytes,
-                                            since_turn_ms = turn_started.elapsed().as_millis() as u64,
-                                            "personal filler cache hit"
-                                        );
-                                        publish(json!({"k": "tts", "ttfb_ms": 0}));
-                                        track(&sentence, bytes);
+                            let delta = match next_delta {
+                                None => {
+                                    // P1-4c: 超过 hedge_delay_ms 首句仍未切出 → 经有序管道送入超短兜底思考音，随后继续收 delta
+                                    if let Some((htext, hpcm, _)) = pending_hedge.take()
+                                        && !ctl_tts.aborted()
+                                        && prep_tx.send(PreparedAudio::Hedge { text: htext, pcm: hpcm }).await.is_err()
+                                    {
+                                        break;
                                     }
                                     continue;
                                 }
-                                let synth_t0 = Instant::now();
-                                match crate::filler::personal_cache::synthesize_and_cache(
-                                    &tts_cfg,
-                                    &vk,
-                                    &sentence,
-                                    &pcm_tx,
-                                    &ctl_tts,
-                                    &mut warm,
-                                )
-                                .await
-                                {
-                                    Ok((ttfb, bytes, cached)) => {
-                                        info!(
-                                            room = %room_name,
-                                            turn_id = id,
-                                            voice = %vk,
-                                            phrase = %sentence,
-                                            bytes,
-                                            ttfb_ms = ttfb,
-                                            cached,
-                                            since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
-                                            "personal filler cache miss"
-                                        );
-                                        publish(json!({"k": "tts", "ttfb_ms": ttfb}));
-                                        track(&sentence, bytes);
-                                    }
-                                    Err(e) => {
-                                        warn!(room = %room_name, error = %e, "tts synthesize failed (personal filler)");
-                                    }
+                                Some(Some(d)) => d,
+                                Some(None) => {
+                                    // LLM 流已结束（短句将由 seg.flush() 直接合成），退出循环
+                                    break;
                                 }
+                            };
+                            let (early_labels, delta) = crate::llm::split_dev_inband(&delta);
+                            for label in early_labels {
+                                if label == crate::device_intent::SESSION_EXIT_LABEL {
+                                    continue; // 慢路退出意图仍只观察(流末统一打点)
+                                }
+                                if l2_sent {
+                                    info!(room = %room_name, label, reason = "multi_label", "llm device intent suppressed");
+                                    continue;
+                                }
+                                l2_sent = true;
+                                let _ = ev_tx.try_send(TurnEvent::DevIntent {
+                                    label,
+                                    text: user_text.clone(),
+                                    turn_id: id,
+                                    utterance: utterance_at_start,
+                                });
+                            }
+                            if delta.is_empty() {
                                 continue;
                             }
-                            let synth_t0 = Instant::now();
-                            if preview_enabled { set_caption(Some(&sentence)); }
-                            match tts_cfg
-                                .synthesize(&sentence, &pcm_tx, &ctl_tts, &mut warm)
-                                .await
-                            {
-                                Ok((ttfb, bytes)) => {
-                                    if !std::mem::replace(&mut body_ready_logged, true) {
-                                        info!(room = %room_name, turn_id = id, ttfb_ms = ttfb,
-                                              body_ready_since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb as u64,
-                                              "body first sentence ready");
-                                    }
-                                    publish(json!({"k": "tts", "ttfb_ms": ttfb}));
-                                    track(&sentence, bytes);
+                            llm_chars2.fetch_add(delta.chars().count(), AtomicOrdering::Relaxed);
+                            let sentences = seg.feed(&delta);
+                            // B17：首段由逗号切出时打点（对账「首句 TTS 提前了多少」用：与 body first sentence ready 配对）
+                            if let Some(chars) = seg.take_clause_split() {
+                                info!(room = %room_name, turn_id = id, chars, first_clause_min,
+                                      "tts first clause split (comma, before sentence end)");
+                            }
+                            for sentence in sentences {
+                                if ctl_tts.aborted() {
+                                    break 'delta_loop;
                                 }
-                                Err(e) => {
-                                    preview_enabled = false;
-                                    warn!(room = %room_name, error = %e, "tts synthesize failed");
+                                // 舞台指示剥离(「（笑）」被 TTS 整句念出,2026-08-16 实测):
+                                // TTS/track(字幕+历史+截断映射)统一用净文本;整句是描述则跳过
+                                let sentence = crate::textproc::strip_stage_directions(&sentence);
+                                if sentence.trim().is_empty() {
+                                    continue;
+                                }
+                                // 首句已切出进入 TTS → 解除慢轮兜底垫音定时器（快轮零垫音直出正文）
+                                pending_hedge = None;
+                                let is_first = std::mem::replace(&mut first_sentence, false);
+                                if is_first {
+                                    crate::personal_timing::record(&room_name, id, "speakable", turn_started.elapsed().as_millis() as u64);
+                                }
+                                let filler_voice = if is_first && crate::filler::personal_cache::is_phrase(&sentence) {
+                                    personal_voice_key.as_ref().and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+                                } else {
+                                    None
+                                };
+                                if let Some(vk) = filler_voice {
+                                    if let Some(cached) = crate::filler::personal_cache::get(&vk, &sentence) {
+                                        let bytes = cached.len();
+                                        let clip = (*cached).clone();
+                                        let ok = submit_prepared_sentence(
+                                            &prep_tx,
+                                            sentence,
+                                            false,
+                                            tts_lookahead_enabled,
+                                            |s_tx| {
+                                                tokio::spawn(async move {
+                                                    let _ = s_tx.send(clip).await;
+                                                    SentenceSynthOutcome::PersonalCached { voice: vk, bytes }
+                                                })
+                                            },
+                                        )
+                                        .await;
+                                        if !ok {
+                                            break 'delta_loop;
+                                        }
+                                        continue;
+                                    }
+                                    let cfg_c = tts_cfg.clone();
+                                    let ctl_c = ctl_tts.clone();
+                                    let sent_c = sentence.clone();
+                                    let ok = submit_prepared_sentence(
+                                        &prep_tx,
+                                        sentence,
+                                        false,
+                                        tts_lookahead_enabled,
+                                        |s_tx| {
+                                            let my_warm = std::mem::replace(&mut warm, tts_cfg.start_prewarm());
+                                            tokio::spawn(async move {
+                                                let res = crate::filler::personal_cache::synthesize_and_cache_owned(
+                                                    &cfg_c, &vk, &sent_c, &s_tx, &ctl_c, my_warm,
+                                                )
+                                                .await;
+                                                SentenceSynthOutcome::PersonalSynth { voice: vk, res }
+                                            })
+                                        },
+                                    )
+                                    .await;
+                                    if !ok {
+                                        break 'delta_loop;
+                                    }
+                                    continue;
+                                }
+                                let cfg_c = tts_cfg.clone();
+                                let ctl_c = ctl_tts.clone();
+                                let sent_c = sentence.clone();
+                                let ok = submit_prepared_sentence(
+                                    &prep_tx,
+                                    sentence,
+                                    true,
+                                    tts_lookahead_enabled,
+                                    |s_tx| {
+                                        let my_warm = std::mem::replace(&mut warm, tts_cfg.start_prewarm());
+                                        tokio::spawn(async move {
+                                            let res = cfg_c.synthesize_with_owned_warm(&sent_c, &s_tx, &ctl_c, my_warm).await;
+                                            SentenceSynthOutcome::Normal { is_tail: false, res }
+                                        })
+                                    },
+                                )
+                                .await;
+                                if !ok {
+                                    break 'delta_loop;
                                 }
                             }
-                            set_caption(None);
                         }
-                    }
-                    if let Some(tail) = seg.flush() {
-                        let tail = crate::textproc::strip_stage_directions(&tail);
-                        if !tail.trim().is_empty() {
-                            let synth_t0 = Instant::now();
-                            if preview_enabled { set_caption(Some(&tail)); }
-                            match tts_cfg
-                                .synthesize(&tail, &pcm_tx, &ctl_tts, &mut warm)
-                                .await
-                            {
-                                Ok((ttfb, bytes)) => {
-                                    if !std::mem::replace(&mut body_ready_logged, true) {
-                                        info!(room = %room_name, turn_id = id, ttfb_ms = ttfb,
-                                              body_ready_since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb as u64,
-                                              "body first sentence ready");
-                                    }
-                                    publish(json!({"k": "tts", "ttfb_ms": ttfb}));
-                                    track(&tail, bytes);
-                                }
-                                Err(e) => {
-                                    warn!(room = %room_name, error = %e, "tts synthesize failed (tail)")
-                                }
+                        if !ctl_tts.aborted()
+                            && let Some(tail) = seg.flush()
+                        {
+                            let tail = crate::textproc::strip_stage_directions(&tail);
+                            if !tail.trim().is_empty() {
+                                // 尾句之后已无下一句，在拿到槽位许可后直接消费当前 warm 且不再多余重连下一条连接
+                                let cfg_c = tts_cfg.clone();
+                                let ctl_c = ctl_tts.clone();
+                                let tail_c = tail.clone();
+                                let _ = submit_prepared_sentence(
+                                    &prep_tx,
+                                    tail,
+                                    true,
+                                    tts_lookahead_enabled,
+                                    |s_tx| {
+                                        let tail_warm = std::mem::replace(&mut warm, crate::tts::Prewarm::off());
+                                        tokio::spawn(async move {
+                                            let res = cfg_c.synthesize_with_owned_warm(&tail_c, &s_tx, &ctl_c, tail_warm).await;
+                                            SentenceSynthOutcome::Normal { is_tail: true, res }
+                                        })
+                                    },
+                                )
+                                .await;
                             }
-                            set_caption(None);
                         }
-                    }
+                        drop(prep_tx);
+                    };
+
+                    let drainer = drain_prepared_audio_stream(
+                        prep_rx,
+                        &pcm_tx,
+                        &ctl_tts,
+                        &room_name,
+                        id,
+                        turn_started,
+                        preview_enabled,
+                        &echo_cur_filler_task,
+                        &filler_samples_task,
+                        &mut track,
+                        &set_caption,
+                        &publish,
+                    );
+
+                    tokio::join!(producer, drainer);
                     match llm_join.await {
                         Ok(Ok(outcome)) => {
                             if let (Some(device), Some(metadata)) = (&personal_device, &outcome.personal)
@@ -4492,6 +4513,244 @@ impl Orchestrator {
 // Forced job abort/panic is the fallback path: never detach a talking turn or
 // lose the final conservative cursor merely because run_pipeline did not return.
 impl Drop for Orchestrator {fn drop(&mut self){if self.search.is_some() || self.personal_device.is_some(){self.hard_abort_current();if let Some(search)=&mut self.search{search.close();}}}}
+
+struct AbortJoinOnDrop<T>(Option<tokio::task::JoinHandle<T>>);
+impl<T> AbortJoinOnDrop<T> {
+    fn new(h: tokio::task::JoinHandle<T>) -> Self {
+        Self(Some(h))
+    }
+    async fn join(&mut self) -> Option<std::result::Result<T, tokio::task::JoinError>> {
+        match self.0.take() {
+            Some(h) => Some(h.await),
+            None => None,
+        }
+    }
+}
+impl<T> Drop for AbortJoinOnDrop<T> {
+    fn drop(&mut self) {
+        if let Some(h) = &self.0 {
+            h.abort();
+        }
+    }
+}
+
+enum SentenceSynthOutcome {
+    Normal { is_tail: bool, res: anyhow::Result<(u64, usize)> },
+    PersonalCached { voice: String, bytes: usize },
+    PersonalSynth { voice: String, res: anyhow::Result<(u64, usize, bool)> },
+}
+
+struct PreparedSentence {
+    sentence: String,
+    synth_t0: Instant,
+    set_preview: bool,
+    pcm_rx: mpsc::Receiver<Vec<u8>>,
+    outcome_task: AbortJoinOnDrop<SentenceSynthOutcome>,
+    serial_done_tx: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+enum PreparedAudio {
+    Hedge { text: String, pcm: Vec<u8> },
+    Sentence(PreparedSentence),
+}
+
+async fn submit_prepared_sentence<F>(
+    prep_tx: &mpsc::Sender<PreparedAudio>,
+    sentence: String,
+    set_preview: bool,
+    lookahead_enabled: bool,
+    spawn_synth: F,
+) -> bool
+where
+    F: FnOnce(mpsc::Sender<Vec<u8>>) -> tokio::task::JoinHandle<SentenceSynthOutcome>,
+{
+    // 先占住容量=1 的预取槽许可，再真正取走 warm 并启动合成协程：
+    // 严格保证任意时刻最多「1 句在播 + 1 句预合成」（max_active == 2），绝不提前启动第 3 句导致预建连老化。
+    let Ok(permit) = prep_tx.reserve().await else {
+        return false;
+    };
+    let synth_t0 = Instant::now();
+    let (s_tx, s_rx) = mpsc::channel::<Vec<u8>>(64);
+    let handle = spawn_synth(s_tx);
+    let (serial_done_tx, serial_done_rx) = if lookahead_enabled {
+        (None, None)
+    } else {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        (Some(tx), Some(rx))
+    };
+    permit.send(PreparedAudio::Sentence(PreparedSentence {
+        sentence,
+        synth_t0,
+        set_preview,
+        pcm_rx: s_rx,
+        outcome_task: AbortJoinOnDrop::new(handle),
+        serial_done_tx,
+    }));
+    if let Some(rx) = serial_done_rx {
+        let _ = rx.await;
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
+    mut prep_rx: mpsc::Receiver<PreparedAudio>,
+    pcm_tx: &mpsc::Sender<Vec<u8>>,
+    ctl_tts: &playout::PlayoutControl,
+    room_name: &str,
+    id: u64,
+    turn_started: Instant,
+    mut preview_enabled: bool,
+    echo_cur_filler_task: &Arc<StdMutex<String>>,
+    filler_samples_task: &Arc<AtomicU64>,
+    track: &mut FTrack,
+    set_caption: &FCap,
+    publish: &FPub,
+) where
+    FTrack: FnMut(&str, usize),
+    FCap: Fn(Option<&str>),
+    FPub: Fn(Value),
+{
+    // B 观测:正文首段 ready(TTS 首块)只记一次;tail 路径同样覆盖。
+    let mut body_ready_logged = false;
+    while let Some(item) = prep_rx.recv().await {
+        if ctl_tts.aborted() {
+            break;
+        }
+        match item {
+            PreparedAudio::Hedge { text: htext, pcm: hpcm } => {
+                if !ctl_tts.aborted() {
+                    let hlen = hpcm.len();
+                    if crate::tts_xfyun::send_or_abort(pcm_tx, hpcm, ctl_tts).await.is_ok() {
+                        *echo_cur_filler_task.lock().unwrap_or_else(|e| e.into_inner()) =
+                            htext.clone();
+                        filler_samples_task
+                            .store((hlen / 2) as u64, AtomicOrdering::Release);
+                        track("", hlen);
+                        info!(
+                            room = %room_name,
+                            turn_id = id,
+                            elapsed_ms = turn_started.elapsed().as_millis() as u64,
+                            text = %htext,
+                            "filler hedge triggered (slow first clause)"
+                        );
+                    } else {
+                        break;
+                    }
+                }
+            }
+            PreparedAudio::Sentence(mut prep) => {
+                if preview_enabled && prep.set_preview {
+                    set_caption(Some(&prep.sentence));
+                }
+                let mut delivered_bytes = 0usize;
+                let mut downstream_aborted = false;
+                while let Some(chunk) = prep.pcm_rx.recv().await {
+                    let clen = chunk.len();
+                    if clen == 0 {
+                        continue;
+                    }
+                    if crate::tts_xfyun::send_or_abort(pcm_tx, chunk, ctl_tts).await.is_ok() {
+                        delivered_bytes += clen;
+                    } else {
+                        downstream_aborted = true;
+                        break;
+                    }
+                }
+                if downstream_aborted {
+                    drop(prep.outcome_task);
+                    if delivered_bytes > 0 {
+                        track(&prep.sentence, delivered_bytes);
+                    }
+                    if prep.set_preview {
+                        set_caption(None);
+                    }
+                    break;
+                }
+                if let Some(Ok(outcome)) = prep.outcome_task.join().await {
+                    match outcome {
+                        SentenceSynthOutcome::PersonalCached { voice, bytes } => {
+                            let tracked = if delivered_bytes > 0 { delivered_bytes } else { bytes };
+                            if tracked > 0 {
+                                info!(
+                                    room = %room_name,
+                                    turn_id = id,
+                                    voice = %voice,
+                                    phrase = %prep.sentence,
+                                    bytes = tracked,
+                                    since_turn_ms = turn_started.elapsed().as_millis() as u64,
+                                    "personal filler cache hit"
+                                );
+                                publish(json!({"k": "tts", "ttfb_ms": 0}));
+                                track(&prep.sentence, tracked);
+                            }
+                        }
+                        SentenceSynthOutcome::PersonalSynth { voice, res } => match res {
+                            Ok((ttfb, bytes, cached)) => {
+                                let tracked = if delivered_bytes > 0 { delivered_bytes } else { bytes };
+                                info!(
+                                    room = %room_name,
+                                    turn_id = id,
+                                    voice = %voice,
+                                    phrase = %prep.sentence,
+                                    bytes = tracked,
+                                    ttfb_ms = ttfb,
+                                    cached,
+                                    since_turn_ms = prep.synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
+                                    "personal filler cache miss"
+                                );
+                                publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                track(&prep.sentence, tracked);
+                            }
+                            Err(e) => {
+                                if delivered_bytes > 0 {
+                                    track(&prep.sentence, delivered_bytes);
+                                }
+                                warn!(room = %room_name, error = %e, "tts synthesize failed (personal filler)");
+                            }
+                        },
+                        SentenceSynthOutcome::Normal { is_tail, res } => match res {
+                            Ok((ttfb, bytes)) => {
+                                let tracked = if delivered_bytes > 0 { delivered_bytes } else { bytes };
+                                if !std::mem::replace(&mut body_ready_logged, true) {
+                                    info!(
+                                        room = %room_name,
+                                        turn_id = id,
+                                        ttfb_ms = ttfb,
+                                        body_ready_since_turn_ms = prep.synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
+                                        "body first sentence ready"
+                                    );
+                                }
+                                publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                track(&prep.sentence, tracked);
+                            }
+                            Err(e) => {
+                                if delivered_bytes > 0 {
+                                    track(&prep.sentence, delivered_bytes);
+                                }
+                                if is_tail {
+                                    warn!(room = %room_name, error = %e, "tts synthesize failed (tail)");
+                                } else {
+                                    preview_enabled = false;
+                                    warn!(room = %room_name, error = %e, "tts synthesize failed");
+                                }
+                            }
+                        },
+                    }
+                } else if delivered_bytes > 0 {
+                    track(&prep.sentence, delivered_bytes);
+                }
+                if prep.set_preview {
+                    set_caption(None);
+                }
+                if let Some(done_tx) = prep.serial_done_tx.take() {
+                    let _ = done_tx.send(());
+                }
+            }
+        }
+    }
+    drop(prep_rx);
+}
 
 /// 已播样本数 → 真实说出的文本(整句边界 + 句内按样本比例折算字符,截断历史用)。
 fn truncate_spoken(synth: &str, progress: &[(usize, u64)], played_samples: u64) -> String {
@@ -4947,5 +5206,220 @@ mod asr_lifecycle_tests {
         let mut bytes=Vec::new();
         tokio::time::timeout(Duration::from_secs(1),socket.read_to_end(&mut bytes)).await.expect("abandoned ASR must close transport").unwrap();
         assert!(tokio::time::timeout(Duration::from_millis(800),listener.accept()).await.is_err());
+    }
+}
+
+#[cfg(test)]
+mod lookahead_tts_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn p2_lookahead_pre_synthesizes_next_sentence_eliminating_inter_sentence_gap_and_bounds_concurrency() {
+        let (_guards, ctl) = crate::playout::detached_control("sn-BJP00326060100200003-1796978000");
+        let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<u8>>(32);
+        let (prep_tx, prep_rx) = mpsc::channel::<PreparedAudio>(1);
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let synth_text = Arc::new(StdMutex::new(String::new()));
+        let progress = Arc::new(StdMutex::new(Vec::<(usize, u64)>::new()));
+        let echo_filler = Arc::new(StdMutex::new(String::new()));
+        let filler_samples = Arc::new(AtomicU64::new(0));
+
+        // 4 sentences: each has 140ms simulated provider TTFB + 120ms streaming tail.
+        // Serial execution would incur 3 * 140ms = 420ms inter-sentence dead gaps (total >= 4 * 260ms = 1040ms).
+        // With Lookahead=1, sentence N+1 starts its 140ms TTFB while sentence N is streaming its 120ms tail,
+        // AND max_active is strictly bounded to <= 2 (1 active + 1 lookahead)!
+        let sentences = vec![
+            ("第一句故事开始啦，", 100usize, 1u8),
+            ("第二句小兔子跳出来。", 120usize, 2u8),
+            ("第三句大灰狼跑掉了。", 140usize, 3u8),
+            ("第四句大家开心地笑了。", 160usize, 4u8),
+        ];
+
+        let active_p = active.clone();
+        let max_p = max_active.clone();
+        let sents_p = sentences.clone();
+        let producer = async move {
+            for (text, bytes, tag) in sents_p {
+                let act = active_p.clone();
+                let mx = max_p.clone();
+                let ok = submit_prepared_sentence(&prep_tx, text.to_string(), true, true, move |s_tx| {
+                    tokio::spawn(async move {
+                        let cur = act.fetch_add(1, Ordering::SeqCst) + 1;
+                        mx.fetch_max(cur, Ordering::SeqCst);
+                        // Simulated provider TTFB (140ms)
+                        tokio::time::sleep(Duration::from_millis(140)).await;
+                        let _ = s_tx.send(vec![tag; bytes / 2]).await;
+                        // Simulated streaming tail (120ms)
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                        let _ = s_tx.send(vec![tag; bytes / 2]).await;
+                        act.fetch_sub(1, Ordering::SeqCst);
+                        SentenceSynthOutcome::Normal { is_tail: false, res: Ok((140, bytes)) }
+                    })
+                })
+                .await;
+                assert!(ok);
+            }
+            drop(prep_tx);
+        };
+
+        let synth2 = synth_text.clone();
+        let prog2 = progress.clone();
+        let mut samples_cum = 0u64;
+        let mut chars_cum = 0usize;
+        let mut track = |sentence: &str, bytes: usize| {
+            samples_cum += (bytes / 2) as u64;
+            chars_cum += sentence.chars().count();
+            synth2.lock().unwrap().push_str(sentence);
+            prog2.lock().unwrap().push((chars_cum, samples_cum));
+        };
+        let set_caption = |_: Option<&str>| {};
+        let publish = |_: Value| {};
+
+        let consumer = tokio::spawn(async move {
+            let mut arrival_times = Vec::new();
+            let mut received_tags = Vec::new();
+            while let Some(chunk) = pcm_rx.recv().await {
+                arrival_times.push(Instant::now());
+                received_tags.push((chunk[0], chunk.len()));
+            }
+            (arrival_times, received_tags)
+        });
+
+        let t0 = Instant::now();
+        let drainer = drain_prepared_audio_stream(
+            prep_rx,
+            &pcm_tx,
+            &ctl,
+            "sn-test",
+            1,
+            t0,
+            false,
+            &echo_filler,
+            &filler_samples,
+            &mut track,
+            &set_caption,
+            &publish,
+        );
+        tokio::join!(producer, drainer);
+        drop(pcm_tx);
+
+        let (arrivals, tags) = consumer.await.unwrap();
+        let total_ms = t0.elapsed().as_millis();
+        // Verify exact strict sentence ordering of PCM chunks: 1,1, 2,2, 3,3, 4,4
+        assert_eq!(
+            tags,
+            vec![(1, 50), (1, 50), (2, 60), (2, 60), (3, 70), (3, 70), (4, 80), (4, 80)]
+        );
+        // Gap between sentence 1 last chunk (index 1) and sentence 2 first chunk (index 2)
+        // must be < 50ms (140ms TTFB of sentence 2 was hidden inside sentence 1's 120ms tail!)
+        let s1_end_to_s2_start_ms = arrivals[2].duration_since(arrivals[1]).as_millis();
+        assert!(
+            s1_end_to_s2_start_ms < 60,
+            "inter-sentence gap should be near-zero with Lookahead=1, got {s1_end_to_s2_start_ms}ms"
+        );
+        assert!(total_ms < 850, "4 sentences should overlap TTFB and finish <850ms (serial=1040ms), got {total_ms}ms");
+        assert_eq!(max_active.load(Ordering::SeqCst), 2, "Lookahead=1 must cap concurrent synth tasks at 2");
+        assert_eq!(
+            *synth_text.lock().unwrap(),
+            "第一句故事开始啦，第二句小兔子跳出来。第三句大灰狼跑掉了。第四句大家开心地笑了。"
+        );
+        assert_eq!(progress.lock().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn p2_lookahead_barge_in_discards_prefetched_sentence_without_polluting_progress_or_history() {
+        let (_guards, ctl) = crate::playout::detached_control("sn-BJP00326060100200003-1796978001");
+        // Tiny capacity=1 pcm_tx + paused/aborted playout simulates barge-in mid-Sentence 1
+        let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<u8>>(8);
+        let (prep_tx, prep_rx) = mpsc::channel::<PreparedAudio>(1);
+
+        let s2_synthesized = Arc::new(AtomicUsize::new(0));
+        let synth_text = Arc::new(StdMutex::new(String::new()));
+        let progress = Arc::new(StdMutex::new(Vec::<(usize, u64)>::new()));
+        let echo_filler = Arc::new(StdMutex::new(String::new()));
+        let filler_samples = Arc::new(AtomicU64::new(0));
+
+        let s2_flag = s2_synthesized.clone();
+        let producer = async move {
+            // Sentence 1: emits chunk 1 immediately, then waits 250ms before chunk 2
+            let _ = submit_prepared_sentence(&prep_tx, "第一句正在播放。".into(), false, true, move |s_tx| {
+                tokio::spawn(async move {
+                    let _ = s_tx.send(vec![1u8; 80]).await;
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    let _ = s_tx.send(vec![1u8; 80]).await;
+                    SentenceSynthOutcome::Normal { is_tail: false, res: Ok((10, 160)) }
+                })
+            })
+            .await;
+
+            // Sentence 2: finishes pre-synthesizing into lookahead buffer in 20ms (while Sentence 1 is still mid-flight!)
+            let _ = submit_prepared_sentence(&prep_tx, "第二句绝不该进历史。".into(), false, true, move |s_tx| {
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    let _ = s_tx.send(vec![2u8; 100]).await;
+                    s2_flag.store(1, Ordering::SeqCst);
+                    SentenceSynthOutcome::Normal { is_tail: false, res: Ok((20, 100)) }
+                })
+            })
+            .await;
+            drop(prep_tx);
+        };
+
+        let ctl_barge = ctl.clone();
+        let consumer = tokio::spawn(async move {
+            let first = pcm_rx.recv().await.unwrap();
+            assert_eq!(first[0], 1);
+            // Wait until Sentence 2 has definitely pre-synthesized in lookahead buffer, then barge-in abort!
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            ctl_barge.abort();
+            let mut rest = Vec::new();
+            while let Some(c) = pcm_rx.recv().await {
+                rest.push(c[0]);
+            }
+            rest
+        });
+
+        let synth2 = synth_text.clone();
+        let prog2 = progress.clone();
+        let mut samples_cum = 0u64;
+        let mut chars_cum = 0usize;
+        let mut track = |sentence: &str, bytes: usize| {
+            samples_cum += (bytes / 2) as u64;
+            chars_cum += sentence.chars().count();
+            synth2.lock().unwrap().push_str(sentence);
+            prog2.lock().unwrap().push((chars_cum, samples_cum));
+        };
+        let set_caption = |_: Option<&str>| {};
+        let publish = |_: Value| {};
+
+        let t0 = Instant::now();
+        let drainer = drain_prepared_audio_stream(
+            prep_rx,
+            &pcm_tx,
+            &ctl,
+            "sn-test",
+            1,
+            t0,
+            false,
+            &echo_filler,
+            &filler_samples,
+            &mut track,
+            &set_caption,
+            &publish,
+        );
+        tokio::join!(producer, drainer);
+        drop(pcm_tx);
+
+        let rest = consumer.await.unwrap();
+        assert_eq!(s2_synthesized.load(Ordering::SeqCst), 1, "Sentence 2 really was pre-synthesized");
+        assert!(!rest.contains(&2), "Sentence 2 PCM must never leak to playout after barge-in");
+        let recorded_synth = synth_text.lock().unwrap().clone();
+        assert_eq!(recorded_synth, "第一句正在播放。", "Only Sentence 1 (partially delivered) may be tracked");
+        let prog = progress.lock().unwrap().clone();
+        assert_eq!(prog, vec![(8, 40)], "Exact partial sample count (80 bytes = 40 samples) must be recorded for truncate_spoken");
+        assert_eq!(truncate_spoken(&recorded_synth, &prog, 20), "第一句正");
     }
 }

@@ -70,29 +70,191 @@ impl Drop for Diagnostic {
 
 pub struct Connected { pub socket: TcpStream, pub dns_ms: u64, pub tcp_ms: u64, pub dns_path: &'static str }
 
-pub async fn connect(host: &str, port: u16) -> Result<Connected> {
+const KEEPWARM_HOSTS: [&str; 2] = [
+    "openspeech.bytedance.com",
+    "cbm01.cn-huabei-1.xf-yun.com",
+];
+const KEEPWARM_INTERVAL: Duration = Duration::from_secs(45);
+const KEEPWARM_MAX_TTL_SECS: u64 = 300;
+
+#[derive(Clone, Debug)]
+struct KeepwarmEntry {
+    v4_ips: Vec<IpAddr>,
+    expires_at: Instant,
+}
+
+#[derive(Default)]
+struct KeepwarmCache {
+    entries: std::sync::RwLock<std::collections::HashMap<&'static str, KeepwarmEntry>>,
+}
+
+impl KeepwarmCache {
+    fn canonical_host(host: &str) -> Option<&'static str> {
+        let trimmed = host.trim_end_matches('.');
+        KEEPWARM_HOSTS
+            .iter()
+            .copied()
+            .find(|h| trimmed.eq_ignore_ascii_case(h))
+    }
+
+    fn store_lookup(&self, host: &str, lookup: &Lookup, now: Instant) -> bool {
+        let Some(key) = Self::canonical_host(host) else { return false };
+        let Ok((addrs, min_ttl)) = lookup_addresses_with_ttl(lookup, 443, false) else {
+            return false;
+        };
+        let Some(ttl_secs) = min_ttl.filter(|t| *t > 0) else {
+            self.invalidate(key);
+            return false;
+        };
+        let v4_ips: Vec<IpAddr> = addrs.into_iter().map(|a| a.ip()).collect();
+        if v4_ips.is_empty() {
+            return false;
+        }
+        let capped = (ttl_secs as u64).min(KEEPWARM_MAX_TTL_SECS);
+        let entry = KeepwarmEntry {
+            v4_ips,
+            expires_at: now + Duration::from_secs(capped),
+        };
+        if let Ok(mut guard) = self.entries.write() {
+            guard.insert(key, entry);
+            return true;
+        }
+        false
+    }
+
+    fn get_fresh(&self, host: &str, port: u16, now: Instant) -> Option<Vec<SocketAddr>> {
+        let key = Self::canonical_host(host)?;
+        let guard = self.entries.read().ok()?;
+        let entry = guard.get(key)?;
+        if now >= entry.expires_at || entry.v4_ips.is_empty() {
+            return None;
+        }
+        Some(entry.v4_ips.iter().copied().map(|ip| SocketAddr::new(ip, port)).collect())
+    }
+
+    fn invalidate(&self, host: &str) {
+        let Some(key) = Self::canonical_host(host) else { return };
+        if let Ok(mut guard) = self.entries.write() {
+            guard.remove(key);
+        }
+    }
+}
+
+fn global_keepwarm_cache() -> &'static KeepwarmCache {
+    static CACHE: std::sync::OnceLock<KeepwarmCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(KeepwarmCache::default)
+}
+
+fn shared_system_resolver() -> Result<&'static TokioResolver> {
     static RESOLVER: std::sync::OnceLock<std::result::Result<TokioResolver, String>> = std::sync::OnceLock::new();
-    let resolver = RESOLVER.get_or_init(|| {
+    RESOLVER.get_or_init(|| {
         let mut builder = TokioResolver::builder_tokio().map_err(|_| "resolver_config".to_owned())?;
         builder.options_mut().timeout = Duration::from_secs(1);
         builder.options_mut().attempts = 2;
         builder.build().map_err(|_| "resolver_init".to_owned())
-    }).as_ref().map_err(|_| anyhow::anyhow!("resolver_init"))?;
-    let fallback=if hedge_enabled(host,std::env::var("P003_TTS_DNS_HEDGE_V1").ok().as_deref()) {
-        static UPSTREAM: std::sync::OnceLock<Option<TokioResolver>> = std::sync::OnceLock::new();
-        UPSTREAM.get_or_init(||{
-            let resolver=configured_upstream();
-            tracing::info!(available=resolver.is_some(),"tts DNS independent fallback initialized");
-            resolver
-        }).as_ref()
-    } else {None};
-    dial_resolvers(resolver,fallback,host,port).await
+    }).as_ref().map_err(|_| anyhow::anyhow!("resolver_init"))
+}
+
+fn shared_upstream_resolver() -> Option<&'static TokioResolver> {
+    static UPSTREAM: std::sync::OnceLock<Option<TokioResolver>> = std::sync::OnceLock::new();
+    UPSTREAM.get_or_init(|| {
+        let resolver = configured_upstream();
+        tracing::info!(available = resolver.is_some(), "voice DNS independent fallback initialized");
+        resolver
+    }).as_ref()
+}
+
+fn keepwarm_enabled_from(flag: Option<&str>) -> bool {
+    flag == Some("1")
+}
+
+pub fn spawn_dns_keepwarm_if_enabled() {
+    if !keepwarm_enabled_from(std::env::var("P003_DNS_KEEPWARM_V1").ok().as_deref()) {
+        return;
+    }
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    tokio::spawn(async move {
+        static BG_HEDGES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        tracing::info!("voice DNS background keepwarm loop started (interval=45s)");
+        loop {
+            if let Ok(resolver) = shared_system_resolver() {
+                let tts_hedge = std::env::var("P003_TTS_DNS_HEDGE_V1").ok();
+                let asr_hedge = std::env::var("P003_ASR_DNS_HEDGE_V1").ok();
+                for host in KEEPWARM_HOSTS {
+                    let use_fb = hedge_enabled(host, tts_hedge.as_deref())
+                        || asr_hedge_enabled(host, asr_hedge.as_deref());
+                    let fallback = if use_fb { shared_upstream_resolver() } else { None };
+                    let lookup_res = match fallback {
+                        Some(up) => lookup_with_fallback(
+                            resolver,
+                            up,
+                            host,
+                            RecordType::A,
+                            Duration::from_millis(200),
+                            &BG_HEDGES,
+                        )
+                        .await
+                        .map(|(l, _)| l),
+                        None => observed_lookup(resolver, host, RecordType::A, "system_resolver").await,
+                    };
+                    if let Ok(lookup) = lookup_res {
+                        global_keepwarm_cache().store_lookup(host, &lookup, Instant::now());
+                    }
+                }
+            }
+            tokio::time::sleep(KEEPWARM_INTERVAL).await;
+        }
+    });
+}
+
+pub async fn connect(host: &str, port: u16) -> Result<Connected> {
+    let keepwarm_on = keepwarm_enabled_from(std::env::var("P003_DNS_KEEPWARM_V1").ok().as_deref());
+    if keepwarm_on {
+        spawn_dns_keepwarm_if_enabled();
+        if let Some(cached_addrs) = global_keepwarm_cache().get_fresh(host, port, Instant::now()) {
+            let tcp_t0 = Instant::now();
+            match addresses_connect(cached_addrs.clone()).await {
+                Ok(socket) => {
+                    tracing::info!(
+                        resolver_path = "keepwarm_cache",
+                        family = "A",
+                        outcome = "resolved",
+                        reason = "none",
+                        dns_ms = 0u64,
+                        address_count = cached_addrs.len(),
+                        "voice dns family timing"
+                    );
+                    return Ok(Connected {
+                        socket,
+                        dns_ms: 0,
+                        tcp_ms: tcp_t0.elapsed().as_millis() as u64,
+                        dns_path: "keepwarm_cache",
+                    });
+                }
+                Err(_) => {
+                    global_keepwarm_cache().invalidate(host);
+                }
+            }
+        }
+    }
+    let resolver = shared_system_resolver()?;
+    let use_hedge = hedge_enabled(host, std::env::var("P003_TTS_DNS_HEDGE_V1").ok().as_deref())
+        || asr_hedge_enabled(host, std::env::var("P003_ASR_DNS_HEDGE_V1").ok().as_deref());
+    let fallback = if use_hedge { shared_upstream_resolver() } else { None };
+    dial_resolvers_with_keepwarm(resolver, fallback, host, port, keepwarm_on).await
 }
 
 fn hedge_enabled(host: &str, flag: Option<&str>) -> bool {
     // This connector is called only by the candidate async-DNS path. Never
     // bypass local/split-horizon policies for arbitrary names or new callers.
     flag==Some("1") && host.eq_ignore_ascii_case("cbm01.cn-huabei-1.xf-yun.com")
+}
+
+fn asr_hedge_enabled(host: &str, flag: Option<&str>) -> bool {
+    flag == Some("1") && host.eq_ignore_ascii_case("openspeech.bytedance.com")
 }
 
 fn upstream_servers(managed_stub: bool, config: &str) -> Vec<IpAddr> {
@@ -146,7 +308,14 @@ async fn addresses_connect(addresses: Vec<SocketAddr>) -> Result<TcpStream> {
     bail!("connect_failed")
 }
 
-async fn family(resolver: &TokioResolver, fallback: Option<&TokioResolver>, host: &str, port: u16, v6: bool) -> Result<Connected> {
+async fn family_with_keepwarm(
+    resolver: &TokioResolver,
+    fallback: Option<&TokioResolver>,
+    host: &str,
+    port: u16,
+    v6: bool,
+    populate_keepwarm: bool,
+) -> Result<Connected> {
     let start=Instant::now();
     let kind=if v6 {RecordType::AAAA} else {RecordType::A};
     static HEDGES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -154,10 +323,18 @@ async fn family(resolver: &TokioResolver, fallback: Option<&TokioResolver>, host
         Some(upstream)=>lookup_with_fallback(resolver,upstream,host,kind,Duration::from_millis(200),&HEDGES).await?,
         None=>(observed_lookup(resolver,host,kind,"system_resolver").await?,"system_resolver"),
     };
+    if populate_keepwarm && !v6 {
+        global_keepwarm_cache().store_lookup(host, &lookup, Instant::now());
+    }
     let (addresses,_)=lookup_addresses(&lookup,port,v6)?;
     let dns_ms=start.elapsed().as_millis() as u64;let tcp=Instant::now();
     let socket=addresses_connect(addresses).await?;
     Ok(Connected{socket,dns_ms,tcp_ms:tcp.elapsed().as_millis() as u64,dns_path})
+}
+
+#[cfg(test)]
+async fn family(resolver: &TokioResolver, fallback: Option<&TokioResolver>, host: &str, port: u16, v6: bool) -> Result<Connected> {
+    family_with_keepwarm(resolver, fallback, host, port, v6, false).await
 }
 
 // Hedge only a pending DNS lookup, never a healthy lookup or a slow TCP/TLS
@@ -204,14 +381,34 @@ async fn observed_lookup(resolver:&TokioResolver, host:&str, kind:RecordType, pa
 }
 
 fn lookup_addresses(lookup: &Lookup, port: u16, v6: bool) -> Result<(Vec<SocketAddr>,Vec<Name>)> {
+    let (addresses, uncache, _) = lookup_addresses_inner(lookup, port, v6)?;
+    Ok((addresses, uncache))
+}
+
+fn lookup_addresses_with_ttl(lookup: &Lookup, port: u16, v6: bool) -> Result<(Vec<SocketAddr>, Option<u32>)> {
+    let (addresses, _, min_ttl) = lookup_addresses_inner(lookup, port, v6)?;
+    Ok((addresses, min_ttl))
+}
+
+fn lookup_addresses_inner(lookup: &Lookup, port: u16, v6: bool) -> Result<(Vec<SocketAddr>,Vec<Name>,Option<u32>)> {
     // Hickory preserves DNS sections. A successful CNAME lookup can have its
     // target address in ADDITIONAL, not ANSWER. Follow only the answer's CNAME
     // chain and select that owner; unrelated additional/glue is not a target.
     let mut owner=lookup.query().name().clone();
     let mut seen=std::collections::HashSet::new();seen.insert(owner.clone());
+    let mut min_ttl: Option<u32> = None;
+    let mut observe_ttl = |ttl: u32| {
+        min_ttl = Some(min_ttl.map_or(ttl, |cur| cur.min(ttl)));
+    };
     while let Some(next)=lookup.answers().iter().find_map(|r| {
         if r.name!=owner || r.dns_class!=DNSClass::IN{return None;}
-        match &r.data {RData::CNAME(name)=>Some(name.0.clone()),_=>None}
+        match &r.data {
+            RData::CNAME(name) => {
+                observe_ttl(r.ttl);
+                Some(name.0.clone())
+            }
+            _ => None,
+        }
     }) {
         if !seen.insert(next.clone()){bail!("resolve_cname_cycle");}
         owner=next;
@@ -223,10 +420,11 @@ fn lookup_addresses(lookup: &Lookup, port: u16, v6: bool) -> Result<(Vec<SocketA
             RData::A(a) if !v6=>SocketAddr::new(IpAddr::V4(a.0),port),
             RData::AAAA(a) if v6=>SocketAddr::new(IpAddr::V6(a.0),port),_=>continue,
         };
+        observe_ttl(r.ttl);
         uses_additional|=additional;
         if !addresses.contains(&address){addresses.push(address);}
     }
-    Ok((addresses,if uses_additional {seen.into_iter().collect()} else {Vec::new()}))
+    Ok((addresses,if uses_additional {seen.into_iter().collect()} else {Vec::new()},min_ttl))
 }
 
 #[cfg(test)]
@@ -234,7 +432,18 @@ async fn dial(resolver: &TokioResolver, host: &str, port: u16) -> Result<Connect
     dial_resolvers(resolver,None,host,port).await
 }
 
+#[cfg(test)]
 async fn dial_resolvers(resolver: &TokioResolver, fallback: Option<&TokioResolver>, host: &str, port: u16) -> Result<Connected> {
+    dial_resolvers_with_keepwarm(resolver, fallback, host, port, false).await
+}
+
+async fn dial_resolvers_with_keepwarm(
+    resolver: &TokioResolver,
+    fallback: Option<&TokioResolver>,
+    host: &str,
+    port: u16,
+    populate_keepwarm: bool,
+) -> Result<Connected> {
     if let Ok(ip)=host.parse::<IpAddr>() {
         let start=Instant::now();let socket=TcpStream::connect(SocketAddr::new(ip,port)).await?;
         return Ok(Connected{socket,dns_ms:0,tcp_ms:start.elapsed().as_millis() as u64,dns_path:"literal_ip"});
@@ -242,8 +451,8 @@ async fn dial_resolvers(resolver: &TokioResolver, fallback: Option<&TokioResolve
     // Independent families: a missing AAAA response cannot delay working A,
     // and a stalled IPv4 TCP connect cannot prevent IPv6 success. This applies
     // the racing principle of RFC8305; it does not claim full RFC conformance.
-    let v4=family(resolver,fallback,host,port,false);
-    let v6=async {tokio::time::sleep(Duration::from_millis(50)).await;family(resolver,fallback,host,port,true).await};
+    let v4=family_with_keepwarm(resolver,fallback,host,port,false,populate_keepwarm);
+    let v6=async {tokio::time::sleep(Duration::from_millis(50)).await;family_with_keepwarm(resolver,fallback,host,port,true,false).await};
     tokio::pin!(v4,v6);
     tokio::select! {
         result=&mut v4 => match result {Ok(c)=>Ok(c),Err(_)=>v6.await},
@@ -633,5 +842,38 @@ mod tests {
             &primary,&fallback.resolver,"voice.test.",RecordType::A,Duration::from_millis(200),&limit)).await;
         assert!(result.is_ok_and(|r|r.is_err()),"fast refusal remains an explicit error; this feature hedges pending lookups");
         assert_eq!(fallback.a.load(Ordering::SeqCst),0);assert_eq!(limit.available_permits(),2);
+    }
+
+    #[test]
+    fn p2_asr_dns_hedge_only_matches_known_volc_host() {
+        assert!(asr_hedge_enabled("openspeech.bytedance.com", Some("1")));
+        assert!(asr_hedge_enabled("OPENSPEECH.BYTEDANCE.COM", Some("1")));
+        for raw in [None, Some("0"), Some("true")] {
+            assert!(!asr_hedge_enabled("openspeech.bytedance.com", raw));
+        }
+        for host in ["localhost", "internal.local", "cbm01.cn-huabei-1.xf-yun.com", "openspeech.bytedance.com.evil"] {
+            assert!(!asr_hedge_enabled(host, Some("1")));
+        }
+    }
+
+    #[tokio::test]
+    async fn p2_keepwarm_serves_fresh_v4_respects_shortest_ttl_and_rejects_zero_ttl() {
+        let cache = KeepwarmCache::default();
+        let dns_normal = dns_server("cname_answer").await; // CNAME ttl=60, A ttl=1 -> shortest ttl=1s
+        let lookup = observed_lookup(&dns_normal.resolver, "openspeech.bytedance.com.", RecordType::A, "system_resolver").await.unwrap();
+        let t0 = Instant::now();
+        assert!(cache.store_lookup("openspeech.bytedance.com", &lookup, t0));
+        let fresh = cache.get_fresh("openspeech.bytedance.com", 443, t0 + Duration::from_millis(500));
+        assert_eq!(fresh, Some(vec![SocketAddr::from(([127, 0, 0, 1], 443))]));
+        // Expired after shortest TTL (1s) -> must NOT serve stale IP
+        assert_eq!(cache.get_fresh("openspeech.bytedance.com", 443, t0 + Duration::from_millis(1001)), None);
+        // Arbitrary unapproved domain must NEVER be cached
+        assert!(!cache.store_lookup("evil.example.com", &lookup, t0));
+
+        // Zero-TTL record (cname_zero: CNAME ttl=60, ADDITIONAL A ttl=0) must NEVER enter keepwarm cache
+        let dns_zero = dns_server("cname_zero").await;
+        let zero_lookup = observed_lookup(&dns_zero.resolver, "cbm01.cn-huabei-1.xf-yun.com.", RecordType::A, "system_resolver").await.unwrap();
+        assert!(!cache.store_lookup("cbm01.cn-huabei-1.xf-yun.com", &zero_lookup, t0));
+        assert_eq!(cache.get_fresh("cbm01.cn-huabei-1.xf-yun.com", 443, t0), None);
     }
 }
