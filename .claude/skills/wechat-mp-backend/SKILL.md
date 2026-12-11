@@ -342,8 +342,7 @@ Array.from(document.querySelectorAll("a"))
 ## 后台浏览器按需启停与内存防爆铁律（2026-12-10 更新，覆盖上文常驻保活约定）
 
 - **事故教训**：2026-12-07 至 12-10 主机连续 4 次全机 OOM（含误杀 `codeg-server` 及 28 分钟代码页缺页卡死），根因是 `wxdt-ide` 容器无内存上限，`cft-chrome(:9333)` 连续常驻 10 天累积 18+ 个未关闭 `mp.weixin.qq.com` 新标签页（单页涨至 1–5.2 GiB，合计 21.5–27.6 GiB），叠加 `wxdt-mp-keepalive.timer` WebSocket 超时漏 Tab 与 288 次无效密码自动重登（公众平台强制扫码，账号密码无法自动重登，`relogin.js` 无超时挂死）。
-- **现行规则（常驻保活已停用，改为按需用完即关）**：
-  1. `wxdt-mp-keepalive.timer` 与常驻 `cft-chrome` **已停用**，`wxdt-ide` 已设硬上限 `memory.max=6 GiB` / `memory.swap.max=4 GiB`。日常小程序编译、模拟器调试、出开发预览码**禁止启动 `cft-chrome`**。
-  2. 仅在需要操作 `mp.weixin.qq.com`（提审、撤回替换审核版、核对线上版本卡、改合法域名/简介）时，才在 `wxdt-ide` 内**按需临时拉起** `/tmp/cft/chrome-linux64/chrome`（profile 复用 `/config/.config/cft-mp-5`，必加 `--renderer-process-limit=4 --js-flags=--max-old-space-size=1024`），截登录码请管理员扫码。
-  3. **用完即关**：后台会通过新标签页打开审核表单，操作期间随时关闭无关旧 Tab（保持 Page target ≤ 2）；**当次提审或版本卡回读一完成，必须立即优雅关闭 `cft-chrome` 主进程释放内存，严禁留在后台长驻空转，严禁重开无效的账号密码自动重登循环**。
-  4. 阶段 1–2 固化前 `/tmp/cft` 与 `/tmp/pw-core` 位于 `wxdt-ide` 容器临时层，重建容器前须先备份迁移至 `/config/tools/`。
+- **现行规则（常驻保活已停用，统一走 `wxdt-ide mp-browser` 按需用完即关，2026-12-11 已固化）**：
+  1. `wxdt-mp-keepalive.timer` 与常驻 `cft-chrome` **已停用**，`wxdt-ide` 已在 `bin/wxdt-ide` 固化 `--hostname wxdt-ide --memory=6g --memory-swap=10g --oom-score-adj=300 --shm-size=512m`，且 `/tmp/cft`、`/tmp/pw-core`、`node`、`websocket` 已全部迁入持久卷 `/config/tools/`（重建容器自动恢复软链并清理陈旧 `SingletonLock`）。日常小程序编译、模拟器调试、出开发预览码**禁止启动 `cft-chrome`**。
+  2. 仅在需要操作 `mp.weixin.qq.com`（提审、撤回替换审核版、核对线上版本卡、改合法域名/简介）时，使用 **`~/mycc/2-Projects/wechat-mp-env/bin/wxdt-ide mp-browser up`** 按需拉起（内置 `--renderer-process-limit=4 --js-flags=--max-old-space-size=1024 --disk-cache-size=104857600`，且就绪瞬间自动裁掉历史 Session Restore 残留标签页只留 1 页），截登录码请管理员扫码；可用 `wxdt-mp-keepalive --check-only` 只读验登录。
+  3. **用完即关**：**当次提审或版本卡回读一完成，必须立即执行 `wxdt-ide mp-browser down` 优雅关闭释放内存**（若非 `--check-only` 调用 `wxdt-mp-keepalive` 遇到 `EXPIRED`，脚本也会自动执行 `mp-browser down`，不再跑无效密码重登）。
