@@ -402,12 +402,14 @@ enum TurnKind {
     },
 }
 
-/// 投机生成(preflight 触发的提前 LLM 流;命中=提交文本全等+历史版本未变)。
+/// 投机生成(preflight 触发的提前 LLM 流;命中=提交文本一致+历史版本未变)。
 struct Speculation {
     search_context: Option<Value>,
     text: String,
     version: u64,
     started: Instant,
+    skipped: Arc<std::sync::atomic::AtomicBool>,
+    delivery: Option<crate::personal::DeliverySlot>,
     task: JoinHandle<Result<ChatOutcome>>,
     rx: mpsc::Receiver<String>,
 }
@@ -1177,7 +1179,7 @@ pub async fn run_pipeline(
         personal_playback: ready.personal_playback.clone(),
         personal_pause: ready.personal_device.as_ref().map(|_| {
             let config = llm.try_lock().ok().map(|guard| guard.prewarm_parts().1);
-            crate::personal_pause::Pause::new(config.as_ref())
+            crate::personal_pause::Pause::new(config.as_ref()).with_two_pass_definite(stt_cfg.nonstream)
         }),
         personal_background: ready.personal_device.as_ref().and_then(|_|llm.try_lock().ok().and_then(|g|crate::personal_background::Session::from_config(&g.prewarm_parts().1))),
         onboarding,
@@ -2074,9 +2076,18 @@ impl Orchestrator {
     async fn start_speculation(&mut self, text: String) {
         if self.session_close.active() || self.onboarding.as_ref().is_some_and(|o|o.active()) { return; }
         if self.search_ack(&text,false){return;}
-        // The private Brain can commit notes, memories and background jobs. Only a final
-        // user turn has an action id; an interim transcript must never execute them.
-        if self.personal_device.is_some() { return; }
+        let personal_spec = self.personal_device.is_some();
+        if personal_spec {
+            if self.calendar_active.as_ref().is_some_and(|a| a.load(AtomicOrdering::Relaxed))
+                || crate::personal::spoken_night_mode(&text).is_some()
+                || crate::personal_calendar::reminder_intent(&text)
+                || crate::personal_calendar::intent(&text, false)
+                || crate::personal_avatar::intent(&text).is_some()
+                || crate::personal::is_barge_clipped_stop(&text)
+            {
+                return;
+            }
+        }
         let search_context=self.search.as_ref().and_then(|s|s.dialogue_context());
         if self.search_history_handoff.lock().unwrap_or_else(|e| e.into_inner()).is_some() { return; }
         if self.search.is_some() && crate::search_policy::intent(&text).is_some() { return; }
@@ -2097,14 +2108,29 @@ impl Orchestrator {
         };
         let (client, cfg, messages, version) = llm_guard.speculation_request(&text);
         drop(llm_guard);
+        if personal_spec && !crate::personal::voice_brain(&cfg) {
+            return;
+        }
         let (tx, rx) = mpsc::channel::<String>(1024);
         let request_context=search_context.clone();
-        let task = tokio::spawn(async move { llm::stream_chat_with_context(&client, &cfg, messages, tx,request_context).await });
+        let skipped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let delivery = personal_spec.then(|| Arc::new(StdMutex::new(None)));
+        let task = if personal_spec {
+            let skip_flag = skipped.clone();
+            let delivery_slot = delivery.clone();
+            tokio::spawn(async move {
+                llm::stream_personal_speculative(&client, &cfg, messages, tx, delivery_slot, skip_flag).await
+            })
+        } else {
+            tokio::spawn(async move { llm::stream_chat_with_context(&client, &cfg, messages, tx,request_context).await })
+        };
         self.spec = Some(Speculation {
             search_context,
             text,
             version,
             started: Instant::now(),
+            skipped,
+            delivery,
             task,
             rx,
         });
@@ -4006,7 +4032,14 @@ impl Orchestrator {
                     Ok(llm_guard) => {
                         let ver_now = llm_guard.history_version();
                         drop(llm_guard);
-                        if sp.text == user_text && sp.version == ver_now && sp.search_context==self.search.as_ref().and_then(|s|s.dialogue_context()) {
+                        let text_matched = if self.personal_device.is_some() {
+                            crate::textproc::spec_text_matches(&sp.text, &user_text)
+                        } else {
+                            sp.text == user_text
+                        };
+                        let skipped_or_empty_done = sp.skipped.load(AtomicOrdering::Acquire)
+                            || (sp.task.is_finished() && sp.rx.is_empty());
+                        if text_matched && !skipped_or_empty_done && sp.version == ver_now && sp.search_context==self.search.as_ref().and_then(|s|s.dialogue_context()) {
                             info!(
                                 room = %self.room_name,
                                 lead_ms = sp.started.elapsed().as_millis() as u64,
@@ -4017,7 +4050,8 @@ impl Orchestrator {
                             info!(
                                 room = %self.room_name,
                                 spec_text = %sp.text.chars().take(24).collect::<String>(),
-                                "preemptive miss (text/ctx changed), discarding"
+                                skipped = sp.skipped.load(AtomicOrdering::Acquire),
+                                "preemptive miss (text/ctx/skip), discarding"
                             );
                             sp.task.abort();
                             None
@@ -4355,10 +4389,14 @@ impl Orchestrator {
                         let _ = pcm_tx.send(fpcm).await;
                     }
                     // LLM 流:投机命中→消费投机流(需手动落账);未命中→常规 chat(自落账)
+                    let mut delivery_slot = delivery_slot;
                     let (cue_tx, mut cue_rx) = tokio::sync::oneshot::channel::<String>();
                     let mut await_cue = personal_device.is_some() && spec.is_none();
-                    let (mut delta_rx, llm_join, spec_mode) = match spec {
+                    let (mut delta_rx, mut llm_join, mut spec_mode) = match spec {
                         Some(sp) => {
+                            if sp.delivery.is_some() {
+                                delivery_slot = sp.delivery;
+                            }
                             {
                                 let mut g = llm.lock().await;
                                 if let Some((_, question)) = search_history_handoff.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(after, _)| id > *after) {
@@ -4380,6 +4418,7 @@ impl Orchestrator {
                             let llm_ctl = ctl_tts.clone();
                             let voice_turn = personal_device.as_ref().map(|_| id);
                             let speech_delivery=delivery_slot.clone();
+                            let sc_initial = search_context.clone();
                             let h = tokio::spawn(async move {
                                 let mut g = llm2.lock().await;
                                 if llm_ctl.aborted() { return Err(anyhow::anyhow!("turn_aborted_before_llm")); }
@@ -4392,7 +4431,7 @@ impl Orchestrator {
                                 } else if let Some(spoken) = pending_amend {
                                     g.set_last_assistant(&spoken);
                                 }
-                                g.chat_with_delivery(&ut, delta_tx, search_context, voice_turn,speech_delivery,voice_turn.map(|_|cue_tx)).await
+                                g.chat_with_delivery(&ut, delta_tx, sc_initial, voice_turn,speech_delivery,voice_turn.map(|_|cue_tx)).await
                             });
                             (delta_rx, h, false)
                         }
@@ -4403,7 +4442,7 @@ impl Orchestrator {
                             if let Some(task) = &self.0 { task.abort(); }
                         }
                     }
-                    let _personal_cancel = AbortPersonal(personal_device.as_ref().map(|_| llm_join.abort_handle()));
+                    let mut _personal_cancel = AbortPersonal(personal_device.as_ref().map(|_| llm_join.abort_handle()));
                     let mut seg = Segmenter::new(min_len).with_first_clause_min(first_clause_min);
                     // 2b(2026-09-03):[[DEV:N]] 在流里一解析到就派发(带内 token,见 llm::dev_inband),
                     // 不再等整段回复合成完——动作跟着回复开头走。一轮只派首个,其余 multi_label 记 suppressed。
@@ -4414,8 +4453,12 @@ impl Orchestrator {
                     let mut tts_cfg=base_tts.clone();
                     let mut applied_delivery=None;
                     let mut first_sentence = true;
+
+                    // 先等待可选开场 cue 或首条文本 delta;若个人投机流在 commit 后才收到 HTTP 204(零 delta),
+                    // 当场无缝回退正式 chat_with_delivery,确保有状态/搜索/多轮槽位轮次绝不静默。
+                    let mut pending_first_delta: Option<String>;
                     loop {
-                        let delta = tokio::select! {
+                        tokio::select! {
                             biased;
                             cue = &mut cue_rx, if await_cue => {
                                 await_cue = false;
@@ -4439,156 +4482,430 @@ impl Orchestrator {
                                 }
                                 continue;
                             }
-                            delta = delta_rx.recv() => match delta { Some(d) => d, None => break },
-                        };
-                        let latest=delivery_slot.as_ref().and_then(|s|s.lock().unwrap_or_else(|e|e.into_inner()).clone());
-                        if latest!=applied_delivery {
-                            if let (Some(d),Some(device))=(&latest,&personal_device) {
-                                tts_cfg=base_tts.private_rate(&d.speech_rate);
-                                let _=crate::personal::send(&lp,device,json!({"type":"voice_delivery","turn":id,"profile":d})).await;
+                            d = delta_rx.recv() => {
+                                pending_first_delta = d;
+                                break;
                             }
-                            applied_delivery=latest;
                         }
-                        let (early_labels, delta) = crate::llm::split_dev_inband(&delta);
-                        for label in early_labels {
-                            if label == crate::device_intent::SESSION_EXIT_LABEL {
-                                continue; // 慢路退出意图仍只观察(流末统一打点)
+                    }
+                    if pending_first_delta.is_none() && spec_mode && personal_device.is_some() && !ctl_tts.aborted() {
+                        info!(room = %room_name, turn_id = id, "personal speculative returned 0 deltas after commit (204/skip), falling back to committed chat");
+                        llm_join.abort();
+                        let _ = llm_join.await;
+                        let (cue_tx2, cue_rx2) = tokio::sync::oneshot::channel::<String>();
+                        cue_rx = cue_rx2;
+                        await_cue = true;
+                        let (delta_tx2, delta_rx2) = mpsc::channel::<String>(64);
+                        delta_rx = delta_rx2;
+                        let llm2 = llm.clone();
+                        let ut = user_text.clone();
+                        let llm_ctl = ctl_tts.clone();
+                        let speech_delivery = delivery_slot.clone();
+                        let sc_fallback = search_context.clone();
+                        llm_join = tokio::spawn(async move {
+                            let mut g = llm2.lock().await;
+                            if llm_ctl.aborted() { return Err(anyhow::anyhow!("turn_aborted_before_llm")); }
+                            g.rollback_unsettled_user(&ut);
+                            g.chat_with_delivery(&ut, delta_tx2, sc_fallback, Some(id), speech_delivery, Some(cue_tx2)).await
+                        });
+                        _personal_cancel = AbortPersonal(Some(llm_join.abort_handle()));
+                        spec_mode = false;
+                        loop {
+                            tokio::select! {
+                                biased;
+                                cue = &mut cue_rx, if await_cue => {
+                                    await_cue = false;
+                                    if let (Ok(text), Some(device)) = (cue, personal_device.as_ref()) {
+                                        let prefix = cue_end.swap(OPEN_CUE_END, AtomicOrdering::AcqRel);
+                                        prog2.lock().unwrap_or_else(|e|e.into_inner()).push((0,OPEN_CUE_END));
+                                        let voice = personal_voice_key.as_ref()
+                                            .and_then(|v| v.lock().ok().and_then(|v| v.clone()))
+                                            .filter(|_| crate::filler::personal_cache::is_phrase(&text));
+                                        let started = async {
+                                            crate::personal::send(&lp, device, json!({
+                                                "type":"bridge", "turn":id, "text":text
+                                            })).await?;
+                                            let _ = ev_tx.send(TurnEvent::PersonalCueStarted(id, text.clone())).await;
+                                            anyhow::Ok(())
+                                        };
+                                        let bytes = play_personal_cue(&tts_cfg, &mut warm, voice.as_deref(), night_volume,
+                                            &text, &ctl_tts, &pcm_tx, started).await;
+                                        track("", bytes);
+                                        cue_end.store(prefix + (bytes / 2) as u64, AtomicOrdering::Release);
+                                    }
+                                    continue;
+                                }
+                                d = delta_rx.recv() => {
+                                    pending_first_delta = d;
+                                    break;
+                                }
                             }
-                            if l2_sent {
-                                info!(room = %room_name, label, reason = "multi_label", "llm device intent suppressed");
-                                continue;
-                            }
-                            l2_sent = true;
-                            let _ = ev_tx.try_send(TurnEvent::DevIntent {
-                                label,
-                                text: user_text.clone(),
-                                turn_id: id,
-                                utterance: utterance_at_start,
-                            });
                         }
-                        if delta.is_empty() {
-                            continue;
+                    }
+
+                    if crate::tts::lookahead_enabled(personal_device.is_some()) {
+                        enum PreparedSentence {
+                            CachedHit { sentence: String, voice: String, pcm: Vec<u8> },
+                            Synthesizing {
+                                sentence: String,
+                                synth_t0: Instant,
+                                filler_miss_voice: Option<String>,
+                                pcm_rx: mpsc::Receiver<Vec<u8>>,
+                                task: crate::owned_task::OwnedTask<Result<(u64, usize, Option<bool>)>>,
+                                _permit: tokio::sync::OwnedSemaphorePermit,
+                            },
                         }
-                        llm_chars2.fetch_add(delta.chars().count(), AtomicOrdering::Relaxed);
-                        let sentences = seg.feed(&delta);
-                        // B17：首段由逗号切出时打点（对账「首句 TTS 提前了多少」用：与 body first sentence ready 配对）
-                        if let Some(chars) = seg.take_clause_split() {
-                            info!(room = %room_name, turn_id = id, chars, first_clause_min,
-                                  "tts first clause split (comma, before sentence end)");
-                        }
-                        for sentence in sentences {
-                            // 舞台指示剥离(「（笑）」被 TTS 整句念出,2026-08-16 实测):
-                            // TTS/track(字幕+历史+截断映射)统一用净文本;整句是描述则跳过
-                            let sentence = crate::textproc::strip_stage_directions(&sentence);
-                            if sentence.trim().is_empty() {
-                                continue;
-                            }
-                            let is_first = std::mem::replace(&mut first_sentence, false);
-                            if is_first { crate::personal_timing::record(&room_name,id,"speakable",turn_started.elapsed().as_millis() as u64); }
+                        async fn prepare_lookahead_sentence(
+                            sentence: String,
+                            is_first: bool,
+                            tts_snapshot: TtsCfg,
+                            base_snapshot: TtsCfg,
+                            sem: Arc<tokio::sync::Semaphore>,
+                            warm_slot: Arc<StdMutex<crate::tts::Prewarm>>,
+                            ctl: PlayoutControl,
+                            vk_slot: Option<Arc<StdMutex<Option<String>>>>,
+                        ) -> Option<PreparedSentence> {
                             let filler_voice = if is_first && crate::filler::personal_cache::is_phrase(&sentence) {
-                                personal_voice_key.as_ref().and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+                                vk_slot.and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
                             } else {
                                 None
                             };
                             if let Some(vk) = filler_voice {
                                 if let Some(cached) = crate::filler::personal_cache::get(&vk, &sentence) {
-                                    if crate::filler::personal_cache::send_cached_or_abort(&cached, &pcm_tx, &ctl_tts).await.is_ok() {
-                                        let bytes = cached.len();
-                                        info!(
-                                            room = %room_name,
-                                            turn_id = id,
-                                            voice = %vk,
-                                            phrase = %sentence,
-                                            bytes,
-                                            since_turn_ms = turn_started.elapsed().as_millis() as u64,
-                                            "personal filler cache hit"
-                                        );
-                                        publish(json!({"k": "tts", "ttfb_ms": 0}));
-                                        track(&sentence, bytes);
+                                    return Some(PreparedSentence::CachedHit { sentence, voice: vk, pcm: cached.to_vec() });
+                                }
+                                let Ok(permit) = sem.acquire_owned().await else { return None; };
+                                let (stx, srx) = mpsc::channel::<Vec<u8>>(64);
+                                let s_clone = sentence.clone();
+                                let vk_clone = vk.clone();
+                                let synth_t0 = Instant::now();
+                                let task = crate::owned_task::OwnedTask::new(tokio::spawn(async move {
+                                    let mut local_warm = {
+                                        let mut guard = warm_slot.lock().unwrap_or_else(|e| e.into_inner());
+                                        std::mem::replace(&mut *guard, base_snapshot.start_prewarm())
+                                    };
+                                    crate::filler::personal_cache::synthesize_and_cache(
+                                        &base_snapshot, &vk_clone, &s_clone, &stx, &ctl, &mut local_warm,
+                                    ).await.map(|(ttfb, bytes, cached)| (ttfb, bytes, Some(cached)))
+                                }));
+                                return Some(PreparedSentence::Synthesizing {
+                                    sentence, synth_t0, filler_miss_voice: Some(vk), pcm_rx: srx, task, _permit: permit,
+                                });
+                            }
+                            let Ok(permit) = sem.acquire_owned().await else { return None; };
+                            let (stx, srx) = mpsc::channel::<Vec<u8>>(64);
+                            let s_clone = sentence.clone();
+                            let synth_t0 = Instant::now();
+                            let task = crate::owned_task::OwnedTask::new(tokio::spawn(async move {
+                                tts_snapshot.synthesize_shared_warm(&s_clone, &stx, &ctl, &warm_slot)
+                                    .await
+                                    .map(|(ttfb, bytes)| (ttfb, bytes, None))
+                            }));
+                            Some(PreparedSentence::Synthesizing {
+                                sentence, synth_t0, filler_miss_voice: None, pcm_rx: srx, task, _permit: permit,
+                            })
+                        }
+                        let shared_warm = Arc::new(StdMutex::new(std::mem::replace(&mut warm, crate::tts::Prewarm::off())));
+                        let lookahead_sem = Arc::new(tokio::sync::Semaphore::new(2));
+                        let (prep_tx, mut prep_rx) = mpsc::channel::<PreparedSentence>(2);
+                        let producer = async {
+                            let mut next_delta = pending_first_delta.take();
+                            while let Some(raw_delta) = match next_delta.take() {
+                                Some(d) => Some(d),
+                                None => delta_rx.recv().await,
+                            } {
+                                if ctl_tts.aborted() { break; }
+                                let latest = delivery_slot.as_ref().and_then(|s| s.lock().unwrap_or_else(|e| e.into_inner()).clone());
+                                if latest != applied_delivery {
+                                    if let (Some(d), Some(device)) = (&latest, &personal_device) {
+                                        tts_cfg = base_tts.private_rate(&d.speech_rate);
+                                        let _ = crate::personal::send(&lp, device, json!({"type":"voice_delivery","turn":id,"profile":d})).await;
+                                    }
+                                    applied_delivery = latest;
+                                }
+                                let (early_labels, delta) = crate::llm::split_dev_inband(&raw_delta);
+                                for label in early_labels {
+                                    if label == crate::device_intent::SESSION_EXIT_LABEL { continue; }
+                                    if l2_sent {
+                                        info!(room = %room_name, label, reason = "multi_label", "llm device intent suppressed");
+                                        continue;
+                                    }
+                                    l2_sent = true;
+                                    let _ = ev_tx.try_send(TurnEvent::DevIntent {
+                                        label, text: user_text.clone(), turn_id: id, utterance: utterance_at_start,
+                                    });
+                                }
+                                if delta.is_empty() { continue; }
+                                llm_chars2.fetch_add(delta.chars().count(), AtomicOrdering::Relaxed);
+                                let sentences = seg.feed(&delta);
+                                if let Some(chars) = seg.take_clause_split() {
+                                    info!(room = %room_name, turn_id = id, chars, first_clause_min,
+                                          "tts first clause split (comma, before sentence end)");
+                                }
+                                for sentence in sentences {
+                                    let sentence = crate::textproc::strip_stage_directions(&sentence);
+                                    if sentence.trim().is_empty() { continue; }
+                                    let is_first = std::mem::replace(&mut first_sentence, false);
+                                    if is_first {
+                                        crate::personal_timing::record(&room_name, id, "speakable", turn_started.elapsed().as_millis() as u64);
+                                    }
+                                    if let Some(item) = prepare_lookahead_sentence(
+                                        sentence, is_first, tts_cfg.clone(), base_tts.clone(),
+                                        lookahead_sem.clone(), shared_warm.clone(), ctl_tts.clone(), personal_voice_key.clone(),
+                                    ).await {
+                                        if prep_tx.send(item).await.is_err() { return; }
+                                    }
+                                }
+                            }
+                            if !ctl_tts.aborted()
+                                && let Some(tail) = seg.flush()
+                            {
+                                let tail = crate::textproc::strip_stage_directions(&tail);
+                                if !tail.trim().is_empty() {
+                                    let is_first = std::mem::replace(&mut first_sentence, false);
+                                    if is_first {
+                                        crate::personal_timing::record(&room_name, id, "speakable", turn_started.elapsed().as_millis() as u64);
+                                    }
+                                    if let Some(item) = prepare_lookahead_sentence(
+                                        tail, is_first, tts_cfg.clone(), base_tts.clone(),
+                                        lookahead_sem.clone(), shared_warm.clone(), ctl_tts.clone(), personal_voice_key.clone(),
+                                    ).await {
+                                        let _ = prep_tx.send(item).await;
+                                    }
+                                }
+                            }
+                            drop(prep_tx);
+                        };
+
+                        let consumer = async {
+                            while let Some(item) = prep_rx.recv().await {
+                                if ctl_tts.aborted() { break; }
+                                match item {
+                                    PreparedSentence::CachedHit { sentence, voice, pcm } => {
+                                        if crate::filler::personal_cache::send_cached_or_abort(&pcm, &pcm_tx, &ctl_tts).await.is_ok() {
+                                            let bytes = pcm.len();
+                                            info!(
+                                                room = %room_name, turn_id = id, voice = %voice, phrase = %sentence, bytes,
+                                                since_turn_ms = turn_started.elapsed().as_millis() as u64,
+                                                "personal filler cache hit"
+                                            );
+                                            publish(json!({"k": "tts", "ttfb_ms": 0}));
+                                            track(&sentence, bytes);
+                                        }
+                                    }
+                                    PreparedSentence::Synthesizing {
+                                        sentence, synth_t0, filler_miss_voice, mut pcm_rx, mut task, _permit,
+                                    } => {
+                                        if filler_miss_voice.is_none() && preview_enabled {
+                                            set_caption(Some(&sentence));
+                                        }
+                                        let mut forwarded_ok = true;
+                                        while let Some(chunk) = pcm_rx.recv().await {
+                                            if ctl_tts.aborted() {
+                                                forwarded_ok = false;
+                                                break;
+                                            }
+                                            if pcm_tx.send(chunk).await.is_err() {
+                                                forwarded_ok = false;
+                                                break;
+                                            }
+                                        }
+                                        if forwarded_ok {
+                                            match (&mut task).await {
+                                                Ok(Ok((ttfb, bytes, cached_opt))) => {
+                                                    if let (Some(vk), Some(cached)) = (filler_miss_voice.as_ref(), cached_opt) {
+                                                        info!(
+                                                            room = %room_name, turn_id = id, voice = %vk, phrase = %sentence,
+                                                            bytes, ttfb_ms = ttfb, cached,
+                                                            since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
+                                                            "personal filler cache miss"
+                                                        );
+                                                    } else if !std::mem::replace(&mut body_ready_logged, true) {
+                                                        info!(room = %room_name, turn_id = id, ttfb_ms = ttfb,
+                                                              body_ready_since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
+                                                              "body first sentence ready");
+                                                    }
+                                                    publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                                    track(&sentence, bytes);
+                                                }
+                                                Ok(Err(e)) => {
+                                                    preview_enabled = false;
+                                                    warn!(room = %room_name, error = %e, "tts synthesize failed");
+                                                }
+                                                Err(e) => {
+                                                    preview_enabled = false;
+                                                    warn!(room = %room_name, error = %e, "tts lookahead task join failed");
+                                                }
+                                            }
+                                        }
+                                        if filler_miss_voice.is_none() {
+                                            set_caption(None);
+                                        }
+                                        drop(_permit);
+                                    }
+                                }
+                            }
+                        };
+                        tokio::join!(producer, consumer);
+                    } else {
+                        let mut next_delta = pending_first_delta.take();
+                        loop {
+                            let delta = match next_delta.take() {
+                                Some(d) => d,
+                                None => match delta_rx.recv().await {
+                                    Some(d) => d,
+                                    None => break,
+                                },
+                            };
+                            let latest=delivery_slot.as_ref().and_then(|s|s.lock().unwrap_or_else(|e|e.into_inner()).clone());
+                            if latest!=applied_delivery {
+                                if let (Some(d),Some(device))=(&latest,&personal_device) {
+                                    tts_cfg=base_tts.private_rate(&d.speech_rate);
+                                    let _=crate::personal::send(&lp,device,json!({"type":"voice_delivery","turn":id,"profile":d})).await;
+                                }
+                                applied_delivery=latest;
+                            }
+                            let (early_labels, delta) = crate::llm::split_dev_inband(&delta);
+                            for label in early_labels {
+                                if label == crate::device_intent::SESSION_EXIT_LABEL {
+                                    continue; // 慢路退出意图仍只观察(流末统一打点)
+                                }
+                                if l2_sent {
+                                    info!(room = %room_name, label, reason = "multi_label", "llm device intent suppressed");
+                                    continue;
+                                }
+                                l2_sent = true;
+                                let _ = ev_tx.try_send(TurnEvent::DevIntent {
+                                    label,
+                                    text: user_text.clone(),
+                                    turn_id: id,
+                                    utterance: utterance_at_start,
+                                });
+                            }
+                            if delta.is_empty() {
+                                continue;
+                            }
+                            llm_chars2.fetch_add(delta.chars().count(), AtomicOrdering::Relaxed);
+                            let sentences = seg.feed(&delta);
+                            // B17：首段由逗号切出时打点（对账「首句 TTS 提前了多少」用：与 body first sentence ready 配对）
+                            if let Some(chars) = seg.take_clause_split() {
+                                info!(room = %room_name, turn_id = id, chars, first_clause_min,
+                                      "tts first clause split (comma, before sentence end)");
+                            }
+                            for sentence in sentences {
+                                // 舞台指示剥离(「（笑）」被 TTS 整句念出,2026-08-16 实测):
+                                // TTS/track(字幕+历史+截断映射)统一用净文本;整句是描述则跳过
+                                let sentence = crate::textproc::strip_stage_directions(&sentence);
+                                if sentence.trim().is_empty() {
+                                    continue;
+                                }
+                                let is_first = std::mem::replace(&mut first_sentence, false);
+                                if is_first { crate::personal_timing::record(&room_name,id,"speakable",turn_started.elapsed().as_millis() as u64); }
+                                let filler_voice = if is_first && crate::filler::personal_cache::is_phrase(&sentence) {
+                                    personal_voice_key.as_ref().and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+                                } else {
+                                    None
+                                };
+                                if let Some(vk) = filler_voice {
+                                    if let Some(cached) = crate::filler::personal_cache::get(&vk, &sentence) {
+                                        if crate::filler::personal_cache::send_cached_or_abort(&cached, &pcm_tx, &ctl_tts).await.is_ok() {
+                                            let bytes = cached.len();
+                                            info!(
+                                                room = %room_name,
+                                                turn_id = id,
+                                                voice = %vk,
+                                                phrase = %sentence,
+                                                bytes,
+                                                since_turn_ms = turn_started.elapsed().as_millis() as u64,
+                                                "personal filler cache hit"
+                                            );
+                                            publish(json!({"k": "tts", "ttfb_ms": 0}));
+                                            track(&sentence, bytes);
+                                        }
+                                        continue;
+                                    }
+                                    let synth_t0 = Instant::now();
+                                    match crate::filler::personal_cache::synthesize_and_cache(
+                                        &base_tts,
+                                        &vk,
+                                        &sentence,
+                                        &pcm_tx,
+                                        &ctl_tts,
+                                        &mut warm,
+                                    )
+                                    .await
+                                    {
+                                        Ok((ttfb, bytes, cached)) => {
+                                            info!(
+                                                room = %room_name,
+                                                turn_id = id,
+                                                voice = %vk,
+                                                phrase = %sentence,
+                                                bytes,
+                                                ttfb_ms = ttfb,
+                                                cached,
+                                                since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
+                                                "personal filler cache miss"
+                                            );
+                                            publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                            track(&sentence, bytes);
+                                        }
+                                        Err(e) => {
+                                            warn!(room = %room_name, error = %e, "tts synthesize failed (personal filler)");
+                                        }
                                     }
                                     continue;
                                 }
                                 let synth_t0 = Instant::now();
-                                match crate::filler::personal_cache::synthesize_and_cache(
-                                    &base_tts,
-                                    &vk,
-                                    &sentence,
-                                    &pcm_tx,
-                                    &ctl_tts,
-                                    &mut warm,
-                                )
-                                .await
+                                if preview_enabled { set_caption(Some(&sentence)); }
+                                match tts_cfg
+                                    .synthesize(&sentence, &pcm_tx, &ctl_tts, &mut warm)
+                                    .await
                                 {
-                                    Ok((ttfb, bytes, cached)) => {
-                                        info!(
-                                            room = %room_name,
-                                            turn_id = id,
-                                            voice = %vk,
-                                            phrase = %sentence,
-                                            bytes,
-                                            ttfb_ms = ttfb,
-                                            cached,
-                                            since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
-                                            "personal filler cache miss"
-                                        );
+                                    Ok((ttfb, bytes)) => {
+                                        if !std::mem::replace(&mut body_ready_logged, true) {
+                                            info!(room = %room_name, turn_id = id, ttfb_ms = ttfb,
+                                                  body_ready_since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb as u64,
+                                                  "body first sentence ready");
+                                        }
                                         publish(json!({"k": "tts", "ttfb_ms": ttfb}));
                                         track(&sentence, bytes);
                                     }
                                     Err(e) => {
-                                        warn!(room = %room_name, error = %e, "tts synthesize failed (personal filler)");
+                                        preview_enabled = false;
+                                        warn!(room = %room_name, error = %e, "tts synthesize failed");
                                     }
                                 }
-                                continue;
+                                set_caption(None);
                             }
-                            let synth_t0 = Instant::now();
-                            if preview_enabled { set_caption(Some(&sentence)); }
-                            match tts_cfg
-                                .synthesize(&sentence, &pcm_tx, &ctl_tts, &mut warm)
-                                .await
-                            {
-                                Ok((ttfb, bytes)) => {
-                                    if !std::mem::replace(&mut body_ready_logged, true) {
-                                        info!(room = %room_name, turn_id = id, ttfb_ms = ttfb,
-                                              body_ready_since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb as u64,
-                                              "body first sentence ready");
-                                    }
-                                    publish(json!({"k": "tts", "ttfb_ms": ttfb}));
-                                    track(&sentence, bytes);
-                                }
-                                Err(e) => {
-                                    preview_enabled = false;
-                                    warn!(room = %room_name, error = %e, "tts synthesize failed");
-                                }
-                            }
-                            set_caption(None);
                         }
-                    }
-                    if let Some(tail) = seg.flush() {
-                        let tail = crate::textproc::strip_stage_directions(&tail);
-                        if !tail.trim().is_empty() {
-                            if first_sentence {
-                                crate::personal_timing::record(&room_name,id,"speakable",turn_started.elapsed().as_millis() as u64);
-                            }
-                            let synth_t0 = Instant::now();
-                            if preview_enabled { set_caption(Some(&tail)); }
-                            match tts_cfg
-                                .synthesize(&tail, &pcm_tx, &ctl_tts, &mut warm)
-                                .await
-                            {
-                                Ok((ttfb, bytes)) => {
-                                    if !std::mem::replace(&mut body_ready_logged, true) {
-                                        info!(room = %room_name, turn_id = id, ttfb_ms = ttfb,
-                                              body_ready_since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb as u64,
-                                              "body first sentence ready");
+                        if let Some(tail) = seg.flush() {
+                            let tail = crate::textproc::strip_stage_directions(&tail);
+                            if !tail.trim().is_empty() {
+                                if first_sentence {
+                                    crate::personal_timing::record(&room_name,id,"speakable",turn_started.elapsed().as_millis() as u64);
+                                }
+                                let synth_t0 = Instant::now();
+                                if preview_enabled { set_caption(Some(&tail)); }
+                                match tts_cfg
+                                    .synthesize(&tail, &pcm_tx, &ctl_tts, &mut warm)
+                                    .await
+                                {
+                                    Ok((ttfb, bytes)) => {
+                                        if !std::mem::replace(&mut body_ready_logged, true) {
+                                            info!(room = %room_name, turn_id = id, ttfb_ms = ttfb,
+                                                  body_ready_since_turn_ms = synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb as u64,
+                                                  "body first sentence ready");
+                                        }
+                                        publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                        track(&tail, bytes);
                                     }
-                                    publish(json!({"k": "tts", "ttfb_ms": ttfb}));
-                                    track(&tail, bytes);
+                                    Err(e) => {
+                                        warn!(room = %room_name, error = %e, "tts synthesize failed (tail)")
+                                    }
                                 }
-                                Err(e) => {
-                                    warn!(room = %room_name, error = %e, "tts synthesize failed (tail)")
-                                }
+                                set_caption(None);
                             }
-                            set_caption(None);
                         }
                     }
                     match llm_join.await {
@@ -4599,7 +4916,30 @@ impl Orchestrator {
                                     json!({"type":"voice_result", "id":id.to_string(), "metadata":metadata})).await;
                             }
                             if spec_mode {
-                                llm.lock().await.settle(&outcome);
+                                let settle_req = {
+                                    let mut g = llm.lock().await;
+                                    g.settle(&outcome);
+                                    if personal_device.is_some() {
+                                        let persisted_text = if outcome.interrupted || ctl_tts.aborted() {
+                                            synth2.lock().ok().map(|s| s.clone()).unwrap_or_default()
+                                        } else {
+                                            outcome.full.clone()
+                                        };
+                                        if !persisted_text.trim().is_empty() {
+                                            Some((g.prewarm_parts(), persisted_text, outcome.spec_tool.clone()))
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                };
+                                if let Some(((client, bcfg), text_to_save, tool)) = settle_req {
+                                    let ut = user_text.clone();
+                                    tokio::spawn(async move {
+                                        llm::settle_personal_speculative(&client, &bcfg, &ut, &text_to_save, Some(id), tool.as_deref()).await;
+                                    });
+                                }
                             }
                             // Phase 2a 观察打点(2026-08-20):LLM 输出的 [[DEV:N]] 已被
                             // DevMarkStripper 剥离(不进 TTS/字幕/历史),此处只记日志**不执行**

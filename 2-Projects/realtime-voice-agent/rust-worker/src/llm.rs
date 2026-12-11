@@ -322,6 +322,7 @@ pub struct ChatOutcome {
     /// Phase 2a 观察:本轮 LLM 输出中剥出的 [[DEV:N]] 标记(已从 full/流中移除)。
     pub dev_labels: Vec<u32>,
     pub personal: Option<crate::personal::Metadata>,
+    pub spec_tool: Option<String>,
     pub done: bool,
 }
 
@@ -347,7 +348,7 @@ pub async fn stream_chat_with_context(
     tx: mpsc::Sender<String>,
     search_context: Option<Value>,
 ) -> Result<ChatOutcome> {
-    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, None, None, None).await
+    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, None, None, None, None).await
 }
 
 pub async fn stream_personal_text(
@@ -355,7 +356,63 @@ pub async fn stream_personal_text(
     tx: mpsc::Sender<String>, store: bool, request_id: &str,
 ) -> Result<ChatOutcome> {
     let request_id = format!("text-{request_id}");
-    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None, Some(&request_id), None, None).await
+    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None, Some(&request_id), None, None, None).await
+}
+
+/// 个人房只读 S1v3 预生成请求:带 `x-personal-speculative: 1`,Brain 侧零落库;
+/// 若命中工具/记忆写/多轮槽位,Brain 立即返回 HTTP 204,此处置位 `skipped` 并静默收流。
+pub async fn stream_personal_speculative(
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    messages: Vec<Value>,
+    tx: mpsc::Sender<String>,
+    delivery: Option<crate::personal::DeliverySlot>,
+    skipped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<ChatOutcome> {
+    stream_chat_inner(client, cfg, messages, tx, None, None, None, None, delivery, None, Some(skipped)).await
+}
+
+/// 个人房投机命中并在正式 commit 后完成播报的异步补落库(不占音频主链路)。
+pub async fn settle_personal_speculative(
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    user: &str,
+    assistant: &str,
+    voice_turn: Option<u64>,
+    tool: Option<&str>,
+) {
+    if !crate::personal::llm_request_allowed(cfg) || assistant.trim().is_empty() || cfg.room.is_empty() {
+        return;
+    }
+    let url = format!("{}/speculative-settle", cfg.base_url.trim_end_matches('/'));
+    let mut body = json!({
+        "user": user,
+        "assistant": assistant,
+        "store": true,
+    });
+    if let Some(t) = voice_turn {
+        body["turn"] = json!(t);
+    }
+    if let Some(tl) = tool {
+        body["tool"] = json!(tl);
+    }
+    let res = client
+        .post(&url)
+        .bearer_auth(&cfg.api_key)
+        .header("x-personal-session", &cfg.room)
+        .timeout(std::time::Duration::from_secs(5))
+        .json(&body)
+        .send()
+        .await;
+    match res {
+        Ok(resp) if !resp.status().is_success() => {
+            warn!(room = %cfg.room, status = %resp.status(), "personal speculative settle returned non-2xx");
+        }
+        Err(e) => {
+            warn!(room = %cfg.room, error = %e, "personal speculative settle failed (non-blocking)");
+        }
+        Ok(_) => {}
+    }
 }
 
 fn marked_cue(frame: &Value) -> Option<&str> {
@@ -369,11 +426,12 @@ async fn stream_chat_inner(
     client: &reqwest::Client, cfg: &LlmConfig, messages: Vec<Value>,
     tx: mpsc::Sender<String>, search_context: Option<Value>, store: Option<bool>, voice_turn: Option<u64>, request_id: Option<&str>, delivery: Option<crate::personal::DeliverySlot>,
     mut cue: Option<oneshot::Sender<String>>,
+    speculative_skip: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<ChatOutcome> {
     if !crate::personal::llm_request_allowed(cfg) {
         anyhow::bail!("personal_llm_route_rejected");
     }
-    let personal = store.is_some() || crate::personal::voice_brain(cfg);
+    let personal = store.is_some() || speculative_skip.is_some() || crate::personal::voice_brain(cfg);
     let mut body = json!({
         "model": cfg.model,
         "messages": messages,
@@ -391,8 +449,11 @@ async fn stream_chat_inner(
     if let Some(key) = request_id.filter(|_| personal) {
         request = request.header("x-personal-request-id", key);
     }
-    if store.is_some() && !cfg.room.is_empty() {
+    if (store.is_some() || speculative_skip.is_some()) && !cfg.room.is_empty() {
         request = request.header("x-personal-session", &cfg.room);
+    }
+    if speculative_skip.is_some() {
+        request = request.header("x-personal-speculative", "1");
     }
     if cue.is_some() && voice_turn.is_some() && crate::personal::voice_brain(cfg) {
         request = request.header("x-personal-cue", "1");
@@ -405,6 +466,21 @@ async fn stream_chat_inner(
         .send()
         .await
         .context("llm request")?;
+    if resp.status() == reqwest::StatusCode::NO_CONTENT {
+        if let Some(flag) = &speculative_skip {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+        return Ok(ChatOutcome {
+            full: String::new(),
+            ttft_ms: 0,
+            duration_ms: t0.elapsed().as_millis() as u64,
+            interrupted: false,
+            dev_labels: Vec::new(),
+            personal: None,
+            spec_tool: None,
+            done: false,
+        });
+    }
     if !resp.status().is_success() {
         let status = resp.status();
         if std::env::var("AGENT_NAME").ok().as_deref() == Some(crate::personal::AGENT) {
@@ -430,6 +506,7 @@ async fn stream_chat_inner(
     let mut stream = resp.bytes_stream();
     let mut pending = Vec::new();
     let mut final_metadata = None;
+    let mut spec_tool = None;
     let mut done = false;
     'outer: while let Some(chunk) = stream.next().await {
         let chunk = chunk.context("llm sse read")?;
@@ -459,6 +536,7 @@ async fn stream_chat_inner(
                     }
                     if v["choices"][0]["finish_reason"] == "stop" {
                         final_metadata = crate::personal::Metadata::from_final(&v);
+                        spec_tool = v["tool"].as_str().map(str::to_owned);
                     }
                 }
                 if n_chunks == 0 && let Some(text) = marked_cue(&v) && let Some(sender) = cue.take() {
@@ -528,6 +606,7 @@ async fn stream_chat_inner(
         interrupted,
         dev_labels: dev.labels,
         personal: if done && !interrupted { final_metadata } else { None },
+        spec_tool: if done && !interrupted { spec_tool } else { None },
         done,
     })
 }
@@ -728,7 +807,7 @@ impl Llm {
             tokio::select! {
                 biased;
                 _ = tx.closed() => anyhow::bail!("llm cancelled"),
-                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn, request_id.as_deref(),delivery,cue) => result,
+                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn, request_id.as_deref(),delivery,cue, None) => result,
             }
         } else {
             stream_chat_race(
@@ -746,6 +825,14 @@ impl Llm {
     pub fn push_user(&mut self, text: &str) {
         self.history.push(json!({"role": "user", "content": text}));
         self.version += 1;
+    }
+
+    /// 投机流在 commit 后返回 204/空流回退正式请求前,撤销尚未配对的 user 占位。
+    pub fn rollback_unsettled_user(&mut self, text: &str) {
+        if self.history.last().is_some_and(|m| m["role"] == "user" && m["content"].as_str() == Some(text)) {
+            self.history.pop();
+            self.version += 1;
+        }
     }
 
     /// 流结束后的历史落账:完整→push assistant;空回复→回滚 user;打断→不动
@@ -1057,12 +1144,12 @@ mod tests {
         };
         let mut llm = Llm::new(cfg);
         llm.push_user("你好");
-        llm.settle(&ChatOutcome { full: "答".into(), ttft_ms: 1, duration_ms: 1, interrupted: false, dev_labels: vec![], personal: None, done: true });
+        llm.settle(&ChatOutcome { full: "答".into(), ttft_ms: 1, duration_ms: 1, interrupted: false, dev_labels: vec![], personal: None, spec_tool: None, done: true });
         assert_eq!(llm.history.len(), 2);
         // 打断:不动,由 set_last_assistant 修正
         llm.push_user("再问");
         let v = llm.history_version();
-        llm.settle(&ChatOutcome { full: "半截".into(), ttft_ms: 1, duration_ms: 1, interrupted: true, dev_labels: vec![], personal: None, done: true });
+        llm.settle(&ChatOutcome { full: "半截".into(), ttft_ms: 1, duration_ms: 1, interrupted: true, dev_labels: vec![], personal: None, spec_tool: None, done: true });
         assert_eq!(llm.history.len(), 3);
         assert!(llm.history_version() > v);
         llm.set_last_assistant("半");
@@ -1070,7 +1157,11 @@ mod tests {
         assert_eq!(llm.history[3]["content"], "半");
         // 空回复回滚 user
         llm.push_user("第三问");
-        llm.settle(&ChatOutcome { full: String::new(), ttft_ms: 0, duration_ms: 0, interrupted: false, dev_labels: vec![], personal: None, done: true });
+        llm.settle(&ChatOutcome { full: String::new(), ttft_ms: 0, duration_ms: 0, interrupted: false, dev_labels: vec![], personal: None, spec_tool: None, done: true });
+        assert_eq!(llm.history.len(), 4);
+        llm.push_user("投机回退");
+        assert_eq!(llm.history.len(), 5);
+        llm.rollback_unsettled_user("投机回退");
         assert_eq!(llm.history.len(), 4);
     }
     #[test]
@@ -1377,6 +1468,59 @@ mod disaster_tests {
         let c=reqwest::Client::new();let(tx,rx)=mpsc::channel(16);drop(rx);
         assert!(stream_chat_race((&c,&cfg),Some((&c,&config(&f))),vec![],tx,None).await.is_err());
         assert_eq!(f.calls.load(Ordering::SeqCst),0);
+    }
+
+    #[tokio::test]
+    async fn personal_speculative_handles_204_skip_and_200_stream_headers() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // 1st request -> 204 No Content
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = s1.read(&mut buf).await.unwrap();
+            let req1 = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            assert!(req1.contains("x-personal-speculative: 1"));
+            assert!(req1.contains("x-personal-session: pv-0123456789abcdef0123456789abcdef"));
+            s1.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await.unwrap();
+
+            // 2nd request -> 200 SSE with tool metadata
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let n2 = s2.read(&mut buf).await.unwrap();
+            let req2 = String::from_utf8_lossy(&buf[..n2]).to_ascii_lowercase();
+            assert!(req2.contains("x-personal-speculative: 1"));
+            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"好呀，小狐狸来啦。\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"tool\":\"capabilities\"}\n\ndata: [DONE]\n\n";
+            s2.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{sse}").as_bytes()).await.unwrap();
+        });
+        let cfg = LlmConfig {
+            base_url: format!("http://{addr}/v1"),
+            api_key: "k".into(),
+            model: "m".into(),
+            instructions: String::new(),
+            thinking: "off".into(),
+            strip_leading_filler: false,
+            url_query: String::new(),
+            room: "pv-0123456789abcdef0123456789abcdef".into(),
+        };
+        let client = reqwest::Client::new();
+        let skip1 = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx1, mut rx1) = mpsc::channel(8);
+        let out1 = stream_personal_speculative(&client, &cfg, vec![], tx1, None, skip1.clone()).await.unwrap();
+        assert!(skip1.load(Ordering::Acquire));
+        assert!(out1.full.is_empty());
+        assert!(!out1.done);
+        assert!(rx1.recv().await.is_none());
+
+        let skip2 = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx2, mut rx2) = mpsc::channel(8);
+        let out2 = stream_personal_speculative(&client, &cfg, vec![], tx2, None, skip2.clone()).await.unwrap();
+        assert!(!skip2.load(Ordering::Acquire));
+        assert_eq!(rx2.recv().await.as_deref(), Some("好呀，小狐狸来啦。"));
+        assert_eq!(out2.full, "好呀，小狐狸来啦。");
+        assert_eq!(out2.spec_tool.as_deref(), Some("capabilities"));
+        assert!(out2.done);
+        server.await.unwrap();
     }
 
 }

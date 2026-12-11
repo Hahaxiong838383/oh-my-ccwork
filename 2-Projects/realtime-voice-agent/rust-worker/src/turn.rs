@@ -107,6 +107,16 @@ impl TurnGate {
     }
 
     pub(crate) fn poll_commit_after(&mut self, now: Instant, minimum: Duration) -> Option<CommitInfo> {
+        self.poll_commit_inner(now, minimum, false)
+    }
+
+    /// 二遍在线识别(bigmodel_async nonstream)已给出 definite final 且未命中残句保持时,
+    /// 不再让低 eot_prob 把已完结句拉长到 max_delay(保留 min_delay 下限)。
+    pub(crate) fn poll_commit_definite(&mut self, now: Instant, minimum: Duration) -> Option<CommitInfo> {
+        self.poll_commit_inner(now, minimum, true)
+    }
+
+    fn poll_commit_inner(&mut self, now: Instant, minimum: Duration, cap_to_min_delay: bool) -> Option<CommitInfo> {
         if self.pending.is_empty() || self.user_speaking {
             return None;
         }
@@ -116,7 +126,8 @@ impl TurnGate {
             (None, Some(f)) => f,
             (None, None) => return None,
         };
-        let delay = if self.input_ended { Duration::ZERO } else { self.chosen_delay().max(minimum) };
+        let base_delay = if cap_to_min_delay { self.min_delay } else { self.chosen_delay() };
+        let delay = if self.input_ended { Duration::ZERO } else { base_delay.max(minimum) };
         if now.duration_since(anchor) < delay {
             return None;
         }

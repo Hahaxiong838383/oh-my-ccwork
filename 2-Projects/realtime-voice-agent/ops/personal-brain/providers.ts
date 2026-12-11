@@ -282,7 +282,7 @@ export function extractionTarget(): ExtractionTarget {
   if (llm.provider === 'deepseek') {
     return {
       provider: 'deepseek', source: 'personal-providers', apiKey: llm.apiKey,
-      baseUrl: DEEPSEEK_CHAT_BASE, model: llm.model, extraBody: {},
+      baseUrl: DEEPSEEK_CHAT_BASE, model: llm.model, extraBody: { thinking: { type: 'disabled' } },
     };
   }
   return {

@@ -87,6 +87,7 @@ test('null selections and a replaced deep model keep tools on the official chat 
   assert.equal(extract.baseUrl, DEEPSEEK_CHAT_BASE);
   assert.equal(extract.model, 'deepseek-reasoner');
   assert.equal(extract.apiKey, selected);
+  assert.deepEqual(extract.extraBody, { thinking: { type: 'disabled' } });
   const published = JSON.stringify(publicProviderStatus());
   for (const secret of [selected, other]) assert.equal(published.includes(secret), false);
   assert.deepEqual(publicProviderStatus().llm, { provider: 'deepseek', profile: 'reasoner', model: 'deepseek-reasoner' });

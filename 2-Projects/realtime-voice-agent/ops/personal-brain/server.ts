@@ -310,8 +310,8 @@ const requestBody = z.object({
 });
 // Spoken requests often include a vocative or a question before the actual subject.
 const searchPrefix = /^(?:小可[，,\s]*)?(?:(?:你可不可以|你能不能|可不可以|能不能|可以|你能|请你?|麻烦你?|帮我|给我|替我|帮忙|到网上|去网上|在网上|上网|联网)\s*)*(?:搜索|检索|查询|搜一搜|查一查|查查|搜搜|搜|查)(?:一下|下)?[，,：:\s]*/u;
-const capability = /^(?:小可)?(?:请问)?(?:你|小可)?(?:到底|现在|目前|真的|还|也)?(?:能不能|可不可以|能否|能|可以|会不会|会|支持|有没有|有)(?:帮我)?(?:联网|上网|访问互联网|搜索|查询)(?:搜索|检索|查询|查资料|查东西|找资料|信息|网页|功能|能力|吗|么|呢|啊|呀|了|不能)*$/u;
-const toolList = /^(?:小可)?(?:请问)?你(?:都|现在|目前)?(?:能做什么|会什么|能干什么|能帮我做什么|有哪些(?:功能|工具)|有什么(?:功能|工具))(?:呢|啊|呀|吗)?$/u;
+const capability = /^(?:[啊嗯哦诶那]+\s*)?(?:小可[，,\s]*)?(?:请问)?(?:你|小可)?(?:到底|现在|目前|真的|还|也)?(?:能不能|可不可以|能否|能|可以|会不会|会|支持|有没有|有)(?:帮我)?(?:联网|上网|访问互联网|搜索|查询)(?:搜索|检索|查询|查资料|查东西|找资料|信息|网页|功能|能力|吗|么|呢|啊|呀|了|不能)*$/u;
+const toolList = /^(?:[啊嗯哦诶那]+\s*)?(?:小可[，,\s]*)?(?:请问)?你(?:都|现在|目前|到底)?(?:能做什么|会什么|能干什么|能帮我做什么|能帮(?:我)?什么忙?|有什么用|有啥用|有哪些(?:功能|工具)|有什么(?:功能|工具))(?:呢|啊|呀|吗|么)*$/u;
 const noWeb = /(?:不(?:要|用|准|许|需要)|别|禁止)(?:再|去|帮我)?(?:联网|上网|搜索|查询|搜|查)|(?:离线回答|只凭记忆|别发到网上)/u;
 const currentFacts = [
   /(?:最新|实时|现任|现行|当日|今日).{0,24}(?:版本|发布|规则|进展|动态|新闻|行情|汇率|价格|比分|政策|消息|赛果|排名|总统|总理|市长|董事长|负责人)/u,
@@ -322,6 +322,35 @@ const cancelSearch = /^(?:取消搜索|停止搜索|不用查了|别查了|取�
 const resumeSearch = /^(?:继续|接着)(?:播报|说)?(?:刚才的)?(?:搜索|查询)结果[。！？!?.\s]*$/u;
 const privateSearch = /(?:长(?:期|远)记忆|个人记忆|私有记忆|私密|聊天记录|对话记录|通讯录|联系人|收藏夹|备忘录|(?:我|你|咱们)(?:以前|之前|上次|刚才|昨天|曾经)?(?:说过|提过|告诉过|记过|记得|记下|存过|聊过|提到|留下|喜欢|不喜欢|偏好|住在)|(?:刚才|上次|之前)(?:那|的|聊|说)|怎么称呼我)/u;
 const active = new Map<string, AbortController>();
+const activeSpeculative = new Map<string, AbortController>();
+let lastChatActivityAt = 0;
+let extractWake: (() => void) | null = null;
+const extractIdleMs = Math.max(0, Math.min(5_000, Number(process.env.BRAIN_EXTRACT_IDLE_MS ?? 0) || 0));
+const TRIVIAL_NO_FACT_RE = /^(?:[啊嗯哦诶那好行])?(?:随便|都可以|都行|你继续|继续(?:吧|讲|说)?|你可以问|不用(?:不用|了)?|不聊了|算了|好的?|行|对|是的|可以|没问题|换一个|再说一遍|知道了|嗯+|哦+)[呀吧呢啊啦~～]*$/u;
+
+async function waitForExtractIdle(): Promise<void> {
+  if (extractIdleMs <= 0) return;
+  const maxDeadline = Date.now() + 8_000;
+  while (Date.now() < maxDeadline) {
+    const idleFor = Date.now() - lastChatActivityAt;
+    if (active.size === 0 && activeSpeculative.size === 0 && idleFor >= extractIdleMs) return;
+    const waitMs = Math.min(Math.max(80, extractIdleMs - Math.max(0, idleFor)), maxDeadline - Date.now());
+    if (waitMs <= 0) return;
+    let woken = false;
+    await new Promise<void>(resolve => {
+      const t = setTimeout(() => { if (extractWake === wake) extractWake = null; resolve(); }, waitMs);
+      t.unref?.();
+      function wake() {
+        woken = true;
+        clearTimeout(t);
+        if (extractWake === wake) extractWake = null;
+        resolve();
+      }
+      extractWake = wake;
+    });
+    if (woken) return;
+  }
+}
 const activeImages = new Map<AbortController,{room:string;requestId?:string}>();
 function cancelRoomImages(room:string,before?:AbortController) {
   for(const [controller,upload] of activeImages){
@@ -389,11 +418,14 @@ function persist(session: string, user: string, reply: Reply, voiceTurn:number|n
     return !row.memory_excluded && request?.role === 'user' && !isReplyFeedback(request.text);
   }).reverse()
     .map((row) => ({ role: row.role, content: row.text, id: row.id, ts:row.ts }));
+  const compactForExtract = user.replace(/[，。！？、?！,!.\s~～…]/gu, '');
+  if (compactForExtract.length <= 7 && TRIVIAL_NO_FACT_RE.test(compactForExtract)) return assistant.id;
   const decision = scheduler.onTurn(owner.accountId, owner.role, user, snapshot.filter((t) => t.role === 'user').length);
   if (!decision.run) return assistant.id;
   const snapshotRevision = memory.revision;
   extractionPending++;
   extraction = extraction.then(async () => {
+    await waitForExtractIdle();
     if (snapshotRevision !== memory.revision) return;
     const remaining=memory.filterSnapshot(snapshot.slice(-decision.windowMessages));
     if (!remaining.some(row=>row.id===feedback.id)) return;
@@ -881,6 +913,9 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   const search = searchPrefix.exec(user);
   const spokenQuery = search ? user.slice(search[0].length).trim() : user;
+  if (search && /^(?:点|些|个)?(?:什么|啥)(?:呢|好|好呢|东西|内容|资料)?[。！？!?.\s]*$/u.test(spokenQuery)) {
+    return direct('你想查哪方面的内容？比如天气、新闻或者指数行情，告诉我具体主题我就帮你查。');
+  }
   const lookupText = automaticLookupText(spokenQuery);
   // Keep explicit web searches available. Scenery and science discussion stay on the
   // ordinary chat path, including the point where the model might request a lookup.
@@ -891,14 +926,23 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
     if (!context?.retry) return direct('你想再查什么？告诉我主题就行。');
     query = context.retry;
   }
-  if (context?.weather && allowNetwork) {
-    const place = followupPlace(query);
-    if (place) {
-      const w = context.weather;
-      query = place + ['今天','明天','后天'][w.day_offset] + ({current:'实时天气',aqi:'空气质量',forecast:'天气'}[w.metric]);
+  if (context?.weather) {
+    if (/^(?:[啊嗯哦诶那好行])*(?:不用(?:不用|了)?|不查了?|算了|没事了?|先不查|不要了)[呀吧呢啊啦]*$/u.test(compact)) {
+      return direct('好，那先不查天气啦。');
+    }
+    if (/^(?:[啊嗯哦诶那])*(?:随便|都可以|都行|你定|随便查(?:一个|个)?|看你的)[呀吧呢啊啦]*$/u.test(compact)) {
+      remember(room, {weather: context.weather});
+      return direct('告诉我一个城市名我就能马上查，比如北京、上海或者深圳？');
+    }
+    if (allowNetwork) {
+      const place = followupPlace(query);
+      if (place) {
+        const w = context.weather;
+        query = place + ['今天','明天','后天'][w.day_offset] + ({current:'实时天气',aqi:'空气质量',forecast:'天气'}[w.metric]);
+      }
     }
   }
-  if (/^(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事)[呀吧呢啊]?$/u.test(compact)) {
+  if (/^(?:[啊嗯哦诶那])?(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事|不用了|不用不用)[呀吧呢啊啦]?$/u.test(compact)) {
     return direct(/换/u.test(compact) ? '好，换个话题。' : '好。');
   }
   const marketReply = context?.market && /^(?:那+|看看|就)?(港股|美股)(?:的|呢|吧|呗)*$/u.exec(compact);
@@ -976,8 +1020,125 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection, route:'model', style:appliedStyle, delivery, modelReceipt, privacy: buildPrivacy() };
 }
 
+const SPECULATIVE_STATEFUL_RE = /(?:记一下|记下来|记住|忘掉|别记|删掉|删除|撤回|备忘|笔记|清单|待办|购物单|草稿|发消息|发微信|发飞书|例程|日常流程|打开|关闭|调高|调低|开关|灯|空调|窗帘|插座|电视|家庭影院|提醒|日程|日历|闹钟|隐私|临时谈话|临时对话|外部搜索|截图|这张图|屏幕上|文档|PDF|第.{1,4}页|翻译|英文怎么说|中文怎么说|多等我|恢复正常等待|简短点|安静点|健谈|幽默|说话快|说话慢|不对我说的|我刚才说的是|怎么读|笔顺|偏旁|部首|加|减|乘|除以|等于多少|百分之|摄氏度|华氏度|附近.{0,8}(?:咖啡|药店|餐厅|医院|超市|地铁|车站|公园)|上一轮|刚才.{0,8}(?:型号|模型|工具|查过))/u;
+
+function prepareSpeculativeAnswer(
+  room: string,
+  messages: TextTurn[],
+  store: boolean,
+): ((signal: AbortSignal, onText: (text: string) => Promise<void>, onDelivery?: (profile: DeliveryProfile) => Promise<void>) => Promise<Reply>) | null {
+  const raw = messages.at(-1)?.content?.trim() ?? '';
+  if (!raw || raw.length > 300 || active.has(room)) return null;
+  const currentNow = nowMs();
+  if (!dialogue.canSpeculate(room, raw, currentNow)) return null;
+  const pendingFollowup = followups.get(room);
+  if (pendingFollowup && pendingFollowup.expires >= Date.now()) return null;
+  if (listsStore.selectedList(room) || notesStore.activeDraft(room) || reportDateKind(raw)) return null;
+  if (parsePrivacyCommand(raw, tempSessions.hasPendingDelete(room, currentNow))) return null;
+  if (replyFeedbackAcknowledgement(raw) || isReplyFeedback(raw)) return null;
+  if (SPECULATIVE_STATEFUL_RE.test(raw)) return null;
+  const effectiveStore = store && !tempSessions.isTemporary(room);
+  const spoken = spokenClock(raw);
+  if (spoken.remember || parseQueryAndRemember(raw)) return null;
+  if (memory.resolveCommand(room, raw, currentNow) || (effectiveStore && memory.dateLabelCommand(room, raw, currentNow))) return null;
+  if (resolvePersonalStyle(owner.accountId, raw, false, [], undefined)) return null;
+  if (parseLinkRequest(raw) || backgroundAction(raw)) return null;
+  const search = searchPrefix.exec(raw);
+  const spokenQuery = search ? raw.slice(search[0].length).trim() : raw;
+  const lookupText = automaticLookupText(spokenQuery);
+  const allowNetwork = !noWeb.test(raw) && (Boolean(search) || lookupText !== undefined);
+  const query = lookupText ?? spokenQuery;
+  const automatic = currentFacts.some((pattern) => pattern.test(query)) && !/(?:故事|作文|虚构|编一个|写一首|翻译|模拟|假设|是什么意思|是什么原理)/u.test(query);
+  if (allowNetwork && (search || cnMarket(query) || weatherIntent(query) || comparisonIndex(query) || marketNewsIntent(query) || domesticBulletin(query) || cctvNews.supports(query) || automatic)) {
+    return null;
+  }
+  if (cancelSearch.test(raw) || resumeSearch.test(raw)) return null;
+
+  return async (signal, onText, onDelivery) => {
+    const rawHistory = messages.slice(0, -1);
+    const history = effectiveStore
+      ? memory.replyHistory(room, rawHistory)
+      : (/^pv-[a-f0-9]{32}$/.test(room) || !rawHistory.length ? tempSessions.getTempHistory(room, currentNow) : rawHistory);
+    const limit = briefReplyLimit(owner.accountId, raw, effectiveStore, undefined);
+    const delivery = resolveDeliveryProfile(owner.accountId, effectiveStore, undefined, limit);
+    if (delivery.speechRate !== 'normal' || delivery.motionIntensity !== 'normal') {
+      await onDelivery?.(delivery);
+    }
+    const direct = async (text: string, tool?: string): Promise<Reply> => {
+      signal.throwIfAborted();
+      if (limit) text = briefToolSpeech(text, tool, limit);
+      await onText(text);
+      return { text, tool, excluded: true, delivery };
+    };
+    if (asksFirstContact(raw, history)) {
+      const text = effectiveStore ? firstContactAnswer(relationStateStore.getState(owner.accountId)?.first_seen_at)
+        : '这次是临时对话，我没有读取你的首次互动日期。';
+      return direct(text, 'memory');
+    }
+    const used = new Map<string, ReturnType<typeof recall.evidence>[number]>();
+    const tempInSessionRef = !effectiveStore && history.length > 0 && /(?:刚才|刚刚|上一句|这通|临时)/u.test(raw);
+    const recalled = tempInSessionRef ? undefined : recall.answer(owner.accountId, raw, effectiveStore, used, {room, now: currentNow});
+    if (recalled !== undefined) return direct(recalled, 'memory');
+
+    const clock = resolveClock(spoken.text, history.filter(t => t.role === 'user').map(t => spokenClock(t.content).text));
+    const tools = admin.tools();
+    const effectiveTools = {...tools, search: tools.search && !tempSessions.isExternalSearchBlocked(room)};
+    if (clock) {
+      if (!tools.clock) return direct('私人后台已关闭时间查询。');
+      return direct(answerClock(clock, currentNow), 'clock');
+    }
+    const compact = raw.replace(/[，。！？、?！,!.\s]/gu, '');
+    if (/^(?:那+)?你(?:能|会|可以|支持)(?:查|用)?导航吗?$/u.test(compact)) {
+      return direct(effectiveTools.search ? '我可以查询公开的出行信息，目前不能打开手机导航或提供实时转向指引。' : '私人后台已关闭联网搜索，我也不能打开手机导航。', 'capabilities');
+    }
+    if (capability.test(compact) || toolList.test(compact) || /^(?:那+)?你(?:都)?(?:能|会|可以)(?:查询|查|搜)什么(?:呢|啊)?$/u.test(compact)) {
+      return direct(capabilities(effectiveTools) + '。', 'capabilities');
+    }
+    if (/^(?:[啊嗯哦诶那])?(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事|不用了|不用不用)[呀吧呢啊啦]?$/u.test(compact)) {
+      return direct(/换/u.test(compact) ? '好，换个话题。' : '好。');
+    }
+
+    const policy = limit ? `当前回答最多${limit}个完整句子。直接说重点，每句尽量不超过四十字，先说结论。` : '';
+    const brief = limit ? new BriefSpeech(limit) : undefined;
+    const instructions = base + '当前工具配置：' + capabilities(effectiveTools) + '。';
+    const previousUser = history.findLast(t => t.role === 'user')?.content ?? '';
+    const selection = effectiveStore ? recall.chatPrompt(instructions, owner, raw, previousUser, false, currentNow) : undefined;
+    const prompt = selection?.prompt ?? instructions;
+    const claimFilter = createSearchClaimFilter(true);
+    const parens = createParenFilter();
+    const exits = createExitMarkerStripper();
+    let text = '';
+    const forward = async (value: string) => {
+      if (!value) return;
+      signal.throwIfAborted();
+      text += value;
+      if (text.length > 12_000) throw new Error('chat_reply_too_large');
+      await onText(value);
+    };
+    const quickConversation = !/仔细分析|深入|详细推导|分步推理|深度思考|认真分析|详细分析/u.test(raw);
+    const modelReceipt: PersonalModelReceipt = {
+      locked: process.env.BRAIN_STRICT_LLM_MODEL || null,
+      profile: null, requested: null, reported: null,
+    };
+    for await (const delta of chatDeltas(policy ? `${prompt}\n\n${policy}` : prompt,
+      [...stripClockTurns(styleHistory(history)), { role: 'user', content: raw }], signal, false, quickConversation, modelReceipt)) {
+      if ('search' in delta) throw new Error('speculative_lookup_abort');
+      const cleaned = claimFilter.feed(parens.feed(exits.feed(delta.text).text));
+      await forward(brief ? brief.feed(cleaned) : cleaned);
+      if (brief?.done) break;
+    }
+    if (!brief?.done) {
+      const tail = claimFilter.feed(parens.feed(exits.flush().text) + parens.flush()) + claimFilter.flush();
+      await forward(brief ? brief.feed(tail) + brief.finish() : tail);
+    }
+    if (!text.trim()) throw new Error('chat_empty');
+    return { text, excluded: false, feedbackEligible: true, selection, route: 'model', delivery, modelReceipt };
+  };
+}
+
 const app = new Hono<{Variables:{visionSignal:AbortSignal;visionController:AbortController}}>();
 app.route('/internal/console', admin.routes(op=>{
+  extractWake?.();
   const completed=extraction.then(op);
   extraction=completed.then(()=>{},()=>{});
   return completed;
@@ -1118,6 +1279,41 @@ app.get('/v1/pause-window', c => {
 
 app.get('/v1/cue-phrases', c=>c.json(admin.cuePhrases()));
 
+const speculativeSettleBody = z.object({
+  user: z.string().trim().min(1).max(8_000),
+  assistant: z.string().trim().min(1).max(12_000),
+  turn: z.number().int().positive().nullable().optional(),
+  store: z.boolean().default(true),
+  tool: z.string().max(40).optional(),
+});
+
+app.post('/v1/speculative-settle', bodyLimit({ maxSize: 32_768 }), async (c) => {
+  const room = c.req.header('x-personal-session') ?? c.req.query('room') ?? '';
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(room)) return c.json({ error: 'invalid_session' }, 400);
+  const parsed = speculativeSettleBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'invalid_request' }, 400);
+  const { user, assistant, turn, store, tool } = parsed.data;
+  lastChatActivityAt = Date.now();
+  const effectiveStore = store && !isDiagnosticRoom(room) && !tempSessions.isTemporary(room);
+  if (!tool) {
+    dialogue.recordExternalTurn(room, { userText: user, replyText: assistant, topic: 'chat' });
+  }
+  if (!effectiveStore) {
+    tempSessions.appendTempTurn(room, user, assistant, nowMs());
+    return c.json({ ok: true, stored: false });
+  }
+  const voiceTurn = typeof turn === 'number' ? turn : null;
+  const reply: Reply = {
+    text: assistant,
+    tool,
+    route: tool ?? 'model',
+    excluded: Boolean(tool),
+    feedbackEligible: !tool,
+  };
+  const replyId = persist(room, user, reply, voiceTurn);
+  return c.json({ ok: true, stored: true, replyId });
+});
+
 app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const parsed = requestBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: { message: 'invalid request', type: 'invalid_request_error' } }, 400);
@@ -1149,10 +1345,53 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
       await stream.writeSSE({ data: '[DONE]' });
     });
   }
+  const speculative = c.req.header('x-personal-speculative') === '1';
+  if (speculative) {
+    if (!body.stream || tagged === undefined || active.has(room) || active.size >= 8) {
+      return c.body(null, 204);
+    }
+    const runner = prepareSpeculativeAnswer(room, messages, store);
+    if (!runner) return c.body(null, 204);
+    if (!handoff.enter(room)) return c.body(null, 204);
+    activeSpeculative.get(room)?.abort();
+    const specController = new AbortController();
+    activeSpeculative.set(room, specController);
+    lastChatActivityAt = Date.now();
+    const specSignal = AbortSignal.any([specController.signal, c.req.raw.signal, AbortSignal.timeout(25_000)]);
+    const specResponse = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: 'personal-brain' };
+    return streamSSE(c, async (stream) => {
+      stream.onAbort(() => specController.abort());
+      const chunk = (delta: object, reason: string | null, metadata = {}) => stream.writeSSE({ data: JSON.stringify({
+        ...specResponse, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: reason }], ...metadata,
+      }) });
+      try {
+        await chunk({ role: 'assistant', content: '' }, null);
+        const emitSpecDelivery = async (profile: DeliveryProfile) => {
+          await chunk({}, null, { personal_delivery: { speech_rate: profile.speechRate, motion: profile.motionIntensity } });
+        };
+        const reply = await runner(specSignal, text => chunk({ content: text }, null), emitSpecDelivery);
+        await chunk({}, 'stop', {
+          ...(reply.tool ? { tool: reply.tool } : {}),
+          ...(reply.modelReceipt ? { model_receipt: reply.modelReceipt } : {}),
+          ...(reply.delivery && (reply.delivery.speechRate !== 'normal' || reply.delivery.motionIntensity !== 'normal' || reply.delivery.sentenceLimit > 0) ? { delivery: reply.delivery } : {}),
+        });
+        await stream.writeSSE({ data: '[DONE]' });
+      } catch {
+        // Speculative cancellation or skip simply closes the stream quietly.
+      } finally {
+        if (activeSpeculative.get(room) === specController) activeSpeculative.delete(room);
+        lastChatActivityAt = Date.now();
+        handoff.leave(room);
+      }
+    });
+  }
   if ((!active.has(room) && active.size >= 8) || extractionPending >= 20) {
     return c.json({ error: { message: 'busy', type: 'rate_limit_error' } }, 429);
   }
 
+  activeSpeculative.get(room)?.abort();
+  activeSpeculative.delete(room);
+  lastChatActivityAt = Date.now();
   if (active.has(room)) {
     active.get(room)!.abort();
     clearPendingStyle(owner.accountId, room);
@@ -1164,6 +1403,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const signal = AbortSignal.any([controller.signal, c.req.raw.signal, AbortSignal.timeout(60_000)]);
   const response = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: 'personal-brain' };
   const finish = () => {
+    lastChatActivityAt = Date.now();
     if (active.get(room) === controller) active.delete(room);
     try {handoff.save(room,handoffContext(room));}
     finally {handoff.leave(room);}

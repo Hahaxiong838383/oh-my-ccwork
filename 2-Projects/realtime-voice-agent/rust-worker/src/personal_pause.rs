@@ -50,6 +50,7 @@ pub struct Pause {
     last_vad_end: Option<Instant>,
     heard_continuation: bool,
     window_ms: u64,
+    two_pass_definite: bool,
 }
 
 impl Pause {
@@ -79,7 +80,13 @@ impl Pause {
             last_vad_end: None,
             heard_continuation: false,
             window_ms: NORMAL_MS,
+            two_pass_definite: false,
         }
+    }
+
+    pub fn with_two_pass_definite(mut self, enabled: bool) -> Self {
+        self.two_pass_definite = enabled;
+        self
     }
 
     pub fn on_vad(&mut self, event: VadEvent, now: Instant) {
@@ -161,7 +168,11 @@ impl Pause {
         } else {
             Duration::ZERO
         };
-        let commit = gate.poll_commit_after(now, delay);
+        let commit = if !self.holding && self.two_pass_definite {
+            gate.poll_commit_definite(now, delay)
+        } else {
+            gate.poll_commit_after(now, delay)
+        };
         if commit.is_some() {
             self.holding = false;
             self.last_vad_end = None;
@@ -400,5 +411,30 @@ mod tests {
                 end
             );
         }
+    }
+
+    #[test]
+    fn two_pass_definite_commits_complete_utterance_at_min_delay_despite_low_eot_prob() {
+        let mut g = gate();
+        let mut p = Pause::new(None).with_two_pass_definite(true);
+        let t = Instant::now();
+        g.on_speech_start();
+        g.on_eot_prob(0.08);
+        g.on_speech_end(t, Duration::ZERO);
+        let final_at = t + Duration::from_millis(460);
+        p.on_final(&mut g, "啊不用不用", false, final_at);
+        // Complete utterance with two-pass definite commits immediately once >= min_delay (320ms)
+        let info = p.poll(&mut g, final_at + Duration::from_millis(1)).expect("fast definite commit");
+        assert_eq!(info.text, "啊不用不用");
+
+        // Unfinished fragment still holds for full 900ms window!
+        let mut g2 = gate();
+        let mut p2 = Pause::new(None).with_two_pass_definite(true);
+        g2.on_speech_start();
+        g2.on_eot_prob(0.08);
+        g2.on_speech_end(t, Duration::ZERO);
+        p2.on_final(&mut g2, "我收到的是", false, t + Duration::from_millis(400));
+        assert!(p2.poll(&mut g2, t + Duration::from_millis(899)).is_none());
+        assert_eq!(p2.poll(&mut g2, t + Duration::from_millis(900)).unwrap().text, "我收到的是");
     }
 }

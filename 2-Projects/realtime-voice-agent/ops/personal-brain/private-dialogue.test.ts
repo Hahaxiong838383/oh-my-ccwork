@@ -1031,3 +1031,26 @@ test('场景05: 明示日期替换城市或日期，算术、无效日期及过�
   assert.match((await turn('计算2026-12-01'))!.text, /2013/);
   assert.equal(calls.length, 5);
 });
+
+test('场景05补充: 缺城市追问后说“随便”或“啊不用不用”走本地毫秒级槽位应答且不阻塞预生成判定', async () => {
+  const now = Date.parse('2026-12-11T08:00:00Z');
+  const dialogue = new PrivateDialogue({ now: () => now });
+  const sig = new AbortController().signal;
+  assert.equal(dialogue.canSpeculate('r-slot-fast', '给我讲个故事', now), true);
+
+  const ask = await dialogue.handleTurn({ room: 'r-slot-fast', userText: '今天天气怎么样', now, signal: sig });
+  assert.ok(ask?.handled);
+  assert.equal(ask.route, 'weather_clarify');
+  assert.equal(dialogue.canSpeculate('r-slot-fast', '随便', now), false);
+
+  const anyCity = await dialogue.handleTurn({ room: 'r-slot-fast', userText: '随便', now, signal: sig });
+  assert.ok(anyCity?.handled);
+  assert.equal(anyCity.route, 'weather_clarify');
+  assert.match(anyCity.text, /城市名/);
+
+  const cancel = await dialogue.handleTurn({ room: 'r-slot-fast', userText: '啊不用不用', now, signal: sig });
+  assert.ok(cancel?.handled);
+  assert.equal(cancel.route, 'weather_clarify');
+  assert.match(cancel.text, /先不查天气/);
+  assert.equal(dialogue.canSpeculate('r-slot-fast', '给我讲个故事', now), true);
+});

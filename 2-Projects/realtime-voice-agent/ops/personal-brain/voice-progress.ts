@@ -32,10 +32,10 @@ function pick(mode: string, room: string, choices: string[]): string | undefined
 }
 
 // Match the personal worker’s first segment: six scalars at a sentence ending,
-// or five at a full-width clause separator (comma / colon). A token by itself is not playable speech.
+// or three at a full-width clause separator (2+ spoken chars + comma/colon, e.g. “好呀，”).
 function speakable(text: string): boolean {
   const chars = Array.from(text);
-  return /[。！？；!?;…~～\n]/u.test(chars.slice(5).join('')) || /[，：]/u.test(chars.slice(4).join(''));
+  return /[。！？；!?;…~～\n]/u.test(chars.slice(5).join('')) || /[，：]/u.test(chars.slice(2).join(''));
 }
 
 export function isVoiceCompletion(room: string | undefined, fromHeader: boolean): boolean {

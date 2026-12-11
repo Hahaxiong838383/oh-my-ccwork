@@ -75,7 +75,42 @@ pub fn parse_hotwords(raw: Option<&str>) -> HashSet<String> {
 
 /// 语气词前缀(2026-08-19 Phase 1a):「嗯退出」「那退出」「好关灯」类真实 miss(journal 归因)。
 /// 与 device_intent 的礼貌句式表(POLITE_PREFIX)职责分开:这里只管吞句场景的单字语气词。
-const MODAL_PREFIX: &[char] = &['好', '那', '嗯', '哎'];
+const MODAL_PREFIX: &[char] = &['好', '那', '嗯', '哎', '啊', '哦', '噢', '诶', '行'];
+
+/// 投机文本与正式提交文本的一致性校验:
+/// 1. `canon_transcript` 全等直接命中;
+/// 2. 二遍(nonstream)识别下允许句首 1 个弱语气词(啊/嗯/哦/诶)或句尾等价语气词(呀↔啊、啦↔了、呐↔呢)
+///    在核心长度 ≥4 字、数字/否定字不变时视为等价,绝不剥除疑问词(吗/么)。
+pub fn spec_text_matches(spec: &str, committed: &str) -> bool {
+    let a = canon_transcript(spec);
+    let b = canon_transcript(committed);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    fn norm_soft(s: &str) -> String {
+        let mut chars: Vec<char> = s.chars().collect();
+        if chars.len() >= 5 && matches!(chars.first(), Some('啊' | '嗯' | '哦' | '诶')) {
+            chars.remove(0);
+        }
+        if chars.len() >= 4 {
+            if let Some(last) = chars.last_mut() {
+                *last = match *last {
+                    '呀' => '啊',
+                    '啦' => '了',
+                    '呐' => '呢',
+                    other => other,
+                };
+            }
+        }
+        chars.into_iter().collect()
+    }
+    let na = norm_soft(&a);
+    let nb = norm_soft(&b);
+    na.chars().count() >= 4 && na == nb
+}
 
 /// stop_only 吞句判定(2026-08-17 生命周期统一):整句标准化后精确等于急停词 → true。
 /// 精确匹配天然保护混合句:「停，换个故事」normalize 后 != 任何纯急停词,不吞。
@@ -1007,5 +1042,22 @@ mod opening_echo_verdict_tests {
         assert_eq!(opening_echo_with_single_char_gate("好", &b, None, false, true), Some("single-char"));
         assert_eq!(opening_echo_with_single_char_gate("好", &b, None, false, false), None);
         assert_eq!(opening_echo_with_single_char_gate("来啦", &b, None, false, false), Some("greeting.nap"));
+    }
+
+    #[test]
+    fn colloquial_modal_prefixes_and_soft_spec_matching_preserve_safety() {
+        let stops = crate::personal::stop_words();
+        for text in ["啊不聊了", "哦停一下", "诶退出吧", "行不聊了"] {
+            assert!(is_stop_only(&stops, text), "{text}");
+        }
+        for text in ["啊不聊了是什么意思", "行", "啊好"] {
+            assert!(!is_stop_only(&stops, text), "{text}");
+        }
+        assert!(spec_text_matches("给我讲个故事", "给我讲个故事。"));
+        assert!(spec_text_matches("啊给我讲个故事", "给我讲个故事"));
+        assert!(spec_text_matches("给我讲个故事呀", "给我讲个故事啊"));
+        assert!(!spec_text_matches("你喜欢猫", "你喜欢猫吗"));
+        assert!(!spec_text_matches("我要查天气", "我不要查天气"));
+        assert!(!spec_text_matches("随便", "都行"));
     }
 }

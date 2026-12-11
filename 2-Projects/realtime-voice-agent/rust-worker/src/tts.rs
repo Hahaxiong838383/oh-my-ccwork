@@ -182,6 +182,28 @@ impl TtsCfg {
         }
     }
 
+    pub async fn synthesize_shared_warm(
+        &self,
+        text: &str,
+        audio_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        warm_slot: &std::sync::Mutex<Prewarm>,
+    ) -> Result<(u64, usize)> {
+        let mut local_warm = {
+            let mut guard = warm_slot.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *guard, self.start_prewarm())
+        };
+        match self {
+            Self::SnapshotXfyun { config, .. } => {
+                self.synthesize_xfyun_inner(config, text, audio_tx, ctl, &mut local_warm, true, false).await
+            }
+            Self::Xfyun(config) if crate::stt_volc::personal_local_speech::endpoint().is_none() => {
+                self.synthesize_xfyun_inner(config, text, audio_tx, ctl, &mut local_warm, false, false).await
+            }
+            _ => self.synthesize(text, audio_tx, ctl, &mut local_warm).await,
+        }
+    }
+
     async fn synthesize_xfyun(
         &self,
         config: &tts_xfyun::XfyunTtsConfig,
@@ -191,20 +213,33 @@ impl TtsCfg {
         warm: &mut Prewarm,
         personal_snapshot: bool,
     ) -> Result<(u64, usize)> {
+        self.synthesize_xfyun_inner(config, text, audio_tx, ctl, warm, personal_snapshot, true).await
+    }
+
+    async fn synthesize_xfyun_inner(
+        &self,
+        config: &tts_xfyun::XfyunTtsConfig,
+        text: &str,
+        audio_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        warm: &mut Prewarm,
+        personal_snapshot: bool,
+        rearm_after_take: bool,
+    ) -> Result<(u64, usize)> {
         let waiting = std::time::Instant::now();
         let (room, turn) = ctl.trace_identity();
         let mut timing = DispatchTiming { start: waiting, room: room.into(), turn, prewarm_ms: None, finished: false };
         let recovery = connection_recovery_mode();
         let conn = if recovery {
             let acquired = warm.take_for_sentence(config).await;
-            *warm = self.start_prewarm();
+            if rearm_after_take { *warm = self.start_prewarm(); }
             Some(acquired?)
         } else {
             warm.take().await
         };
         let wait_ms = waiting.elapsed().as_millis() as u64;
         timing.prewarm_ms = Some(wait_ms);
-        if !recovery { *warm = self.start_prewarm(); }
+        if !recovery && rearm_after_take { *warm = self.start_prewarm(); }
         let (provider_ms, bytes) = if recovery {
             tts_xfyun::synthesize_connected(config, text, audio_tx, ctl, conn.expect("acquired connection")).await?
         } else {
@@ -215,6 +250,19 @@ impl TtsCfg {
         tracing::info!(prewarm_wait_ms = wait_ms, provider_ttfb_ms = provider_ms, first_pcm_ms, "tts dispatch timing");
         if personal_snapshot { log_audio_delivered(self.provider_name(), bytes); }
         Ok((first_pcm_ms, bytes))
+    }
+}
+
+/// 句间并发预合成开关(Lookahead=1):私人房间默认开启,可通过 `TTS_LOOKAHEAD_ENABLED=0` 随时回退串行。
+pub fn lookahead_enabled(personal: bool) -> bool {
+    lookahead_from(std::env::var("TTS_LOOKAHEAD_ENABLED").ok().as_deref(), personal)
+}
+
+fn lookahead_from(env_val: Option<&str>, personal: bool) -> bool {
+    match env_val {
+        Some("1") => true,
+        Some("0") => false,
+        _ => personal,
     }
 }
 
@@ -676,5 +724,9 @@ mod tests {
         });
         assert_eq!(x.provider_name(), "xfyun");
         assert_eq!(x.voice(), "x6_lingxiaoxuan_pro");
+        assert!(lookahead_from(None, true));
+        assert!(!lookahead_from(None, false));
+        assert!(!lookahead_from(Some("0"), true));
+        assert!(lookahead_from(Some("1"), false));
     }
 }

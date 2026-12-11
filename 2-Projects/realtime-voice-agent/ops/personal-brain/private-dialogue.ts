@@ -396,6 +396,42 @@ export class PrivateDialogue {
     return Boolean(this.rooms.get(room)?.practice?.active);
   }
 
+  /**
+   * Read-only preflight check: returns true only when this utterance has no
+   * active multi-turn slot/fragment/confirmation and matches no deterministic
+   * PrivateDialogue state machine handler. Never mutates room state.
+   */
+  canSpeculate(room: string, userText: string, now = this.nowFn()): boolean {
+    const raw = userText.trim();
+    if (!raw) return false;
+    const state = this.rooms.get(room);
+    if (state) {
+      if (state.practice?.active) return false;
+      if (state.incompleteFragment && now - state.incompleteFragment.at <= this.fragmentTtlMs) return false;
+      if (state.pendingConfirmation && now <= state.pendingConfirmation.expiresAt) return false;
+      if (state.currentTopic && state.currentTopic !== 'chat') {
+        const slotAt =
+          state.weatherSlot?.updatedAt ??
+          state.clockSlot?.updatedAt ??
+          state.hanziSlot?.updatedAt ??
+          state.calcSlot?.updatedAt ??
+          state.translationSlot?.updatedAt ??
+          0;
+        if (!slotAt || now - slotAt <= this.slotTtlMs) return false;
+      }
+    }
+    if (classifyPracticeTurn(raw, state?.practice)) return false;
+    if (WAIT_MORE_ON_RE.test(raw) || WAIT_MORE_OFF_RE.test(raw) || startsNewTopic(raw)) return false;
+    if (isIncompleteUtterance(raw, state)) return false;
+    if (SHORT_CONFIRM_RE.test(raw) || REPLAY_RE.test(raw) || CHALLENGE_RE.test(raw)) return false;
+    if (parseHanziQuery(raw, state?.hanziSlot)) return false;
+    if (resolveCalculation(raw, state?.calcSlot, now)) return false;
+    if (parseTranslationIntent(raw, state?.translationSlot, state?.currentTopic === 'translation')) return false;
+    const bareCity = /^(?:小可[，,\s]*)?(?:那)?([\u4e00-\u9fff]{2,8}?)(?:市)?(?:那边|那儿|那里)?呢[？?。！!\s]*$/u.exec(raw.normalize('NFKC'));
+    if (bareCity && (inspectWeatherPlace(bareCity[1]).status === 'unique' || resolveCityTimezone(bareCity[1]))) return false;
+    return true;
+  }
+
   clearTopic(room: string): void {
     const state = this.rooms.get(room);
     if (state) this.clearTopicState(state);
@@ -1378,6 +1414,35 @@ export class PrivateDialogue {
     };
 
     // 10a. Elliptical follow-up on active Weather topic (replace ONLY changed slot)
+    if (state.currentTopic === 'weather' && state.weatherSlot) {
+      const slot = state.weatherSlot;
+      const compact = text.normalize('NFKC').replace(/[\s，。！？,.!?、~～…]/gu, '');
+      if (/^(?:[啊嗯哦诶那好行])*(?:不用(?:不用|了)?|不查了?|算了|没事了?|先不查|不要了)[呀吧呢啊啦]*$/u.test(compact)) {
+        state.weatherSlot = undefined;
+        state.currentTopic = 'chat';
+        return {
+          handled: true,
+          text: '好，那先不查天气啦。',
+          route: 'weather_clarify',
+          tool: 'weather',
+          sources: [],
+          excluded: true,
+          metadata: { ...extraMeta, topic: 'chat', toolExecuted: false },
+        };
+      }
+      if (!slot.place && /^(?:[啊嗯哦诶那])*(?:随便|都可以|都行|你定|随便查(?:一个|个)?|看你的)[呀吧呢啊啦]*$/u.test(compact)) {
+        slot.updatedAt = now;
+        return {
+          handled: true,
+          text: '告诉我一个城市名我就能马上查，比如北京、上海或者深圳？',
+          route: 'weather_clarify',
+          tool: 'weather',
+          sources: [],
+          excluded: true,
+          metadata: { ...extraMeta, topic: 'weather', toolExecuted: false },
+        };
+      }
+    }
     if (allowNetwork && state.currentTopic === 'weather' && state.weatherSlot) {
       const slot = state.weatherSlot;
       const compact = text.normalize('NFKC').replace(/[\s，。！？,.!?、]/gu, '');

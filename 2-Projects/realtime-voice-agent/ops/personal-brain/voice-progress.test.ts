@@ -180,3 +180,21 @@ test('cancellation after a distinct cue blocks a provider result that still arri
   await assert.rejects(reply, {name: 'AbortError'});
   assert.deepEqual(frames, ['cue']);
 });
+
+test('two-syllable conversational openers release at first comma while single-char comma waits', async () => {
+  const fastOut: string[] = [];
+  await withVoiceProgress(testRoom, async say => {
+    await say('好呀，');
+    assert.deepEqual(fastOut, ['好呀，']);
+    await say('我们接着往下讲。');
+  }, async s => { fastOut.push(s); }, signal(), {chatWaitMs: 80, searchWaitMs: 25});
+  assert.deepEqual(fastOut, ['好呀，', '我们接着往下讲。']);
+
+  const singleCharOut: string[] = [];
+  await withVoiceProgress(testRoom, async say => {
+    await say('嗯，');
+    assert.deepEqual(singleCharOut, []);
+    await say('可以这样安排。');
+  }, async s => { singleCharOut.push(s); }, signal(), {chatWaitMs: 80, searchWaitMs: 25});
+  assert.deepEqual(singleCharOut, ['嗯，可以这样安排。']);
+});

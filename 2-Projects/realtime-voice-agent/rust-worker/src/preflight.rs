@@ -52,17 +52,30 @@ pub struct PreflightGate {
     silence_since_ms: Option<f64>,
     last_text: String,
     last_change_ms: f64,
+    last_packet_ms: f64,
     sent: bool,
 }
 
 impl PreflightGate {
     pub fn new(cfg: PreflightConfig) -> Self {
-        Self { cfg, silence_since_ms: None, last_text: String::new(), last_change_ms: 0.0, sent: false }
+        Self {
+            cfg,
+            silence_since_ms: None,
+            last_text: String::new(),
+            last_change_ms: 0.0,
+            last_packet_ms: 0.0,
+            sent: false,
+        }
     }
 
     /// interim 更新(canonical 文本)。
+    /// 即使标点补齐后 canonical 文本未变,也刷新 `last_packet_ms` 以确认静音期内上游仍在推进。
     pub fn on_interim(&mut self, text: &str, now_ms: f64) {
-        if !self.cfg.enabled || text.is_empty() || text == self.last_text {
+        if !self.cfg.enabled || text.is_empty() {
+            return;
+        }
+        self.last_packet_ms = now_ms;
+        if text == self.last_text {
             return;
         }
         self.last_text = text.to_string();
@@ -73,6 +86,7 @@ impl PreflightGate {
     pub fn reset(&mut self) {
         self.last_text.clear();
         self.last_change_ms = 0.0;
+        self.last_packet_ms = 0.0;
         self.silence_since_ms = None;
         self.sent = false;
     }
@@ -90,14 +104,23 @@ impl PreflightGate {
         if since == now_ms {
             return None;
         }
+        // 允许两种静音期新鲜证据:
+        // 1. 静音期到达过新 interim(含补标点导致 canonical 相同的帧:last_packet_ms >= since);
+        // 2. 尾字 interim 紧邻静音起点前一个 40ms 音频片到达(since - last_packet_ms <= 35ms)。
+        let fresh_anchor_ms = self.last_change_ms.max(self.last_packet_ms);
+        let effective_since = self.silence_since_ms.map(|s| {
+            if fresh_anchor_ms < s && (s - fresh_anchor_ms) <= 35.0 { fresh_anchor_ms } else { s }
+        });
         if should_fire(
             !self.last_text.is_empty(),
-            self.silence_since_ms,
-            self.last_change_ms,
+            effective_since,
+            fresh_anchor_ms,
             now_ms,
             self.cfg.silence_ms,
             self.cfg.text_quiet_ms,
-        ) {
+        ) && (now_ms - self.last_change_ms) >= self.cfg.text_quiet_ms
+            && (now_ms - since) >= self.cfg.silence_ms
+        {
             self.sent = true;
             return Some((self.last_text.clone(), now_ms - since, now_ms - self.last_change_ms));
         }
@@ -155,5 +178,19 @@ mod tests {
         g.on_interim("你好呀", 130.0);
         assert!(g.on_frame(&quiet, 250.0).is_none()); // 静音仅 130ms 不够
         assert!(g.on_frame(&quiet, 310.0).is_some()); // 静音 190ms+文本静止 180ms
+    }
+
+    #[test]
+    fn duplicate_canonical_interim_during_silence_refreshes_packet_clock_and_fires() {
+        let mut g = PreflightGate::new(cfg());
+        let quiet = vec![0i16; 160];
+        // 尾字在静音前 60ms 已出,静音期内火山补发带标点帧(canonical 后文本相同)
+        g.on_interim("你有什么用", 40.0);
+        assert!(g.on_frame(&quiet, 100.0).is_none());
+        g.on_interim("你有什么用", 140.0);
+        assert!(g.on_frame(&quiet, 260.0).is_none()); // 静音 160ms < 180ms
+        let (text, sil, quiet_ms) = g.on_frame(&quiet, 290.0).expect("fire after silence");
+        assert_eq!(text, "你有什么用");
+        assert!(sil >= 180.0 && quiet_ms >= 150.0);
     }
 }
