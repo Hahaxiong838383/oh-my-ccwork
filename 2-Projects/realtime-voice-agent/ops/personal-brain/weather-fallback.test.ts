@@ -32,7 +32,7 @@ test('public capital references resolve only when the whole place is identifiabl
   assert.equal(weatherIntent('写一个湖北省会雨后散步的故事'),undefined);
   assert.equal(weatherIntent('湖北和湖南省会的天气')?.request,undefined);
   assert.equal(followupPlace('这个省的省会'),undefined);
-  assert.equal(cnMarket('啊搜搜最新的股市'),'unspecified');
+  for(const q of ['啊搜搜最新的股市','我要搜搜最新的股市','我想请你搜一搜最新的股市','麻烦你帮我查一查股市行情'])assert.equal(cnMarket(q),'unspecified',q);
   assert.equal(cnMarket('最新的A股行情'),'cn');
   for(const q of ['搜搜美国股市新闻','不要搜股市','半导体股票怎么样','查查昨天的股市'])assert.equal(cnMarket(q),undefined,q);
 });

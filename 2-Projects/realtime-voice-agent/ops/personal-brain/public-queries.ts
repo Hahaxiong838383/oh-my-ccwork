@@ -138,7 +138,7 @@ export function domesticBulletin(query: string) {
 }
 
 export function cnMarket(text: string): 'cn'|'unspecified'|undefined {
-  const subject=placeWords(text).replace(/^(?:啊|嗯|呃|你帮我|帮我|请|搜索|搜搜|搜一下|查一下|查查|搜|查)+/u,'');
+  const subject=placeWords(compact(text).replace(/^(?:啊|嗯|呃|我想知道|我想了解|我想问问|我想要|我想请你|我想|我要|麻烦你|拜托|请问|请你|请|你帮我|你给我|帮我|给我|帮忙|搜索|搜一搜|搜搜|搜一下|查一查|查一下|查查|搜|查)+/u,''));
   const q=subject.replace(/^(?:(?:今天|今日|最新|目前|现在|当前|国内|中国)(?:的)?|看看|了解一下|介绍一下)+/u,'');
   const m = /^(A股(?:股市|市场|大盘)?|沪深(?:股市|大盘|市场|指数)|上证指数|股市|股票市场|大盘)(?:今天|现在|目前|行情|情况|表现|走势|涨跌|点位|指数|多少点|怎么样|咋样|如何|是多少|多少|的)*$/iu.exec(q);
   if (!m) return;
