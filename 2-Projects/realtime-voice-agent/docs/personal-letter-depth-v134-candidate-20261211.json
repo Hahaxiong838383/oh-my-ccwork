@@ -1,0 +1,50 @@
+{
+  "scope": "私人小可，暗夜剧场字幕背面至前景 3D 纵深浮现优化（V1.0.34 候选包）",
+  "sampledAt": "2026-12-11T13:17:00+08:00",
+  "apk": {
+    "name": "V1.0.34",
+    "versionCode": 1000034,
+    "held": true,
+    "source": "3db38caa4e366b929c2e3c5d6c77960357554df9",
+    "bytes": 1175173,
+    "sha256": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+    "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+    "packageChecksPassed": 88,
+    "packageChecksFailed": 0
+  },
+  "productionOta": "V1.0.23",
+  "physicalS24Tested": false,
+  "evidenceDirectory": "/data/home-studio/artifacts/realtime-voice-agent/scenarios-34-20261210/checkpoint-letter-depth-v134-20261211",
+  "spatialDesign": {
+    "rearPlane": "#letter-field (z-index: -1, 9px monospace scrolling matrix + z < 0.42 launch & receding echo)",
+    "frontPlane": "#letter-front inside isolated .stage (z-index: 4, pointer-events: none, z >= 0.42 Z-sorted painter order)",
+    "vanishingAnchor": "horizontally centered behind subtitle band below avatar/status-banner floor",
+    "perspectiveLaw": "P(z) = 1 / (1 + 1.18 * (1 - z)), monotonically growing from 9px rear glyph to foreground stroke scale; target character emerges from scale 0.44 to 1.00 before DOM handoff"
+  },
+  "letterFieldTelemetry": {
+    "rounds": 6,
+    "shuffledBags": 2,
+    "flown": 175,
+    "landed": 150,
+    "interrupts": 6,
+    "frontFrames": 175,
+    "grownSamples": 150,
+    "shrunkSamples": 0,
+    "backConeSamples": 146,
+    "postLandingFrontLitPixels": 0,
+    "postInterruptFrontLitPixels": 0
+  },
+  "regressionSuite": {
+    "speakerRoute": "PASS",
+    "verifyApk88": "PASS",
+    "letterField3D": "PASS",
+    "avatarHaloOcclusion": "PASS",
+    "appearanceRestore": "PASS",
+    "appearanceCsp272Variants": "PASS",
+    "dictionaryGlyph": "PASS",
+    "otaUi": "PASS",
+    "orbPulse": "PASS",
+    "playback": "PASS",
+    "handsetScenarios": "PASS"
+  }
+}
