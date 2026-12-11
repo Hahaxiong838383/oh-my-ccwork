@@ -19,7 +19,8 @@ impl Measurements<'_, '_> {
     fn number(&mut self, field: &Field, value: impl fmt::Display) {
         if matches!(field.name(), "elapsed_ms" | "prewarm_wait_ms" | "provider_ttfb_ms" |
             "first_pcm_ms" | "llm_first_ms" | "turn_id" | "reply_chars" | "played_samples" |
-            "failures_before" | "jobs" | "capacity" | "frames" | "samples")
+            "failures_before" | "jobs" | "capacity" | "frames" | "samples" |
+            "lead_ms" | "sil_ms" | "quiet_ms" | "mean_amp")
         {
             self.result = self.result.and_then(|()| write!(self.writer, " {}={value}", field.name()));
         }

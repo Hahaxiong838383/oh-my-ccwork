@@ -93,10 +93,35 @@ impl PreflightGate {
 
     /// 逐帧喂音频;fire 时返回 (投机文本, 静音时长ms, 文本静止时长ms)。
     pub fn on_frame(&mut self, samples: &[i16], now_ms: f64) -> Option<(String, f64, f64)> {
+        self.on_frame_inner(samples, now_ms, None)
+    }
+
+    /// 私人房间结合 Silero VAD 语音态抑制手机免提底噪/空调底噪(非人声且幅度未达强瞬态时不打断静音累积)。
+    pub fn on_frame_with_vad(
+        &mut self,
+        samples: &[i16],
+        now_ms: f64,
+        vad_active: bool,
+    ) -> Option<(String, f64, f64)> {
+        self.on_frame_inner(samples, now_ms, Some(vad_active))
+    }
+
+    fn on_frame_inner(
+        &mut self,
+        samples: &[i16],
+        now_ms: f64,
+        vad_active: Option<bool>,
+    ) -> Option<(String, f64, f64)> {
         if !self.cfg.enabled || self.sent {
             return None;
         }
-        if mean_abs_amp(samples) >= self.cfg.silence_amp {
+        let amp = mean_abs_amp(samples);
+        let is_speech = match vad_active {
+            Some(true) => amp >= self.cfg.silence_amp,
+            Some(false) => amp >= self.cfg.silence_amp * 4.5,
+            None => amp >= self.cfg.silence_amp,
+        };
+        if is_speech {
             self.silence_since_ms = None; // 出声中,静音计时清零
             return None;
         }
@@ -104,22 +129,18 @@ impl PreflightGate {
         if since == now_ms {
             return None;
         }
-        // 允许两种静音期新鲜证据:
-        // 1. 静音期到达过新 interim(含补标点导致 canonical 相同的帧:last_packet_ms >= since);
-        // 2. 尾字 interim 紧邻静音起点前一个 40ms 音频片到达(since - last_packet_ms <= 35ms)。
+        // 关键解耦(2026-12-11 S24 实测修复):
+        // 1. 文本静止时长必须只锚定 `self.last_change_ms`——40ms 分片下静音期内火山每 40~80ms
+        //    会回推文本未变的尾句 Interim 刷新 `last_packet_ms`,若把 `last_packet_ms` 当成文本变更时间
+        //    会导致 `now_ms - last_change_ms` 恒为 40~80ms < 150ms,把 S1v3 100% 饿死;
+        // 2. 上游新鲜度用 `fresh_anchor_ms = max(last_change_ms, last_packet_ms)`:只要静音期内(或紧邻
+        //    静音起点前 ≤35ms)收到过任意一次 ASR 包,即证明火山流未滞后在更早半句。
         let fresh_anchor_ms = self.last_change_ms.max(self.last_packet_ms);
-        let effective_since = self.silence_since_ms.map(|s| {
-            if fresh_anchor_ms < s && (s - fresh_anchor_ms) <= 35.0 { fresh_anchor_ms } else { s }
-        });
-        if should_fire(
-            !self.last_text.is_empty(),
-            effective_since,
-            fresh_anchor_ms,
-            now_ms,
-            self.cfg.silence_ms,
-            self.cfg.text_quiet_ms,
-        ) && (now_ms - self.last_change_ms) >= self.cfg.text_quiet_ms
+        let upstream_fresh = fresh_anchor_ms + 35.0 >= since;
+        if !self.last_text.is_empty()
+            && upstream_fresh
             && (now_ms - since) >= self.cfg.silence_ms
+            && (now_ms - self.last_change_ms) >= self.cfg.text_quiet_ms
         {
             self.sent = true;
             return Some((self.last_text.clone(), now_ms - since, now_ms - self.last_change_ms));
@@ -192,5 +213,42 @@ mod tests {
         let (text, sil, quiet_ms) = g.on_frame(&quiet, 290.0).expect("fire after silence");
         assert_eq!(text, "你有什么用");
         assert!(sil >= 180.0 && quiet_ms >= 150.0);
+    }
+
+    #[test]
+    fn continuous_40ms_unchanged_interim_during_silence_does_not_starve_fire() {
+        let mut g = PreflightGate::new(cfg());
+        let loud = vec![2200i16; 160];
+        let quiet = vec![20i16; 160];
+        g.on_frame(&loud, 0.0);
+        g.on_interim("你讲一个290字的故事", 80.0);
+        assert!(g.on_frame(&quiet, 100.0).is_none()); // 静音起点 100ms
+        for t in [140.0, 180.0, 220.0, 260.0] {
+            g.on_interim("你讲一个290字的故事", t);
+            assert!(g.on_frame(&quiet, t).is_none());
+        }
+        let (text, sil, quiet_ms) = g.on_frame(&quiet, 285.0).expect("must fire despite 40ms unchanged interims");
+        assert_eq!(text, "你讲一个290字的故事");
+        assert!(sil >= 180.0 && quiet_ms >= 200.0);
+    }
+
+    #[test]
+    fn vad_inactive_comfort_noise_above_250_amp_still_accumulates_silence() {
+        let mut g = PreflightGate::new(cfg());
+        let speech = vec![2400i16; 160];
+        let comfort_noise = vec![420i16; 160]; // > 250 silence_amp, < 1125 (250*4.5)
+        g.on_frame_with_vad(&speech, 0.0, true);
+        g.on_interim("就想一个周末放松的点子吧", 90.0);
+        assert!(g.on_frame_with_vad(&comfort_noise, 100.0, false).is_none());
+        g.on_interim("就想一个周末放松的点子吧", 150.0);
+        // 若 VAD 判为人声则同样重置静音计时
+        let mut g_active = PreflightGate::new(cfg());
+        g_active.on_interim("就想一个周末放松的点子吧", 90.0);
+        g_active.on_frame_with_vad(&comfort_noise, 100.0, false);
+        assert!(g_active.on_frame_with_vad(&comfort_noise, 290.0, true).is_none());
+        // VAD 判为非人声时正常在 180ms 静音后触发投机
+        let (text, sil, _) = g.on_frame_with_vad(&comfort_noise, 290.0, false).expect("fire over comfort noise");
+        assert_eq!(text, "就想一个周末放松的点子吧");
+        assert!(sil >= 180.0);
     }
 }

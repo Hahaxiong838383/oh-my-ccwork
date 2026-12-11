@@ -1048,6 +1048,23 @@ test('场景05补充: 缺城市追问后说“随便”或“啊不用不用”�
   assert.equal(anyCity.route, 'weather_clarify');
   assert.match(anyCity.text, /城市名/);
 
+  let queriedPlace = '';
+  const goBeijing = await dialogue.handleTurn({
+    room: 'r-slot-fast',
+    userText: '去北京呢',
+    now,
+    signal: sig,
+    callbacks: {
+      async runWeather(req: { place: string; day_offset: number }) {
+        queriedPlace = req.place;
+        return { text: `${req.place}今天晴，2到10度。`, sources: [{ title: '测试', url: 'https://example.test/w' }] };
+      },
+    },
+  });
+  assert.ok(goBeijing?.handled);
+  assert.equal(queriedPlace, '北京');
+  assert.match(goBeijing.text, /北京今天晴/);
+
   const cancel = await dialogue.handleTurn({ room: 'r-slot-fast', userText: '啊不用不用', now, signal: sig });
   assert.ok(cancel?.handled);
   assert.equal(cancel.route, 'weather_clarify');

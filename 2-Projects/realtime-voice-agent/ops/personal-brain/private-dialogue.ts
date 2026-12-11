@@ -1490,7 +1490,7 @@ export class PrivateDialogue {
         if (next === undefined || (slot.metric === 'aqi' && next > 0)) return this.calendarUnavailable(extraMeta);
         return this.executeWeather(state,{place:placeCandidate,day_offset:next,metric:slot.metric},text,signal,now,tools,callbacks,extraMeta,slot.calendarDate);
       }
-      if (placeCandidate && (fromFollowup || /^(?:那|换|换成|看看|查查)?[\u4e00-\u9fff]{2,12}(?:市)?(?:那边|那儿|那里)?(?:的)?(?:呢|吧|呗|吗|啊|呀)?$/u.test(compact))) {
+      if (placeCandidate && (fromFollowup || /^(?:那|那去|去|在|到|换|换成|看看|查查)?[\u4e00-\u9fff]{2,12}(?:市)?(?:那边|那儿|那里)?(?:的)?(?:呢|吧|呗|吗|啊|呀)?$/u.test(compact))) {
         return this.executeWeather(
           state,
           { place: placeCandidate, day_offset: slot.dayOffset, metric: slot.metric },

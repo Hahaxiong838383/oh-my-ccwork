@@ -1317,6 +1317,7 @@ pub async fn run_pipeline(
     // input_ready 只发一次:独立标志,不复用 in_frames(它被 10s 水位报告清零,
     // 生产实证 2026-08-18 06:20 同 job 每 10s 重发一次 input_ready——Android 幂等兜住但脏)
     let mut input_ready_fired = false;
+    let mut last_vad_active = false;
     let mut exit_error = None;
 
     loop {
@@ -1530,17 +1531,18 @@ pub async fn run_pipeline(
                     vad_buf.clear();
                     continue;
                 }
-                orch.on_pf_frame(&samples).await;
                 vad_buf.extend_from_slice(&samples);
                 while vad_buf.len() >= WINDOW {
                     let chunk: Vec<i16> = vad_buf.drain(..WINDOW).collect();
                     if let Ok(p) = vad.predict(&chunk) {
                         let active = p >= gate.activation_threshold;
+                        last_vad_active = active;
                         if active { if let Some(o)=orch.onboarding.as_mut(){o.speech();} if let Some(w) = &ready.business { w.asr_speech(Instant::now()); } }
                         let ev = gate.feed(p);
                         orch.on_vad_frame(&gate, ev, active, &eot_ring).await;
                     }
                 }
+                orch.on_pf_frame(&samples, last_vad_active).await;
             }
             // One-shot v0.3:有序 PCM 包(现役房通道永远空,分支不触发)
             Some(pkt) = hist_rx.recv() => {
@@ -2037,7 +2039,7 @@ impl Orchestrator {
     }
 
     /// S1v3 触发器逐帧喂音频;fire → 起投机。
-    async fn on_pf_frame(&mut self, samples: &[i16]) {
+    async fn on_pf_frame(&mut self, samples: &[i16], vad_active: bool) {
         let now_ms = self.now_ms();
         // B34-C:取证环在这里维护。诊断关 = isnap_ring 为 None = 不分配、不拷贝。
         if let Some(r) = self.isnap_ring.as_mut() {
@@ -2049,7 +2051,12 @@ impl Orchestrator {
         if self.isnap_ring.is_some() {
             self.isnap_last_sample_ms = now_ms as i64;
         }
-        if let Some((text, sil, quiet)) = self.pf.on_frame(samples, now_ms) {
+        let fired = if self.personal_device.is_some() {
+            self.pf.on_frame_with_vad(samples, now_ms, vad_active)
+        } else {
+            self.pf.on_frame(samples, now_ms)
+        };
+        if let Some((text, sil, quiet)) = fired {
             let tail_snip: String = text
                 .chars()
                 .rev()
@@ -2060,6 +2067,8 @@ impl Orchestrator {
                 .collect();
             info!(
                 room = %self.room_name,
+                sil_ms = sil as u64,
+                quiet_ms = quiet as u64,
                 "S1v3 preflight emitted (silence={sil:.0}ms quiet={quiet:.0}ms tail='{tail_snip}')"
             );
             self.start_speculation(text).await;

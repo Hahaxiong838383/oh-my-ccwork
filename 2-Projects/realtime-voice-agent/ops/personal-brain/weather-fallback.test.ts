@@ -94,6 +94,10 @@ test('spoken weather requests keep the complete station, day and metric', () => 
   assert.equal(followupPlace('北京，bye'), undefined);
   assert.equal(followupPlace('bye'), undefined);
   assert.equal(followupPlace('我在北京'), '北京');
+  assert.equal(followupPlace('去北京呢'), '北京');
+  assert.equal(followupPlace('那去上海呢'), '上海');
+  assert.equal(followupPlace('到深圳呢'), '深圳');
+  assert.equal(followupPlace('去北京玩呢'), undefined);
   assert.equal(followupPlace('你先看看那曲呢'), '那曲');
   assert.equal(followupPlace('明天北京'), undefined);
   assert.equal(weatherIntent('你看看朝阳的天气')?.ambiguous, true);
