@@ -82,7 +82,19 @@ impl LlmConfig {
     /// /chat/completions 完整 URL(query = url_query + room 合并;都空则无 ?)。
     /// room 名 sn-<SN>-<unix> 仅含 [A-Za-z0-9-],无需 URL 编码;防御性过滤非常规字符。
     pub fn chat_url(&self) -> String {
-        let base = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+        self.endpoint_url("chat/completions")
+    }
+
+    /// P1-4b: 投机流真正命中并被 worker 采纳后的异步补落库端点（仅当带身份 url_query 时启用；裸模直连不回调）。
+    pub fn speculative_persist_url(&self) -> Option<String> {
+        if self.url_query.trim().is_empty() {
+            return None;
+        }
+        Some(self.endpoint_url("internal/speculative-persist"))
+    }
+
+    fn endpoint_url(&self, suffix: &str) -> String {
+        let base = format!("{}/{}", self.base_url.trim_end_matches('/'), suffix.trim_start_matches('/'));
         let mut parts: Vec<String> = Vec::new();
         if !self.url_query.trim().is_empty() {
             parts.push(self.url_query.trim().to_string());
@@ -336,7 +348,7 @@ impl ChatOutcome {
 
 /// SSE 流式补全:deltas(剥承接词后)经 `tx` 发出,全文返回。**不碰历史**。
 pub async fn stream_chat(client:&reqwest::Client,cfg:&LlmConfig,messages:Vec<Value>,tx:mpsc::Sender<String>)->Result<ChatOutcome>{
-    stream_chat_with_context(client,cfg,messages,tx,None).await
+    stream_chat_inner(client,cfg,messages,tx,None,false).await
 }
 pub async fn stream_chat_with_context(
     client: &reqwest::Client,
@@ -344,6 +356,25 @@ pub async fn stream_chat_with_context(
     messages: Vec<Value>,
     tx: mpsc::Sender<String>,
     search_context: Option<Value>,
+) -> Result<ChatOutcome> {
+    stream_chat_inner(client, cfg, messages, tx, search_context, false).await
+}
+pub async fn stream_chat_speculative(
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    messages: Vec<Value>,
+    tx: mpsc::Sender<String>,
+    search_context: Option<Value>,
+) -> Result<ChatOutcome> {
+    stream_chat_inner(client, cfg, messages, tx, search_context, true).await
+}
+async fn stream_chat_inner(
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    messages: Vec<Value>,
+    tx: mpsc::Sender<String>,
+    search_context: Option<Value>,
+    speculative: bool,
 ) -> Result<ChatOutcome> {
     let mut body = json!({
         "model": cfg.model,
@@ -357,9 +388,13 @@ pub async fn stream_chat_with_context(
     }
     let url = cfg.chat_url();
     let t0 = std::time::Instant::now();
-    let resp = client
+    let mut req = client
         .post(&url)
-        .bearer_auth(&cfg.api_key)
+        .bearer_auth(&cfg.api_key);
+    if speculative {
+        req = req.header("x-xiaoke-speculative", "1");
+    }
+    let resp = req
         .json(&body)
         .send()
         .await
@@ -660,6 +695,25 @@ impl Llm {
         self.version += 1;
     }
 
+    /// P1-4b: 投机轮真正命中并在 settle 前提取异步补落库快照（调用时 push_user 已执行，末条为当前 user）。
+    pub fn speculative_persist_snapshot(
+        &self,
+        outcome: &ChatOutcome,
+    ) -> Option<(reqwest::Client, LlmConfig, Vec<Value>, String)> {
+        if outcome.interrupted || outcome.full.trim().is_empty() {
+            return None;
+        }
+        self.cfg.speculative_persist_url()?;
+        let prior_len = self.history.len().saturating_sub(1);
+        let prior_history = self.history[..prior_len].to_vec();
+        Some((
+            self.client.clone(),
+            self.cfg.clone(),
+            prior_history,
+            outcome.full.clone(),
+        ))
+    }
+
     /// 流结束后的历史落账:完整→push assistant;空回复→回滚 user;打断→不动
     /// (真实播出部分由 set_last_assistant 修正)。
     pub fn settle(&mut self, outcome: &ChatOutcome) {
@@ -730,13 +784,55 @@ pub async fn prewarm(cfg: LlmConfig, client: reqwest::Client) {
         body["thinking"] = json!({"type": cfg.thinking});
     }
     let t0 = std::time::Instant::now();
-    match client.post(&url).bearer_auth(&cfg.api_key).json(&body).send().await {
+    match client
+        .post(&url)
+        .bearer_auth(&cfg.api_key)
+        .header("x-xiaoke-speculative", "1")
+        .json(&body)
+        .send()
+        .await
+    {
         Ok(resp) => {
             let mut stream = resp.bytes_stream();
             let _ = stream.next().await; // 首 chunk=连接已建,够了
             info!(ms = t0.elapsed().as_millis() as u64, "llm prewarm done");
         }
         Err(e) => info!(error = %e, "llm prewarm failed(首句现场建连,不影响可用)"),
+    }
+}
+
+    pub async fn persist_speculative_turn(
+    client: reqwest::Client,
+    cfg: LlmConfig,
+    user_text: String,
+    assistant_text: String,
+    history: Vec<Value>,
+) {
+    let Some(url) = cfg.speculative_persist_url() else {
+        return;
+    };
+    let body = json!({
+        "user_text": user_text,
+        "assistant_text": assistant_text,
+        "history": history,
+    });
+    match client
+        .post(&url)
+        .bearer_auth(&cfg.api_key)
+        .timeout(std::time::Duration::from_secs(3))
+        .json(&body)
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => {
+            info!("speculative turn persisted to brain");
+        }
+        Ok(r) => {
+            warn!(status = %r.status(), "speculative persist returned non-2xx");
+        }
+        Err(e) => {
+            warn!(error = %e, "speculative persist request failed");
+        }
     }
 }
 
@@ -1166,6 +1262,86 @@ mod disaster_tests {
         let c=reqwest::Client::new();let(tx,rx)=mpsc::channel(16);drop(rx);
         assert!(stream_chat_race((&c,&cfg),Some((&c,&config(&f))),vec![],tx,None).await.is_err());
         assert_eq!(f.calls.load(Ordering::SeqCst),0);
+    }
+
+    #[tokio::test]
+    async fn p1_speculative_header_and_persist_endpoint_roundtrip() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut seen_spec_header = false;
+            let mut seen_persist_path = String::new();
+            let mut seen_persist_body = String::new();
+            for step in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let lower = req.to_ascii_lowercase();
+                if step == 0 {
+                    seen_spec_header = lower.contains("x-xiaoke-speculative: 1");
+                    let resp = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"好呀，指挥官！\"}}]}\n\ndata: [DONE]\n\n";
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                } else {
+                    seen_persist_path = req.lines().next().unwrap_or("").to_string();
+                    if let Some((_, body)) = req.split_once("\r\n\r\n") {
+                        seen_persist_body = body.to_string();
+                    }
+                    let resp = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"ok\":true,\"persisted\":true}";
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                }
+            }
+            (seen_spec_header, seen_persist_path, seen_persist_body)
+        });
+
+        let mut cfg = LlmConfig {
+            base_url: format!("http://{addr}/v1"),
+            api_key: "sk-test".into(),
+            model: "xiaoke-ark".into(),
+            instructions: "sys".into(),
+            thinking: "disabled".into(),
+            strip_leading_filler: false,
+            url_query: "token=jwt123".into(),
+            room: "sn-BJP00326060100200003-1796970000".into(),
+        };
+        assert_eq!(
+            cfg.speculative_persist_url().as_deref(),
+            Some(format!("http://{addr}/v1/internal/speculative-persist?token=jwt123&room=sn-BJP00326060100200003-1796970000").as_str())
+        );
+
+        let client = reqwest::Client::new();
+        let (tx, mut rx) = mpsc::channel(16);
+        let outcome = stream_chat_speculative(
+            &client,
+            &cfg,
+            vec![json!({"role": "user", "content": "讲个故事"})],
+            tx,
+            None,
+        )
+        .await
+        .unwrap();
+        let mut collected = String::new();
+        while let Some(d) = rx.recv().await {
+            collected.push_str(&d);
+        }
+        assert_eq!(collected, "好呀，指挥官！");
+
+        let mut llm = Llm::new(cfg.clone());
+        llm.push_user("讲个故事吧");
+        let (p_client, p_cfg, p_hist, p_assistant) = llm.speculative_persist_snapshot(&outcome).unwrap();
+        persist_speculative_turn(p_client, p_cfg, "讲个故事吧".into(), p_assistant, p_hist).await;
+
+        let (seen_spec_header, seen_persist_path, seen_persist_body) = server.await.unwrap();
+        assert!(seen_spec_header, "speculative request must carry X-Xiaoke-Speculative: 1");
+        assert!(seen_persist_path.contains("/v1/internal/speculative-persist?token=jwt123&room=sn-BJP00326060100200003-1796970000"));
+        assert!(seen_persist_body.contains("讲个故事吧") && seen_persist_body.contains("好呀，指挥官！"));
+
+        // 裸模兜底（url_query 为空）不生成 persist URL
+        cfg.url_query.clear();
+        assert!(cfg.speculative_persist_url().is_none());
     }
 
 }

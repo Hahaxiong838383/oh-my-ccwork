@@ -17,7 +17,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -129,6 +129,10 @@ pub struct PipelineConfig {
     pub exit_tail_match: bool,
     /// 播放中附和词(2026-09-14):词表/模式/长文本阈值,见 backchannel.rs
     pub backchannel: crate::backchannel::BackchannelCfg,
+    /// P1-3 (2026-12-11): 火山 ASR 上行发包分块样本数（16kHz，默认 100ms=1600 样本，env VOLC_ASR_SEGMENT_MS 范围 80..=200）。
+    pub stt_segment_samples: usize,
+    /// P1-4c (2026-12-11): 慢轮自适应兜底垫音触发延迟（ms，默认 580，0=关闭，env FILLER_HEDGE_DELAY_MS）。
+    pub filler_hedge_delay_ms: u64,
 }
 
 /// 是否播开场白。抽成函数是为了让**生产用的那条判据**能被单测直接调用——
@@ -248,6 +252,16 @@ impl PipelineConfig {
             ),
             exit_tail_match: parse_flag(std::env::var("EXIT_TAIL_MATCH").ok().as_deref(), true),
             backchannel: crate::backchannel::BackchannelCfg::from_env(),
+            stt_segment_samples: (std::env::var("VOLC_ASR_SEGMENT_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(100)
+                .clamp(80, 200) as usize)
+                * 16,
+            filler_hedge_delay_ms: std::env::var("FILLER_HEDGE_DELAY_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(580),
         }
     }
 }
@@ -368,6 +382,8 @@ enum TurnKind {
         pending_amend: Option<String>,
         /// 承接音(文案, 24k pcm):先于回复音频入轨,同轨串行(C1 v2 语义)。
         filler: Option<(String, Vec<u8>)>,
+        /// P1-4c: 普通轮 t=0ms 未掷中即时垫音时备用的慢轮兜底垫音（首句超过 filler_hedge_delay_ms 仍未切出时入轨）。
+        hedge_filler: Option<(String, Vec<u8>)>,
         /// S1v3 投机命中:直接消费投机流,不再发正式 LLM 请求。
         spec: Option<Speculation>,
     },
@@ -393,8 +409,8 @@ struct AgentTurn {
     progress: Arc<StdMutex<Vec<(usize, u64)>>>,
     /// 本轮回复 LLM 已产出字数(含尚未合成的部分)——附和词判「长文本」用,孩子第 3 秒说「嗯」也按整篇算。
     llm_chars: Arc<AtomicUsize>,
-    /// B 观测:本轮 filler 的 24k 样本数(0=无 filler);turn 起始时刻;分段日志阶段(0/1/2)。
-    filler_samples: u64,
+    /// B 观测:本轮 filler 的 24k 样本数(0=无 filler；含慢轮 hedge 触发后动态写入);turn 起始时刻;分段日志阶段(0/1/2)。
+    filler_samples: Arc<AtomicU64>,
     started: Instant,
     business_until: Instant,
     seg_stage: u8,
@@ -512,8 +528,10 @@ struct Orchestrator {
     echo_tts_text: String,
     /// 最近一次播出结束时刻(PlayedOut 自然播完或 hard_abort),对撞窗从这里起算
     echo_playout_end: Option<Instant>,
-    /// 当前在途 turn 的 filler 文案(不能混进 synth_text——会错位打断截断,单独暂存)
-    echo_cur_filler: String,
+    /// 当前在途 turn 的 filler 文案(不能混进 synth_text——会错位打断截断,单独暂存;Arc<StdMutex> 支持慢轮 hedge 写入)
+    echo_cur_filler: Arc<StdMutex<String>>,
+    /// P1-5a: 是否已启动过至少一轮真实对话回复(用于开场单字吞句门 4.5s 收窄)
+    real_reply_started: bool,
     latest_interim: String,
     /// 打断遥测快照(对齐 _tele_interim:最近一次转写文本,telemetry 行后清空)。
     tele_text: String,
@@ -1037,7 +1055,8 @@ pub async fn run_pipeline(
         resume_grace: None,
         echo_tts_text: String::new(),
         echo_playout_end: None,
-        echo_cur_filler: String::new(),
+        echo_cur_filler: Arc::new(StdMutex::new(String::new())),
+        real_reply_started: false,
         latest_interim: String::new(),
         tele_text: String::new(),
         last_interrupt_at: None,
@@ -1090,9 +1109,9 @@ pub async fn run_pipeline(
     let ring_keep = crate::eot_snapshot::SnapshotSink::ring_keep(orch.snap.is_some(), EOT_MAX_SAMPLES);
     let mut eot_ring: VecDeque<i16> = VecDeque::with_capacity(ring_keep + WINDOW);
     let mut vad_buf: Vec<i16> = Vec::with_capacity(WINDOW * 2);
-    // 火山按段消化音频:攒 200ms(3200 样本)一发,对齐 Python segment_duration_ms=200。
-    const STT_SEGMENT_SAMPLES: usize = 3200;
-    let mut stt_buf: Vec<i16> = Vec::with_capacity(STT_SEGMENT_SAMPLES * 2);
+    // P1-3: 火山按段消化音频（默认 100ms=1600 样本，支持 VOLC_ASR_SEGMENT_MS=80..200；线上实测较 200ms 停说→定句净省 ~77ms）
+    let stt_segment_samples: usize = orch.cfg.stt_segment_samples;
+    let mut stt_buf: Vec<i16> = Vec::with_capacity(stt_segment_samples * 2);
     let mut commit_tick = tokio::time::interval(Duration::from_millis(50));
 
     // greeting(session.say 语义:入历史、可被打断、走同一播放机)
@@ -1171,7 +1190,7 @@ pub async fn run_pipeline(
             // 自声窗口:端侧本地承接 accepted / worker 本轮已挑垫句 / 有任务(worker 必出垫句或正文)——
             // 三者任一成立,追补窗口里的 RTC 上行就含自声。
             let local_audio_window = orch.ordered.as_ref().map(|o| o.local_receipt_accepted()).unwrap_or(false)
-                || !orch.echo_cur_filler.is_empty()
+                || !orch.echo_cur_filler.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
                 || reason == "first_turn_committed";
             let complete = reason == "first_turn_committed" || reason == "first_turn_no_task";
             let catchup_skipped = if orch.cfg.ordered_rtc_catchup_ms == 0 {
@@ -1318,10 +1337,11 @@ pub async fn run_pipeline(
                         / samples.len() as u64;
                 }
                 stt_buf.extend_from_slice(&samples); // Exit grammar remains available during local cues; onboarding gates all profile answers.
-                if stt_buf.len() >= STT_SEGMENT_SAMPLES {
-                    // 满则丢段不阻塞热路径(channel 128 段 ≈ 25s 缓冲,正常永远不满)
+                if stt_buf.len() >= stt_segment_samples {
+                    // 满则丢段不阻塞热路径(channel 128 段 ≈ 12.8-25s 缓冲,正常永远不满)
                     if let Some(tx) = &stt_pcm_tx {
                         let _ = tx.try_send(std::mem::take(&mut stt_buf));
+                        stt_buf.reserve(stt_segment_samples * 2);
                     }
                 }
                 eot_ring.extend(samples.iter().copied());
@@ -1727,9 +1747,10 @@ impl Orchestrator {
     /// `played_samples` 是 **Worker 排播进度**,不等于设备物理扬声器声源——
     /// 取值名里写 worker_ 前缀就是为了不让它被读成后者(codex B34 §2 P0-B)。
     fn playing_of(turn: &AgentTurn) -> &'static str {
+        let filler_samples = turn.filler_samples.load(AtomicOrdering::Acquire);
         if !turn.ctl.audio_started() {
             "turn_no_audio_yet"
-        } else if turn.filler_samples == 0 || turn.ctl.played_samples() >= turn.filler_samples {
+        } else if filler_samples == 0 || turn.ctl.played_samples() >= filler_samples {
             "worker_body"
         } else {
             "worker_filler"
@@ -1897,7 +1918,7 @@ impl Orchestrator {
         drop(llm_guard);
         let (tx, rx) = mpsc::channel::<String>(1024);
         let request_context=search_context.clone();
-        let task = tokio::spawn(async move { llm::stream_chat_with_context(&client, &cfg, messages, tx,request_context).await });
+        let task = tokio::spawn(async move { llm::stream_chat_speculative(&client, &cfg, messages, tx, request_context).await });
         self.spec = Some(Speculation {
             search_context,
             text,
@@ -2781,7 +2802,7 @@ impl Orchestrator {
         }
         if playing {
             recent.push('\n');
-            recent.push_str(&self.echo_cur_filler);
+            recent.push_str(&self.echo_cur_filler.lock().unwrap_or_else(|e| e.into_inner()));
             if let Some(turn) = &self.agent_turn
                 && let Ok(t) = turn.synth_text.lock()
             {
@@ -2834,7 +2855,10 @@ impl Orchestrator {
             "agent turn aborted, history truncated to spoken part"
         );
         // 回声对撞:被打断时只有 spoken 部分出了喇叭(截断文本),连同 filler 进对撞缓冲
-        self.echo_tts_text = format!("{}{spoken}", self.echo_cur_filler);
+        self.echo_tts_text = format!(
+            "{}{spoken}",
+            self.echo_cur_filler.lock().unwrap_or_else(|e| e.into_inner())
+        );
         self.echo_playout_end = Some(Instant::now());
         if was_search {
             if let Some(search) = &mut self.search {
@@ -2887,7 +2911,8 @@ impl Orchestrator {
         if turn.seg_stage >= 2 || !turn.ctl.audio_started() {
             return;
         }
-        if turn.filler_samples == 0 {
+        let filler_samples = turn.filler_samples.load(AtomicOrdering::Acquire);
+        if filler_samples == 0 {
             // B12：无垫句（跳过或未选中）时，首帧即正文首帧——这是「跳垫句后静默多久」的真值口径。
             turn.seg_stage = 2;
             if self.search_turn {
@@ -2898,12 +2923,12 @@ impl Orchestrator {
             return;
         }
         let played = turn.ctl.played_samples();
-        if turn.seg_stage == 0 && played >= turn.filler_samples {
+        if turn.seg_stage == 0 && played >= filler_samples {
             turn.seg_stage = 1;
-            info!(room = %room, turn_id = turn.id, filler_ms = turn.filler_samples / 24,
+            info!(room = %room, turn_id = turn.id, filler_ms = filler_samples / 24,
                   since_turn_ms = turn.started.elapsed().as_millis() as u64, "filler playout done");
         }
-        if turn.seg_stage == 1 && played > turn.filler_samples {
+        if turn.seg_stage == 1 && played > filler_samples {
             turn.seg_stage = 2;
             if self.search_turn {
                 if let Some(search) = &self.search { search.log_audio_started(&room, turn.id); }
@@ -3004,7 +3029,10 @@ impl Orchestrator {
                 // 回声对撞:自然播完=filler+全文都出了喇叭,整段进对撞缓冲(必须在清 turn 前取)
                 if let Some(turn) = &self.agent_turn {
                     let synth = turn.synth_text.lock().map(|s| s.clone()).unwrap_or_default();
-                    self.echo_tts_text = format!("{}{synth}", self.echo_cur_filler);
+                    self.echo_tts_text = format!(
+                        "{}{synth}",
+                        self.echo_cur_filler.lock().unwrap_or_else(|e| e.into_inner())
+                    );
                     self.echo_playout_end = Some(Instant::now());
                 }
                 self.agent_turn = None; // 任务已自然结束
@@ -3256,13 +3284,18 @@ impl Orchestrator {
                 // 字幕发了、在途播放不停,假打断超时后还会续播。
                 let hit = {
                     let bank = self.echo_local_texts.lock().unwrap();
+                    let allow_single_char_swallow = !self.real_reply_started
+                        && self.session_started_at.elapsed() <= crate::textproc::OPENING_SINGLE_CHAR_SWALLOW_MAX;
                     // R15: a real result can start before the greeting echo window
                     // expires. Exact, ended result acknowledgments must reach the
                     // search-only continue branch below; ordinary input keeps the
                     // original echo verdict and controls keep their priority.
-                    crate::textproc::opening_echo_with_search_ack(
-                        &nu, &bank, control_outlet,
+                    crate::textproc::opening_echo_with_single_char_gate(
+                        &nu,
+                        &bank,
+                        control_outlet,
                         self.search_ack(&user_text, self.search_user_speaking),
+                        allow_single_char_swallow,
                     ).map(str::to_string)
                 };
                 if let Some(slot) = hit {
@@ -3411,7 +3444,7 @@ impl Orchestrator {
             // 不 commit、不起 LLM、不投机,只记日志;控制词在上面的吞句分支已先行,这里永远轮不到「停/退出」。
             // 位置=急停/退出之后、TTS 回声对撞之前。observe 只记候选行为不变;enforce 才真吞并续播。
             let backchannel = match &self.agent_turn {
-                Some(turn) if !turn.task.is_finished() => {
+                Some(turn) if !turn.task.is_finished() || (turn.ctl.audio_started() && !turn.ctl.aborted()) => {
                     let reply_chars = turn.llm_chars.load(AtomicOrdering::Relaxed);
                     Some((self.cfg.backchannel.decide(&user_text, reply_chars), reply_chars, turn.ctl.played_samples(), turn.ctl.clone()))
                 }
@@ -3664,9 +3697,13 @@ impl Orchestrator {
                     Ok(llm_guard) => {
                         let ver_now = llm_guard.history_version();
                         drop(llm_guard);
-                        if sp.text == user_text && sp.version == ver_now && sp.search_context==self.search.as_ref().and_then(|s|s.dialogue_context()) {
+                        if crate::textproc::spec_text_matches(&sp.text, &user_text)
+                            && sp.version == ver_now
+                            && sp.search_context == self.search.as_ref().and_then(|s| s.dialogue_context())
+                        {
                             info!(
                                 room = %self.room_name,
+                                exact = (sp.text == user_text),
                                 lead_ms = sp.started.elapsed().as_millis() as u64,
                                 "using preemptive generation"
                             );
@@ -3740,10 +3777,16 @@ impl Orchestrator {
                     if shortest { b.pick_shortest(&user_text, &room, next_turn) } else { b.pick(&user_text, boost, &room, next_turn) }
                 })
             };
+            let hedge_filler = if filler.is_none() && !local_receipt && !skip_filler && self.cfg.filler_hedge_delay_ms > 0 {
+                self.bank.as_mut().and_then(|b| b.pick_hedge(&user_text, &room, next_turn))
+            } else {
+                None
+            };
             self.start_turn(TurnKind::Reply {
                 user_text,
                 pending_amend: amend,
                 filler,
+                hedge_filler,
                 spec,
             });
         }
@@ -3754,16 +3797,20 @@ impl Orchestrator {
         if self.session_close.active() { return; }
         let record_history = !matches!(&kind, TurnKind::BackgroundSay(_) | TurnKind::BackgroundClip(..));
         self.search_turn = !record_history;
+        if matches!(&kind, TurnKind::Reply { .. }) {
+            self.real_reply_started = true;
+        }
         // 回声对撞:记录本 turn 的 filler 文案(Say/无 filler 轮清空)——synth_text 只有 TTS 正文,
         // filler 是预合成 pcm 直接入轨,不经它,得单独暂存才能参与对撞
-        self.echo_cur_filler = match &kind {
+        let init_filler_text = match &kind {
             TurnKind::Reply { filler: Some((t, _)), .. } => t.clone(),
             _ => String::new(),
         };
-        let filler_samples = match &kind {
+        *self.echo_cur_filler.lock().unwrap_or_else(|e| e.into_inner()) = init_filler_text;
+        let filler_samples = Arc::new(AtomicU64::new(match &kind {
             TurnKind::Reply { filler: Some((_, p)), .. } => (p.len() / 2) as u64,
             _ => 0,
-        };
+        }));
         let turn_started = Instant::now();
         self.next_turn_id += 1;
         let id = self.next_turn_id;
@@ -3828,6 +3875,9 @@ impl Orchestrator {
         let ev_tx = self.turn_ev_tx.clone();
         let min_len = self.cfg.tts_min_sentence_len;
         let first_clause_min = self.turn_first_clause_min;
+        let hedge_delay_ms = self.cfg.filler_hedge_delay_ms;
+        let filler_samples_task = filler_samples.clone();
+        let echo_cur_filler_task = self.echo_cur_filler.clone();
         let synth2 = synth_text.clone();
         let prog2 = progress.clone();
         let llm_chars2 = llm_chars.clone();
@@ -3922,6 +3972,7 @@ impl Orchestrator {
                     user_text,
                     pending_amend,
                     filler,
+                    hedge_filler,
                     spec,
                 } => {
                     // 承接音先入轨(同轨串行,盖住 LLM+TTS 首音;不进历史/不计截断字符
@@ -3930,6 +3981,12 @@ impl Orchestrator {
                         track("", fpcm.len());
                         let _ = pcm_tx.send(fpcm).await;
                     }
+                    let mut pending_hedge = hedge_filler.map(|(htext, hpcm)| {
+                        let deadline = tokio::time::Instant::from_std(
+                            turn_started + Duration::from_millis(hedge_delay_ms),
+                        );
+                        (htext, hpcm, deadline)
+                    });
                     // LLM 流:投机命中→消费投机流(需手动落账);未命中→常规 chat(自落账)
                     let (mut delta_rx, llm_join, spec_mode) = match spec {
                         Some(sp) => {
@@ -3975,7 +4032,44 @@ impl Orchestrator {
                     let mut l2_sent = false;
                     // B 观测:正文首段 ready(TTS 首块)只记一次;tail 路径同样覆盖。
                     let mut body_ready_logged = false;
-                    while let Some(delta) = delta_rx.recv().await {
+                    loop {
+                        let next_delta = if let Some((_, _, deadline)) = &pending_hedge {
+                            tokio::select! {
+                                biased;
+                                d = delta_rx.recv() => Some(d),
+                                _ = tokio::time::sleep_until(*deadline) => None,
+                            }
+                        } else {
+                            Some(delta_rx.recv().await)
+                        };
+                        let delta = match next_delta {
+                            None => {
+                                // P1-4c: 超过 hedge_delay_ms 首句仍未切出 → 喂入超短兜底思考音，随后继续收 delta
+                                if let Some((htext, hpcm, _)) = pending_hedge.take()
+                                    && !ctl_tts.aborted()
+                                {
+                                    *echo_cur_filler_task.lock().unwrap_or_else(|e| e.into_inner()) =
+                                        htext.clone();
+                                    filler_samples_task
+                                        .store((hpcm.len() / 2) as u64, AtomicOrdering::Release);
+                                    track("", hpcm.len());
+                                    let _ = pcm_tx.send(hpcm).await;
+                                    info!(
+                                        room = %room_name,
+                                        turn_id = id,
+                                        elapsed_ms = turn_started.elapsed().as_millis() as u64,
+                                        text = %htext,
+                                        "filler hedge triggered (slow first clause)"
+                                    );
+                                }
+                                continue;
+                            }
+                            Some(Some(d)) => d,
+                            Some(None) => {
+                                // LLM 流已结束（短句将由 seg.flush() 直接合成），退出循环
+                                break;
+                            }
+                        };
                         let (early_labels, delta) = crate::llm::split_dev_inband(&delta);
                         for label in early_labels {
                             if label == crate::device_intent::SESSION_EXIT_LABEL {
@@ -4010,6 +4104,8 @@ impl Orchestrator {
                             if sentence.trim().is_empty() {
                                 continue;
                             }
+                            // 首句已切出进入 TTS → 解除慢轮兜底垫音定时器（快轮零垫音直出正文）
+                            pending_hedge = None;
                             let synth_t0 = Instant::now();
                             match tts_cfg
                                 .synthesize(&sentence, &pcm_tx, &ctl_tts, &mut warm)
@@ -4056,7 +4152,29 @@ impl Orchestrator {
                     match llm_join.await {
                         Ok(Ok(outcome)) => {
                             if spec_mode {
-                                llm.lock().await.settle(&outcome);
+                                let persist_req = {
+                                    let mut g = llm.lock().await;
+                                    let snap = if !ctl_tts.aborted() {
+                                        g.speculative_persist_snapshot(&outcome)
+                                    } else {
+                                        None
+                                    };
+                                    g.settle(&outcome);
+                                    snap
+                                };
+                                if let Some((p_client, p_cfg, p_hist, p_assistant)) = persist_req {
+                                    let p_user = user_text.clone();
+                                    tokio::spawn(async move {
+                                        crate::llm::persist_speculative_turn(
+                                            p_client,
+                                            p_cfg,
+                                            p_user,
+                                            p_assistant,
+                                            p_hist,
+                                        )
+                                        .await;
+                                    });
+                                }
                             }
                             // Phase 2a 观察打点(2026-08-20):LLM 输出的 [[DEV:N]] 已被
                             // DevMarkStripper 剥离(不进 TTS/字幕/历史),此处只记日志**不执行**

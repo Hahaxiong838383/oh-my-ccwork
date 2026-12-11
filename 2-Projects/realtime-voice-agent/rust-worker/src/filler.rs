@@ -323,6 +323,45 @@ impl FillerBank {
         );
         Some((clip.text.clone(), clip.pcm.clone()))
     }
+
+    /// P1-4c (2026-12-11): 慢轮自适应兜底垫音（Latency-Hedged Filler）。
+    /// 仅在普通轮 t=0ms 未掷中即时垫音时备用；若该桶有效概率 ≤ 0.0（如静音档 p=0），严禁备选（返回 None）。
+    /// 优先选 ≤1150ms 的最短非重复条，只在首句超过阈值（如 580ms）仍未切出时才真正送入音轨。
+    pub fn pick_hedge(&mut self, user_text: &str, room: &str, turn_id: u64) -> Option<(String, Vec<u8>)> {
+        let bucket = pick_bucket_with(user_text, crate::device_intent::device_filler_enabled_for(room));
+        let prob = self.effective_probability(bucket, false);
+        if prob <= 0.0 {
+            return None;
+        }
+        let (pool_name, pool) = match self.clips.get(bucket).filter(|p| !p.is_empty()) {
+            Some(p) => (bucket, p),
+            None => match self.clips.get("gen").filter(|p| !p.is_empty()) {
+                Some(p) => ("gen", p),
+                None => return None,
+            },
+        };
+        let short_pool: Vec<&FillerClip> = pool.iter().filter(|c| c.duration_ms <= 1_150).collect();
+        let cands: Vec<&FillerClip> = if short_pool.is_empty() {
+            pool.iter().collect()
+        } else {
+            short_pool
+        };
+        let clip = cands
+            .iter()
+            .copied()
+            .filter(|c| !self.recent.contains(&c.text))
+            .min_by_key(|c| c.duration_ms)
+            .or_else(|| cands.iter().copied().min_by_key(|c| c.duration_ms))?;
+        if self.recent.len() == 3 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(clip.text.clone());
+        info!(
+            "filler hedge_armed room={room} turn_id={turn_id} bucket={pool_name} dur_ms={} text='{}'",
+            clip.duration_ms, clip.text
+        );
+        Some((clip.text.clone(), clip.pcm.clone()))
+    }
 }
 
 #[cfg(test)]
@@ -353,7 +392,10 @@ mod tests {
         for i in 0..20 {
             assert!(b.pick("你好",true,DEVICE_ROOM,i).is_none());
             assert!(b.pick_shortest("谢谢",DEVICE_ROOM,i).is_none());
+            assert!(b.pick_hedge("随便聊聊",DEVICE_ROOM,i).is_none());
         }
+        b.apply_policy(FillerPolicy { version:1, style:FillerStyle::Quiet, probability:0.10 }, DEVICE_ROOM);
+        assert!(b.pick_hedge("随便聊聊",DEVICE_ROOM,25).is_some());
         b.apply_policy(FillerPolicy { version:1, style:FillerStyle::Chatty, probability:1.0 }, DEVICE_ROOM);
         assert!(b.pick("你好",false,DEVICE_ROOM,30).is_some());
         assert!(b.pick_shortest("谢谢",DEVICE_ROOM,31).is_some());

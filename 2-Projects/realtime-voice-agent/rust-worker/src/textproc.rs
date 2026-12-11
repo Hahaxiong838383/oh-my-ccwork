@@ -448,6 +448,48 @@ pub fn opening_echo_verdict<'a>(
     local_audio_echo_hit(commit_norm, bank)
 }
 
+/// P1-4a (2026-12-11): 投机生成命中容错——允许 ASR interim 与 final 之间存在标点差异，
+/// 或句尾仅多/少 1 个纯语气助词（`啊/呀/吧/哦/啦/嘛/噢`；`呢` 仅在词干本身已含特指疑问词时允许，避免「爸爸」vs「爸爸呢」混淆；
+/// 显式排除是非疑问词 `吗` 与时态词 `了`），且剥离后净词干长度 ≥ 3 字。
+const PURE_WEAK_TRAILING_MODALS: &[char] = &['啊', '呀', '吧', '哦', '啦', '嘛', '噢'];
+const INTERROGATIVE_HINTS: &[&str] = &["怎么", "什么", "为什么", "哪", "谁", "多少", "几"];
+
+fn strip_one_weak_trailing_modal(norm: &str) -> &str {
+    for &m in PURE_WEAK_TRAILING_MODALS {
+        if let Some(stem) = norm.strip_suffix(m)
+            && stem.chars().count() >= 3
+        {
+            return stem;
+        }
+    }
+    if let Some(stem) = norm.strip_suffix('呢')
+        && stem.chars().count() >= 3
+        && INTERROGATIVE_HINTS.iter().any(|h| stem.contains(h))
+    {
+        return stem;
+    }
+    norm
+}
+
+pub fn spec_text_matches(spec_text: &str, commit_text: &str) -> bool {
+    if spec_text == commit_text {
+        return true;
+    }
+    let ns = normalize_utterance(spec_text);
+    let nc = normalize_utterance(commit_text);
+    if ns.is_empty() || nc.is_empty() {
+        return false;
+    }
+    if ns == nc {
+        return true;
+    }
+    strip_one_weak_trailing_modal(&ns) == strip_one_weak_trailing_modal(&nc)
+}
+
+/// P1-5a (2026-12-11): 开场无差别吞非控制单字窗口从 15s 收窄至首轮招呼语窗口（4.5s 且未开启过真实回复轮），
+/// 保留 ≥2 字子串与 ≥4 字 LCS≥0.8 招呼语对撞满 15s 窗口不变。
+pub const OPENING_SINGLE_CHAR_SWALLOW_MAX: std::time::Duration = std::time::Duration::from_millis(4_500);
+
 /// Search result acknowledgments may arrive inside the local greeting window.
 /// The caller supplies the session-scoped decision (result active + first PCM +
 /// exact acknowledgment + input ended), never a word-only exemption.
@@ -457,10 +499,23 @@ pub fn opening_echo_with_search_ack<'a>(
     control_outlet: Option<&'static str>,
     search_ack: bool,
 ) -> Option<&'a str> {
-    if search_ack {
+    opening_echo_with_single_char_gate(commit_norm, bank, control_outlet, search_ack, true)
+}
+
+pub fn opening_echo_with_single_char_gate<'a>(
+    commit_norm: &str,
+    bank: &'a [(String, String)],
+    control_outlet: Option<&'static str>,
+    search_ack: bool,
+    allow_single_char_swallow: bool,
+) -> Option<&'a str> {
+    if search_ack || control_outlet.is_some() {
         return None;
     }
-    opening_echo_verdict(commit_norm, bank, control_outlet)
+    if commit_norm.chars().count() == 1 {
+        return if allow_single_char_swallow { Some("single-char") } else { None };
+    }
+    local_audio_echo_hit(commit_norm, bank)
 }
 
 pub fn lcs_char_ratio(needle: &str, hay: &str) -> f32 {
@@ -983,5 +1038,35 @@ mod opening_echo_verdict_tests {
         assert!(opening_overlap_decision(Some(1_000), 900, false, "退出", &b).is_some());
         assert_eq!(outlet("退出"), Some("exit_exact"));
         assert_eq!(outlet("不用了"), Some("exit_tail"));
+    }
+
+    #[test]
+    fn p1_spec_text_matches_trailing_weak_modals_safely() {
+        // 正向：标点差异与纯句尾弱语气词（词干 ≥3 字）复用投机流
+        assert!(spec_text_matches("今天北京的天气怎么样", "今天北京的天气怎么样啊？"));
+        assert!(spec_text_matches("给我讲个故事", "给我讲个故事吧。"));
+        assert!(spec_text_matches("为什么天是蓝色的", "为什么天是蓝色的呢"));
+        assert!(spec_text_matches("今天天气真不错呀", "今天天气真不错"));
+        // 负向：吗（是非疑问）、了（时态）、名词+呢（省略问句）、超短词干绝不误匹配
+        assert!(!spec_text_matches("今天会下雨", "今天会下雨吗"));
+        assert!(!spec_text_matches("我已经吃完饭", "我已经吃完饭了"));
+        assert!(!spec_text_matches("我的小书包", "我的小书包呢"));
+        assert!(!spec_text_matches("你好", "你好呀"));
+        assert!(!spec_text_matches("好", "好吧"));
+    }
+
+    #[test]
+    fn p1_opening_single_char_gate_releases_after_greeting_window_while_keeping_greeting_bank() {
+        let b = greeting_bank();
+        // 4.5s 内首轮前：非控制单字仍被吞（防「来啦」错转「那」幽灵轮）
+        assert_eq!(opening_echo_with_single_char_gate("那", &b, None, false, true), Some("single-char"));
+        assert_eq!(opening_echo_with_single_char_gate("好", &b, None, false, true), Some("single-char"));
+        // 4.5s 后或首轮开始后：非控制单字回答（「好/对/嗯/要」）正常放行，但 ≥2 字招呼语回声照常拦截
+        assert_eq!(opening_echo_with_single_char_gate("好", &b, None, false, false), None);
+        assert_eq!(opening_echo_with_single_char_gate("要", &b, None, false, false), None);
+        assert_eq!(opening_echo_with_single_char_gate("来啦", &b, None, false, false), Some("greeting.nap"));
+        assert_eq!(opening_echo_with_single_char_gate("刚打了个盹儿", &b, None, false, false), Some("greeting.nap"));
+        // 控制单字（「停」）在任何窗口内永不被吞
+        assert_eq!(opening_echo_with_single_char_gate("停", &b, Some("stop"), false, true), None);
     }
 }
