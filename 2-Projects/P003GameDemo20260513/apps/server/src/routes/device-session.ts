@@ -36,6 +36,84 @@ function fillerPolicyFor(sn: string) {
 }
 
 const AGENT_NAME = 'rust-worker';
+const PREDISPATCH_EMPTY_TIMEOUT_S = 20;
+const PREDISPATCH_TIMEOUT_MS = 800;
+
+export function shouldPredispatchSession(): boolean {
+  const raw = process.env.P003_SESSION_PREDISPATCH?.trim();
+  if (raw === '0') return false;
+  if (raw === '1') return true;
+  // 默认：显式配置了 LIVEKIT_URL（生产/预发）时自动启用建房预派单；
+  // 离线单测未设 LIVEKIT_URL 时不向公网发合成房间请求。
+  return Boolean(process.env.LIVEKIT_URL?.trim());
+}
+
+export function toLivekitHttpBase(lkUrl: string): string | null {
+  const trimmed = lkUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  if (trimmed.startsWith('wss://')) return 'https://' + trimmed.slice('wss://'.length);
+  if (trimmed.startsWith('ws://')) return 'http://' + trimmed.slice('ws://'.length);
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
+  return null;
+}
+
+/**
+ * P1-2 (2026-12-11): 签票同刻调用 LiveKit RoomService/CreateRoom 预建房并显式派单。
+ * 让 worker 在设备跨海建立 WebRTC 连接的 ~450-800ms 窗口内提前进房并建好火山 ASR 连接。
+ * LiveKit 1.13 实测：CreateRoom(agents) 与客户端 JWT roomConfig.agents 幂等（Dispatches count=1，零双派）。
+ * 异常/超时静默降级：客户端连接时仍由 JWT roomConfig.agents 兜底建房派单，零可用性风险。
+ */
+async function precreateRoomAndDispatch(opts: {
+  lkUrl: string;
+  lkKey: string;
+  lkSecret: string;
+  roomName: string;
+  agentName: string;
+  metadata: string;
+}): Promise<void> {
+  const httpBase = toLivekitHttpBase(opts.lkUrl);
+  if (!httpBase) return;
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const adminToken = await new SignJWT({
+      video: {
+        roomCreate: true,
+        roomAdmin: true,
+        room: opts.roomName,
+      },
+    })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuer(opts.lkKey)
+      .setNotBefore(nowSec - 10)
+      .setExpirationTime(nowSec + 30)
+      .sign(new TextEncoder().encode(opts.lkSecret));
+
+    const res = await fetch(`${httpBase}/twirp/livekit.RoomService/CreateRoom`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: opts.roomName,
+        empty_timeout: PREDISPATCH_EMPTY_TIMEOUT_S,
+        agents: [
+          {
+            agent_name: opts.agentName,
+            metadata: opts.metadata,
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(PREDISPATCH_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      console.warn(`[device-session] predispatch non-200 room=${opts.roomName} status=${res.status}`);
+    }
+  } catch (e) {
+    const safeMsg = String((e as Error)?.message ?? e).replace(/eyJ[A-Za-z0-9_-]+/g, '[REDACTED]');
+    console.warn(`[device-session] predispatch skipped room=${opts.roomName}: ${safeMsg}`);
+  }
+}
 
 // ── env 全部请求时读取（不在模块顶层快照）：测试注入与生产热调参都靠这个 ──
 const cfg = () => ({
@@ -378,6 +456,21 @@ deviceSessionRoute.post('/session', async (c) => {
   const voiceIdle = typeof idleMs === 'number' && Number.isInteger(idleMs) && idleMs >= 5000 && idleMs <= 300000
     ? { timeout_ms: idleMs, revision: String(runtimeConfig.revision) } : null;
 
+  const agentMetadata = JSON.stringify({
+    trace_id: traceId,
+    session_id: sessionId,
+    issue_ts_ms: Date.now(),
+    filler_policy: fillerPolicyFor(sn),
+    ...(voiceIdle ? { voice_idle: voiceIdle } : {}),
+    ...(listening ? { listening } : {}),
+    ...(voiceOnboarding ? { voice_onboarding: voiceOnboarding } : {}),
+    ...(canary.canary ? { search_canary: { sn, expires_at_ms: canary.expiresAtMs, generation: canary.generation } } : {}),
+    // B23：产品首句合同三字段只在签了 contract 时出现（worker 只认这里，不认设备自述）
+    ...(contract
+      ? { input_mode: contract.input_mode, oneshot_first_turn: contract.oneshot_first_turn, local_receipt: contract.local_receipt }
+      : {}),
+  });
+
   const token = await new SignJWT({
     video: {
       room: roomName,
@@ -395,20 +488,7 @@ deviceSessionRoute.post('/session', async (c) => {
           agentName,
           // issue_ts_ms：签发时刻毫秒级（READY_LATENCY 合同 2026-08-18）——旧口径用
           // room 名尾秒(秒级)算 issue_to_assignment，自带 ±1s 量化噪声；worker 优先取此值。
-          metadata: JSON.stringify({
-            trace_id: traceId,
-            session_id: sessionId,
-            issue_ts_ms: Date.now(),
-            filler_policy: fillerPolicyFor(sn),
-            ...(voiceIdle ? { voice_idle: voiceIdle } : {}),
-            ...(listening ? { listening } : {}),
-            ...(voiceOnboarding ? { voice_onboarding: voiceOnboarding } : {}),
-            ...(canary.canary ? { search_canary: { sn, expires_at_ms: canary.expiresAtMs, generation: canary.generation } } : {}),
-            // B23：产品首句合同三字段只在签了 contract 时出现（worker 只认这里，不认设备自述）
-            ...(contract
-              ? { input_mode: contract.input_mode, oneshot_first_turn: contract.oneshot_first_turn, local_receipt: contract.local_receipt }
-              : {}),
-          }),
+          metadata: agentMetadata,
         },
       ],
     },
@@ -446,6 +526,17 @@ deviceSessionRoute.post('/session', async (c) => {
       `[device-session] 自检拒绝交付 sn=${sn} room=${roomName} session=${sessionId}: ${(e as Error).message}`,
     );
     return c.json({ status: 'error', code: 500, message: '签发自检失败，拒绝交付' }, 500);
+  }
+
+  if (shouldPredispatchSession()) {
+    void precreateRoomAndDispatch({
+      lkUrl: conf.lkUrl,
+      lkKey: conf.lkKey,
+      lkSecret: conf.lkSecret,
+      roomName,
+      agentName,
+      metadata: agentMetadata,
+    });
   }
 
   if(canary.canary) captureDeviceLocation(c,sn as string,roomName,expSec*1000);

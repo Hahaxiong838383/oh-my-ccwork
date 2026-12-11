@@ -1,3 +1,4 @@
+import './net-tuning.js';
 import {startWeeklyReportScheduler} from './weekly-report-service.js';
 import { createVoiceOnboardingRoute } from './routes/voice-onboarding.js';
 import { getVoiceOnboardingStore } from './voice-onboarding-runtime.js';
