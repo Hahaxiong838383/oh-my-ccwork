@@ -1,0 +1,207 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-11T08:58:30+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "5b60b6cdf0f0ed84f52c25d401322cc68708cc72",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch2-20261211",
+      "sha256": "2e63bd485c73957195a32f8f9fed29b566c13d6ced1aa38e705e7d352874dfc0",
+      "previous_sha256": "d36e759c4be5a3d88b42ccc4745c7b94b18392f886f8e04732cce73e7f0eb58a",
+      "image_id": "sha256:a29c3e3bfa49befca69fd1fbd00765094b2ff58cf4b7d4cf9aa78a1e3a57125a",
+      "previous_image_id": "sha256:99c3e560e879ae04d2c31e3d222007e276e5a3fc41d0eb6afe3eaba2e3e1d545",
+      "health": "healthy",
+      "build": "batch2-2e63bd485c73"
+    },
+    "personal-worker": {
+      "source_commit": "5b60b6cdf0f0ed84f52c25d401322cc68708cc72",
+      "source_ref": "refs/tags/release/personal-voice/latency-batch2-20261211",
+      "sha256": "979976d1ae1f6d073a8830252e08c1dd45a11620564f16cabccbb54af5aa1214",
+      "previous_sha256": "197b1c73b3824e94aa88b6c1ecb8a0004e3abaaa272b720f1d02f539c96192b3",
+      "image_id": "sha256:0bd58f1f4a9540d6fe7caa7e2e7a7e713464d58b9d00a7802651473c5b157448",
+      "previous_image_id": "sha256:f3f2c9d8b53a093b37ac9ea6de5321fbd8a4d37744d36028b6422196b73f8c6f",
+      "registered": true
+    }
+  },
+  "runtimeConfig": {
+    "volcAsrSegmentMs": 40,
+    "minEndpointingDelaySec": 0.3,
+    "maxEndpointingDelaySec": 0.58,
+    "ttsFirstClauseMinChars": 3,
+    "ttsLookaheadSentences": 1,
+    "brainExtractIdleMs": 2200,
+    "personalHandoffEnabled": true,
+    "personalSpeculativeReadOnlyS1v3": true,
+    "twoPassDefiniteFastCommit": true
+  },
+  "verification": {
+    "unitTests": {
+      "personalBrainTypecheckAndSuites": {
+        "passed": true,
+        "suites": [
+          "voice-progress",
+          "providers",
+          "search-claim-stream",
+          "console-activity",
+          "memory-recall (23/23)",
+          "private-dialogue (17/17)",
+          "bundle-e2e (A-E)"
+        ]
+      },
+      "rustWorker": {
+        "passed": 705,
+        "failed": 0
+      }
+    },
+    "liveFeiniu2Probes": {
+      "healthBuild": "batch2-2e63bd485c73",
+      "llmProvider": {
+        "provider": "deepseek",
+        "profile": "p003-deepseek",
+        "model": "deepseek-v4-flash"
+      },
+      "rowsBefore": 776,
+      "rowsAfter": 776,
+      "speculativeSkip204Ms": {
+        "记住我喜欢草莓": 5.1,
+        "今天北京天气怎么样": 3.7,
+        "查点什么": 3.4,
+        "打开客厅灯": 3.3
+      },
+      "liveSpeculative200": {
+        "firstContentMs": 567.7,
+        "firstContent": "小狐狸",
+        "totalMs": 1172.8,
+        "chars": 143
+      },
+      "liveVoiceProgress3CharFirstClause": {
+        "firstChunkMs": 857.9,
+        "firstChunk": "好呀，月亮",
+        "chars": 118
+      },
+      "colloquialAndSlotFastPaths": {
+        "你有什么用": {
+          "ms": 42.2,
+          "reply": "可以联网查公开资料和最新消息，可以查天气，可以查时间。"
+        },
+        "查点什么": {
+          "ms": 5.6,
+          "reply": "你想查哪方面的内容？比如天气、新闻或者指数行情，告诉我具体主题我就帮你查。"
+        },
+        "今天天气怎么样": {
+          "ms": 4.6,
+          "reply": "你想查哪个城市的天气？"
+        },
+        "随便": {
+          "ms": 2.9,
+          "reply": "告诉我一个城市名我就能马上查，比如北京、上海或者深圳？"
+        },
+        "啊不用不用": {
+          "ms": 3,
+          "reply": "好，那先不查天气啦。"
+        }
+      }
+    },
+    "workerState": {
+      "capacity": 2,
+      "jobs": 0,
+      "registered": true,
+      "sampled_ms": 1796979583175,
+      "service": "personal-xiaoke"
+    }
+  },
+  "rollback": {
+    "feiniu2RollbackScript": "/vol1/1000/docker/personal-voice-runtime/backups/batch2-20261211/rollback.sh",
+    "previousBrainImage": "personal-brain:batch1-d36e759c4be5",
+    "previousWorkerImage": "personal-voice-worker:batch1-197b1c73b382"
+  },
+  "comparison": {
+    "scope": "personal-voice",
+    "before": "2026-12-11T08:19:20+00:00",
+    "after": "2026-12-11T08:58:30+00:00",
+    "count": 13,
+    "changedComponents": [
+      "personal-brain",
+      "personal-worker"
+    ],
+    "rows": [
+      {
+        "component": "personal-edge-livekit",
+        "before": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52",
+        "after": "85a58024d9b36542712514e0e926c0adb74f6182bcb19a664b9d9eb98ad01b52",
+        "changed": false
+      },
+      {
+        "component": "personal-edge-ticket",
+        "before": "852656cc66f55538eafaa19216a3a7f181082c1aa0da4832bd6b3fc90d880378",
+        "after": "852656cc66f55538eafaa19216a3a7f181082c1aa0da4832bd6b3fc90d880378",
+        "changed": false
+      },
+      {
+        "component": "personal-edge-gateway",
+        "before": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+        "after": "b39145d9e891ed6f2e37745dc427650beb97ace9f92dc9a73d1ba5465f5a45ae",
+        "changed": false
+      },
+      {
+        "component": "personal-edge-sfu-config",
+        "before": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9",
+        "after": "b8a08b2781d662465c50655508a5ac0a8f9f012e5ae62e7e262f2482f95e4ec9",
+        "changed": false
+      },
+      {
+        "component": "personal-browser",
+        "before": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+        "after": "2759ac73061224cf0cf902a6497f6c0318661fb046c67864ed7460c36d4b317f",
+        "changed": false
+      },
+      {
+        "component": "s24-night-server",
+        "before": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+        "after": "6db108bbbf302e840459d42360143b9670c640d6168fbed800f20c709053eea5",
+        "changed": false
+      },
+      {
+        "component": "personal-admin",
+        "before": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+        "after": "8e5a192ea30f540ccc2e82c41765e8943ea3b2ded9346eda51e7db29db220fc4",
+        "changed": false
+      },
+      {
+        "component": "personal-brain",
+        "before": "d36e759c4be5a3d88b42ccc4745c7b94b18392f886f8e04732cce73e7f0eb58a",
+        "after": "2e63bd485c73957195a32f8f9fed29b566c13d6ced1aa38e705e7d352874dfc0",
+        "changed": true
+      },
+      {
+        "component": "personal-worker",
+        "before": "197b1c73b3824e94aa88b6c1ecb8a0004e3abaaa272b720f1d02f539c96192b3",
+        "after": "979976d1ae1f6d073a8830252e08c1dd45a11620564f16cabccbb54af5aa1214",
+        "changed": true
+      },
+      {
+        "component": "personal-worker-eot",
+        "before": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+        "after": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+        "changed": false
+      },
+      {
+        "component": "personal-local-speech",
+        "before": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f",
+        "after": "50cebde21f0dc820002186bb94c3dac49bec28cfb5fbef42f562b40f78c3ea8f",
+        "changed": false
+      },
+      {
+        "component": "personal-speech-models",
+        "before": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e",
+        "after": "e1be5aec61db013833e6341d889db71192bc68599f366435acda04b94fc6ea0e",
+        "changed": false
+      },
+      {
+        "component": "s24-night-apk",
+        "before": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+        "after": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+        "changed": false
+      }
+    ]
+  }
+}
