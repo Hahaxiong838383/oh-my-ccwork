@@ -1,0 +1,45 @@
+{
+  "scope": "personal-voice",
+  "published_at": "2026-12-11T06:19:42+00:00",
+  "sampled_at": "2026-12-11T06:20:25+00:00",
+  "deployments": {
+    "s24-night-apk": {
+      "source_commit": "3db38caa4e366b929c2e3c5d6c77960357554df9",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.34",
+      "sha256": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+      "files": {
+        "xiaoke-night-1000034.apk": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af"
+      },
+      "versionCode": 1000034,
+      "versionName": "V1.0.34",
+      "packageName": "cc.hahaxiong.xiaoke.night",
+      "publicDownloadBytes": 1175173,
+      "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+      "previousPublicVersionCode": 1000023,
+      "previousPublicSha256": "d789760f3cea299e50a1a2768616a78268b9e4df1d3c84be54d126c8d8fab7d0"
+    }
+  },
+  "public_ota_readback": {
+    "manifestUrl": "https://pa.hahaxiong.cc:8666/mobile/night/latest.json",
+    "apkUrl": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000034.apk",
+    "rollbackUrl": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000023.apk",
+    "rollbackHttpStatus": 200,
+    "downloadedBytes": 1175173,
+    "downloadedSha256": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+    "verifyPassed": 88,
+    "verifyFailed": 0
+  },
+  "release_observation": {
+    "observedAt": "2026-12-11T06:20:25+00:00",
+    "componentsSampled": 13,
+    "unchangedComponents": 12,
+    "changedComponents": [
+      "s24-night-apk"
+    ]
+  },
+  "includedScope": [
+    "字幕特效从远景背面 (#letter-field) 按近大远小 3D 透视穿入舞台前景层 (#letter-front) 汇聚成字，打断/落定零残留",
+    "V1.0.24-V1.0.33 累计客户端修复：字典大字与词条跳转、关麦零上行 RTP 与 200% 大字排版、撤权恢复周提醒续排、Android 日历改约、离线更新检查提示、迟到取消清旧字幕、选图预览绑定防串包、同名 PDF 选取与长停断房保护"
+  ],
+  "remaining": "待 S24 真机从 V1.0.23 接收 OTA 升至 V1.0.34，实机确认新纵深字幕观感及上述客户端待复验场景。"
+}
