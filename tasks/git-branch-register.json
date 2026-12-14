@@ -1,6 +1,11 @@
 {
   "default_branch": "main",
   "branches": {
+    "governance/wordpath-dictation-close-20261214": {
+      "task": "词途听写复标、候选核验与跨页复训流程，home-studio 独立技能工作树",
+      "state": "keep",
+      "until": "技能变更合入主线后复核归档"
+    },
     "personal/date-recall-20261210": {
       "task": "私人小可日期问答、记忆证据与相识日期回归",
       "state": "keep",
