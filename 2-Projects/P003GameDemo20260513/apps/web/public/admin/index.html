@@ -2294,7 +2294,7 @@
                           {{ vtActivePresetLabel() }}
                         </span>
                       </div>
-                      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:10px">
+                      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px">
                         <div v-for="p in vtPresets()" :key="p.id" @click="vtApplyPreset(p)"
                           :style="{cursor:'pointer',borderRadius:'10px',padding:'12px 14px',transition:'all .15s',border:vtActivePresetId()===p.id ? '2px solid #2563A5' : '1px solid #E4E9EF',background:vtActivePresetId()===p.id ? '#F3F8FF' : '#FAFBFD'}">
                           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
@@ -2327,43 +2327,165 @@
                           <div style="font-size:11.5px;color:#536273">喊完「小可小可」在此时间内开口 → 96ms 能量门直连识别零吞字</div>
                         </div>
                         <div style="background:#F7FAFC;border:1px solid #E4E9EF;border-radius:10px;padding:11px 14px">
-                          <div style="font-size:12px;color:#6B7785">纯唤醒「在呢」首字出声</div>
-                          <div style="font-size:21px;font-weight:800;color:#2E9E5B;margin:3px 0">≈ {{ vtMetrics().greetFromWakeEndMs }} ms</div>
-                          <div style="font-size:11.5px;color:#536273">端侧 0ms 拾音起约 {{ vtMetrics().greetCaptureMs }}ms · 较旧 1600ms 档快 <b>{{ vtMetrics().savedVsLegacyMs }}ms</b></div>
+                          <div style="font-size:12px;color:#6B7785">纯唤醒「在呢」词后首字出声</div>
+                          <div style="font-size:21px;font-weight:800;color:#2E9E5B;margin:3px 0">≈ {{ (vtMetrics().greetFromWakeEndMs / 1000).toFixed(2) }} s</div>
+                          <div style="font-size:11.5px;color:#536273">端侧 0ms 起约 {{ vtMetrics().greetCaptureMs }}ms 起播 · 较旧 1600ms 档快 <b>{{ vtMetrics().savedVsLegacyMs }}ms</b></div>
                         </div>
                         <div style="background:#F7FAFC;border:1px solid #E4E9EF;border-radius:10px;padding:11px 14px">
-                          <div style="font-size:12px;color:#6B7785">应答播完 → RTC 真开麦间隔</div>
+                          <div style="font-size:12px;color:#6B7785">应答播完 → RTC 真开麦空等</div>
                           <div :style="{fontSize:'21px',fontWeight:800,margin:'3px 0',color:vt.form.empty_greet_handoff_enabled ? '#2E9E5B' : '#D9534F'}">
                             ≈ {{ vtMetrics().postGreetGapMs }} ms
                           </div>
-                          <div style="font-size:11.5px;color:#536273">{{ vt.form.empty_greet_handoff_enabled ? '0 样本秒切开启：播完即刻放麦（消除 754ms 死等）' : '⚠️ 秒切已关闭：播完仍需等云端 600ms 尾静音收流' }}</div>
+                          <div style="font-size:11.5px;color:#536273">{{ vt.form.empty_greet_handoff_enabled ? '0 样本秒切开启：播完即刻放麦（消除 754ms 死等）' : '⚠️ 秒切已关闭：播完仍需等云端 754ms 静音判空' }}</div>
                         </div>
                         <div style="background:#F7FAFC;border:1px solid #E4E9EF;border-radius:10px;padding:11px 14px">
                           <div style="font-size:12px;color:#6B7785">纯唤醒常态物理开麦时刻</div>
                           <div style="font-size:21px;font-weight:800;color:#1F2933;margin:3px 0">≈ {{ vtMetrics().micOpenCaptureMs }} ms</div>
-                          <div style="font-size:11.5px;color:#536273">防自声回声捂麦期约 {{ vtMetrics().blindZoneMs }}ms（旧 v534 为 1529ms）</div>
+                          <div style="font-size:11.5px;color:#536273">较 v534 故障基线（1968ms）<b :style="{color:vtMetrics().earlyMicSavedMs >= 0 ? '#2E9E5B' : '#B8741A'}">{{ vtMetrics().earlyMicSavedMs >= 0 ? ('提早 ' + vtMetrics().earlyMicSavedMs + 'ms 开麦') : ('晚 ' + (-vtMetrics().earlyMicSavedMs) + 'ms 开麦') }}</b></div>
                         </div>
                       </div>
 
-                      <!-- 可视化时序比例条 -->
-                      <div style="background:#FAFBFD;border:1px solid #E4E9EF;border-radius:10px;padding:12px 14px;margin-bottom:14px">
-                        <div style="display:flex;justify-content:space-between;font-size:12px;color:#536273;margin-bottom:6px;flex-wrap:wrap;gap:6px">
-                          <span><b>纯唤醒时序比例预览</b>（端侧 0ms 拾音起算 → 常态 RTC 物理开麦）</span>
-                          <span>云端首音协同：思考垫音 <b>{{ vt.form.filler_hedge_delay_ms === 0 ? '关闭' : (vt.form.filler_hedge_delay_ms + 'ms') }}</b> · 首句早切 <b>{{ vt.form.tts_first_clause_min === 0 ? '关闭' : (vt.form.tts_first_clause_min + '字') }}</b> · 双缓冲 <b>{{ vt.form.tts_lookahead_enabled ? '开启' : '关闭' }}</b></span>
+                      <!-- ⏱ 全链路时序图可视化面板（故障对照 + 常态纯唤醒 + 换气连说 + 弱网保底 + 原始架构 ASCII 图） -->
+                      <div id="voice-timing-diagram-card" style="background:#FAFBFD;border:1px solid #DCE5F0;border-radius:12px;padding:14px 16px;margin-bottom:14px">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+                          <div>
+                            <span style="font-weight:800;font-size:14px;color:#1F2933">⏱ 全链路唤醒与交接可视化时序图（随参数实时联动）</span>
+                            <span style="font-size:12px;color:#6B7785;margin-left:8px">时间零点 <code>0ms</code> = 端侧首轮拾音起点（约唤醒词「小可小可」末字后 ~220ms）· 云端首音：思考垫音 <b>{{ vt.form.filler_hedge_delay_ms === 0 ? '关闭' : (vt.form.filler_hedge_delay_ms + 'ms') }}</b> / 首句早切 <b>{{ vt.form.tts_first_clause_min === 0 ? '关闭' : (vt.form.tts_first_clause_min + '字') }}</b> / 双缓冲 <b>{{ vt.form.tts_lookahead_enabled ? '开' : '关' }}</b></span>
+                          </div>
+                          <div style="display:flex;gap:6px;flex-wrap:wrap">
+                            <button type="button" @click="vtSetDiagramMode('compare')" :style="{padding:'4px 10px',fontSize:'12px',fontWeight:700,borderRadius:'6px',cursor:'pointer',border:vt.diagramMode==='compare' ? '1px solid #2563A5' : '1px solid #DCE5F0',background:vt.diagramMode==='compare' ? '#E3F0FD' : '#fff',color:vt.diagramMode==='compare' ? '#2563A5' : '#536273'}">🔥 纯唤醒 vs 历史故障对照</button>
+                            <button type="button" @click="vtSetDiagramMode('oneshot')" :style="{padding:'4px 10px',fontSize:'12px',fontWeight:700,borderRadius:'6px',cursor:'pointer',border:vt.diagramMode==='oneshot' ? '1px solid #2563A5' : '1px solid #DCE5F0',background:vt.diagramMode==='oneshot' ? '#E3F0FD' : '#fff',color:vt.diagramMode==='oneshot' ? '#2563A5' : '#536273'}">🗣 分支 A：换气连说 One-Shot</button>
+                            <button type="button" @click="vtSetDiagramMode('weaknet')" :style="{padding:'4px 10px',fontSize:'12px',fontWeight:700,borderRadius:'6px',cursor:'pointer',border:vt.diagramMode==='weaknet' ? '1px solid #2563A5' : '1px solid #DCE5F0',background:vt.diagramMode==='weaknet' ? '#E3F0FD' : '#fff',color:vt.diagramMode==='weaknet' ? '#2563A5' : '#536273'}">🛡 分支 C：弱网/重连保底</button>
+                            <button type="button" @click="vtSetDiagramMode('ascii')" :style="{padding:'4px 10px',fontSize:'12px',fontWeight:700,borderRadius:'6px',cursor:'pointer',border:vt.diagramMode==='ascii' ? '1px solid #2563A5' : '1px solid #DCE5F0',background:vt.diagramMode==='ascii' ? '#E3F0FD' : '#fff',color:vt.diagramMode==='ascii' ? '#2563A5' : '#536273'}">📐 四分支完整架构文本图</button>
+                          </div>
                         </div>
-                        <div style="display:flex;width:100%;height:26px;border-radius:7px;overflow:hidden;font-size:11.5px;font-weight:700;color:#fff">
-                          <div :style="{width:vtTimelineParts().gracePct + '%',background:'#3B82F6',display:'flex',alignItems:'center',justifyContent:'center',whiteSpace:'nowrap',overflow:'hidden'}" :title="'静默观察窗 ' + vtMetrics().freezeCaptureMs + 'ms'">
-                            观察窗 {{ vtMetrics().freezeCaptureMs }}ms
+
+                        <!-- 视图 1：纯唤醒双轨（当前参数 vs 14:29:57 故障基线）同比例尺对照 -->
+                        <div v-show="vt.diagramMode==='compare'">
+                          <!-- 统一毫秒标尺 -->
+                          <div style="display:flex;align-items:center;gap:10px;font-size:11px;color:#7B8794;margin-bottom:4px;padding:0 2px">
+                            <div style="width:168px;flex-shrink:0;font-weight:700;color:#536273">同比例时间轴 (0 ~ {{ vtDiagramScale().maxMs }}ms)</div>
+                            <div style="flex:1;position:relative;height:16px;border-bottom:1px solid #D5DFEB">
+                              <span v-for="tk in vtDiagramScale().ticks" :key="'tk'+tk.ms" :style="{position:'absolute',left:tk.pct + '%',transform:tk.pct >= 98 ? 'translateX(-100%)' : (tk.pct === 0 ? 'none' : 'translateX(-50%)'),top:'0',fontFamily:'monospace',fontSize:'10.5px',color:'#6B7785'}">{{ tk.ms }}ms</span>
+                            </div>
                           </div>
-                          <div :style="{width:vtTimelineParts().playPct + '%',background:'#F59E0B',display:'flex',alignItems:'center',justifyContent:'center',whiteSpace:'nowrap',overflow:'hidden'}" title="本地独立 AudioTrack 播「在呢」防回声关麦期 ~589ms">
-                            播「在呢」~550ms（防回声捂麦）
+
+                          <!-- 泳道 1A：当前配置 · 端侧拾音与本地 AudioTrack 播报轨 -->
+                          <div style="background:#FFFFFF;border:1px solid #CFE3FA;border-radius:9px;padding:10px 12px;margin-bottom:8px">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;flex-wrap:wrap;gap:6px">
+                              <span style="font-size:12.5px;font-weight:800;color:#1D4ED8">✨ 当前配置 · 分支 B（纯唤醒 → 听完「在呢」即刻提问）</span>
+                              <span style="font-size:11.5px;color:#1F7A45;font-weight:700">物理开麦点：{{ vtMetrics().micOpenCaptureMs }}ms（播完空等 {{ vtMetrics().postGreetGapMs }}ms · 双盲捂麦窗 {{ vtMetrics().blindZoneMs }}ms）</span>
+                            </div>
+
+                            <!-- 端侧主轨 -->
+                            <div style="display:flex;align-items:center;gap:10px;margin-bottom:7px">
+                              <div style="width:156px;flex-shrink:0;font-size:11.5px;font-weight:700;color:#243746">📱 端侧麦克风 &amp; 本地播音</div>
+                              <div style="flex:1;position:relative;height:28px;background:#EEF2F6;border-radius:6px;overflow:hidden;display:flex;font-size:11px;font-weight:700;color:#fff">
+                                <div :style="{width:vtDiagramScale().curGraceW + '%',background:'#3B82F6',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',whiteSpace:'nowrap'}" :title="'0 ~ ' + vtMetrics().freezeCaptureMs + 'ms：静默观察窗（词后约 ' + vtMetrics().breathWindowMs + 'ms 内开口直走 One-Shot）'">
+                                  静默观察窗 {{ vtMetrics().graceMs }}ms
+                                </div>
+                                <div :style="{width:vtDiagramScale().curPrepW + '%',background:'#F59E0B',opacity:0.78}" title="原子冻结 → 本地 AudioTrack 起播准备 (~39ms)"></div>
+                                <div :style="{width:vtDiagramScale().curPlayW + '%',background:'#F59E0B',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',whiteSpace:'nowrap'}" :title="vtMetrics().greetCaptureMs + ' ~ ' + vtMetrics().localDoneCaptureMs + 'ms：独立本地 AudioTrack 播「在呢」736ms（防自激回声关麦）'">
+                                  播本地「在呢」736ms (防自激捂麦)
+                                </div>
+                                <div v-if="!vt.form.empty_greet_handoff_enabled" :style="{width:vtDiagramScale().curGapW + '%',background:'#EF4444',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',whiteSpace:'nowrap'}" title="未开 0 样本秒切：播完后白等云端收流判空 754ms！">
+                                  ⚠️ 播完仍捂麦 754ms!
+                                </div>
+                                <div v-else :style="{width:vtDiagramScale().curGapW + '%',background:'#34D399'}" title="播完当拍 ~15ms 解开麦克风静音"></div>
+                                <div :style="{flex:1,background:'#10B981',display:'flex',alignItems:'center',paddingLeft:'8px',overflow:'hidden',whiteSpace:'nowrap'}" :title="vtMetrics().micOpenCaptureMs + 'ms 正式开放 KidsHubAI-VoiceKit RTC 实时拾音'">
+                                  ⚡ {{ vtMetrics().micOpenCaptureMs }}ms 真开麦（播完即问全句直入 stt1）
+                                </div>
+                              </div>
+                            </div>
+
+                            <!-- 云端并行轨 -->
+                            <div style="display:flex;align-items:center;gap:10px">
+                              <div style="width:156px;flex-shrink:0;font-size:11.5px;font-weight:700;color:#536273">☁️ 云端建房 &amp; ASR 预热轨</div>
+                              <div style="flex:1;position:relative;height:24px;background:#F1F5F9;border-radius:6px;overflow:hidden;display:flex;font-size:11px;font-weight:600;color:#1E293B">
+                                <div :style="{width:vtDiagramScale().cloudConnectW + '%',background:'#CBD5E1',color:'#334155',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',whiteSpace:'nowrap'}" title="0 ~ 850ms：后台并行签票建房 + 火山 ASR stt1 建连预热">
+                                  并行建房 + 预连火山 stt1 (~850ms)
+                                </div>
+                                <div v-if="vt.form.empty_greet_handoff_enabled" :style="{flex:1,background:'#DCFCE7',color:'#166534',borderLeft:'2px solid #16A34A',display:'flex',alignItems:'center',paddingLeft:'8px',overflow:'hidden',whiteSpace:'nowrap'}" title="850ms 发 0 样本 begin(F)+end(F)，865ms (14.6ms RTT) 秒回 no_task + input_phase(rtc)，原位保留热连接 stt1！">
+                                  ✅ {{ vtMetrics().cloudReadyMs }}ms 0样本秒切完成 (14.6ms RTT · 原位保留 stt1 · 提前 {{ vtMetrics().cloudLeadMs }}ms 就绪等播完)
+                                </div>
+                                <div v-else :style="{flex:1,background:'#FEE2E2',color:'#991B1B',borderLeft:'2px solid #DC2626',display:'flex',alignItems:'center',paddingLeft:'8px',overflow:'hidden',whiteSpace:'nowrap'}">
+                                  ❌ 上传 61 包静音给 stt1 空跑判空 + 销毁重拉 stt2 → 拖慢至 {{ vtMetrics().micOpenCaptureMs }}ms 才回 input_phase(rtc)
+                                </div>
+                              </div>
+                            </div>
                           </div>
-                          <div v-if="!vt.form.empty_greet_handoff_enabled" :style="{width:vtTimelineParts().gapPct + '%',background:'#EF4444',display:'flex',alignItems:'center',justifyContent:'center',whiteSpace:'nowrap',overflow:'hidden'}" title="关闭秒切后的播后死等盲区 ~754ms">
-                            播后死等 ~754ms
+
+                          <!-- 泳道 1B：历史故障对照轨（v534 14:29:57 真机吞半句现场） -->
+                          <div style="background:#FFF8F8;border:1px dashed #F5B7B1;border-radius:9px;padding:10px 12px">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;flex-wrap:wrap;gap:6px">
+                              <span style="font-size:12px;font-weight:800;color:#B03A2E">🕰 历史故障对照基线（v534 · 14:29:57 真机「天空为什么是」前半句被吞现场）</span>
+                              <span style="font-size:11.5px;color:#B03A2E;font-weight:700">439ms ~ 1968ms 持续 1,529ms 双盲失聪区（播完后白捂麦 754ms！）</span>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:10px">
+                              <div style="width:156px;flex-shrink:0;font-size:11.5px;font-weight:700;color:#78281F">📱 旧版 v534 (420ms 无秒切)</div>
+                              <div style="flex:1;position:relative;height:26px;background:#EEF2F6;border-radius:6px;overflow:hidden;display:flex;font-size:11px;font-weight:700;color:#fff">
+                                <div :style="{width:vtDiagramScale().oldGraceW + '%',background:'#64748B',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',whiteSpace:'nowrap'}" title="0 ~ 439ms：420ms 观察窗过早冻结，ordered_pcm 永久停收">
+                                  439ms 冻结
+                                </div>
+                                <div :style="{width:vtDiagramScale().oldPrepW + '%',background:'#D97706',opacity:0.75}"></div>
+                                <div :style="{width:vtDiagramScale().oldPlayW + '%',background:'#D97706',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',whiteSpace:'nowrap'}" title="478 ~ 1214ms：播「在呢」736ms">
+                                  播「在呢」736ms
+                                </div>
+                                <div :style="{width:vtDiagramScale().oldGapW + '%',background:'#DC2626',display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden',whiteSpace:'nowrap'}" title="1214 ~ 1968ms：播完后仍捂麦 754ms！「天空为什么是」6 个字在此蒸发">
+                                  播后死等 754ms（「天空为什么是」被吞）
+                                </div>
+                                <div :style="{flex:1,background:'#475569',display:'flex',alignItems:'center',paddingLeft:'6px',overflow:'hidden',whiteSpace:'nowrap'}" title="1968ms 才开麦，仅录到句尾「蓝色的」">
+                                  1968ms 开麦(仅剩「蓝色的」)
+                                </div>
+                              </div>
+                            </div>
                           </div>
-                          <div :style="{width:vtTimelineParts().openPct + '%',background:'#10B981',display:'flex',alignItems:'center',justifyContent:'center',whiteSpace:'nowrap',overflow:'hidden'}" title="RTC 物理开麦实时对话">
-                            ⚡ {{ vtMetrics().micOpenCaptureMs }}ms RTC 真开麦
+                        </div>
+
+                        <!-- 视图 2：分支 A 换气连说 One-Shot -->
+                        <div v-show="vt.diagramMode==='oneshot'" style="background:#FFFFFF;border:1px solid #CFE3FA;border-radius:9px;padding:12px 14px">
+                          <div style="font-size:12.5px;font-weight:800;color:#1D4ED8;margin-bottom:8px">🗣 分支 A：用户换气连说（0 ~ {{ vtMetrics().graceMs }}ms / 词后约 {{ vtMetrics().breathWindowMs }}ms 内开口 → 不播「在呢」直传完整首句）</div>
+                          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+                            <div style="width:156px;flex-shrink:0;font-size:11.5px;font-weight:700;color:#243746">📱 端侧能量快判 &amp; 预卷流</div>
+                            <div style="flex:1;height:28px;border-radius:6px;overflow:hidden;display:flex;font-size:11px;font-weight:700;color:#fff">
+                              <div style="width:24%;background:#3B82F6;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">0~{{ Math.max(240, vtMetrics().graceMs - 120) }}ms 换气停顿</div>
+                              <div style="width:12%;background:#6366F1;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">96ms 能量快判</div>
+                              <div style="width:36%;background:#0EA5E9;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">锁入 CAPTURING（禁播「在呢」· 含预卷完整上传首句）</div>
+                              <div style="width:28%;background:#10B981;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">静音 704ms 判停 → 播确认音 + 切常态 RTC</div>
+                            </div>
                           </div>
+                          <div style="font-size:12px;color:#536273;line-height:1.65">
+                            • <b>零吞首字</b>：只要用户在端侧 <code>{{ vtMetrics().graceMs }}ms</code>（说完唤醒词后约 <b>{{ vtMetrics().breathWindowMs }}ms</b>）内起音，连续 <code>96ms</code> 校准 PCM 能量越阈即刻锁定任务模式，唤醒前 2 秒环形预卷与整句音频无缝送入云端 <code>stt1</code>，大模型双路赛马后按 <b>{{ vt.form.tts_first_clause_min === 0 ? '整句标点' : (vt.form.tts_first_clause_min + ' 字首句早切') }}</b> 极速合成回复。
+                          </div>
+                        </div>
+
+                        <!-- 视图 3：分支 C 弱网波动 / 假活换房保底 -->
+                        <div v-show="vt.diagramMode==='weaknet'" style="background:#FFFFFF;border:1px solid #CFE3FA;border-radius:9px;padding:12px 14px">
+                          <div style="font-size:12.5px;font-weight:800;color:#1D4ED8;margin-bottom:8px">🛡 分支 C：弱网波动 / 假活重连下的纯唤醒保底时序（保留独立本地 AudioTrack 的核心原因）</div>
+                          <div style="display:flex;align-items:center;gap:10px;margin-bottom:7px">
+                            <div style="width:156px;flex-shrink:0;font-size:11.5px;font-weight:700;color:#243746">📱 端侧独立 AudioTrack</div>
+                            <div style="flex:1;height:26px;border-radius:6px;overflow:hidden;display:flex;font-size:11px;font-weight:700;color:#fff">
+                              <div style="width:26%;background:#3B82F6;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">0~{{ vtMetrics().freezeCaptureMs }}ms 观察窗</div>
+                              <div style="width:32%;background:#F59E0B;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">独立本地播「在呢」736ms（100% 不受断网/重连影响！）</div>
+                              <div style="width:26%;background:#94A3B8;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">保持防伪就绪静音，等云端真就绪</div>
+                              <div style="width:16%;background:#10B981;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">⚡ ~2095ms 安全开麦</div>
+                            </div>
+                          </div>
+                          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+                            <div style="width:156px;flex-shrink:0;font-size:11.5px;font-weight:700;color:#536273">☁️ 弱网重连 &amp; 零样本握手</div>
+                            <div style="flex:1;height:24px;border-radius:6px;overflow:hidden;display:flex;font-size:11px;font-weight:600">
+                              <div style="width:84%;background:#FEF3C7;color:#92400E;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">0 ~ ~2080ms 弱网慢建连 / 假活换房重连 → 连上即发 0 样本 begin(F)+end(F)</div>
+                              <div style="width:16%;background:#DCFCE7;color:#166534;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden">收到 input_phase(rtc)</div>
+                            </div>
+                          </div>
+                          <div style="font-size:12px;color:#536273;line-height:1.65">
+                            • <b>为什么不把「在呢」改走云端 RTC 下行或边播边开麦</b>：① 若改走云端下行，遇到 Wi-Fi 抖动或电梯弱网（建连 &gt;1.5s），孩子喊完「小可小可」会陷入死寂无响应；独立本地 <code>AudioTrack</code> 保证 100% 准时应答且不被房间重连腰斩；② RK3562 无硬件双讲回采参考流，播音期保持静音并按 <code>max(本地播完, 云端有效交接)</code> 开麦，彻底杜绝小可把自己的「在呢」识别成用户指令。
+                          </div>
+                        </div>
+
+                        <!-- 视图 4：四分支完整架构 ASCII 时序图（随当前参数实时渲染） -->
+                        <div v-show="vt.diagramMode==='ascii'">
+                          <pre style="margin:0;padding:12px 14px;background:#0F172A;color:#E2E8F0;border-radius:9px;font-size:12px;line-height:1.55;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow-x:auto;white-space:pre">{{ vtAsciiDiagram() }}</pre>
                         </div>
                       </div>
 
@@ -2418,7 +2540,7 @@
                               <span style="font-weight:700;font-size:13.5px">纯唤醒 0 样本秒切 RTC</span>
                               <code style="font-size:11.5px;color:#6B7785;margin-left:6px">empty_greet_handoff_enabled</code>
                             </div>
-                            <el-switch v-model="vt.form.empty_greet_handoff_enabled" active-text="开启（推荐）" inactive-text="关闭"></el-switch>
+                            <el-switch v-model="vt.form.empty_greet_handoff_enabled" active-text="开启" inactive-text="关闭" style="flex-shrink:0;white-space:nowrap"></el-switch>
                           </div>
                           <div style="font-size:12px;color:#6B7785;line-height:1.55;margin-top:6px">开启后，端侧一旦判定纯唤醒立即发 0 样本闭合包，云端跳过 600ms 尾静音并原地复用预连 ASR，使「在呢」播完后 <b>~15ms</b> 即刻物理开麦（关闭则播完仍捂麦约 754ms）。</div>
                         </div>
@@ -2495,7 +2617,7 @@
                               <span style="font-weight:700;font-size:13.5px">讯飞 TTS Lookahead=1 双缓冲</span>
                               <code style="font-size:11.5px;color:#6B7785;margin-left:6px">tts_lookahead_enabled</code>
                             </div>
-                            <el-switch v-model="vt.form.tts_lookahead_enabled" active-text="开启（推荐）" inactive-text="串行"></el-switch>
+                            <el-switch v-model="vt.form.tts_lookahead_enabled" active-text="开启" inactive-text="串行" style="flex-shrink:0;white-space:nowrap"></el-switch>
                           </div>
                           <div style="font-size:12px;color:#6B7785;line-height:1.55;margin-top:6px">播放当前句的同时后台预合成下一句（并发硬锁 ≤2 句，打断即刻中止），把句间 ~280ms 合成首包延迟隐藏在上一句播报期内，讲长故事零卡顿。</div>
                         </div>
@@ -6035,8 +6157,12 @@
           data: null,
           note: '',
           seq: 0,
+          diagramMode: 'compare',
           form: Object.assign({}, VT_DEFAULT)
         });
+        function vtSetDiagramMode(mode) {
+          vt.diagramMode = mode;
+        }
         function vtCloneTuning(src) {
           var s = src || VT_DEFAULT;
           return {
@@ -6137,25 +6263,93 @@
         function vtMetrics() {
           var g = Math.max(320, Math.min(1600, Number(vt.form.greeting_speech_grace_ms) || 600));
           var q = Math.max(200, Math.min(g, Number(vt.form.greeting_fresh_quiet_ms) || 320));
-          var freezeCaptureMs = Math.max(g, q) + 18;
+          var freezeCaptureMs = Math.max(g, q) + 19;
           var greetCaptureMs = freezeCaptureMs + 39;
-          var greetFromWakeEndMs = greetCaptureMs + 200;
-          var greetPlayMs = 550;
-          var postGreetGapMs = vt.form.empty_greet_handoff_enabled ? 15 : 754;
-          var blindZoneMs = 39 + greetPlayMs + postGreetGapMs;
-          var micOpenCaptureMs = freezeCaptureMs + blindZoneMs;
+          var greetFromWakeEndMs = greetCaptureMs + 202;
+          var greetPlayMs = 736;
+          var localDoneCaptureMs = greetCaptureMs + greetPlayMs;
+          var cloudSendMs = Math.max(850, freezeCaptureMs + 20);
+          var cloudReadyMs = vt.form.empty_greet_handoff_enabled ? (cloudSendMs + 15) : (localDoneCaptureMs + 754);
+          var cloudLeadMs = Math.max(0, localDoneCaptureMs - cloudReadyMs);
+          var postGreetGapMs = vt.form.empty_greet_handoff_enabled ? Math.max(15, cloudReadyMs - localDoneCaptureMs + 15) : 754;
+          if (vt.form.empty_greet_handoff_enabled && cloudReadyMs <= localDoneCaptureMs) postGreetGapMs = 15;
+          var micOpenCaptureMs = localDoneCaptureMs + postGreetGapMs;
+          var blindZoneMs = micOpenCaptureMs - freezeCaptureMs;
           return {
             graceMs: g,
             quietMs: q,
-            breathWindowMs: g + 200,
+            breathWindowMs: g + 150,
             freezeCaptureMs: freezeCaptureMs,
             greetCaptureMs: greetCaptureMs,
             greetFromWakeEndMs: greetFromWakeEndMs,
-            savedVsLegacyMs: Math.max(0, 2057 - greetFromWakeEndMs),
+            localDoneCaptureMs: localDoneCaptureMs,
+            cloudReadyMs: cloudReadyMs,
+            cloudLeadMs: cloudLeadMs,
+            savedVsLegacyMs: Math.max(0, 2060 - greetFromWakeEndMs),
             postGreetGapMs: postGreetGapMs,
             blindZoneMs: blindZoneMs,
-            micOpenCaptureMs: micOpenCaptureMs
+            micOpenCaptureMs: micOpenCaptureMs,
+            earlyMicSavedMs: 1968 - micOpenCaptureMs
           };
+        }
+        function vtDiagramScale() {
+          var m = vtMetrics();
+          var maxMs = Math.max(2400, Math.ceil((m.micOpenCaptureMs + 420) / 200) * 200);
+          var pct = function (ms) { return Math.max(0.6, Math.round((ms / maxMs) * 1000) / 10); };
+          var step = maxMs <= 2600 ? 400 : 500;
+          var ticks = [];
+          for (var t = 0; t <= maxMs; t += step) {
+            ticks.push({ ms: t, pct: Math.min(100, Math.round((t / maxMs) * 1000) / 10) });
+          }
+          if (ticks[ticks.length - 1].ms !== maxMs) ticks.push({ ms: maxMs, pct: 100 });
+          return {
+            maxMs: maxMs,
+            ticks: ticks,
+            curGraceW: pct(m.freezeCaptureMs),
+            curPrepW: pct(39),
+            curPlayW: pct(736),
+            curGapW: pct(m.postGreetGapMs),
+            cloudConnectW: pct(Math.max(850, m.freezeCaptureMs + 20)),
+            oldGraceW: pct(439),
+            oldPrepW: pct(39),
+            oldPlayW: pct(736),
+            oldGapW: pct(754)
+          };
+        }
+        function vtAsciiDiagram() {
+          var m = vtMetrics();
+          var onset = Math.max(220, m.graceMs - 120);
+          var fastLock = onset + 96;
+          var handoffDesc = vt.form.empty_greet_handoff_enabled
+            ? ('0样本 begin(F)+end(F) -> ' + m.cloudReadyMs + 'ms 秒回 no_task+rtc (14.6ms RTT, 原位复用热连接 stt1!)')
+            : ('关闭秒切 -> 上传61包静音判空+重拉stt2 -> 拖慢至 ' + m.micOpenCaptureMs + 'ms 才切回 rtc');
+          return [
+            '【0. 历史故障对照基线：v534 14:29:57 真机吞前半句现场 (420ms + 传61包废静音)】',
+            '0ms         439ms 478ms            1214ms                1968ms',
+            '├─────────────┼─────┼────────────────┼─────────────────────┼─────────►',
+            '│ 静默观察窗  │冻结 │◄─播「在呢」736ms─►│◄─播完仍捂麦754ms!─►│RTC真开麦',
+            '              │◄────── 1,529ms 双盲失聪区 (两边全丢) ──────►│',
+            '                 ("天空为什么是" 6字落在此区间蒸发)          ("蓝色的")',
+            '',
+            '【1. 当前参数 · 分支 A：用户换气连说 (0~' + m.graceMs + 'ms / 词后 ~' + m.breathWindowMs + 'ms 内开口)】',
+            '0ms          ' + onset + 'ms ' + fastLock + 'ms     850ms             1800ms',
+            '├──────────────┼─────┼─────────┼─────────────────┼────────────────►',
+            '│ 静默观察窗   │起音 │96ms快判 │连上直传首句音频 │静音704ms判停->回复',
+            '               ▲     ▲ (<' + m.graceMs + 'ms 锁入 CAPTURING，不播「在呢」，含预卷零吞字)',
+            '',
+            '【2. 当前参数 · 分支 B：常态纯唤醒 -> 听完「在呢」立刻提问 (T=' + m.graceMs + 'ms 仍静默)】',
+            '0ms             ' + m.freezeCaptureMs + 'ms ' + m.greetCaptureMs + 'ms          ' + m.localDoneCaptureMs + 'ms ' + m.micOpenCaptureMs + 'ms',
+            '├─────────────────┼────┼───────────────┼──────┼───────────────────►',
+            '│   静默观察窗    │冻结│◄─播「在呢」736ms─►│~' + m.postGreetGapMs + 'ms│⚡ RTC即刻开麦 (' + (m.earlyMicSavedMs >= 0 ? ('比旧版早 ' + m.earlyMicSavedMs + 'ms!') : ('晚 ' + (-m.earlyMicSavedMs) + 'ms')) + ')',
+            '                       └─ [后台并行] ' + handoffDesc,
+            '',
+            '【3. 当前参数 · 分支 C：弱网波动 / 假活换房下的纯唤醒保底时序】',
+            '0ms             ' + m.freezeCaptureMs + 'ms ' + m.greetCaptureMs + 'ms          ' + m.localDoneCaptureMs + 'ms      2080ms  2095ms',
+            '├─────────────────┼────┼───────────────┼───────────┼───────┼──────►',
+            '│   静默观察窗    │冻结│◄─独立AudioTrack播736ms─►│  │       │⚡ 安全开麦',
+            '                       │(100%免疫网络抖动不腰斩!) │  ▲ 弱网重连完成0样本交接',
+            '                       └──────────────────────────┴─ max(本地播完, 云端有效交接) 放麦防自激'
+          ].join('\n');
         }
         function vtTimelineParts() {
           var m = vtMetrics();
@@ -9181,8 +9375,8 @@
           workerStats: workerStats, loadWorkerStats: loadWorkerStats, WORKER_NAVS: WORKER_NAVS, hostsStatus: hostsStatus, loadHostsStatus: loadHostsStatus, hsAgo: hsAgo, hsDur: hsDur, hsMb: hsMb, hsGb: hsGb, hsNum: hsNum, hsSvcType: hsSvcType, hsLinkType: hsLinkType, hsLinkLabel: hsLinkLabel, hsCollectionType: hsCollectionType, hsCollectionLabel: hsCollectionLabel, hsJournalCacheLabel: hsJournalCacheLabel, hsSidecarType: hsSidecarType, hsSidecarLabel: hsSidecarLabel,
           release: release, loadRelease: loadRelease, applyPolicy: applyPolicy, clearPolicyOverride: clearPolicyOverride, todoOpen: todoOpen, todoClosed: todoClosed, addTodo: addTodo, setTodoStatus: setTodoStatus, policySourceLabel: policySourceLabel,
           ota: ota, otaPickFile: otaPickFile, loadOta: loadOta, uploadApk: uploadApk, otaPublish: otaPublish, otaEditNotes: otaEditNotes, otaForce: otaForce, otaPause: otaPause, otaDelete: otaDelete,
-          voiceSection: voiceSection, selectVoiceSection: selectVoiceSection, openVoiceTuningPage: openVoiceTuningPage, vt: vt, vtPresets: vtPresets, vtDirty: vtDirty, vtIsNonDefaultDraft: vtIsNonDefaultDraft, vtClampForm: vtClampForm, vtStep: vtStep, vtStepClause: vtStepClause, vtToggleHedgeZero: vtToggleHedgeZero, vtApplyPreset: vtApplyPreset, vtResetDraft: vtResetDraft, vtActivePresetId: vtActivePresetId, vtActivePresetLabel: vtActivePresetLabel, vtMetrics: vtMetrics, vtTimelineParts: vtTimelineParts, vtRiskBadge: vtRiskBadge, vtBenefits: vtBenefits, vtRisks: vtRisks, loadVoiceTuning: loadVoiceTuning, reloadVoiceTuning: reloadVoiceTuning, saveVoiceTuning: saveVoiceTuning, resetVoiceTuningToDefault: resetVoiceTuningToDefault,
-          devcfg: devcfg, devcfgUnit: devcfgUnit, devcfgOverridesFor: devcfgOverridesFor, devcfgDeviceOptions: devcfgDeviceOptions, devcfgDeviceLabel: devcfgDeviceLabel, devcfgFmtVal: devcfgFmtVal, diaglog: diaglog, loadDiaglog: loadDiaglog, loadDiaglogEvents: loadDiaglogEvents, setDiaglogSwitch: setDiaglogSwitch, clearDiaglogOverride: clearDiaglogOverride, dlLevelType: dlLevelType, dlAgo: dlAgo, dlSkew: dlSkew, dlJson: dlJson, dlAllowlistLabel: dlAllowlistLabel, pck: pck, pckPickFile: pckPickFile, uploadPck: uploadPck, loadPck: loadPck, pckPublish: pckPublish, pckAction: pckAction, pckRollback: pckRollback, pckEditMeta: pckEditMeta, pckEditNotes: pckEditNotes, pckLog: pckLog, pckFreeze: pckFreeze, pckStatusLabel: pckStatusLabel, pckStatusColor: pckStatusColor, voice: voice, loadVoice: loadVoice, saveVoice: saveVoice, voiceGroups: voiceGroups, voiceIsSecret: voiceIsSecret, voiceSecretPlaceholder: voiceSecretPlaceholder, voiceOrigin: voiceOrigin, voiceMismatch: voiceMismatch, voiceToggle: voiceToggle, race: race, raceCatalog: raceCatalog, raceProfileKeySet: raceProfileKeySet, raceProviderChanged: raceProviderChanged, raceDiff: raceDiff, raceBaseUrl: raceBaseUrl, raceModel: raceModel, raceTierTag: raceTierTag, raceTierColor: raceTierColor, raceProcMismatch: raceProcMismatch, loadRace: loadRace, saveRace: saveRace, loadRaceStats: loadRaceStats, runRaceBench: runRaceBench, raceBenchTable: raceBenchTable, devcfgFmtMin: devcfgFmtMin, loadDevcfg: loadDevcfg, saveDevcfgGlobal: saveDevcfgGlobal, addDevcfgOverride: addDevcfgOverride, editDevcfgOverride: editDevcfgOverride, clearDevcfgOverride: clearDevcfgOverride,
+          voiceSection: voiceSection, selectVoiceSection: selectVoiceSection, openVoiceTuningPage: openVoiceTuningPage, vt: vt, vtSetDiagramMode: vtSetDiagramMode, vtPresets: vtPresets, vtDirty: vtDirty, vtIsNonDefaultDraft: vtIsNonDefaultDraft, vtClampForm: vtClampForm, vtStep: vtStep, vtStepClause: vtStepClause, vtToggleHedgeZero: vtToggleHedgeZero, vtApplyPreset: vtApplyPreset, vtResetDraft: vtResetDraft, vtActivePresetId: vtActivePresetId, vtActivePresetLabel: vtActivePresetLabel, vtMetrics: vtMetrics, vtDiagramScale: vtDiagramScale, vtAsciiDiagram: vtAsciiDiagram, vtTimelineParts: vtTimelineParts, vtRiskBadge: vtRiskBadge, vtBenefits: vtBenefits, vtRisks: vtRisks, loadVoiceTuning: loadVoiceTuning, reloadVoiceTuning: reloadVoiceTuning, saveVoiceTuning: saveVoiceTuning, resetVoiceTuningToDefault: resetVoiceTuningToDefault,
+          devcfg: devcfg, devcfgUnit: devcfgUnit, devcfgOverridesFor: devcfgOverridesFor, devcfgDeviceOptions: devcfgDeviceOptions, devcfgDeviceLabel: devcfgDeviceLabel, devcfgFmtVal: devcfgFmtVal, diaglog: diaglog, loadDiaglog: loadDiaglog, loadDiaglogEvents: loadDiaglogEvents, setDiaglogSwitch: setDiaglogSwitch, clearDiaglogOverride: clearDiaglogOverride, dlLevelType: dlLevelType, dlAgo: dlAgo, dlSkew: dlSkew, dlJson: dlJson, dlAllowlistLabel: dlAllowlistLabel, pck: pck, pckPickFile: pckPickFile, uploadPck: uploadPck, loadPck: loadPck, pckPublish: pckPublish, pckAction: pckAction, pckRollback: pckRollback, pckEditMeta: pckEditMeta, pckEditNotes: pckEditNotes, pckLog: pckLog, pckFreeze: pckFreeze, pckStatusLabel: pckStatusLabel, pckStatusColor: pckStatusColor, voice: voice, loadVoice: loadVoice, saveVoice: saveVoice, voiceDiff: voiceDiff, voiceGroups: voiceGroups, voiceIsSecret: voiceIsSecret, voiceSecretPlaceholder: voiceSecretPlaceholder, voiceOrigin: voiceOrigin, voiceMismatch: voiceMismatch, voiceToggle: voiceToggle, race: race, raceCatalog: raceCatalog, raceProfileKeySet: raceProfileKeySet, raceProviderChanged: raceProviderChanged, raceDiff: raceDiff, raceBaseUrl: raceBaseUrl, raceModel: raceModel, raceTierTag: raceTierTag, raceTierColor: raceTierColor, raceProcMismatch: raceProcMismatch, loadRace: loadRace, saveRace: saveRace, loadRaceStats: loadRaceStats, runRaceBench: runRaceBench, raceBenchTable: raceBenchTable, devcfgFmtMin: devcfgFmtMin, loadDevcfg: loadDevcfg, saveDevcfgGlobal: saveDevcfgGlobal, addDevcfgOverride: addDevcfgOverride, editDevcfgOverride: editDevcfgOverride, clearDevcfgOverride: clearDevcfgOverride,
           hw: hw, HW_KIND_META: HW_KIND_META, loadHotwords: loadHotwords, loadFillers: loadFillers,
           loadDeviceAliases: loadDeviceAliases,
           hwEnvKey: hwEnvKey, hwLive: hwLive, hwDraft: hwDraft, hwInSync: hwInSync,
