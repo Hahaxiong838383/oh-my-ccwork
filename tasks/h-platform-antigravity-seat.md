@@ -47,3 +47,9 @@ dev198 网关与执行器已发布 `78952b78`。10:08 从 Rayman 原飞书私聊
 旧卡把标题写成 Grok，并给不同引擎展示同一组 Grok 参数。dev198 网关 `3f71d1b` 已按当前助手引擎构造卡片。10:30 在 Rayman 原私聊实发 `/help`，验得 Antigravity、模型偏好 `gemini-4-neon-high`、轻量/常规/复杂/超长单轮预算 8/15/30/45 分钟、普通文本合并等待 300 毫秒。五种引擎做了本地回归，原私聊生产验收覆盖 Rayman 的 Antigravity。[生产回执](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/b7444d610ba150bca89c89a6825eb77010ad213e/docs/rollbacks/2026-12-10-dev198-help-card.json)
 
 网关发布前其他在途连续 61 秒为零。重载一次后 15 个 Bot 在线，执行器仍是 `d95b460`，进程未变。三条投递重试只按本次批准逐条保留。下次遇到权限位用例失败，应在同一 umask 下对照上一版，再判断是否由本次修改引入。
+
+## 2026-12-14 · 工时日历误报
+
+12 月 12、13 日 18:30 的任务均止于工作日判断。两天均无该任务的写入锁，只读回查各为 0 小时。执行器曾把日历脚本表示休息日的退出码 1 转成“工时 Skill 调用未获成功回执”。旧测试直接模拟 `workday=false`，跳过了出错的子进程调用。
+
+dev198 执行器 `92250c3` 已用真实日历回放这两天，均正常跳过。原私聊另行实发日期题，Bot 完成卡回了“星期六 星期日”。本次业务写入为 0。发布窗口、测试数、实机摘要与回滚入口见[生产验收与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/c99aa4e58d96443065d3da0c91317b7547eea6f5/docs/rollbacks/2026-12-14-dev198-hours-calendar.json)。

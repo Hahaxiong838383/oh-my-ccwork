@@ -6951,6 +6951,14 @@ ssh dev198 'systemctl --user restart feishu-grok-bridge'
 - 任务被 pending 丢失：state `lastSlotMs` = 今天 slot 但 bridge.log 无该任务 `schedule fire`
 - `runnerRpc.orphaned` = 被杀任务的残留记录，重启即清，**不是在途**
 
+### 工时日报在周末或节假日报错
+
+1. 以失败卡对应的北京时间查本人定时任务的开始、结束和当日写入锁，只读核对当日工时。链路自检和工时任务要分别取证。若任务已进入填报或审批阶段，先核对业务回执和审批节点，再决定如何处理。
+2. 在席位沙箱用失败日期运行 `is-workday.sh`，同时取子进程退出码与标准输出最后一行 `WORKDAY_STATUS`。核对请求日期、`kind` 和 `workday`。退出码 0 配 `workday/makeup` 与 `workday=yes` 时进入工作日流程。退出码 1 配 `weekend/holiday` 与 `workday=no` 时正常返回“今天非工作日，不催工时”。其余退出状态、信号终止、缺失或矛盾的回执均报日历错误，停在业务写入前。
+3. 修改调用方时运行 `node --test test/antigravity-workday.test.mjs test/antigravity-schedule.test.mjs`。回归要让真实子进程退出，覆盖普通工作日、周末、法定假日、调休补班，以及日期错配和异常退出。集成验收用实际 Skill 回放失败日期，只向非工作日流程提供日历读取能力；能正常结束才证明没有调用填报、审批或写入锁。飞书原私聊再实发校验并回读 Bot 完成卡，分别记录两项结果。
+
+[生产验收与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/c99aa4e58d96443065d3da0c91317b7547eea6f5/docs/rollbacks/2026-12-14-dev198-hours-calendar.json)
+
 ### Antigravity 定时任务的身份和飞书验收
 
 定时触发从 H 重读已保存的本人任务，核对租户、Bot、收件人、定义摘要及本次触发。仅需生成文本的定时任务使用空的临时目录、新 CLI 会话和完整输入。交互工作区可能引导模型探查文件和运行命令，遇到无正文应核对该次官方工具调用及终态。
