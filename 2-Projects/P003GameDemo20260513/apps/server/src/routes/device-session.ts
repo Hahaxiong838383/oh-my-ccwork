@@ -1,5 +1,11 @@
 import { issueVoiceOnboarding } from '../voice-onboarding-runtime.js';
 import { buildFillerPolicy } from '../filler-policy.js';
+import {
+  buildDeviceVoiceTuning,
+  buildWorkerVoiceTuning,
+  resolveVoiceChainTuning,
+  type DeviceVoiceTuningPayload,
+} from '../voice-tuning.js';
 import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { SignJWT, decodeJwt } from 'jose';
@@ -34,6 +40,19 @@ import { prewarmUpstreamPools } from '../net-tuning.js';
 function fillerPolicyFor(sn: string) {
   try { return buildFillerPolicy(deviceRegistryStore.get(sn)?.account_id); }
   catch { console.warn('[device-session] filler policy unavailable; legacy worker fallback'); return undefined; }
+}
+
+function voiceTuningForSession() {
+  try {
+    const { tuning } = resolveVoiceChainTuning();
+    return {
+      device: buildDeviceVoiceTuning(tuning),
+      worker: buildWorkerVoiceTuning(tuning),
+    };
+  } catch {
+    console.warn('[device-session] voice tuning unavailable; default fallback');
+    return undefined;
+  }
 }
 
 const AGENT_NAME = 'rust-worker';
@@ -333,6 +352,7 @@ export function assertTokenMatchesResponse(
     trace_id?: string;
     expected_agent_name?: string;
     voice_idle?: { timeout_ms: number; revision: string } | null;
+    voice_tuning?: DeviceVoiceTuningPayload;
     contract?: { input_mode: string; oneshot_first_turn: string; local_receipt: string } | null;
   },
 ): void {
@@ -383,6 +403,15 @@ export function assertTokenMatchesResponse(
     }
   } else if (idleMeta !== undefined) {
     throw new Error('自检失败: 未配置的响应不得携带 voice_idle');
+  }
+  if (resp.voice_tuning) {
+    const vtMeta = JSON.parse(agent.metadata ?? '{}').voice_tuning as Record<string, unknown> | undefined;
+    if (
+      !vtMeta ||
+      vtMeta.empty_greet_shortcut_enabled !== resp.voice_tuning.empty_greet_handoff_enabled
+    ) {
+      throw new Error('自检失败: voice_tuning 与签名 metadata 不一致');
+    }
   }
   if (c.exp * 1000 !== resp.expires_at_ms) throw new Error('自检失败: exp 与 expires_at_ms 不一致');
   if (c.exp * 1000 - Date.now() < 5_000) throw new Error('自检失败: 剩余 TTL 不足 5 秒');
@@ -463,12 +492,14 @@ deviceSessionRoute.post('/session', async (c) => {
   const idleMs = (runtimeConfig.voice as { session_idle_timeout_ms?: unknown } | undefined)?.session_idle_timeout_ms;
   const voiceIdle = typeof idleMs === 'number' && Number.isInteger(idleMs) && idleMs >= 5000 && idleMs <= 300000
     ? { timeout_ms: idleMs, revision: String(runtimeConfig.revision) } : null;
+  const voiceTuning = voiceTuningForSession();
 
   const agentMetadata = JSON.stringify({
     trace_id: traceId,
     session_id: sessionId,
     issue_ts_ms: Date.now(),
     filler_policy: fillerPolicyFor(sn),
+    ...(voiceTuning ? { voice_tuning: voiceTuning.worker } : {}),
     ...(voiceIdle ? { voice_idle: voiceIdle } : {}),
     ...(listening ? { listening } : {}),
     ...(voiceOnboarding ? { voice_onboarding: voiceOnboarding } : {}),
@@ -518,6 +549,7 @@ deviceSessionRoute.post('/session', async (c) => {
     session_id: sessionId,
     expires_at_ms: expSec * 1000,
     expected_agent_name: agentName,
+    ...(voiceTuning ? { voice_tuning: voiceTuning.device } : {}),
     ...(voiceOnboarding ? {voice_onboarding_contract:{version:voiceOnboarding.version,capability:`voice_onboarding_v${voiceOnboarding.version}`}} : {}),
     ...(voiceIdle ? { voice_idle: voiceIdle } : {}),
     // B23：null = 旧 RTC 路径；对象 = 产品首句合同（与 metadata 同源，自检对撞）
@@ -591,11 +623,17 @@ deviceSessionRoute.post('/session/prefetch', async (c) => {
     void prewarmUpstreamPools();
   }
 
+  const voiceTuning = voiceTuningForSession();
   console.log(`[device-session] prefetch sn=${cred.sn} prefetch=${prefetchId}`);
   logQuiet({ sn: cred.sn, room: '', session_id: prefetchId, trace_id: '', status: 'prefetch', ttl_s: 0, ms: 0 });
   noteBleActivation(cred.sn, cred.bindingVersion, cred.bleBindingId);
   notePairingActivation(cred);
-  return c.json({ status: 'warming', prefetch_id: prefetchId, expires_at_ms: exp });
+  return c.json({
+    status: 'warming',
+    prefetch_id: prefetchId,
+    expires_at_ms: exp,
+    ...(voiceTuning ? { voice_tuning: voiceTuning.device } : {}),
+  });
 });
 
 export { deviceSessionRoute };

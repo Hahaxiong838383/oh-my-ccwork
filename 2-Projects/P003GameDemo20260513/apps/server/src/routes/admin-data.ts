@@ -4,6 +4,7 @@ import {arkStore,arkCapacity} from '../ark/service.js';
 import { listeningAdminRoute } from './listening-admin.js';
 import { miniappAdminRoute } from './miniapp-admin.js';
 import { getFillerStyleSettings, saveFillerStyleSettings, validFillerProbabilities } from '../filler-policy.js';
+import { getVoiceChainTuningView, resetVoiceChainTuning, saveVoiceChainTuning, validateVoiceChainTuning } from '../voice-tuning.js';
 import { Hono } from 'hono';
 import { canaryAdminRoute } from '../search-canary-status.js';
 import { analyticsAdminGateway } from '../analytics/admin-query.js';
@@ -1282,6 +1283,40 @@ adminDataRoute.put('/worker-voice/filler-probabilities', async (c) => {
     return c.json({ ok: false, error: '请完整填写四种风格的概率（0–100%）' }, 400);
   }
   return c.json({ ok: true, ...saveFillerStyleSettings(body.probabilities, opUser(c)) });
+});
+
+// 语音链路唤醒与延时参数配置（2026-12-14 川哥：Worker 管理 → 语音链路可视化配置 + 快捷档位/微调 + 收益风险评估；
+// 存 config.db runtime_flag 秒级生效，随 /v1/device/session & /prefetch 与签名 job.metadata 同步下发端侧及云端 Worker，无需重启或重编 APK）。
+adminDataRoute.get('/worker-voice/tuning', (c) => c.json({ ok: true, ...getVoiceChainTuningView() }));
+adminDataRoute.put('/worker-voice/tuning', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !['tuning', 'note'].includes(k))) {
+    return c.json({ ok: false, error: '请求体格式不合法（仅允许 tuning 与可选 note）' }, 400);
+  }
+  if (body.note !== undefined && typeof body.note !== 'string') {
+    return c.json({ ok: false, error: 'note 须为字符串' }, 400);
+  }
+  const check = validateVoiceChainTuning(body.tuning);
+  if (!check.ok) {
+    return c.json({ ok: false, error: check.error }, 400);
+  }
+  const by = opUser(c);
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : '';
+  const view = saveVoiceChainTuning(check.tuning, by, note);
+  console.log(
+    `[admin-voice-tuning] saved by=${by} grace=${view.tuning.greeting_speech_grace_ms}ms` +
+      ` empty_handoff=${view.tuning.empty_greet_handoff_enabled} quiet=${view.tuning.greeting_fresh_quiet_ms}ms` +
+      ` hedge=${view.tuning.filler_hedge_delay_ms}ms clause=${view.tuning.tts_first_clause_min}` +
+      ` lookahead=${view.tuning.tts_lookahead_enabled} coalesce=${view.tuning.device_reply_exit_coalesce_ms}ms` +
+      (note ? ` note=${JSON.stringify(note)}` : ''),
+  );
+  return c.json({ ok: true, ...view });
+});
+adminDataRoute.delete('/worker-voice/tuning', (c) => {
+  const by = opUser(c);
+  const res = resetVoiceChainTuning();
+  console.log(`[admin-voice-tuning] reset removed=${res.removed} by=${by} → default 600ms`);
+  return c.json({ ok: true, ...res });
 });
 
 // ── 说话风格模板（P0 2026-09-01 风格系统方案 §四）──
