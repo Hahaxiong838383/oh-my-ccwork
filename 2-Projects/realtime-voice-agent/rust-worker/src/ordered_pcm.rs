@@ -260,6 +260,10 @@ pub struct Limits {
     /// result 带 `next:"rtc"`；纯唤醒词 / 收流无 final 判 `no_task`（不进 LLM，端侧本地 greet）；
     /// 代次终态后 pipeline 切回 RTC 多轮。false = POC 一房一代旧语义（无版本不改旧语义）。
     pub first_turn_rtc: bool,
+    /// 纯唤醒 0 样本秒切 RTC 开关（2026-12-14；默认 true，env `ORDERED_EMPTY_GREET_SHORTCUT_ENABLED=0` 或 metadata `voice_tuning` 可关）：
+    /// 仅在 `first_turn_rtc` ∧ `local_receipt=NotDeclared` ∧ `0 chunk/0 sample` ∧ `start==keep_from==end` 时直接完结 `no_task(wake_only)`，
+    /// 不补 600 ms 尾静音、不关预连 STT1，直接秒切 RTC。
+    pub empty_greet_shortcut_enabled: bool,
 }
 
 impl Default for Limits {
@@ -278,6 +282,7 @@ impl Default for Limits {
             end_candidate_min_chars: 5,
             local_receipt_enabled: false,
             first_turn_rtc: false,
+            empty_greet_shortcut_enabled: true,
         }
     }
 }
@@ -298,6 +303,9 @@ impl Limits {
         // B23 §3.1 产品预算：首句可到 ≈10 s（begin→end 12 s）、单代 16 s（2 s 预滚 + ≤12 s 语音 + 尾）；不设 = 旧默认 7 s / 12 s。
         l.begin_to_end_timeout_ms = f("ORDERED_BEGIN_TO_END_TIMEOUT_MS", 7_000.0) as i64;
         l.max_total_samples = (f("ORDERED_MAX_TOTAL_S", 12.0) * SAMPLE_RATE as f64) as usize;
+        l.empty_greet_shortcut_enabled = std::env::var("ORDERED_EMPTY_GREET_SHORTCUT_ENABLED")
+            .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+            .unwrap_or(true);
         l
     }
 }
@@ -384,6 +392,8 @@ pub enum Action {
     Publish(Value),
     /// 本地承接 v1：端侧 `receipt_done` 已核（身份匹配、代次未失败、首次）→ pipeline 放行正文门。
     ReleaseBody,
+    /// 纯唤醒 0 样本秒切 RTC：端侧已判定 `kind=greet` 并发送 0 样本 `begin(F)+end(F)`，无需补尾静音/收流，pipeline 直接复用预连 STT1 切回 RTC。
+    EmptyGreetHandoff,
 }
 
 /// 流结束时的裁决。
@@ -477,6 +487,7 @@ pub struct Session {
     begin_sent_at_ms: Option<i64>,
     end_sent_at_ms: Option<i64>,
     first_submit_at_ms: Option<i64>,
+    client_empty_greet: bool,
     pub counters: Counters,
 }
 
@@ -515,6 +526,7 @@ impl Session {
             begin_sent_at_ms: None,
             end_sent_at_ms: None,
             first_submit_at_ms: None,
+            client_empty_greet: false,
             counters: Counters::default(),
         }
     }
@@ -983,6 +995,43 @@ impl Session {
         if h.end != self.recv_next {
             return self.fail(FailReason::MissingSeq);
         }
+        let is_strict_empty_greet = self.limits.first_turn_rtc
+            && self.limits.empty_greet_shortcut_enabled
+            && self.local_receipt == LocalReceipt::NotDeclared
+            && self.counters.chunks_received == 0
+            && self.counters.samples_received == 0
+            && self.counters.samples_submitted == 0
+            && self.buf.is_empty()
+            && self.held_finals.is_empty()
+            && self.first_sample == self.keep_from
+            && self.recv_next == self.first_sample
+            && h.start == self.recv_next
+            && h.end == self.recv_next;
+        if is_strict_empty_greet {
+            self.end_sample = Some(h.end);
+            self.end_at_ms = Some(now_ms);
+            self.end_sent_at_ms = h.sent_at_ms;
+            self.trailing_quiet_at_end_ms = Some(0);
+            self.client_empty_greet = true;
+            self.phase = Phase::Terminal;
+            self.outcome = Some(Outcome::NoTask(NoTaskReason::WakeOnly));
+            return vec![
+                Action::Publish(self.ack()),
+                Action::Publish(self.result_json(
+                    "complete",
+                    None,
+                    json!({
+                        "finals": 0,
+                        "samples_queued": 0,
+                        "text_chars": 0,
+                        "outcome": "no_task",
+                        "no_task_reason": "wake_only",
+                        "empty_handoff": true,
+                    }),
+                )),
+                Action::EmptyGreetHandoff,
+            ];
+        }
         self.end_sample = Some(h.end);
         self.end_at_ms = Some(now_ms);
         self.end_sent_at_ms = h.sent_at_ms;
@@ -1205,6 +1254,10 @@ impl Session {
         v["first_submit_ms"] = json!(self.first_submit_at_ms.map(|t| t - self.begin_at_ms));
         v["first_turn_rtc"] = json!(self.limits.first_turn_rtc);
         v["no_task_reason"] = json!(match &self.outcome { Some(Outcome::NoTask(r)) => Some(r.as_str()), _ => None });
+        v["empty_handoff"] = json!(self.client_empty_greet);
+        if self.client_empty_greet {
+            v["decision_source"] = json!("client_greet_empty_handoff");
+        }
         v
     }
 }
@@ -2280,5 +2333,88 @@ mod tests {
         s2.on_packet(&pkt(begin_hdr("in-2", 0, 0), &[]), 7000);
         assert!(s2.evidence()["begin_sent_at_ms"].is_null());
         assert!(s2.evidence()["first_submit_ms"].is_null());
+    }
+
+    #[test]
+    fn strict_empty_greet_handoff_shortcuts_tail_silence_and_emits_wake_only() {
+        let mut s = session_v1();
+        let mut sink = Sink { blocks: vec![], cap: None };
+        let b = begin_hdr("in-empty", 48_000, 48_000);
+        let begin_acts = s.on_packet(&pkt(b, &[]), 1000);
+        assert_eq!(begin_acts.len(), 1);
+        assert_eq!(s.drain_submits(sink.sender()).len(), 1); // normal ack on empty receiving buffer
+
+        let mut e = header("end", "in-empty", 1, 48_000, 48_000);
+        e["keep_from"] = json!(48_000);
+        e["sent_at_ms"] = json!(1_797_230_000_600i64);
+        let end_acts = s.on_packet(&pkt(e, &[]), 1012);
+        let drain_acts = s.drain_submits(sink.sender());
+        assert!(drain_acts.is_empty(), "终态后 drain_submits 不得补 9600 静音或发 EndStream");
+        assert_eq!(sink.samples(), 0, "0 样本秒切不得向预连 STT1 写入任何样本");
+        assert!(!end_acts.contains(&Action::EndStream), "不得关闭预连 STT1");
+        assert!(end_acts.contains(&Action::EmptyGreetHandoff));
+        assert_eq!(s.phase(), Phase::Terminal);
+        assert!(s.end_seen());
+        assert_eq!(s.end_sample_opt(), Some(48_000));
+        assert_eq!(s.outcome(), Some(&Outcome::NoTask(NoTaskReason::WakeOnly)));
+
+        let res = end_acts
+            .iter()
+            .find_map(|a| match a {
+                Action::Publish(v) if v["t"] == "result" => Some(v.clone()),
+                _ => None,
+            })
+            .expect("empty greet must publish complete result immediately");
+        assert_eq!(res["status"], "complete");
+        assert_eq!(res["outcome"], "no_task");
+        assert_eq!(res["no_task_reason"], "wake_only");
+        assert_eq!(res["next"], "rtc");
+        assert_eq!(res["received_next"], 48_000);
+        assert_eq!(res["queued_next"], 48_000);
+        assert_eq!(res["samples_queued"], 0);
+        assert_eq!(res["empty_handoff"], true);
+
+        let ev = s.evidence();
+        assert_eq!(ev["empty_handoff"], true);
+        assert_eq!(ev["decision_source"], "client_greet_empty_handoff");
+        assert_eq!(ev["silence_samples_submitted"], 0);
+        assert_eq!(ev["end_ms"], 12);
+    }
+
+    #[test]
+    fn empty_greet_handoff_disabled_or_non_strict_falls_back_to_legacy_drain() {
+        // 1) Shortcut explicitly disabled via voice_tuning / env
+        let mut l_off = Limits::default();
+        l_off.first_turn_rtc = true;
+        l_off.empty_greet_shortcut_enabled = false;
+        let mut s_off = Session::new(Some(TRACE.into()), l_off);
+        let mut sink = Sink { blocks: vec![], cap: None };
+        s_off.on_packet(&pkt(begin_hdr("in-off", 16_000, 16_000), &[]), 100);
+        let end_acts = s_off.on_packet(&pkt(header("end", "in-off", 1, 16_000, 16_000), &[]), 110);
+        assert!(end_acts.is_empty());
+        let drain_acts = s_off.drain_submits(sink.sender());
+        assert!(drain_acts.contains(&Action::EndStream));
+        assert_eq!(sink.samples(), Limits::default().tail_silence_samples);
+        assert_eq!(s_off.evidence()["empty_handoff"], false);
+
+        // 2) local_receipt declared (One-Shot task candidate, NOT pure local greet) -> never shortcuts
+        let mut l_lr = Limits::default();
+        l_lr.first_turn_rtc = true;
+        l_lr.local_receipt_enabled = true;
+        let mut s_lr = Session::new(Some(TRACE.into()), l_lr);
+        let mut sink_lr = Sink { blocks: vec![], cap: None };
+        let mut b_lr = begin_hdr("in-lr", 8_000, 8_000);
+        b_lr["local_receipt"] = json!(true);
+        s_lr.on_packet(&pkt(b_lr, &[]), 100);
+        let end_acts_lr = s_lr.on_packet(&pkt(header("end", "in-lr", 1, 8_000, 8_000), &[]), 110);
+        assert!(end_acts_lr.is_empty());
+        assert!(s_lr.drain_submits(sink_lr.sender()).contains(&Action::EndStream));
+
+        // 3) Legacy non-first_turn_rtc POC room -> never shortcuts
+        let mut s_legacy = session();
+        let mut sink_leg = Sink { blocks: vec![], cap: None };
+        s_legacy.on_packet(&pkt(begin_hdr("in-leg", 0, 0), &[]), 100);
+        assert!(s_legacy.on_packet(&pkt(header("end", "in-leg", 1, 0, 0), &[]), 110).is_empty());
+        assert!(s_legacy.drain_submits(sink_leg.sender()).contains(&Action::EndStream));
     }
 }

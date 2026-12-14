@@ -41,6 +41,7 @@ struct JobMeta {
     voice_idle: Option<serde_json::Value>,
     voice_onboarding: Option<serde_json::Value>,
     filler_policy: Option<serde_json::Value>,
+    voice_tuning: Option<serde_json::Value>,
     trace_id: Option<String>,
     #[allow(dead_code)] // 回交对账用,当前事件只带 trace
     session_id: Option<String>,
@@ -240,7 +241,16 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
     let input_mode = crate::ordered_pcm::InputMode::from_meta(meta.input_mode.as_deref());
     let ordered_local_receipt = meta.local_receipt.as_deref() == Some("v1");
     let ordered_first_turn = input_mode == crate::ordered_pcm::InputMode::OrderedPcm && meta.oneshot_first_turn.as_deref() == Some("v1");
-    let ordered_ctx = pipeline::OrderedCtx { local_receipt: ordered_local_receipt, first_turn_rtc: ordered_first_turn, session_id: meta.session_id.clone() };
+    let voice_tuning = pipeline::VoiceTuning::from_value(meta.voice_tuning.as_ref());
+    if meta.voice_tuning.is_some() && voice_tuning.is_none() {
+        warn!(room = %room_name, "invalid or empty voice_tuning metadata ignored; env fallback");
+    }
+    let ordered_ctx = pipeline::OrderedCtx {
+        local_receipt: ordered_local_receipt,
+        first_turn_rtc: ordered_first_turn,
+        session_id: meta.session_id.clone(),
+        voice_tuning,
+    };
     let expected_device = personal_device.clone().or_else(|| crate::ordered_pcm::expected_device_identity(&room_name));
     let mut participant_lifecycle = StartupParticipant::new(expected_device.clone());
     // Participants present at Room::connect need not emit ParticipantConnected.

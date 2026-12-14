@@ -2085,6 +2085,7 @@
                   <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
                     <div style="font-size:17px;font-weight:800">🧩 版本与 One-shot</div>
                     <el-button size="small" :loading="release.loading" @click="loadRelease()">刷新</el-button>
+                    <el-button size="small" type="primary" plain @click="openVoiceTuningPage()">⚡ 唤醒与延时参数配置</el-button>
                     <span v-if="release.error" style="color:#E8833A;font-size:12px">{{ release.error }}</span>
                   </div>
                   <div style="font-size:12px;color:#888;margin-bottom:14px">版本卡来自随 server 部署的 release.json（发版时更新）；开关存 server 数据库，改后下一次设备唤醒签发即生效，不用重启。</div>
@@ -2225,37 +2226,341 @@
                     </table>
                   </div>
                 </div>
-                <!-- 🎙 语音链路配置（2026-09-03 晚 川哥：供应商/方案/密钥后台手动配，不再找 cc 改 env；API routes/admin-data.ts /worker-voice；通道=热词发布 forced-command，64.90 脚本 voice_get/voice_set 纪律重启+健康自检+回滚；字段表由 server VOICE_FIELDS 单源渲染） -->
-                <div v-if="khNav==='voice' && canManageInvites" style="flex:1;padding:20px;min-width:0;overflow-y:auto">
-                  <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-                    <div style="font-size:17px;font-weight:800">🎙 语音链路</div>
-                    <el-button size="small" :loading="voice.loading" @click="loadVoice()">刷新</el-button>
-                    <span v-if="voice.error" style="color:#E8833A;font-size:12px">{{ voice.error }}</span>
-                    <span v-if="voice.data && voice.data.worker && voice.data.worker.ok" style="font-size:12px;color:#888">worker {{ voice.data.worker.unit_active ? '运行中' : '未运行' }} · PID {{ voice.data.worker.main_pid }} · 近 90s 活动行 {{ voice.data.worker.recent_activity }}</span>
-                  </div>
-                  <div style="font-size:12px;color:#888;margin-bottom:14px">现役：识别=火山 Seed ASR 2.0 流式 + 二遍整段重识别；合成=讯飞。可选项由 worker 二进制决定（识别只有火山，合成 火山/讯飞），换别家仍需 cc 写代码。应用 = 写 64.90 <code>rust-worker.env</code>（覆盖层，python 线不受影响）+ 纪律重启 worker（约 15 秒；有设备通话时会拦，可勾选强制）；启动失败会自动回滚到上一份快照。密钥后台永不回显，留空即不改。</div>
-                  <div v-for="g in voiceGroups()" :key="g.name" style="background:#fff;border-radius:12px;padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.06)">
-                    <div style="font-weight:700;margin-bottom:10px">{{ g.name }}</div>
-                    <div style="display:grid;grid-template-columns:190px 1fr;gap:8px 12px;align-items:center;font-size:13px">
-                      <template v-for="f in g.fields" :key="f.key">
-                        <div style="color:#6B7785">{{ f.label }}<div style="font-size:11px;color:#aaa"><code>{{ f.key }}</code></div></div>
-                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                          <el-select v-if="f.type==='select'" v-model="voice.form[f.key]" size="small" filterable allow-create default-first-option style="width:360px"><el-option v-for="o in (f.options || [])" :key="o.v" :label="o.l" :value="o.v"></el-option></el-select>
-                          <el-switch v-else-if="f.type==='toggle'" :model-value="voice.form[f.key]==='1'" @change="voiceToggle(f.key, $event)"></el-switch>
-                          <input v-else-if="f.type==='number'" type="number" :min="f.min" :max="f.max" :step="f.step || 1" v-model="voice.form[f.key]" style="width:120px;padding:5px 8px;border:1px solid #dcdfe6;border-radius:6px">
-                          <input v-else-if="f.type==='secret'" type="password" v-model="voice.form[f.key]" autocomplete="new-password" :placeholder="voiceSecretPlaceholder(f.key)" style="width:360px;padding:5px 8px;border:1px solid #dcdfe6;border-radius:6px">
-                          <input v-else v-model="voice.form[f.key]" style="width:360px;padding:5px 8px;border:1px solid #dcdfe6;border-radius:6px">
-                          <span style="color:#999;font-size:12px">{{ f.hint }}<span v-if="!voiceIsSecret(f.key)"> · 来源 {{ voiceOrigin(f.key) }}</span></span>
-                        </div>
-                      </template>
+                <!-- 🎙 语音链路配置（2026-12-14 升级双子页：① ⚡ 唤醒与延时参数配置 [config.db 秒级生效，免重启/免发版，含快捷档位+手动微调+实时收益风险推演]；② 🔌 供应商与密钥配置 [64.90 rust-worker.env 纪律重启]） -->
+                <div id="worker-voice-page" v-if="khNav==='voice' && canManageInvites" class="brain-page">
+                  <header class="brain-topbar">
+                    <div class="brain-heading">
+                      <div>
+                        <div class="kh-h1">🎙 语音链路</div>
+                        <div class="kh-sub">可视化管理离线唤醒窗口、零样本秒切交接、实时对话延时参数与底层 ASR/TTS 供应商配置</div>
+                      </div>
+                      <div style="display:flex;gap:8px;align-items:center">
+                        <el-button v-if="voiceSection==='tuning'" size="small" :loading="vt.loading" @click="reloadVoiceTuning()">刷新参数</el-button>
+                        <el-button v-else size="small" :loading="voice.loading" @click="loadVoice()">刷新供应商状态</el-button>
+                      </div>
                     </div>
-                  </div>
-                  <div style="display:flex;align-items:center;gap:12px;margin-top:4px;margin-bottom:14px">
-                    <el-button type="primary" :loading="voice.saving" :disabled="!(voice.data && voice.data.ok)" @click="saveVoice()">保存并重启主 Worker</el-button>
-                    <el-checkbox v-model="voice.force">强制（忽略通话检查）</el-checkbox>
-                    <span v-if="voiceMismatch().length" style="color:#E8833A;font-size:12px">⚠️ 进程生效值 ≠ 文件值：{{ voiceMismatch().join('、') }}（改过 env 未重启？）</span>
-                  </div>
-                  <pre v-if="voice.applyResult" style="background:#F7F9FC;padding:10px;border-radius:8px;font-size:12px;white-space:pre-wrap">{{ JSON.stringify(voice.applyResult, null, 1) }}</pre>
+                    <nav class="brain-section-tabs" role="tablist" aria-label="语音链路配置模块">
+                      <button id="voice-tab-tuning" type="button" role="tab"
+                        :aria-selected="voiceSection==='tuning'" aria-controls="voice-panel-tuning"
+                        :tabindex="voiceSection==='tuning' ? 0 : -1" :class="{active: voiceSection==='tuning'}"
+                        @click="selectVoiceSection('tuning')">
+                        ⚡ 唤醒与延时参数<span v-if="vtDirty()" class="brain-unsaved" aria-label="有未保存修改"></span>
+                      </button>
+                      <button id="voice-tab-providers" type="button" role="tab"
+                        :aria-selected="voiceSection==='providers'" aria-controls="voice-panel-providers"
+                        :tabindex="voiceSection==='providers' ? 0 : -1" :class="{active: voiceSection==='providers'}"
+                        @click="selectVoiceSection('providers')">
+                        🔌 供应商与密钥配置<span v-if="Object.keys(voiceDiff()).length > 0" class="brain-unsaved" aria-label="有未保存修改"></span>
+                      </button>
+                    </nav>
+                  </header>
+
+                  <!-- 子页 1：⚡ 唤醒与延时参数可视化配置 -->
+                  <section id="voice-panel-tuning" class="brain-section-panel" v-show="voiceSection==='tuning'" role="tabpanel" aria-labelledby="voice-tab-tuning" tabindex="0">
+                    <el-alert v-if="vt.error" :title="vt.error" type="error" :closable="false" style="margin-bottom:12px"></el-alert>
+
+                    <!-- 状态与生效机制摘要条 -->
+                    <div class="kh-card" style="padding:14px 18px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:linear-gradient(90deg,#F3F8FF 0%,#FFFFFF 65%)">
+                      <div style="font-size:13px;line-height:1.7;color:#243746">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                          <span style="font-weight:800;font-size:14px">秒级热生效 · 免重启 Worker / 免重编 APK</span>
+                          <span :style="{padding:'2px 9px',borderRadius:'999px',fontSize:'11.5px',fontWeight:700,background:vt.data && vt.data.source==='override' ? '#E3F0FD' : '#DEF5E9',color:vt.data && vt.data.source==='override' ? '#2563A5' : '#2E9E5B'}">
+                            {{ vt.data && vt.data.source==='override' ? '当前：后台自定义配置' : '当前：官方推荐默认（600ms 均衡档）' }}
+                          </span>
+                          <span v-if="vtDirty()" style="padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;background:#FEF3DC;color:#B8741A">有未保存草稿（下方收益/风险为草稿实时推演）</span>
+                        </div>
+                        <div style="font-size:12px;color:#6B7785;margin-top:3px">
+                          保存后写入 Brain <code>config.db</code>：云端 Worker 参数随下一次房间签票元数据即刻生效；端侧唤醒窗口参数随会话签票与空闲预热（<code>/v1/device/session</code> &amp; <code>/prefetch</code>）自动下发并本地缓存（需端侧 <code>v535+</code> 消费，旧版 APK 安全忽略）。
+                        </div>
+                        <div v-if="vt.data && vt.data.override" style="font-size:12px;color:#536273;margin-top:3px">
+                          最近保存：<b>{{ vt.data.override.updated_by }}</b> 于 {{ new Date(vt.data.override.updated_at).toLocaleString() }}<span v-if="vt.data.override.note"> · 备注：{{ vt.data.override.note }}</span>
+                        </div>
+                      </div>
+                      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                        <el-button v-if="vtDirty()" size="small" @click="vtResetDraft()">撤销草稿</el-button>
+                        <el-button size="small" type="warning" plain :loading="vt.saving" :disabled="!(vt.data && vt.data.source==='override') && !vtIsNonDefaultDraft()" @click="resetVoiceTuningToDefault()">恢复 600ms 推荐默认</el-button>
+                        <el-button size="small" type="primary" :loading="vt.saving" :disabled="!vtDirty()" @click="saveVoiceTuning()">保存配置（新会话生效）</el-button>
+                      </div>
+                    </div>
+
+                    <!-- 区块一：快捷延时档位选择 -->
+                    <div class="kh-card" style="padding:16px 18px;margin-bottom:14px">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+                        <div>
+                          <span style="font-weight:800;font-size:14.5px">⚡ 一键快捷延时档位</span>
+                          <span style="font-size:12px;color:#6B7785;margin-left:8px">点击档位卡即可载入参数并在下方实时预览时序、收益与风险；确认无误后点「保存配置」正式生效</span>
+                        </div>
+                        <span :style="{padding:'3px 10px',borderRadius:'999px',fontSize:'12px',fontWeight:700,background:vtActivePresetId() ? '#E3F0FD' : '#EEE8FD',color:vtActivePresetId() ? '#2563A5' : '#6E48C7'}">
+                          {{ vtActivePresetLabel() }}
+                        </span>
+                      </div>
+                      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:10px">
+                        <div v-for="p in vtPresets()" :key="p.id" @click="vtApplyPreset(p)"
+                          :style="{cursor:'pointer',borderRadius:'10px',padding:'12px 14px',transition:'all .15s',border:vtActivePresetId()===p.id ? '2px solid #2563A5' : '1px solid #E4E9EF',background:vtActivePresetId()===p.id ? '#F3F8FF' : '#FAFBFD'}">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
+                            <span style="font-weight:800;font-size:14px;color:#1F2933">{{ p.label }}</span>
+                            <span v-if="p.recommended" style="padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#DEF5E9;color:#2E9E5B">推荐</span>
+                          </div>
+                          <div style="font-size:11.5px;font-weight:700;color:#3B7A99;margin-bottom:6px">{{ p.badge }}</div>
+                          <div style="font-size:12px;color:#536273;line-height:1.55">{{ p.summary }}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- 区块二：基于当前参数选择的实时时序推演 + 对应收益与风险说明 -->
+                    <div class="kh-card" style="padding:16px 18px;margin-bottom:14px">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+                        <div>
+                          <span style="font-weight:800;font-size:14.5px">📊 当前参数时序推演与收益 / 风险评估</span>
+                          <span style="font-size:12px;color:#6B7785;margin-left:8px">基于真机实测声学锚点（离线 KWS 检出 ~200ms、本地 2~3 字应答有效播报 ~550ms）随参数实时重算</span>
+                        </div>
+                        <span :style="{padding:'3px 11px',borderRadius:'999px',fontSize:'12px',fontWeight:700,background:vtRiskBadge().bg,color:vtRiskBadge().fg}">
+                          {{ vtRiskBadge().text }}
+                        </span>
+                      </div>
+
+                      <!-- 核心推演指标四宫格 -->
+                      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px">
+                        <div style="background:#F7FAFC;border:1px solid #E4E9EF;border-radius:10px;padding:11px 14px">
+                          <div style="font-size:12px;color:#6B7785">词后允许换气连说窗（One-Shot）</div>
+                          <div style="font-size:21px;font-weight:800;color:#2563A5;margin:3px 0">≈ {{ vtMetrics().breathWindowMs }} ms</div>
+                          <div style="font-size:11.5px;color:#536273">喊完「小可小可」在此时间内开口 → 96ms 能量门直连识别零吞字</div>
+                        </div>
+                        <div style="background:#F7FAFC;border:1px solid #E4E9EF;border-radius:10px;padding:11px 14px">
+                          <div style="font-size:12px;color:#6B7785">纯唤醒「在呢」首字出声</div>
+                          <div style="font-size:21px;font-weight:800;color:#2E9E5B;margin:3px 0">≈ {{ vtMetrics().greetFromWakeEndMs }} ms</div>
+                          <div style="font-size:11.5px;color:#536273">端侧 0ms 拾音起约 {{ vtMetrics().greetCaptureMs }}ms · 较旧 1600ms 档快 <b>{{ vtMetrics().savedVsLegacyMs }}ms</b></div>
+                        </div>
+                        <div style="background:#F7FAFC;border:1px solid #E4E9EF;border-radius:10px;padding:11px 14px">
+                          <div style="font-size:12px;color:#6B7785">应答播完 → RTC 真开麦间隔</div>
+                          <div :style="{fontSize:'21px',fontWeight:800,margin:'3px 0',color:vt.form.empty_greet_handoff_enabled ? '#2E9E5B' : '#D9534F'}">
+                            ≈ {{ vtMetrics().postGreetGapMs }} ms
+                          </div>
+                          <div style="font-size:11.5px;color:#536273">{{ vt.form.empty_greet_handoff_enabled ? '0 样本秒切开启：播完即刻放麦（消除 754ms 死等）' : '⚠️ 秒切已关闭：播完仍需等云端 600ms 尾静音收流' }}</div>
+                        </div>
+                        <div style="background:#F7FAFC;border:1px solid #E4E9EF;border-radius:10px;padding:11px 14px">
+                          <div style="font-size:12px;color:#6B7785">纯唤醒常态物理开麦时刻</div>
+                          <div style="font-size:21px;font-weight:800;color:#1F2933;margin:3px 0">≈ {{ vtMetrics().micOpenCaptureMs }} ms</div>
+                          <div style="font-size:11.5px;color:#536273">防自声回声捂麦期约 {{ vtMetrics().blindZoneMs }}ms（旧 v534 为 1529ms）</div>
+                        </div>
+                      </div>
+
+                      <!-- 可视化时序比例条 -->
+                      <div style="background:#FAFBFD;border:1px solid #E4E9EF;border-radius:10px;padding:12px 14px;margin-bottom:14px">
+                        <div style="display:flex;justify-content:space-between;font-size:12px;color:#536273;margin-bottom:6px;flex-wrap:wrap;gap:6px">
+                          <span><b>纯唤醒时序比例预览</b>（端侧 0ms 拾音起算 → 常态 RTC 物理开麦）</span>
+                          <span>云端首音协同：思考垫音 <b>{{ vt.form.filler_hedge_delay_ms === 0 ? '关闭' : (vt.form.filler_hedge_delay_ms + 'ms') }}</b> · 首句早切 <b>{{ vt.form.tts_first_clause_min === 0 ? '关闭' : (vt.form.tts_first_clause_min + '字') }}</b> · 双缓冲 <b>{{ vt.form.tts_lookahead_enabled ? '开启' : '关闭' }}</b></span>
+                        </div>
+                        <div style="display:flex;width:100%;height:26px;border-radius:7px;overflow:hidden;font-size:11.5px;font-weight:700;color:#fff">
+                          <div :style="{width:vtTimelineParts().gracePct + '%',background:'#3B82F6',display:'flex',alignItems:'center',justifyContent:'center',whiteSpace:'nowrap',overflow:'hidden'}" :title="'静默观察窗 ' + vtMetrics().freezeCaptureMs + 'ms'">
+                            观察窗 {{ vtMetrics().freezeCaptureMs }}ms
+                          </div>
+                          <div :style="{width:vtTimelineParts().playPct + '%',background:'#F59E0B',display:'flex',alignItems:'center',justifyContent:'center',whiteSpace:'nowrap',overflow:'hidden'}" title="本地独立 AudioTrack 播「在呢」防回声关麦期 ~589ms">
+                            播「在呢」~550ms（防回声捂麦）
+                          </div>
+                          <div v-if="!vt.form.empty_greet_handoff_enabled" :style="{width:vtTimelineParts().gapPct + '%',background:'#EF4444',display:'flex',alignItems:'center',justifyContent:'center',whiteSpace:'nowrap',overflow:'hidden'}" title="关闭秒切后的播后死等盲区 ~754ms">
+                            播后死等 ~754ms
+                          </div>
+                          <div :style="{width:vtTimelineParts().openPct + '%',background:'#10B981',display:'flex',alignItems:'center',justifyContent:'center',whiteSpace:'nowrap',overflow:'hidden'}" title="RTC 物理开麦实时对话">
+                            ⚡ {{ vtMetrics().micOpenCaptureMs }}ms RTC 真开麦
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- 动态收益 vs 风险双栏说明 -->
+                      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">
+                        <div style="background:#F2FBF6;border:1px solid #C6ECD6;border-radius:10px;padding:12px 15px">
+                          <div style="font-weight:800;font-size:13.5px;color:#1F7A45;margin-bottom:8px">✅ 当前配置对应收益（Benefits）</div>
+                          <div v-for="(b, idx) in vtBenefits()" :key="'b'+idx" style="font-size:12.5px;color:#244B35;line-height:1.65;margin-bottom:5px;display:flex;gap:6px">
+                            <span style="font-weight:800;color:#2E9E5B">•</span><span>{{ b }}</span>
+                          </div>
+                        </div>
+                        <div style="background:#FFF8EE;border:1px solid #FAD9AD;border-radius:10px;padding:12px 15px">
+                          <div style="font-weight:800;font-size:13.5px;color:#9C5708;margin-bottom:8px">⚠️ 对应风险与体验边界说明（Risks &amp; Trade-offs）</div>
+                          <div v-for="(r, idx) in vtRisks()" :key="'r'+idx" style="font-size:12.5px;color:#5C3B11;line-height:1.65;margin-bottom:5px;display:flex;gap:6px">
+                            <span style="font-weight:800;color:#E8833A">•</span><span>{{ r }}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- 区块三：手动精细微调（端侧 + 云端） -->
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin-bottom:14px">
+                      <!-- 端侧唤醒与交接参数 -->
+                      <div class="kh-card" style="padding:16px 18px">
+                        <div style="font-weight:800;font-size:14.5px;margin-bottom:4px">📱 端侧唤醒与交接参数（手动微调）</div>
+                        <div style="font-size:12px;color:#6B7785;margin-bottom:14px">随 <code>/v1/device/session</code> 与 <code>/prefetch</code> 响应下发设备端缓存；本地独立 <code>AudioTrack</code> 播放唤醒音不受弱网波动影响。</div>
+
+                        <!-- 参数 1：greeting_speech_grace_ms -->
+                        <div style="padding-bottom:14px;margin-bottom:14px;border-bottom:1px dashed #E4E9EF">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                            <div>
+                              <span style="font-weight:700;font-size:13.5px">首轮静默观察窗</span>
+                              <code style="font-size:11.5px;color:#6B7785;margin-left:6px">greeting_speech_grace_ms</code>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:6px">
+                              <el-button size="small" @click="vtStep('greeting_speech_grace_ms', -20, 320, 1600)">-20</el-button>
+                              <input type="number" min="320" max="1600" step="20" v-model.number="vt.form.greeting_speech_grace_ms" @change="vtClampForm()" style="width:86px;padding:4px 8px;border:1px solid #DCDFE6;border-radius:6px;font-weight:700;text-align:center">
+                              <span style="font-size:12px;color:#6B7785">ms</span>
+                              <el-button size="small" @click="vtStep('greeting_speech_grace_ms', 20, 320, 1600)">+20</el-button>
+                            </div>
+                          </div>
+                          <div style="padding:4px 6px 0">
+                            <el-slider v-model="vt.form.greeting_speech_grace_ms" :min="320" :max="1600" :step="20" @change="vtClampForm()"></el-slider>
+                          </div>
+                          <div style="font-size:12px;color:#6B7785;line-height:1.55">范围 <code>320 ~ 1600 ms</code>（推荐 <b>600 ms</b>）。决定唤醒后等多久未检测到人声才判定为「纯唤醒」并播放本地「在呢」。调小应答更快，调大容忍更长换气停顿。</div>
+                        </div>
+
+                        <!-- 参数 2：empty_greet_handoff_enabled -->
+                        <div style="padding-bottom:14px;margin-bottom:14px;border-bottom:1px dashed #E4E9EF">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                            <div>
+                              <span style="font-weight:700;font-size:13.5px">纯唤醒 0 样本秒切 RTC</span>
+                              <code style="font-size:11.5px;color:#6B7785;margin-left:6px">empty_greet_handoff_enabled</code>
+                            </div>
+                            <el-switch v-model="vt.form.empty_greet_handoff_enabled" active-text="开启（推荐）" inactive-text="关闭"></el-switch>
+                          </div>
+                          <div style="font-size:12px;color:#6B7785;line-height:1.55;margin-top:6px">开启后，端侧一旦判定纯唤醒立即发 0 样本闭合包，云端跳过 600ms 尾静音并原地复用预连 ASR，使「在呢」播完后 <b>~15ms</b> 即刻物理开麦（关闭则播完仍捂麦约 754ms）。</div>
+                        </div>
+
+                        <!-- 参数 3：greeting_fresh_quiet_ms -->
+                        <div>
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                            <div>
+                              <span style="font-weight:700;font-size:13.5px">唤醒尾音静稳护栏窗</span>
+                              <code style="font-size:11.5px;color:#6B7785;margin-left:6px">greeting_fresh_quiet_ms</code>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:6px">
+                              <el-button size="small" @click="vtStep('greeting_fresh_quiet_ms', -20, 200, 600)">-20</el-button>
+                              <input type="number" min="200" max="600" step="20" v-model.number="vt.form.greeting_fresh_quiet_ms" @change="vtClampForm()" style="width:86px;padding:4px 8px;border:1px solid #DCDFE6;border-radius:6px;font-weight:700;text-align:center">
+                              <span style="font-size:12px;color:#6B7785">ms</span>
+                              <el-button size="small" @click="vtStep('greeting_fresh_quiet_ms', 20, 200, 600)">+20</el-button>
+                            </div>
+                          </div>
+                          <div style="padding:4px 6px 0">
+                            <el-slider v-model="vt.form.greeting_fresh_quiet_ms" :min="200" :max="600" :step="20" @change="vtClampForm()"></el-slider>
+                          </div>
+                          <div style="font-size:12px;color:#6B7785;line-height:1.55">范围 <code>200 ~ 600 ms</code>（推荐 <b>320 ms</b>，须 ≤ 首轮静默观察窗）。要求判定纯唤醒前尾部至少连续安静这么久，防止把唤醒词尾音或刚起头的辅音误切掉。</div>
+                        </div>
+                      </div>
+
+                      <!-- 云端 Worker 实时链路参数 -->
+                      <div class="kh-card" style="padding:16px 18px">
+                        <div style="font-weight:800;font-size:14.5px;margin-bottom:4px">☁️ 云端 Worker 实时响应参数（手动微调）</div>
+                        <div style="font-size:12px;color:#6B7785;margin-bottom:14px">随房间签名 <code>job.metadata.voice_tuning</code> 按会话注入 Rust Worker，无需重启 <code>voice-worker-rust</code> 进程。</div>
+
+                        <!-- 参数 4：filler_hedge_delay_ms -->
+                        <div style="padding-bottom:14px;margin-bottom:14px;border-bottom:1px dashed #E4E9EF">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                            <div>
+                              <span style="font-weight:700;font-size:13.5px">慢轮思考垫音触发延时</span>
+                              <code style="font-size:11.5px;color:#6B7785;margin-left:6px">filler_hedge_delay_ms</code>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:6px">
+                              <el-button size="small" :type="vt.form.filler_hedge_delay_ms===0 ? 'warning' : ''" @click="vtToggleHedgeZero()">{{ vt.form.filler_hedge_delay_ms===0 ? '已关(点此恢复580)' : '设0关闭' }}</el-button>
+                              <input type="number" min="0" max="1500" step="20" v-model.number="vt.form.filler_hedge_delay_ms" @change="vtClampForm()" style="width:86px;padding:4px 8px;border:1px solid #DCDFE6;border-radius:6px;font-weight:700;text-align:center">
+                              <span style="font-size:12px;color:#6B7785">ms</span>
+                            </div>
+                          </div>
+                          <div v-if="vt.form.filler_hedge_delay_ms > 0" style="padding:4px 6px 0">
+                            <el-slider v-model="vt.form.filler_hedge_delay_ms" :min="300" :max="1500" :step="20" @change="vtClampForm()"></el-slider>
+                          </div>
+                          <div style="font-size:12px;color:#6B7785;line-height:1.55">范围 <code>0（关闭）</code> 或 <code>300 ~ 1500 ms</code>（推荐 <b>580 ms</b>）。快轮大模型首句在此时间内切出则零垫音直答；超时未出首句才自动播短思考垫音防冷场。</div>
+                        </div>
+
+                        <!-- 参数 5：tts_first_clause_min -->
+                        <div style="padding-bottom:14px;margin-bottom:14px;border-bottom:1px dashed #E4E9EF">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                            <div>
+                              <span style="font-weight:700;font-size:13.5px">TTS 首句标点早切最少字数</span>
+                              <code style="font-size:11.5px;color:#6B7785;margin-left:6px">tts_first_clause_min</code>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:6px">
+                              <el-button size="small" @click="vtStepClause(-1)">-1</el-button>
+                              <input type="number" min="0" max="20" step="1" v-model.number="vt.form.tts_first_clause_min" @change="vtClampForm()" style="width:74px;padding:4px 8px;border:1px solid #DCDFE6;border-radius:6px;font-weight:700;text-align:center">
+                              <span style="font-size:12px;color:#6B7785">字</span>
+                              <el-button size="small" @click="vtStepClause(1)">+1</el-button>
+                            </div>
+                          </div>
+                          <div style="padding:4px 6px 0">
+                            <el-slider v-model="vt.form.tts_first_clause_min" :min="0" :max="20" :step="1" @change="vtClampForm()"></el-slider>
+                          </div>
+                          <div style="font-size:12px;color:#6B7785;line-height:1.55">范围 <code>0（关闭）</code> 或 <code>2 ~ 20 字</code>（推荐 <b>4 字</b>）。每轮首段回复满 N 字遇到逗号/顿号即刻送讯飞合成首音，不等整句句号，平均提速约 180~320ms。</div>
+                        </div>
+
+                        <!-- 参数 6：tts_lookahead_enabled -->
+                        <div style="padding-bottom:14px;margin-bottom:14px;border-bottom:1px dashed #E4E9EF">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                            <div>
+                              <span style="font-weight:700;font-size:13.5px">讯飞 TTS Lookahead=1 双缓冲</span>
+                              <code style="font-size:11.5px;color:#6B7785;margin-left:6px">tts_lookahead_enabled</code>
+                            </div>
+                            <el-switch v-model="vt.form.tts_lookahead_enabled" active-text="开启（推荐）" inactive-text="串行"></el-switch>
+                          </div>
+                          <div style="font-size:12px;color:#6B7785;line-height:1.55;margin-top:6px">播放当前句的同时后台预合成下一句（并发硬锁 ≤2 句，打断即刻中止），把句间 ~280ms 合成首包延迟隐藏在上一句播报期内，讲长故事零卡顿。</div>
+                        </div>
+
+                        <!-- 参数 7：device_reply_exit_coalesce_ms -->
+                        <div>
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                            <div>
+                              <span style="font-weight:700;font-size:13.5px">控设退房确认语合并缓冲窗</span>
+                              <code style="font-size:11.5px;color:#6B7785;margin-left:6px">device_reply_exit_coalesce_ms</code>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:6px">
+                              <el-button size="small" @click="vtStep('device_reply_exit_coalesce_ms', -20, 0, 500)">-20</el-button>
+                              <input type="number" min="0" max="500" step="10" v-model.number="vt.form.device_reply_exit_coalesce_ms" @change="vtClampForm()" style="width:86px;padding:4px 8px;border:1px solid #DCDFE6;border-radius:6px;font-weight:700;text-align:center">
+                              <span style="font-size:12px;color:#6B7785">ms</span>
+                              <el-button size="small" @click="vtStep('device_reply_exit_coalesce_ms', 20, 0, 500)">+20</el-button>
+                            </div>
+                          </div>
+                          <div style="padding:4px 6px 0">
+                            <el-slider v-model="vt.form.device_reply_exit_coalesce_ms" :min="0" :max="500" :step="10" @change="vtClampForm()"></el-slider>
+                          </div>
+                          <div style="font-size:12px;color:#6B7785;line-height:1.55">范围 <code>0 ~ 500 ms</code>（推荐 <b>140 ms</b>）。设备控设成功后若在此窗口内收到退房指令，自动免发「好嘞，调好啦」云端 TTS；不退房对话照常播报。</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- 底部保存备注栏 -->
+                    <div class="kh-card" style="padding:14px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                      <span style="font-size:13px;font-weight:700;color:#243746">调参备注：</span>
+                      <input v-model="vt.note" placeholder="记录本次调整原因（可选，≤200 字，如：切 500ms 观察低龄儿童连说吞字率）" style="flex:1;min-width:260px;padding:7px 10px;border:1px solid #DCDFE6;border-radius:6px;font-size:13px">
+                      <el-button v-if="vtDirty()" @click="vtResetDraft()">撤销未保存修改</el-button>
+                      <el-button type="primary" :loading="vt.saving" :disabled="!vtDirty()" @click="saveVoiceTuning()">💾 保存并应用到新会话</el-button>
+                    </div>
+                  </section>
+
+                  <!-- 子页 2：🔌 供应商与密钥配置（原 voice 页完整保留） -->
+                  <section id="voice-panel-providers" class="brain-section-panel" v-show="voiceSection==='providers'" role="tabpanel" aria-labelledby="voice-tab-providers" tabindex="0">
+                    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap">
+                      <span v-if="voice.error" style="color:#E8833A;font-size:12px">{{ voice.error }}</span>
+                      <span v-if="voice.data && voice.data.worker && voice.data.worker.ok" style="font-size:12px;color:#888">worker {{ voice.data.worker.unit_active ? '运行中' : '未运行' }} · PID {{ voice.data.worker.main_pid }} · 近 90s 活动行 {{ voice.data.worker.recent_activity }}</span>
+                    </div>
+                    <div style="font-size:12px;color:#888;margin-bottom:14px">现役：识别=火山 Seed ASR 2.0 流式 + 二遍整段重识别；合成=讯飞。可选项由 worker 二进制决定（识别只有火山，合成 火山/讯飞），换别家仍需 cc 写代码。应用 = 写 64.90 <code>rust-worker.env</code>（覆盖层，python 线不受影响）+ 纪律重启 worker（约 15 秒；有设备通话时会拦，可勾选强制）；启动失败会自动回滚到上一份快照。密钥后台永不回显，留空即不改。</div>
+                    <div v-for="g in voiceGroups()" :key="g.name" style="background:#fff;border-radius:12px;padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.06)">
+                      <div style="font-weight:700;margin-bottom:10px">{{ g.name }}</div>
+                      <div style="display:grid;grid-template-columns:190px 1fr;gap:8px 12px;align-items:center;font-size:13px">
+                        <template v-for="f in g.fields" :key="f.key">
+                          <div style="color:#6B7785">{{ f.label }}<div style="font-size:11px;color:#aaa"><code>{{ f.key }}</code></div></div>
+                          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                            <el-select v-if="f.type==='select'" v-model="voice.form[f.key]" size="small" filterable allow-create default-first-option style="width:360px"><el-option v-for="o in (f.options || [])" :key="o.v" :label="o.l" :value="o.v"></el-option></el-select>
+                            <el-switch v-else-if="f.type==='toggle'" :model-value="voice.form[f.key]==='1'" @change="voiceToggle(f.key, $event)"></el-switch>
+                            <input v-else-if="f.type==='number'" type="number" :min="f.min" :max="f.max" :step="f.step || 1" v-model="voice.form[f.key]" style="width:120px;padding:5px 8px;border:1px solid #dcdfe6;border-radius:6px">
+                            <input v-else-if="f.type==='secret'" type="password" v-model="voice.form[f.key]" autocomplete="new-password" :placeholder="voiceSecretPlaceholder(f.key)" style="width:360px;padding:5px 8px;border:1px solid #dcdfe6;border-radius:6px">
+                            <input v-else v-model="voice.form[f.key]" style="width:360px;padding:5px 8px;border:1px solid #dcdfe6;border-radius:6px">
+                            <span style="color:#999;font-size:12px">{{ f.hint }}<span v-if="!voiceIsSecret(f.key)"> · 来源 {{ voiceOrigin(f.key) }}</span></span>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:12px;margin-top:4px;margin-bottom:14px">
+                      <el-button type="primary" :loading="voice.saving" :disabled="!(voice.data && voice.data.ok)" @click="saveVoice()">保存并重启主 Worker</el-button>
+                      <el-checkbox v-model="voice.force">强制（忽略通话检查）</el-checkbox>
+                      <span v-if="voiceMismatch().length" style="color:#E8833A;font-size:12px">⚠️ 进程生效值 ≠ 文件值：{{ voiceMismatch().join('、') }}（改过 env 未重启？）</span>
+                    </div>
+                    <pre v-if="voice.applyResult" style="background:#F7F9FC;padding:10px;border-radius:8px;font-size:12px;white-space:pre-wrap">{{ JSON.stringify(voice.applyResult, null, 1) }}</pre>
+                  </section>
                 </div>
                 <!-- 设备运行配置（通用键表：后端 CONFIG_KEYS 为真源，前端按 keys 渲染；合同 CC_P003_POSTURE_COOLDOWN_REMOTE_CONFIG_HANDOFF_20260821 + 2026-09-03 server 自用键 local_audio.refresh_days） -->
                 <div v-if="khNav==='devcfg' && canManageInvites" style="flex:1;padding:20px;min-width:0;overflow-y:auto">
@@ -4454,6 +4759,7 @@
                 isLoggedIn.value = true;
                 saveAuth(data.token, loginForm.username, currentUser.role);
                 if (currentPage.value === 'worker' && khNav.value === 'brain') ensureBrainSectionLoaded(true);
+                if (currentPage.value === 'worker' && khNav.value === 'voice') ensureVoiceSectionLoaded(true);
                 ElementPlus.ElMessage.success('登录成功');
                 loadThemes();  // 启动加载主题词表（驱动所有 chip 渲染）
                 nextTick(function() { initCharts(); });
@@ -5704,7 +6010,334 @@
           });
         }
 
-        // ── 🎙 语音链路配置（2026-09-03 晚；API /api/admin/worker-voice；64.90 脚本 voice_get/voice_set；字段表来自 server VOICE_FIELDS；后端为真防线：白名单/正则/范围/安全窗口/对撞/回滚）──
+        // ── 🎙 语音链路配置（2026-09-03 晚供应商配置 + 2026-12-14 ⚡ 唤醒与延时参数配置双子页）──
+        var voiceSection = ref('tuning');
+        var VT_DEFAULT = {
+          greeting_speech_grace_ms: 600,
+          empty_greet_handoff_enabled: true,
+          greeting_fresh_quiet_ms: 320,
+          filler_hedge_delay_ms: 580,
+          tts_first_clause_min: 4,
+          tts_lookahead_enabled: true,
+          device_reply_exit_coalesce_ms: 140
+        };
+        var VT_FALLBACK_PRESETS = [
+          { id: 'fast_420', label: '420ms 极速应答档', badge: '极速应答 · 干脆连说', summary: '纯唤醒约 0.68s 出声、约 1.23s 开麦；适合语速干脆（词后 0.62s 内连说或等「在呢」播完再说）的场景。', tuning: { greeting_speech_grace_ms: 420, empty_greet_handoff_enabled: true, greeting_fresh_quiet_ms: 320, filler_hedge_delay_ms: 520, tts_first_clause_min: 4, tts_lookahead_enabled: true, device_reply_exit_coalesce_ms: 140 } },
+          { id: 'agile_500', label: '500ms 灵动甜点档', badge: '灵动甜点 · 轻快低盲区', summary: '纯唤醒约 0.76s 出声、约 1.31s 开麦；词后留出约 0.70s 换气窗，体感比 600ms 更轻快。', tuning: { greeting_speech_grace_ms: 500, empty_greet_handoff_enabled: true, greeting_fresh_quiet_ms: 320, filler_hedge_delay_ms: 550, tts_first_clause_min: 4, tts_lookahead_enabled: true, device_reply_exit_coalesce_ms: 140 } },
+          { id: 'balanced_600', label: '600ms 均衡推荐档', badge: '官方推荐 · 速度与防吞平衡', recommended: true, summary: '纯唤醒约 0.86s 出声、约 1.41s 开麦；词后兼容约 0.80s 自然换气停顿，配合 0 样本秒切消除播后 754ms 捂麦盲区。', tuning: { greeting_speech_grace_ms: 600, empty_greet_handoff_enabled: true, greeting_fresh_quiet_ms: 320, filler_hedge_delay_ms: 580, tts_first_clause_min: 4, tts_lookahead_enabled: true, device_reply_exit_coalesce_ms: 140 } },
+          { id: 'safe_680', label: '680ms 稳健防吞档', badge: '稳健防吞 · 慢换气友好', summary: '纯唤醒约 0.94s 出声、约 1.49s 开麦；词后兼容约 0.88s 深吸气/慢起音，进一步压低儿童慢连说撞播报窗概率。', tuning: { greeting_speech_grace_ms: 680, empty_greet_handoff_enabled: true, greeting_fresh_quiet_ms: 320, filler_hedge_delay_ms: 580, tts_first_clause_min: 4, tts_lookahead_enabled: true, device_reply_exit_coalesce_ms: 140 } },
+          { id: 'conservative_1200', label: '1200ms 保守长窗档', badge: '保守长窗 · 慢思考儿童', summary: '纯唤醒约 1.46s 出声、约 2.01s 开麦；词后留足约 1.40s 思考换气窗，适合低龄儿童边想边问，代价是纯唤醒应答偏慢。', tuning: { greeting_speech_grace_ms: 1200, empty_greet_handoff_enabled: true, greeting_fresh_quiet_ms: 340, filler_hedge_delay_ms: 650, tts_first_clause_min: 6, tts_lookahead_enabled: true, device_reply_exit_coalesce_ms: 140 } }
+        ];
+        var vt = reactive({
+          loading: false,
+          saving: false,
+          error: '',
+          data: null,
+          note: '',
+          seq: 0,
+          form: Object.assign({}, VT_DEFAULT)
+        });
+        function vtCloneTuning(src) {
+          var s = src || VT_DEFAULT;
+          return {
+            greeting_speech_grace_ms: Number(s.greeting_speech_grace_ms) || 600,
+            empty_greet_handoff_enabled: s.empty_greet_handoff_enabled !== false,
+            greeting_fresh_quiet_ms: Number(s.greeting_fresh_quiet_ms) || 320,
+            filler_hedge_delay_ms: s.filler_hedge_delay_ms === 0 ? 0 : (Number(s.filler_hedge_delay_ms) || 580),
+            tts_first_clause_min: s.tts_first_clause_min === 0 ? 0 : (Number(s.tts_first_clause_min) || 4),
+            tts_lookahead_enabled: s.tts_lookahead_enabled !== false,
+            device_reply_exit_coalesce_ms: s.device_reply_exit_coalesce_ms === 0 ? 0 : (Number(s.device_reply_exit_coalesce_ms) || 140)
+          };
+        }
+        function vtEquals(a, b) {
+          if (!a || !b) return false;
+          return Number(a.greeting_speech_grace_ms) === Number(b.greeting_speech_grace_ms)
+            && Boolean(a.empty_greet_handoff_enabled) === Boolean(b.empty_greet_handoff_enabled)
+            && Number(a.greeting_fresh_quiet_ms) === Number(b.greeting_fresh_quiet_ms)
+            && Number(a.filler_hedge_delay_ms) === Number(b.filler_hedge_delay_ms)
+            && Number(a.tts_first_clause_min) === Number(b.tts_first_clause_min)
+            && Boolean(a.tts_lookahead_enabled) === Boolean(b.tts_lookahead_enabled)
+            && Number(a.device_reply_exit_coalesce_ms) === Number(b.device_reply_exit_coalesce_ms);
+        }
+        function vtPresets() {
+          return (vt.data && vt.data.presets && vt.data.presets.length) ? vt.data.presets : VT_FALLBACK_PRESETS;
+        }
+        function vtDirty() {
+          if (!vt.data || !vt.data.tuning) return false;
+          return !vtEquals(vt.form, vt.data.tuning);
+        }
+        function vtIsNonDefaultDraft() {
+          var def = (vt.data && vt.data.defaults) || VT_DEFAULT;
+          return !vtEquals(vt.form, def);
+        }
+        function vtClampForm() {
+          var g = Math.round(Number(vt.form.greeting_speech_grace_ms));
+          if (!Number.isFinite(g)) g = 600;
+          g = Math.max(320, Math.min(1600, g));
+          vt.form.greeting_speech_grace_ms = g;
+
+          var q = Math.round(Number(vt.form.greeting_fresh_quiet_ms));
+          if (!Number.isFinite(q)) q = 320;
+          q = Math.max(200, Math.min(600, q));
+          if (q > g) q = g;
+          vt.form.greeting_fresh_quiet_ms = q;
+
+          var h = Math.round(Number(vt.form.filler_hedge_delay_ms));
+          if (!Number.isFinite(h) || h < 0) h = 580;
+          if (h > 0) h = Math.max(300, Math.min(1500, h));
+          vt.form.filler_hedge_delay_ms = h;
+
+          var c = Math.round(Number(vt.form.tts_first_clause_min));
+          if (!Number.isFinite(c) || c <= 0) c = 0;
+          else c = Math.max(2, Math.min(20, c));
+          vt.form.tts_first_clause_min = c;
+
+          var d = Math.round(Number(vt.form.device_reply_exit_coalesce_ms));
+          if (!Number.isFinite(d) || d < 0) d = 0;
+          vt.form.device_reply_exit_coalesce_ms = Math.max(0, Math.min(500, d));
+        }
+        function vtStep(key, delta, minVal, maxVal) {
+          var cur = Number(vt.form[key]) || 0;
+          vt.form[key] = Math.max(minVal, Math.min(maxVal, cur + delta));
+          vtClampForm();
+        }
+        function vtStepClause(delta) {
+          var cur = Number(vt.form.tts_first_clause_min) || 0;
+          var next = cur + delta;
+          if (cur === 0 && delta > 0) next = 2;
+          else if (cur === 2 && delta < 0) next = 0;
+          vt.form.tts_first_clause_min = Math.max(0, Math.min(20, next));
+          vtClampForm();
+        }
+        function vtToggleHedgeZero() {
+          vt.form.filler_hedge_delay_ms = vt.form.filler_hedge_delay_ms === 0 ? 580 : 0;
+        }
+        function vtApplyPreset(p) {
+          Object.assign(vt.form, vtCloneTuning(p.tuning));
+          vtClampForm();
+        }
+        function vtResetDraft() {
+          if (vt.data && vt.data.tuning) Object.assign(vt.form, vtCloneTuning(vt.data.tuning));
+          else Object.assign(vt.form, vtCloneTuning(VT_DEFAULT));
+          vt.note = '';
+        }
+        function vtActivePresetId() {
+          var list = vtPresets();
+          for (var i = 0; i < list.length; i++) {
+            if (vtEquals(vt.form, list[i].tuning)) return list[i].id;
+          }
+          return '';
+        }
+        function vtActivePresetLabel() {
+          var id = vtActivePresetId();
+          if (!id) return '🎛 自定义微调组合（' + vt.form.greeting_speech_grace_ms + 'ms）';
+          var p = vtPresets().find(function (x) { return x.id === id; });
+          return '当前预览档位：' + (p ? p.label : id);
+        }
+        function vtMetrics() {
+          var g = Math.max(320, Math.min(1600, Number(vt.form.greeting_speech_grace_ms) || 600));
+          var q = Math.max(200, Math.min(g, Number(vt.form.greeting_fresh_quiet_ms) || 320));
+          var freezeCaptureMs = Math.max(g, q) + 18;
+          var greetCaptureMs = freezeCaptureMs + 39;
+          var greetFromWakeEndMs = greetCaptureMs + 200;
+          var greetPlayMs = 550;
+          var postGreetGapMs = vt.form.empty_greet_handoff_enabled ? 15 : 754;
+          var blindZoneMs = 39 + greetPlayMs + postGreetGapMs;
+          var micOpenCaptureMs = freezeCaptureMs + blindZoneMs;
+          return {
+            graceMs: g,
+            quietMs: q,
+            breathWindowMs: g + 200,
+            freezeCaptureMs: freezeCaptureMs,
+            greetCaptureMs: greetCaptureMs,
+            greetFromWakeEndMs: greetFromWakeEndMs,
+            savedVsLegacyMs: Math.max(0, 2057 - greetFromWakeEndMs),
+            postGreetGapMs: postGreetGapMs,
+            blindZoneMs: blindZoneMs,
+            micOpenCaptureMs: micOpenCaptureMs
+          };
+        }
+        function vtTimelineParts() {
+          var m = vtMetrics();
+          var openTail = 420;
+          var gap = vt.form.empty_greet_handoff_enabled ? 0 : 754;
+          var total = m.freezeCaptureMs + 589 + gap + openTail;
+          var gracePct = Math.max(16, Math.round(m.freezeCaptureMs * 100 / total));
+          var playPct = Math.max(18, Math.round(589 * 100 / total));
+          var gapPct = gap > 0 ? Math.max(18, Math.round(gap * 100 / total)) : 0;
+          var openPct = Math.max(16, 100 - gracePct - playPct - gapPct);
+          return { gracePct: gracePct, playPct: playPct, gapPct: gapPct, openPct: openPct };
+        }
+        function vtRiskBadge() {
+          var m = vtMetrics();
+          if (!vt.form.empty_greet_handoff_enabled) {
+            return { text: '⚠️ 高吞字风险 · 播后仍有 ~754ms 捂麦盲区', bg: '#FEECEC', fg: '#C0392B' };
+          }
+          if (m.graceMs < 480) {
+            return { text: '⚡ 激进极速 · 慢换气连说有撞播报窗风险', bg: '#FEF3DC', fg: '#B8741A' };
+          }
+          if (m.graceMs <= 720) {
+            return { text: '✅ 低风险均衡 · 兼顾快速应答与自然换气连说', bg: '#DEF5E9', fg: '#1F7A45' };
+          }
+          return { text: '🐢 保守稳健 · 防吞极稳但纯唤醒等待偏长', bg: '#E3F0FD', fg: '#2563A5' };
+        }
+        function vtBenefits() {
+          var m = vtMetrics();
+          var list = [];
+          list.push('唤醒连说（One-Shot）：喊完「小可小可」后约 ' + m.breathWindowMs + 'ms 内接着说话，由 96ms 本地能量门直接捕获完整句首（如「天空为什么是蓝色的」不丢前半句）。');
+          if (m.savedVsLegacyMs > 0) {
+            list.push('纯唤醒应答提速：只喊唤醒词不说话时，「在呢」约 ' + (m.greetFromWakeEndMs / 1000).toFixed(2) + 's 出声，比早期 1600ms 档（~2.06s）快约 ' + m.savedVsLegacyMs + 'ms。');
+          }
+          if (vt.form.empty_greet_handoff_enabled) {
+            list.push('零样本秒切生效：播完本地「在呢」后仅约 ~15ms 即开放实时拾音（砍掉原 754ms 尾静音空等），且原地复用云端预连 ASR 省去二次握手。');
+          }
+          if (vt.form.tts_first_clause_min > 0) {
+            list.push('云端首句早切（' + vt.form.tts_first_clause_min + ' 字）：大模型吐出首个 ≥' + vt.form.tts_first_clause_min + ' 字逗号短句即刻合成出声，无需苦等整句句号。');
+          }
+          if (vt.form.tts_lookahead_enabled) {
+            list.push('讯飞双缓冲预合成已开启：讲故事/长回复时句与句之间无缝衔接（实测 19s 长故事 0 断流）。');
+          }
+          if (vt.form.filler_hedge_delay_ms > 0) {
+            list.push('自适应思考垫音（' + vt.form.filler_hedge_delay_ms + 'ms）：快问快答不插废话，复杂问题超过 ' + vt.form.filler_hedge_delay_ms + 'ms 自动垫音消除死寂感。');
+          }
+          return list;
+        }
+        function vtRisks() {
+          var m = vtMetrics();
+          var list = [];
+          if (!vt.form.empty_greet_handoff_enabled) {
+            list.push('【高风险】已关闭「纯唤醒 0 样本秒切」：小可播完「在呢」后麦克风仍会继续捂麦约 754ms 等云端收流，用户听到「在呢」立刻开口极易被吞前半句！');
+          }
+          if (m.graceMs <= 460) {
+            list.push('【中风险·慢换气碰撞】观察窗仅 ' + m.graceMs + 'ms：若用户喊完唤醒词停顿超过 ~' + m.breathWindowMs + 'ms（深吸气/想半秒）才开口，恰好撞进小可播「在呢」的 ~550ms 防回声关麦期，句首前 2~4 个字会被截断。');
+          } else if (m.graceMs < 580) {
+            list.push('【轻度边界】观察窗 ' + m.graceMs + 'ms 偏灵敏：绝大多数连说或等「在呢」播完再说均正常，但若孩子恰好在词后 ' + m.breathWindowMs + '~' + (m.breathWindowMs + 550) + 'ms 正在播「在呢」的半秒内抢话，句首仍受防回声静音保护。');
+          } else if (m.graceMs <= 720) {
+            list.push('【物理边界】本地独立扬声器播「在呢」约 550ms 期间仍保持硬件防回声关麦（避免小可自己唤醒/识别自己且不受弱网影响）；仅当用户恰好停顿 ' + m.breathWindowMs + 'ms 后与「在呢」同时抢话才会受影响。');
+          } else {
+            list.push('【体感偏慢】观察窗设为 ' + m.graceMs + 'ms：当用户只是单纯喊一声「小可小可」等回应时，小可要等约 ' + (m.greetFromWakeEndMs / 1000).toFixed(2) + 's 才开口说「在呢」，第一响应不够清脆。');
+          }
+          if (m.quietMs < 260) {
+            list.push('尾音护栏窗（' + m.quietMs + 'ms）偏短：房间混响较大时，唤醒词余音刚落可能过早冻结窗口。');
+          }
+          if (vt.form.tts_first_clause_min > 0 && vt.form.tts_first_clause_min <= 2) {
+            list.push('TTS 首句早切设为 ' + vt.form.tts_first_clause_min + ' 字过短：像「好的，」2 字超短分句播放仅 ~350ms，若第二分句大模型生成稍慢，首句后可能出现轻微气口。推荐 4~6 字。');
+          } else if (vt.form.tts_first_clause_min === 0) {
+            list.push('已关闭 TTS 首句标点早切：大模型必须生成到第一个句号/问号才开始语音合成，首音延迟会增加约 200~400ms。');
+          }
+          if (vt.form.filler_hedge_delay_ms === 0) {
+            list.push('已关闭慢轮思考垫音：遇到长难问题或上游模型偶发抖动（>1.2s）时，小可回复前会完全安静无过渡音。');
+          } else if (vt.form.filler_hedge_delay_ms < 420) {
+            list.push('思考垫音延时（' + vt.form.filler_hedge_delay_ms + 'ms）偏短：正常快轮也可能频繁触发「嗯…我想想」，显得不够干脆。推荐 520~650ms。');
+          }
+          if (!vt.form.tts_lookahead_enabled) {
+            list.push('已关闭讯飞 Lookahead=1 双缓冲：多句故事每播完一句都要现等下一句合成首包（~250~340ms），句间停顿感会变明显。');
+          }
+          return list;
+        }
+        async function loadVoiceTuning(forceOverwriteDraft) {
+          if (!canManageInvites.value) return;
+          if (!forceOverwriteDraft && vtDirty()) return;
+          var seq = ++vt.seq, epoch = authSessionEpoch, token = getToken();
+          vt.loading = true; vt.error = '';
+          try {
+            var j = await deviceApi('/api/admin/worker-voice/tuning', { method: 'GET' });
+            if (seq !== vt.seq || epoch !== authSessionEpoch || token !== getToken()) return;
+            if (!j || !j.ok) throw new Error((j && j.error) || '读取语音链路参数失败');
+            vt.data = j;
+            Object.assign(vt.form, vtCloneTuning(j.tuning));
+            vtClampForm();
+          } catch (e) {
+            if (seq === vt.seq && epoch === authSessionEpoch) vt.error = String((e && e.message) || e);
+          } finally {
+            if (seq === vt.seq) vt.loading = false;
+          }
+        }
+        async function reloadVoiceTuning() {
+          if (vtDirty()) {
+            try {
+              await ElementPlus.ElMessageBox.confirm('当前有未保存的参数微调草稿，刷新将恢复为服务器当前已保存值，确定刷新吗？', '刷新确认', { type: 'warning', confirmButtonText: '刷新并丢弃草稿', cancelButtonText: '保留草稿' });
+            } catch (e) { return; }
+          }
+          await loadVoiceTuning(true);
+        }
+        async function saveVoiceTuning() {
+          vtClampForm();
+          var m = vtMetrics();
+          var msg = '即将保存以下语音链路参数（下一次设备会话即刻生效，无需重启 Worker）：\n'
+            + '• 首轮静默观察窗：' + vt.form.greeting_speech_grace_ms + ' ms（词后换气窗 ≈' + m.breathWindowMs + 'ms）\n'
+            + '• 纯唤醒 0 样本秒切：' + (vt.form.empty_greet_handoff_enabled ? '开启（播完 ~15ms 开麦）' : '关闭（播完 ~754ms 开麦）') + '\n'
+            + '• 尾音静稳护栏窗：' + vt.form.greeting_fresh_quiet_ms + ' ms\n'
+            + '• 慢轮思考垫音延时：' + (vt.form.filler_hedge_delay_ms === 0 ? '关闭' : (vt.form.filler_hedge_delay_ms + ' ms')) + '\n'
+            + '• TTS 首句早切字数：' + (vt.form.tts_first_clause_min === 0 ? '关闭' : (vt.form.tts_first_clause_min + ' 字')) + '\n'
+            + '• 讯飞双缓冲预合成：' + (vt.form.tts_lookahead_enabled ? '开启' : '关闭') + '\n'
+            + '• 控设退房合并缓冲窗：' + vt.form.device_reply_exit_coalesce_ms + ' ms';
+          try {
+            await ElementPlus.ElMessageBox.confirm(msg, '确认应用语音链路参数', { type: 'info', confirmButtonText: '确认保存', cancelButtonText: '取消' });
+          } catch (e) { return; }
+          vt.saving = true; vt.error = '';
+          try {
+            var payload = { tuning: vtCloneTuning(vt.form), note: (vt.note || '').trim() };
+            var j = await deviceApi('/api/admin/worker-voice/tuning', { method: 'PUT', body: JSON.stringify(payload) });
+            if (!j || !j.ok) throw new Error((j && j.error) || '保存失败');
+            vt.data = j;
+            Object.assign(vt.form, vtCloneTuning(j.tuning));
+            vt.note = '';
+            ElementPlus.ElMessage.success('语音链路参数已保存，新会话即刻生效');
+          } catch (e) {
+            vt.error = String((e && e.message) || e);
+            ElementPlus.ElMessage.error(vt.error);
+          } finally {
+            vt.saving = false;
+          }
+        }
+        async function resetVoiceTuningToDefault() {
+          try {
+            await ElementPlus.ElMessageBox.confirm('恢复为官方推荐默认参数（600ms 均衡档 + 开启 0 样本秒切 + 580ms 垫音 + 4 字首句早切 + 双缓冲开启）？改后新会话即刻生效。', '恢复默认参数', { type: 'warning', confirmButtonText: '恢复默认', cancelButtonText: '取消' });
+          } catch (e) { return; }
+          vt.saving = true; vt.error = '';
+          try {
+            var j = await deviceApi('/api/admin/worker-voice/tuning', { method: 'DELETE' });
+            if (!j || !j.ok) throw new Error((j && j.error) || '恢复默认失败');
+            vt.data = j;
+            Object.assign(vt.form, vtCloneTuning(j.tuning));
+            vt.note = '';
+            ElementPlus.ElMessage.success('已恢复 600ms 官方推荐默认配置');
+          } catch (e) {
+            vt.error = String((e && e.message) || e);
+            ElementPlus.ElMessage.error(vt.error);
+          } finally {
+            vt.saving = false;
+          }
+        }
+        function ensureVoiceSectionLoaded(force) {
+          if (!canManageInvites.value) return;
+          if (voiceSection.value === 'tuning') {
+            if (force || !vt.data) void loadVoiceTuning(Boolean(force));
+          } else {
+            if (force || !voice.data) void loadVoice();
+          }
+        }
+        function selectVoiceSection(sec) {
+          if (sec !== 'tuning' && sec !== 'providers') return;
+          voiceSection.value = sec;
+          ensureVoiceSectionLoaded(false);
+        }
+        function openVoiceTuningPage() {
+          voiceSection.value = 'tuning';
+          khSelectNav('voice');
+        }
+        watch([isLoggedIn, canManageInvites], function () {
+          if (!isLoggedIn.value || !canManageInvites.value) {
+            vt.seq++;
+            vt.data = null;
+            vt.loading = false;
+            vt.saving = false;
+            vt.error = '';
+            vt.note = '';
+            Object.assign(vt.form, vtCloneTuning(VT_DEFAULT));
+          }
+        });
         var voice = reactive({ loading: false, error: '', data: null, form: {}, force: false, saving: false, applyResult: null });
 
         // ── 🧩 版本与 One-shot（2026-09-13 B89 川哥：后台要看到生产版本号/说明 + One-shot 关闭回滚按钮；
@@ -7354,7 +7987,7 @@
           if (k === 'devcfg') nextTick(loadDevcfg);
           if (k === 'diaglog') nextTick(loadDiaglog);
           if (k === 'race') nextTick(function () { loadRace(); loadRaceStats(); });
-          if (k === 'voice') nextTick(loadVoice);
+          if (k === 'voice') nextTick(function () { ensureVoiceSectionLoaded(false); });
           if (k === 'release') nextTick(loadRelease);
           if (k === 'metrics') nextTick(initKhRetention);
           if (k === 'board') {
@@ -8548,6 +9181,7 @@
           workerStats: workerStats, loadWorkerStats: loadWorkerStats, WORKER_NAVS: WORKER_NAVS, hostsStatus: hostsStatus, loadHostsStatus: loadHostsStatus, hsAgo: hsAgo, hsDur: hsDur, hsMb: hsMb, hsGb: hsGb, hsNum: hsNum, hsSvcType: hsSvcType, hsLinkType: hsLinkType, hsLinkLabel: hsLinkLabel, hsCollectionType: hsCollectionType, hsCollectionLabel: hsCollectionLabel, hsJournalCacheLabel: hsJournalCacheLabel, hsSidecarType: hsSidecarType, hsSidecarLabel: hsSidecarLabel,
           release: release, loadRelease: loadRelease, applyPolicy: applyPolicy, clearPolicyOverride: clearPolicyOverride, todoOpen: todoOpen, todoClosed: todoClosed, addTodo: addTodo, setTodoStatus: setTodoStatus, policySourceLabel: policySourceLabel,
           ota: ota, otaPickFile: otaPickFile, loadOta: loadOta, uploadApk: uploadApk, otaPublish: otaPublish, otaEditNotes: otaEditNotes, otaForce: otaForce, otaPause: otaPause, otaDelete: otaDelete,
+          voiceSection: voiceSection, selectVoiceSection: selectVoiceSection, openVoiceTuningPage: openVoiceTuningPage, vt: vt, vtPresets: vtPresets, vtDirty: vtDirty, vtIsNonDefaultDraft: vtIsNonDefaultDraft, vtClampForm: vtClampForm, vtStep: vtStep, vtStepClause: vtStepClause, vtToggleHedgeZero: vtToggleHedgeZero, vtApplyPreset: vtApplyPreset, vtResetDraft: vtResetDraft, vtActivePresetId: vtActivePresetId, vtActivePresetLabel: vtActivePresetLabel, vtMetrics: vtMetrics, vtTimelineParts: vtTimelineParts, vtRiskBadge: vtRiskBadge, vtBenefits: vtBenefits, vtRisks: vtRisks, loadVoiceTuning: loadVoiceTuning, reloadVoiceTuning: reloadVoiceTuning, saveVoiceTuning: saveVoiceTuning, resetVoiceTuningToDefault: resetVoiceTuningToDefault,
           devcfg: devcfg, devcfgUnit: devcfgUnit, devcfgOverridesFor: devcfgOverridesFor, devcfgDeviceOptions: devcfgDeviceOptions, devcfgDeviceLabel: devcfgDeviceLabel, devcfgFmtVal: devcfgFmtVal, diaglog: diaglog, loadDiaglog: loadDiaglog, loadDiaglogEvents: loadDiaglogEvents, setDiaglogSwitch: setDiaglogSwitch, clearDiaglogOverride: clearDiaglogOverride, dlLevelType: dlLevelType, dlAgo: dlAgo, dlSkew: dlSkew, dlJson: dlJson, dlAllowlistLabel: dlAllowlistLabel, pck: pck, pckPickFile: pckPickFile, uploadPck: uploadPck, loadPck: loadPck, pckPublish: pckPublish, pckAction: pckAction, pckRollback: pckRollback, pckEditMeta: pckEditMeta, pckEditNotes: pckEditNotes, pckLog: pckLog, pckFreeze: pckFreeze, pckStatusLabel: pckStatusLabel, pckStatusColor: pckStatusColor, voice: voice, loadVoice: loadVoice, saveVoice: saveVoice, voiceGroups: voiceGroups, voiceIsSecret: voiceIsSecret, voiceSecretPlaceholder: voiceSecretPlaceholder, voiceOrigin: voiceOrigin, voiceMismatch: voiceMismatch, voiceToggle: voiceToggle, race: race, raceCatalog: raceCatalog, raceProfileKeySet: raceProfileKeySet, raceProviderChanged: raceProviderChanged, raceDiff: raceDiff, raceBaseUrl: raceBaseUrl, raceModel: raceModel, raceTierTag: raceTierTag, raceTierColor: raceTierColor, raceProcMismatch: raceProcMismatch, loadRace: loadRace, saveRace: saveRace, loadRaceStats: loadRaceStats, runRaceBench: runRaceBench, raceBenchTable: raceBenchTable, devcfgFmtMin: devcfgFmtMin, loadDevcfg: loadDevcfg, saveDevcfgGlobal: saveDevcfgGlobal, addDevcfgOverride: addDevcfgOverride, editDevcfgOverride: editDevcfgOverride, clearDevcfgOverride: clearDevcfgOverride,
           hw: hw, HW_KIND_META: HW_KIND_META, loadHotwords: loadHotwords, loadFillers: loadFillers,
           loadDeviceAliases: loadDeviceAliases,

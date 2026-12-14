@@ -158,6 +158,66 @@ fn parse_flag(raw: Option<&str>, default: bool) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct VoiceTuning {
+    #[serde(default)]
+    pub empty_greet_shortcut_enabled: Option<bool>,
+    #[serde(default)]
+    pub filler_hedge_delay_ms: Option<u64>,
+    #[serde(default)]
+    pub tts_first_clause_min: Option<usize>,
+    #[serde(default)]
+    pub tts_lookahead_enabled: Option<bool>,
+    #[serde(default)]
+    pub device_reply_exit_coalesce_ms: Option<u64>,
+}
+
+impl VoiceTuning {
+    pub fn is_empty(&self) -> bool {
+        self.empty_greet_shortcut_enabled.is_none()
+            && self.filler_hedge_delay_ms.is_none()
+            && self.tts_first_clause_min.is_none()
+            && self.tts_lookahead_enabled.is_none()
+            && self.device_reply_exit_coalesce_ms.is_none()
+    }
+
+    pub fn from_value(v: Option<&Value>) -> Option<Self> {
+        let raw = v?;
+        let parsed: Self = serde_json::from_value(raw.clone()).ok()?;
+        (!parsed.is_empty()).then_some(parsed)
+    }
+
+    pub fn from_job_metadata(metadata: &str) -> Option<Self> {
+        let root: Value = serde_json::from_str(metadata).ok()?;
+        Self::from_value(root.get("voice_tuning"))
+    }
+
+    pub fn apply_to_pipeline_cfg(&self, cfg: &mut PipelineConfig) {
+        if let Some(ms) = self.filler_hedge_delay_ms {
+            cfg.filler_hedge_delay_ms = if ms == 0 { 0 } else { ms.clamp(300, 1_500) };
+        }
+        if let Some(min_chars) = self.tts_first_clause_min {
+            let clamped = min_chars.min(20);
+            cfg.tts_first_clause_min = clamped;
+            if clamped > 0 {
+                cfg.tts_first_clause_ordered_only = false;
+            }
+        }
+        if let Some(lookahead) = self.tts_lookahead_enabled {
+            cfg.tts_lookahead_enabled = lookahead;
+        }
+        if let Some(coalesce_ms) = self.device_reply_exit_coalesce_ms {
+            cfg.device_reply_exit_coalesce_ms = coalesce_ms.min(500);
+        }
+    }
+
+    pub fn apply_to_ordered_limits(&self, limits: &mut crate::ordered_pcm::Limits) {
+        if let Some(enabled) = self.empty_greet_shortcut_enabled {
+            limits.empty_greet_shortcut_enabled = enabled;
+        }
+    }
+}
+
 impl PipelineConfig {
     /// 单独暴露给 main.rs 的 VAD 预加载(vad::preload)——与 from_env 同源,防两处路径漂移。
     pub fn vad_model_path_from_env() -> String {
@@ -469,6 +529,8 @@ struct Orchestrator {
     turn_first_clause_min: usize,
     /// ordered_pcm:待执行的「主动收流」(drop 唯一 ASR 发送端);由主循环消费,因为发送端不在 Orchestrator 里
     ordered_end_stream_pending: bool,
+    /// 纯唤醒 0 样本秒切标志:仅由 `Action::EmptyGreetHandoff` 置位,授权 `pending_phase_switch` 原地复用未污染的预连 STT1
+    ordered_empty_greet_handoff: bool,
     /// B9 #2：本 job 是否已记过候选日志（ack 字段幂等，只记第一次）。
     ordered_end_candidate_logged: bool,
     /// B12 + P2-0B：ordered held final 与 RTC S1v3 preflight 提前预建的 TTS 连接；start_turn 取走。
@@ -726,6 +788,43 @@ async fn take_stt_preconnect(mut pre: SttPre, rebuild: impl FnOnce() -> SttPre) 
     Ok(rebuild())
 }
 
+/// 纯唤醒 0 样本秒切专用:首轮未向预连 STT1 写入过任何样本且未触发 EndStream 时,在切入 RTC 前按
+/// `take_stt_preconnect` 同款快照语义排空空闲事件并校验通道存活——健康则 0 ms 原地复用,若空闲期断流则立即重建。
+async fn reuse_or_rebuild_idle_stt(
+    stt_pcm_tx: &mut Option<crate::asr_diagnostics::PcmSender>,
+    stt_ev_rx: &mut mpsc::Receiver<SttEvent>,
+    stt_task: &mut crate::owned_task::OwnedTask<()>,
+    spawned_at: &mut Instant,
+    rebuild: impl FnOnce() -> SttPre,
+) -> Result<bool> {
+    let mut ended = stt_pcm_tx.as_ref().is_none_or(|tx| tx.is_closed()) || stt_ev_rx.is_closed();
+    for _ in 0..stt_ev_rx.len() {
+        match stt_ev_rx.try_recv() {
+            Ok(SttEvent::Closed) => ended = true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    if !ended && stt_pcm_tx.as_ref().is_some_and(|tx| !tx.is_closed()) && !stt_ev_rx.is_closed() {
+        if let Some(tx) = stt_pcm_tx.as_ref() {
+            tx.phase("rtc");
+        }
+        return Ok(true);
+    }
+    drop(stt_pcm_tx.take());
+    stt_task.abort();
+    let abort_ok = tokio::time::timeout(Duration::from_millis(500), &mut *stt_task).await.is_ok();
+    anyhow::ensure!(abort_ok, "failed_asr_preconnect_abort_timeout");
+    info!("replacing failed idle ASR stream on empty greet handoff");
+    let SttPre { pcm_tx, ev_rx, task } = rebuild();
+    pcm_tx.phase("rtc");
+    *stt_pcm_tx = Some(pcm_tx);
+    *stt_ev_rx = ev_rx;
+    *stt_task = task;
+    *spawned_at = Instant::now();
+    Ok(false)
+}
+
 /// 该房的 ASR 配置:env 基线 + 二遍识别 per-SN 灰度(命中即切 bigmodel_async + enable_nonstream,必须同调:
 /// 老 bigmodel 静默忽略此参数)。非命中房间零变化。
 pub fn stt_cfg_for_room(room_name: &str) -> SttConfig {
@@ -861,6 +960,12 @@ pub async fn prebuild_with(room_name: String, metadata: String) -> Result<Prebui
     // ASR 预连最先起(握手最长,0.4–0.6 s)
     let stt = spawn_stt(stt_cfg.clone(), &room_name);
     let mut cfg = PipelineConfig::from_env();
+    if speech.is_none()
+        && !crate::personal::is_room(&room_name)
+        && let Some(vt) = VoiceTuning::from_job_metadata(&metadata)
+    {
+        vt.apply_to_pipeline_cfg(&mut cfg);
+    }
     info!(
         room = %room_name,
         tts_provider = tts_cfg.provider_name(),
@@ -966,6 +1071,8 @@ pub struct OrderedCtx {
     pub first_turn_rtc: bool,
     /// `session_id`——OPCM 包头逐条对撞（None = 不对撞）
     pub session_id: Option<String>,
+    /// `voice_tuning`——后台「语音链路参数配置」按房签名下发的动态调优覆盖（None = 沿用 env 默认）
+    pub voice_tuning: Option<VoiceTuning>,
 }
 
 pub struct ReadyCtx {
@@ -1006,10 +1113,24 @@ pub async fn run_pipeline(
 ) -> Result<()> {
     // 预组装接管(2026-09-07):job 层在 assignment 到达即开始的重活(VAD 模型/填充语库/声纹库/LLM·TTS 客户端与预热/
     // 回声库拉取/ASR 预连)此处直接接管;无预组装路径(web 调试直连)原地组装,行为一致。
-    let Prebuilt { cfg, tts_cfg, llm, echo_local_texts, speaker, mut vad, mut bank, personal_voice_key, stt, stt_cfg, started_at: prebuilt_at } = match prebuilt {
+    let Prebuilt { mut cfg, tts_cfg, llm, echo_local_texts, speaker, mut vad, mut bank, personal_voice_key, stt, stt_cfg, started_at: prebuilt_at } = match prebuilt {
         Some(p) => p,
         None => prebuild(room_name.clone()).await?,
     };
+    if ready.personal_device.is_none()
+        && let Some(vt) = &ordered_ctx.voice_tuning
+    {
+        vt.apply_to_pipeline_cfg(&mut cfg);
+        info!(
+            room = %room_name,
+            empty_greet_shortcut = ?vt.empty_greet_shortcut_enabled,
+            filler_hedge_delay_ms = cfg.filler_hedge_delay_ms,
+            tts_first_clause_min = cfg.tts_first_clause_min,
+            tts_lookahead_enabled = cfg.tts_lookahead_enabled,
+            device_reply_exit_coalesce_ms = cfg.device_reply_exit_coalesce_ms,
+            "voice_tuning overrides applied from signed job.metadata"
+        );
+    }
     if let (Some(bank), Some(policy)) = (bank.as_mut(), filler_policy) {
         bank.apply_policy(policy, &room_name);
     }
@@ -1029,8 +1150,14 @@ pub async fn run_pipeline(
             limits.local_receipt_enabled = limits.local_receipt_enabled && ordered_ctx.local_receipt;
             // B23：产品首句 v1 只认签发 metadata（env 开不了）；POC 旧房无此字段 = 一房一代旧语义
             limits.first_turn_rtc = ordered_ctx.first_turn_rtc;
+            if ready.personal_device.is_none()
+                && let Some(vt) = &ordered_ctx.voice_tuning
+            {
+                vt.apply_to_ordered_limits(&mut limits);
+            }
             info!(room = %room_name, local_receipt_enabled = limits.local_receipt_enabled, meta_local_receipt = ordered_ctx.local_receipt,
-                  first_turn_rtc = limits.first_turn_rtc, begin_to_end_timeout_ms = limits.begin_to_end_timeout_ms,
+                  first_turn_rtc = limits.first_turn_rtc, empty_greet_shortcut_enabled = limits.empty_greet_shortcut_enabled,
+                  begin_to_end_timeout_ms = limits.begin_to_end_timeout_ms,
                   max_total_s = limits.max_total_samples / crate::ordered_pcm::SAMPLE_RATE as usize,
                   session_bound = ordered_ctx.session_id.is_some(), "ordered_pcm local receipt v1");
             Some(crate::ordered_pcm::Session::new(ready.trace_id.clone(), limits).with_expected_session(ordered_ctx.session_id.clone()))
@@ -1050,7 +1177,11 @@ pub async fn run_pipeline(
     );
 
     // STT 长连:由预组装接管(握手已在建房阶段完成)。
-    let stt = take_stt_preconnect(stt, || spawn_stt(stt_cfg.clone(), &room_name)).await?;
+    let mut stt_active_spawned_at = prebuilt_at;
+    let stt = take_stt_preconnect(stt, || {
+        stt_active_spawned_at = Instant::now();
+        spawn_stt(stt_cfg.clone(), &room_name)
+    }).await?;
     let SttPre { pcm_tx: stt_pcm_tx, ev_rx: mut stt_ev_rx, task: mut stt_task } = stt;
     // ordered_pcm 需要主动收流(drop 唯一发送端 → 供应商 LastNoSeq → 唯一裁决点);现役路径永远是 Some,行为不变
     stt_pcm_tx.phase("ordered_or_initial");
@@ -1184,6 +1315,7 @@ pub async fn run_pipeline(
         rtc_catchup_samples: 0,
         turn_first_clause_min: 0,
         ordered_end_stream_pending: false,
+        ordered_empty_greet_handoff: false,
         ordered_end_candidate_logged: false,
         pending_tts_warm: None,
         pending_tts_warm_at: None,
@@ -1240,26 +1372,49 @@ pub async fn run_pipeline(
     loop {
         // B23 产品首句 v1:执行输入相位切换(代次终态 / begin 超时后置位,每 job 一次):换 STT、回灌追补环、发 session.input_phase。
         if let Some(reason) = orch.pending_phase_switch.take() {
-            let (pre, mut spawned_at) = match stt2.take() {
-                Some(x) => x,
-                None => (spawn_stt(stt_cfg.clone(), &room_name), Instant::now()),
+            let can_reuse_stt1 = orch.ordered_empty_greet_handoff
+                && reason == "first_turn_no_task"
+                && stt2.is_none()
+                && !stt_closed
+                && !orch.ordered_end_stream_pending
+                && stt_pcm_tx.is_some();
+            let (reused_stt1, spawned_at) = if can_reuse_stt1 {
+                match reuse_or_rebuild_idle_stt(
+                    &mut stt_pcm_tx,
+                    &mut stt_ev_rx,
+                    &mut stt_task,
+                    &mut stt_active_spawned_at,
+                    || spawn_stt(stt_cfg.clone(), &room_name),
+                )
+                .await
+                {
+                    Ok(reused) => (reused, stt_active_spawned_at),
+                    Err(error) => { exit_error = Some(error); break; }
+                }
+            } else {
+                let (pre, mut s_at) = match stt2.take() {
+                    Some(x) => x,
+                    None => (spawn_stt(stt_cfg.clone(), &room_name), Instant::now()),
+                };
+                let pre = match take_stt_preconnect(pre, || {
+                    s_at = Instant::now();
+                    spawn_stt(stt_cfg.clone(), &room_name)
+                }).await {
+                    Ok(pre) => pre,
+                    Err(error) => { exit_error = Some(error); break; }
+                };
+                let SttPre { pcm_tx, ev_rx, task } = pre;
+                // 首条(ordered)STT 在此显式收流(若尚未收);之后 EndStream 动作一律不得再碰发送端——否则会把第二条关掉
+                // (2026-09-11 模拟实证:begin 超时/取消路径的 fail→EndStream 在切换后到达,关的是刚接管的第二条 → job 收尾)
+                drop(stt_pcm_tx.take());
+                pcm_tx.phase("rtc");
+                stt_pcm_tx = Some(pcm_tx);
+                stt_ev_rx = ev_rx;
+                stt_closed = false;
+                stt_active_spawned_at = s_at;
+                stt_tasks_done.push(std::mem::replace(&mut stt_task, task));
+                (false, s_at)
             };
-            let pre = match take_stt_preconnect(pre, || {
-                spawned_at = Instant::now();
-                spawn_stt(stt_cfg.clone(), &room_name)
-            }).await {
-                Ok(pre) => pre,
-                Err(error) => { exit_error = Some(error); break; }
-            };
-            let SttPre { pcm_tx, ev_rx, task } = pre;
-            // 首条(ordered)STT 在此显式收流(若尚未收);之后 EndStream 动作一律不得再碰发送端——否则会把第二条关掉
-            // (2026-09-11 模拟实证:begin 超时/取消路径的 fail→EndStream 在切换后到达,关的是刚接管的第二条 → job 收尾)
-            drop(stt_pcm_tx.take());
-            pcm_tx.phase("rtc");
-            stt_pcm_tx = Some(pcm_tx);
-            stt_ev_rx = ev_rx;
-            stt_closed = false;
-            stt_tasks_done.push(std::mem::replace(&mut stt_task, task));
             if let Some(w) = &ready.business { w.first_turn_to_rtc(Instant::now()); }
             orch.input_phase = InputPhase::Rtc;
             // 未终态就切(begin 超时):先把代次关成 timeout 终态,迟到的 begin 之后一律 input_conflict 拒绝
@@ -1274,15 +1429,16 @@ pub async fn run_pipeline(
             orch.ordered_end_stream_pending = false; // 首句流已关;不得把第二条 STT 的发送端 take 掉
             // 追补环(B25 收紧):三道门全过才回灌——
             //   ① env 开(默认 0=关);② 完整闭合(committed/no_task,失败/超时不回灌);
-            //   ③ **本轮没有任何本地播放**:本地承接 accepted 或 worker 垫句在播时,追补窗口
-            //      [end 到达, 切换] 就是自声窗口(codex B25 §3.4),回灌 = 把回声喂进第二条 STT。
+            //   ③ **本轮没有任何本地播放**:本地承接 accepted、纯唤醒 0 样本秒切(端侧正播「在呢」)或 worker 垫句在播时,
+            //      追补窗口 [end 到达, 切换] 就是自声窗口(codex B25 §3.4),回灌 = 把回声喂进第二条 STT。
             // 采样边界口径:按到达墙钟截断,误差预算 = 端侧 704 ms 判停静音带(详见回执 B26 §2)。
             let cutoff = orch.ordered_end_seen_at;
             let frames: Vec<(Instant, Vec<i16>)> = orch.rtc_catchup.drain(..).collect();
             orch.rtc_catchup_samples = 0;
-            // 自声窗口:端侧本地承接 accepted / worker 本轮已挑垫句 / 有任务(worker 必出垫句或正文)——
-            // 三者任一成立,追补窗口里的 RTC 上行就含自声。
+            // 自声窗口:端侧本地承接 accepted / 端侧正播本地唤醒应答 / worker 本轮已挑垫句 / 有任务(worker 必出垫句或正文)——
+            // 四者任一成立,追补窗口里的 RTC 上行就含自声。
             let local_audio_window = orch.ordered.as_ref().map(|o| o.local_receipt_accepted()).unwrap_or(false)
+                || orch.ordered_empty_greet_handoff
                 || !orch.echo_cur_filler.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
                 || reason == "first_turn_committed";
             let complete = reason == "first_turn_committed" || reason == "first_turn_no_task";
@@ -1318,6 +1474,8 @@ pub async fn run_pipeline(
             }
             info!(room = %room_name, reason = %reason, catchup_samples = fed,
                   catchup_skipped = catchup_skipped.unwrap_or("-"),
+                  empty_greet_handoff = orch.ordered_empty_greet_handoff,
+                  reused_stt1,
                   stt2_spawned_ms_ago = spawned_at.elapsed().as_millis() as u64, "ordered_pcm input phase → rtc");
         }
         tokio::select! {
@@ -1727,6 +1885,14 @@ impl Orchestrator {
                         let _ = tx.send(true);
                     }
                     info!(room = %self.room_name, turn_active, "ordered_pcm receipt_done accepted → body release");
+                }
+                crate::ordered_pcm::Action::EmptyGreetHandoff => {
+                    self.ordered_empty_greet_handoff = true;
+                    info!(room = %self.room_name, "ordered_pcm empty greet handoff → no_task (零样本秒切 RTC, 保留预连 STT1)");
+                    if let Some(o) = &self.ordered {
+                        info!(room = %self.room_name, evidence = %o.evidence(), "ordered_pcm decision evidence");
+                    }
+                    self.request_phase_switch("first_turn_no_task".into());
                 }
                 crate::ordered_pcm::Action::Publish(v) => {
                     if v["t"] == "result" {
@@ -5504,5 +5670,116 @@ mod lookahead_tts_tests {
         let prog = progress.lock().unwrap().clone();
         assert_eq!(prog, vec![(8, 40)], "Exact partial sample count (80 bytes = 40 samples) must be recorded for truncate_spoken");
         assert_eq!(truncate_spoken(&recorded_synth, &prog, 20), "第一句正");
+    }
+
+    #[test]
+    fn voice_tuning_metadata_parses_clamps_and_ignores_corrupt_fields() {
+        let meta = r#"{
+            "trace_id": "tr-vt",
+            "voice_tuning": {
+                "empty_greet_shortcut_enabled": false,
+                "filler_hedge_delay_ms": 9999,
+                "tts_first_clause_min": 42,
+                "tts_lookahead_enabled": false,
+                "device_reply_exit_coalesce_ms": 888
+            }
+        }"#;
+        let vt = VoiceTuning::from_job_metadata(meta).expect("must parse voice_tuning");
+        let mut cfg = PipelineConfig::from_env();
+        cfg.tts_first_clause_ordered_only = true;
+        vt.apply_to_pipeline_cfg(&mut cfg);
+        assert_eq!(cfg.filler_hedge_delay_ms, 1_500);
+        assert_eq!(cfg.tts_first_clause_min, 20);
+        assert!(!cfg.tts_first_clause_ordered_only, "explicit positive first_clause_min enables global clause split");
+        assert!(!cfg.tts_lookahead_enabled);
+        assert_eq!(cfg.device_reply_exit_coalesce_ms, 500);
+
+        let mut limits = crate::ordered_pcm::Limits::default();
+        vt.apply_to_ordered_limits(&mut limits);
+        assert!(!limits.empty_greet_shortcut_enabled);
+
+        // Zero filler_hedge_delay_ms disables hedge (preserved as 0, not clamped to 300)
+        let vt_zero = VoiceTuning::from_job_metadata(r#"{"voice_tuning":{"filler_hedge_delay_ms":0,"tts_first_clause_min":0}}"#).unwrap();
+        vt_zero.apply_to_pipeline_cfg(&mut cfg);
+        assert_eq!(cfg.filler_hedge_delay_ms, 0);
+        assert_eq!(cfg.tts_first_clause_min, 0);
+
+        // Malformed voice_tuning must safely return None without panicking
+        assert!(VoiceTuning::from_job_metadata(r#"{"voice_tuning":"bad"}"#).is_none());
+        assert!(VoiceTuning::from_job_metadata(r#"{"voice_tuning":{}}"#).is_none());
+    }
+
+    #[tokio::test]
+    async fn reuse_or_rebuild_idle_stt_keeps_healthy_preconnect_and_replaces_closed_stream() {
+        let diag = crate::asr_diagnostics::InputDiagnostic::for_room("sn-BJP0032608100200021-1797230000");
+        let (tx1, mut rx1) = mpsc::channel::<Vec<i16>>(8);
+        let (ev_tx1, mut ev_rx1) = mpsc::channel::<SttEvent>(8);
+        // Queue an idle Interrupted snapshot before RTC handoff: healthy reconnecting task must be kept in-place
+        let _ = ev_tx1.try_send(SttEvent::Interrupted);
+        let pcm1 = crate::asr_diagnostics::PcmSender::new(tx1, diag.clone());
+        pcm1.phase("ordered_or_initial");
+        let mut stt_pcm_tx = Some(pcm1);
+        let mut stt_task = crate::owned_task::OwnedTask::new(tokio::spawn(async move {
+            let _keep_ev = ev_tx1;
+            let _ = rx1.recv().await;
+        }));
+        let orig_spawned = Instant::now() - Duration::from_millis(620);
+        let mut active_spawned = orig_spawned;
+        let rebuilt_called = Arc::new(AtomicUsize::new(0));
+        let rc = rebuilt_called.clone();
+
+        let reused = reuse_or_rebuild_idle_stt(
+            &mut stt_pcm_tx,
+            &mut ev_rx1,
+            &mut stt_task,
+            &mut active_spawned,
+            || {
+                rc.fetch_add(1, Ordering::SeqCst);
+                panic!("healthy preconnect must not rebuild");
+            },
+        )
+        .await
+        .unwrap();
+        assert!(reused, "healthy idle STT1 must be reused in-place with 0ms rebuild");
+        assert_eq!(rebuilt_called.load(Ordering::SeqCst), 0);
+        assert_eq!(active_spawned, orig_spawned);
+        assert!(ev_rx1.try_recv().is_err(), "queued idle Interrupted must be drained before RTC handoff");
+
+        // Now simulate idle STT1 emitting Closed right before empty-greet handoff: must abort & rebuild cleanly
+        let (tx_dead, rx_dead) = mpsc::channel::<Vec<i16>>(8);
+        drop(rx_dead);
+        let (ev_tx_dead, mut ev_rx_dead) = mpsc::channel::<SttEvent>(8);
+        let _ = ev_tx_dead.try_send(SttEvent::Closed);
+        drop(ev_tx_dead);
+        let mut dead_pcm_tx = Some(crate::asr_diagnostics::PcmSender::new(tx_dead, diag.clone()));
+        let mut dead_task = crate::owned_task::OwnedTask::new(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }));
+        let mut dead_spawned = orig_spawned;
+
+        let (tx2, mut rx2) = mpsc::channel::<Vec<i16>>(8);
+        let (ev_tx2, ev_rx2) = mpsc::channel::<SttEvent>(8);
+        let pcm2 = crate::asr_diagnostics::PcmSender::new(tx2, diag);
+        let task2 = crate::owned_task::OwnedTask::new(tokio::spawn(async move {
+            let _keep = ev_tx2;
+            let _ = rx2.recv().await;
+        }));
+
+        let reused2 = reuse_or_rebuild_idle_stt(
+            &mut dead_pcm_tx,
+            &mut ev_rx_dead,
+            &mut dead_task,
+            &mut dead_spawned,
+            || {
+                rebuilt_called.fetch_add(1, Ordering::SeqCst);
+                SttPre { pcm_tx: pcm2, ev_rx: ev_rx2, task: task2 }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!reused2, "closed idle STT1 must be replaced cleanly");
+        assert_eq!(rebuilt_called.load(Ordering::SeqCst), 1);
+        assert!(dead_spawned > orig_spawned);
+        assert!(dead_pcm_tx.as_ref().unwrap().try_send(vec![1i16; 160]).is_ok());
     }
 }
