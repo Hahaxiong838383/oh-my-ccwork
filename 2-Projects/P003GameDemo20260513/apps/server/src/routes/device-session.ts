@@ -58,6 +58,25 @@ function voiceTuningForSession() {
 const AGENT_NAME = 'rust-worker';
 const PREDISPATCH_EMPTY_TIMEOUT_S = 20;
 const PREDISPATCH_TIMEOUT_MS = 800;
+// 默认 0 = 对已通过设备 JWT 鉴权与准入校验的合法真机彻底放开签票与预热限频（防联调/高频对话撞 429）；
+// 仅当显式配置正整数 (>0) 时启用滑窗限流。
+export const DEFAULT_DEVICE_SESSION_RPM = 0;
+export const DEFAULT_DEVICE_PREFETCH_RPM = 0;
+export const EMPTY_GREET_EARLY_MIC_CAPABILITY = 'empty_greet_early_mic_v1';
+
+export function parseRpmEnv(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function workerCapabilitiesForFirstTurn(): string[] {
+  const base: string[] = [...FIRST_TURN_CONTRACT.worker_capabilities];
+  if (process.env.P003_EMPTY_GREET_EARLY_MIC_ENABLED?.trim() !== '0') {
+    base.push(EMPTY_GREET_EARLY_MIC_CAPABILITY);
+  }
+  return base;
+}
 
 export function shouldPredispatchSession(): boolean {
   const raw = process.env.P003_SESSION_PREDISPATCH?.trim();
@@ -157,7 +176,11 @@ const cfg = () => ({
     .map((s) => s.trim())
     .filter(Boolean),
   ttlS: Number(process.env.DEVICE_SESSION_TTL_S || 3600),
-  rpm: Number(process.env.DEVICE_SESSION_RPM || 10),
+  rpm: parseRpmEnv(process.env.DEVICE_SESSION_RPM, DEFAULT_DEVICE_SESSION_RPM),
+  prefetchRpm: parseRpmEnv(
+    process.env.DEVICE_SESSION_PREFETCH_RPM,
+    parseRpmEnv(process.env.DEVICE_SESSION_RPM, DEFAULT_DEVICE_PREFETCH_RPM),
+  ),
   // B23 产品首句 v1（2026-09-11）：签发名单 fail-closed（空 = 全关），且客户端必须在请求 supports 里声明
   // oneshot_first_turn_v1 才签；任一不成立 = 旧 RTC 路径（metadata/响应与今天完全相同）。只看 env 名单，
   // 不走 registry（isSnAllowed 会把所有 active 设备放行，那是准入名单不是灰度名单）。
@@ -262,18 +285,34 @@ function supportsForLog(supports: readonly string[]): string {
   return supports.map((s) => (/^[a-z0-9_]{1,64}$/.test(s) ? s : '?')).join('|');
 }
 
-// ── 限频：内存滑窗，每 SN 每 60s 最多 rpm 次（session 与 prefetch 共享额度）──
-const hits = new Map<string, number[]>();
-function rateLimited(sn: string, rpm: number): boolean {
+// ── 限频：内存滑窗，每 SN 每 60s 独立计量，严禁退房预热(prefetch)挤占正式唤醒(session)额度 ──
+const sessionHits = new Map<string, number[]>();
+const prefetchHits = new Map<string, number[]>();
+
+type RateLimitDecision =
+  | { limited: false }
+  | { limited: true; retryAfterMs: number; used: number };
+
+function checkRateLimit(
+  bucket: Map<string, number[]>,
+  sn: string,
+  rpm: number,
+): RateLimitDecision {
+  // rpm <= 0 表示直接放开（不限频），绝不向合法准入设备返回 429
+  if (!Number.isFinite(rpm) || rpm <= 0) {
+    return { limited: false };
+  }
   const now = Date.now();
-  const arr = (hits.get(sn) || []).filter((t) => now - t < 60_000);
+  const arr = (bucket.get(sn) || []).filter((t) => now - t < 60_000);
   if (arr.length >= rpm) {
-    hits.set(sn, arr);
-    return true;
+    bucket.set(sn, arr);
+    const oldest = arr[0] ?? now;
+    const retryAfterMs = Math.max(1, 60_000 - (now - oldest));
+    return { limited: true, retryAfterMs, used: arr.length };
   }
   arr.push(now);
-  hits.set(sn, arr);
-  return false;
+  bucket.set(sn, arr);
+  return { limited: false };
 }
 
 // ── room 唯一性：合同定死格式 sn-<SN>-<unix_seconds>，同秒并发用逻辑秒递增保证不撞 ──
@@ -285,8 +324,24 @@ function nextRoomSecond(): number {
   return s;
 }
 
-// ── prefetch 占位：10 分钟过期，session 带回时仅做日志关联，不承载任何凭据 ──
+// ── prefetch 占位：10 分钟过期，有界容量 + 节流清理防放开限频后全表扫描放大 ──
 const prefetches = new Map<string, { sn: string; exp: number }>();
+const MAX_PREFETCH_ENTRIES = 4096;
+let lastPrefetchPruneAt = 0;
+function recordPrefetchEntry(prefetchId: string, sn: string, exp: number, now: number): void {
+  if (now - lastPrefetchPruneAt >= 10_000) {
+    lastPrefetchPruneAt = now;
+    for (const [k, v] of prefetches) {
+      if (v.exp < now) prefetches.delete(k);
+    }
+  }
+  while (prefetches.size >= MAX_PREFETCH_ENTRIES) {
+    const oldestKey = prefetches.keys().next().value;
+    if (oldestKey === undefined) break;
+    prefetches.delete(oldestKey);
+  }
+  prefetches.set(prefetchId, { sn, exp });
+}
 
 /**
  * 白名单判定（运营台设备接入 tab 的接线点）：
@@ -452,9 +507,17 @@ deviceSessionRoute.post('/session', async (c) => {
     return c.json({ status: 'error', code: 403, message: '设备未授权' }, 403);
   }
 
-  if (rateLimited(sn as string, conf.rpm)) {
+  const sessionRl = checkRateLimit(sessionHits, sn as string, conf.rpm);
+  if (sessionRl.limited) {
+    c.header('Retry-After', String(Math.ceil(sessionRl.retryAfterMs / 1000)));
+    console.warn(
+      `[device-session] rejected_429 kind=session sn=${sn} trace=${traceId} used=${sessionRl.used} rpm=${conf.rpm} retry_after_ms=${sessionRl.retryAfterMs}`,
+    );
     logQuiet({ sn: sn as string, room: '', session_id: '', trace_id: traceId, status: 'rejected_429', ttl_s: 0, ms: Date.now() - t0 });
-    return c.json({ status: 'error', code: 429, message: '请求过频' }, 429);
+    return c.json(
+      { status: 'error', code: 429, message: '请求过频', retry_after_ms: sessionRl.retryAfterMs },
+      429,
+    );
   }
 
   if (!conf.lkKey || !conf.lkSecret)
@@ -469,7 +532,7 @@ deviceSessionRoute.post('/session', async (c) => {
   // 本次派单目标：签了新合同 → 专用 agent；否则旧 agent。**JWT / 响应 / 自检三处同用这一个值。**
   const canary = searchCanarySelection(sn as string, firstTurn ? conf.firstTurnAgent : AGENT_NAME, firstTurn);
   const agentName = canary.agent;
-  const contract = firstTurn ? { ...FIRST_TURN_CONTRACT, worker_capabilities: [...FIRST_TURN_CONTRACT.worker_capabilities] } : null;
+  const contract = firstTurn ? { ...FIRST_TURN_CONTRACT, worker_capabilities: workerCapabilitiesForFirstTurn() } : null;
 
   const roomSec = nextRoomSecond();
   const roomName = `sn-${sn}-${roomSec}`;
@@ -608,16 +671,24 @@ deviceSessionRoute.post('/session/prefetch', async (c) => {
     logQuiet({ sn: cred.sn, room: '', session_id: '', trace_id: '', status: 'rejected_403', ttl_s: 0, ms: 0 });
     return c.json({ status: 'error', code: 403, message: '设备未授权' }, 403);
   }
-  if (rateLimited(cred.sn, conf.rpm)) {
+  const prefetchRl = checkRateLimit(prefetchHits, cred.sn, conf.prefetchRpm);
+  if (prefetchRl.limited) {
+    c.header('Retry-After', String(Math.ceil(prefetchRl.retryAfterMs / 1000)));
+    console.warn(
+      `[device-session] rejected_429 kind=prefetch sn=${cred.sn} used=${prefetchRl.used} rpm=${conf.prefetchRpm} retry_after_ms=${prefetchRl.retryAfterMs}`,
+    );
     logQuiet({ sn: cred.sn, room: '', session_id: '', trace_id: '', status: 'rejected_429', ttl_s: 0, ms: 0 });
-    return c.json({ status: 'error', code: 429, message: '请求过频' }, 429);
+    return c.json(
+      { status: 'error', code: 429, message: '请求过频', retry_after_ms: prefetchRl.retryAfterMs },
+      429,
+    );
   }
 
   // 只做占位与（将来的）资源预热；绝不提前签 token——token 永远绑当轮 trace_id
+  const now = Date.now();
   const prefetchId = randomUUID();
-  const exp = Date.now() + 10 * 60_000;
-  prefetches.set(prefetchId, { sn: cred.sn, exp });
-  for (const [k, v] of prefetches) if (v.exp < Date.now()) prefetches.delete(k);
+  const exp = now + 10 * 60_000;
+  recordPrefetchEntry(prefetchId, cred.sn, exp, now);
 
   if (shouldPrewarmUpstreamSession()) {
     void prewarmUpstreamPools();

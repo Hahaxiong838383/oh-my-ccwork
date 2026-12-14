@@ -22,7 +22,14 @@ import { canWrite, getTokenUser, isAdminRole, isValidToken } from './auth.js';
 import { readFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { configStore, RELEASE_TODO_OWNERS, RELEASE_TODO_STATUSES, type ReleaseTodoOwner, type ReleaseTodoStatus } from '../config-store.js';
-import { resolveFirstTurnPolicy, FIRST_TURN_POLICIES, FIRST_TURN_POLICY_FLAG } from './device-session.js';
+import {
+  resolveFirstTurnPolicy,
+  FIRST_TURN_POLICIES,
+  FIRST_TURN_POLICY_FLAG,
+  DEFAULT_DEVICE_SESSION_RPM,
+  DEFAULT_DEVICE_PREFETCH_RPM,
+  parseRpmEnv,
+} from './device-session.js';
 import { resetAllQuotas } from '../guard.js';
 import { deviceRegistryStore } from '../device-registry-store.js';
 import { extractionLogStore } from '../extraction-log-store.js';
@@ -663,7 +670,11 @@ adminDataRoute.get('/devices/:sn/isolation', (c) => {
       env_allow_count: envAllow.length,
       env_allow_hit: envAllow.includes(sn),
       ttl_s: Number(process.env.DEVICE_SESSION_TTL_S || 3600),
-      rpm: Number(process.env.DEVICE_SESSION_RPM || 10),
+      rpm: parseRpmEnv(process.env.DEVICE_SESSION_RPM, DEFAULT_DEVICE_SESSION_RPM),
+      prefetch_rpm: parseRpmEnv(
+        process.env.DEVICE_SESSION_PREFETCH_RPM,
+        parseRpmEnv(process.env.DEVICE_SESSION_RPM, DEFAULT_DEVICE_PREFETCH_RPM),
+      ),
       recent_sessions: deviceRegistryStore.listSessions(sn, 5).map((r) => ({
         room: r.room, session_id: r.session_id, status: r.status, ttl_s: r.ttl_s, created_at: r.created_at,
       })),
@@ -732,7 +743,17 @@ adminDataRoute.get('/devices/:sn/isolation', (c) => {
       { layer: '接入', item: '设备状态', value: dbStatus ?? '不在台账（回落 env）', source: 'DB 台账', scope: 'per-SN', effect: '即时', where: '设备接入 tab' },
       { layer: '接入', item: 'env 白名单', value: `${envAllow.length} 台（DB 无记录时兜底）`, source: 'env DEVICE_SN_ALLOW', scope: 'global', effect: '重启生效', where: '.env' },
       { layer: '接入', item: 'session TTL', value: `${access.ttl_s}s`, source: 'env DEVICE_SESSION_TTL_S', scope: 'global', effect: '下次签发', where: '.env' },
-      { layer: '接入', item: '签发限频', value: `${access.rpm}/min/SN`, source: 'env DEVICE_SESSION_RPM', scope: 'per-SN', effect: '下次签发', where: '.env' },
+      {
+        layer: '接入',
+        item: '签发限频',
+        value: access.rpm <= 0
+          ? `不限频（已放开；预热${access.prefetch_rpm <= 0 ? '不限频' : ` ${access.prefetch_rpm}/min/SN`}）`
+          : `${access.rpm}/min/SN（预热独立 ${access.prefetch_rpm <= 0 ? '不限频' : `${access.prefetch_rpm}/min/SN`}）`,
+        source: 'env DEVICE_SESSION_RPM / DEVICE_SESSION_PREFETCH_RPM（<=0 放开）',
+        scope: 'per-SN',
+        effect: '下次签发',
+        where: '.env',
+      },
       { layer: '身份', item: '房名模式', value: 'sn-<SN>-<unix秒>', source: 'S2B1 合同（代码常量）', scope: 'global', effect: '不可变', where: '—' },
       { layer: 'prompt', item: '世界观人设', value: wv ? `本设备 override（${wv.length} 字）` : '默认 ARK_WORLDVIEW_BASE', source: wv ? 'DB per-device' : '代码常量', scope: 'per-device', effect: '下一轮对话', where: 'brain 编辑 tab' },
       { layer: 'prompt', item: 'AI 安全基座', value: `常驻 ${AI_SAFETY_BASELINE.length} 字`, source: '代码常量', scope: 'global', effect: '不可编辑（儿童安全红线）', where: '—' },

@@ -100,6 +100,10 @@ pub struct Header {
     /// `receipt_done` 头可选：端侧实际播放毫秒数（只做度量，不进任何门）。
     #[serde(default)]
     pub played_ms: Option<u64>,
+    /// 纯唤醒早开麦 v1（2026-12-14）：端侧声明仅在本地应答（「在呢」）完全播完后才解封 WebRTC 采集静音，
+    /// 授权 worker 在严格 0 样本 `EmptyGreetHandoff` 切 RTC 时，将切相前已到达的非静音 RTP 早到帧按序回灌进复用 STT1。
+    #[serde(default)]
+    pub early_mic_release: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -488,6 +492,7 @@ pub struct Session {
     end_sent_at_ms: Option<i64>,
     first_submit_at_ms: Option<i64>,
     client_empty_greet: bool,
+    early_mic_release: bool,
     pub counters: Counters,
 }
 
@@ -527,6 +532,7 @@ impl Session {
             end_sent_at_ms: None,
             first_submit_at_ms: None,
             client_empty_greet: false,
+            early_mic_release: false,
             counters: Counters::default(),
         }
     }
@@ -618,6 +624,9 @@ impl Session {
     }
     pub fn first_turn_rtc(&self) -> bool {
         self.limits.first_turn_rtc
+    }
+    pub fn early_mic_release(&self) -> bool {
+        self.early_mic_release
     }
     pub fn end_sample_opt(&self) -> Option<u64> {
         self.end_sample
@@ -901,6 +910,9 @@ impl Session {
             Some(true) => LocalReceipt::Ignored,
             _ => LocalReceipt::NotDeclared,
         };
+        // 纯唤醒早开麦仅在非本地承接（纯唤醒候选）时允许置位，带任务 local_receipt 轮强制 false
+        self.early_mic_release =
+            h.early_mic_release.unwrap_or(false) && self.local_receipt == LocalReceipt::NotDeclared;
         self.phase = Phase::Receiving;
         self.first_sample = h.start;
         self.keep_from = keep_from;
@@ -1255,6 +1267,7 @@ impl Session {
         v["first_turn_rtc"] = json!(self.limits.first_turn_rtc);
         v["no_task_reason"] = json!(match &self.outcome { Some(Outcome::NoTask(r)) => Some(r.as_str()), _ => None });
         v["empty_handoff"] = json!(self.client_empty_greet);
+        v["early_mic_release"] = json!(self.early_mic_release);
         if self.client_empty_greet {
             v["decision_source"] = json!("client_greet_empty_handoff");
         }
@@ -2416,5 +2429,23 @@ mod tests {
         s_legacy.on_packet(&pkt(begin_hdr("in-leg", 0, 0), &[]), 100);
         assert!(s_legacy.on_packet(&pkt(header("end", "in-leg", 1, 0, 0), &[]), 110).is_empty());
         assert!(s_legacy.drain_submits(sink_leg.sender()).contains(&Action::EndStream));
+
+        // 4) early_mic_release flag accepted on pure greet (local_receipt=false), suppressed when local_receipt=true
+        let mut s_early = session_v1();
+        let mut b_early = begin_hdr("in-early", 32_000, 32_000);
+        b_early["early_mic_release"] = json!(true);
+        s_early.on_packet(&pkt(b_early, &[]), 100);
+        assert!(s_early.early_mic_release());
+        assert_eq!(s_early.evidence()["early_mic_release"], true);
+
+        let mut l_lr2 = Limits::default();
+        l_lr2.first_turn_rtc = true;
+        l_lr2.local_receipt_enabled = true;
+        let mut s_lr_early = Session::new(Some(TRACE.into()), l_lr2);
+        let mut b_lr_early = begin_hdr("in-lr-early", 32_000, 32_000);
+        b_lr_early["local_receipt"] = json!(true);
+        b_lr_early["early_mic_release"] = json!(true);
+        s_lr_early.on_packet(&pkt(b_lr_early, &[]), 100);
+        assert!(!s_lr_early.early_mic_release(), "带任务 local_receipt 轮绝不允许开启纯唤醒 early_mic_release");
     }
 }

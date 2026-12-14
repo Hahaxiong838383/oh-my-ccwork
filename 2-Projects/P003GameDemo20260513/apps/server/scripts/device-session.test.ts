@@ -14,7 +14,7 @@ process.env.PROFILE_DB_PATH = `/tmp/p003-style-session-profile-${process.pid}.db
 process.env.AUTH_JWT_SECRET = 'test-auth-secret';
 process.env.LIVEKIT_API_KEY = 'voicekey';
 process.env.LIVEKIT_API_SECRET = '0123456789abcdef0123456789abcdef';
-process.env.DEVICE_SN_ALLOW = 'BJP00326060100200003,BJP00326060100200005';
+process.env.DEVICE_SN_ALLOW = 'BJP00326060100200003,BJP00326060100200005,BJP00326060100200007,BJP00326060100200008,BJP00326060100200009';
 process.env.DEVICE_SESSION_RPM = '100';
 // B89：后台覆盖开关存 config.db；测试用临时库，绝不碰 ./data/config.db
 process.env.DEVICES_DB_PATH = `${(await import('node:os')).tmpdir()}/p003-device-session-registry-${process.pid}.db`;
@@ -38,6 +38,9 @@ app.route('/v1/device', deviceSessionRoute);
 
 const SN = 'BJP00326060100200003';
 const SN2 = 'BJP00326060100200005';
+const SN3 = 'BJP00326060100200007';
+const SN4 = 'BJP00326060100200008';
+const SN5 = 'BJP00326060100200009';
 const enc = new TextEncoder().encode('test-auth-secret');
 async function deviceCred(sn: string): Promise<string> {
   return new SignJWT({ kind: 'p003-device' })
@@ -249,17 +252,116 @@ await t('prefetch 返回 warming 且无 token', async () => {
   assert.equal('token' in j, false);
 });
 
-// 429：独立 SN + 收紧 RPM（不影响其他用例的额度）
-await t('超频返回 429', async () => {
+// 429：独立 SN + 收紧 RPM（不影响其他用例的额度）+ Retry-After 头 + 预热与正式签票独立桶验证
+await t('超频返回 429 且携带 Retry-After 与 retry_after_ms', async () => {
   process.env.DEVICE_SESSION_RPM = '2';
-  const c2 = await deviceCred(SN2);
-  const r1 = await callSession({ cred: c2, sn: SN2, trace: 'r1' });
-  const r2 = await callSession({ cred: c2, sn: SN2, trace: 'r2' });
-  const r3 = await callSession({ cred: c2, sn: SN2, trace: 'r3' });
-  assert.equal(r1.status, 200);
-  assert.equal(r2.status, 200);
-  assert.equal(r3.status, 429);
-  process.env.DEVICE_SESSION_RPM = '100';
+  try {
+    const c2 = await deviceCred(SN2);
+    const r1 = await callSession({ cred: c2, sn: SN2, trace: 'r1' });
+    const r2 = await callSession({ cred: c2, sn: SN2, trace: 'r2' });
+    const r3 = await callSession({ cred: c2, sn: SN2, trace: 'r3' });
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(r3.status, 429);
+    const retryHeader = Number(r3.headers.get('Retry-After'));
+    assert.ok(Number.isInteger(retryHeader) && retryHeader >= 1 && retryHeader <= 60);
+    const j3 = (await r3.json()) as Record<string, any>;
+    assert.equal(j3.code, 429);
+    assert.ok(typeof j3.retry_after_ms === 'number' && j3.retry_after_ms > 0 && j3.retry_after_ms <= 60_000);
+  } finally {
+    process.env.DEVICE_SESSION_RPM = '100';
+  }
+});
+
+await t('prefetch 与正式 session 独立滑窗：预热耗尽 429 绝不阻塞正式唤醒签票', async () => {
+  process.env.DEVICE_SESSION_RPM = '2';
+  process.env.DEVICE_SESSION_PREFETCH_RPM = '2';
+  try {
+    const c3 = await deviceCred(SN3);
+    const p1 = await app.request('/v1/device/session/prefetch', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${c3}` },
+    });
+    const p2 = await app.request('/v1/device/session/prefetch', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${c3}` },
+    });
+    const p3 = await app.request('/v1/device/session/prefetch', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${c3}` },
+    });
+    assert.equal(p1.status, 200);
+    assert.equal(p2.status, 200);
+    assert.equal(p3.status, 429, '预热桶已满应返回 429');
+
+    // 预热桶已满的情况下，正式唤醒 /session 仍拥有完整独立额度
+    const s1 = await callSession({ cred: c3, sn: SN3, trace: 's1' });
+    const s2 = await callSession({ cred: c3, sn: SN3, trace: 's2' });
+    const s3 = await callSession({ cred: c3, sn: SN3, trace: 's3' });
+    assert.equal(s1.status, 200, '预热 429 不得饿死正式签票 #1');
+    assert.equal(s2.status, 200, '预热 429 不得饿死正式签票 #2');
+    assert.equal(s3.status, 429, '正式签票自身超限时仍正常风控 429');
+  } finally {
+    process.env.DEVICE_SESSION_RPM = '100';
+    delete process.env.DEVICE_SESSION_PREFETCH_RPM;
+  }
+});
+
+await t('默认及 DEVICE_SESSION_RPM<=0 时彻底放开限频（连续 60 轮签票+预热共 120 次请求零 429）', async () => {
+  const saved = process.env.DEVICE_SESSION_RPM;
+  delete process.env.DEVICE_SESSION_RPM;
+  delete process.env.DEVICE_SESSION_PREFETCH_RPM;
+  try {
+    const c4 = await deviceCred(SN4);
+    for (let i = 1; i <= 30; i++) {
+      const sr = await callSession({ cred: c4, sn: SN4, trace: `burst-default-${i}` });
+      assert.equal(sr.status, 200, `默认未设 RPM 时第 ${i} 轮正式唤醒不应 429`);
+      const pr = await app.request('/v1/device/session/prefetch', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${c4}` },
+      });
+      assert.equal(pr.status, 200, `默认未设 RPM 时第 ${i} 轮退房预热不应 429`);
+    }
+    process.env.DEVICE_SESSION_RPM = '0';
+    process.env.DEVICE_SESSION_PREFETCH_RPM = '0';
+    for (let i = 31; i <= 60; i++) {
+      const sr = await callSession({ cred: c4, sn: SN4, trace: `burst-zero-${i}` });
+      assert.equal(sr.status, 200, `RPM=0 时第 ${i} 轮正式唤醒不应 429`);
+      const pr = await app.request('/v1/device/session/prefetch', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${c4}` },
+      });
+      assert.equal(pr.status, 200, `RPM=0 时第 ${i} 轮退房预热不应 429`);
+    }
+      process.env.DEVICE_SESSION_RPM = '-5';
+      process.env.DEVICE_SESSION_PREFETCH_RPM = '0';
+      for (let i = 61; i <= 65; i++) {
+        const sr = await callSession({ cred: c4, sn: SN4, trace: `burst-neg-${i}` });
+        assert.equal(sr.status, 200, `负数 RPM 时第 ${i} 轮正式唤醒不应 429`);
+      }
+      // 0/正数 与 正数/0 双组合独立校验
+      process.env.DEVICE_SESSION_RPM = '0';
+      process.env.DEVICE_SESSION_PREFETCH_RPM = '1';
+      assert.equal((await callSession({ cred: c4, sn: SN4, trace: 'combo-s1' })).status, 200);
+      assert.equal((await callSession({ cred: c4, sn: SN4, trace: 'combo-s2' })).status, 200);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c4}` } })).status, 200);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c4}` } })).status, 429);
+      assert.equal((await callSession({ cred: c4, sn: SN4, trace: 'combo-s3' })).status, 200);
+
+      // 正数/0 反向组合：正式签票限频=1，预热显式=0（预热连续多次均 200，正式签票第 2 次 429）
+      const c5 = await deviceCred(SN5);
+      process.env.DEVICE_SESSION_RPM = '1';
+      process.env.DEVICE_SESSION_PREFETCH_RPM = '0';
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c5}` } })).status, 200);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c5}` } })).status, 200);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c5}` } })).status, 200);
+      assert.equal((await callSession({ cred: c5, sn: SN5, trace: 'rev-s1' })).status, 200);
+      assert.equal((await callSession({ cred: c5, sn: SN5, trace: 'rev-s2' })).status, 429);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c5}` } })).status, 200);
+  } finally {
+    process.env.DEVICE_SESSION_RPM = saved ?? '100';
+    delete process.env.DEVICE_SESSION_PREFETCH_RPM;
+  }
 });
 
 // 503：签发凭据缺失
@@ -303,8 +405,18 @@ await t('B23 名单内且声明 → 签 contract，metadata 三字段同源', as
       oneshot_first_turn: 'v1',
       local_receipt: 'v1',
       history_topic: 'p003.audio.history.v1',
-      worker_capabilities: ['android_local_receipt_v1', 'oneshot_first_turn_v1'],
+      worker_capabilities: ['android_local_receipt_v1', 'oneshot_first_turn_v1', 'empty_greet_early_mic_v1'],
     });
+
+    // P003_EMPTY_GREET_EARLY_MIC_ENABLED=0 可秒级摘除早开麦能力位（供回滚旧 Worker 前先切端侧降级）
+    process.env.P003_EMPTY_GREET_EARLY_MIC_ENABLED = '0';
+    try {
+      const rOff = await callSession({ cred, supports: ['oneshot_first_turn_v1', 'local_receipt_v1'] });
+      const jOff = (await rOff.json()) as Record<string, any>;
+      assert.deepEqual(jOff.contract.worker_capabilities, ['android_local_receipt_v1', 'oneshot_first_turn_v1']);
+    } finally {
+      delete process.env.P003_EMPTY_GREET_EARLY_MIC_ENABLED;
+    }
     assertTokenMatchesResponse(j.token, j);
     const c = decodeJwt(j.token) as Record<string, any>;
     const meta = JSON.parse(c.roomConfig.agents[0].metadata);

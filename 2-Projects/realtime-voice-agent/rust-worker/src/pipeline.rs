@@ -525,6 +525,11 @@ struct Orchestrator {
     /// B23：首句期间最近 ≤1 s 的 RTC 帧（到达时刻 + 样本）；切换时只回灌 end 到达之后的帧
     rtc_catchup: std::collections::VecDeque<(Instant, Vec<i16>)>,
     rtc_catchup_samples: usize,
+    /// 纯唤醒早开麦追补环（≤3.0 s = 48,000 i16）：端侧在「在呢」播完后立即解封静音、后台完成 probe+begin+end 时，
+    /// 暂存切相前已通过 RTP 到达的非静音人声帧；仅在严格 0 样本 `EmptyGreetHandoff && early_mic_release` 切 RTC 时回灌。
+    empty_greet_prebuf: std::collections::VecDeque<Vec<i16>>,
+    empty_greet_prebuf_samples: usize,
+    empty_greet_prebuf_evicted_active: usize,
     /// B23：本轮首句逗号切阈值（commit 时按「ordered 首句轮 / 全局开关」决定，start_turn 消费）
     turn_first_clause_min: usize,
     /// ordered_pcm:待执行的「主动收流」(drop 唯一 ASR 发送端);由主循环消费,因为发送端不在 Orchestrator 里
@@ -1062,6 +1067,133 @@ pub async fn prebuild_with(room_name: String, metadata: String) -> Result<Prebui
     Ok(Prebuilt { cfg, tts_cfg, llm, echo_local_texts, speaker, vad, bank, personal_voice_key, stt, stt_cfg, started_at })
 }
 
+/// 纯唤醒早开麦追补环上限：3000 ms @ 16 kHz = 48,000 i16（96 KiB 内存），严格覆盖 Worker `ordered_begin_timeout_ms`
+///（默认 2500 ms）与端侧 `PublisherProbe` 三次探测窗口（3×700 + 2×150 = 2400 ms），消除 2000ms 慢探测淘汰首句短语的盲区。
+pub(crate) const EMPTY_GREET_EARLY_MIC_MAX_SAMPLES: usize = 48_000;
+/// Android `WakeCaptureSilencer` 播「在呢」期间写入纯数字零（0x00），经 WebRTC Opus 编解码后峰值近零；
+/// 前导帧 max(|s|) <= 16 (-66 dBFS) 判定为未解封前的静音预发帧并剥离（保留首个非静音帧前 1 帧作起音余量）。
+pub(crate) const EMPTY_GREET_SILENCED_PEAK_I16: u16 = 16;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct EarlyMicExtraction {
+    pub frames: Vec<Vec<i16>>,
+    pub selected_samples: usize,
+    pub evicted_active_samples: usize,
+    pub status: &'static str,
+}
+
+pub(crate) fn is_active_early_mic_frame(samples: &[i16]) -> bool {
+    samples
+        .iter()
+        .any(|s| s.unsigned_abs() > EMPTY_GREET_SILENCED_PEAK_I16)
+}
+
+pub(crate) fn push_empty_greet_prebuf_frame(
+    prebuf: &mut std::collections::VecDeque<Vec<i16>>,
+    prebuf_samples: &mut usize,
+    evicted_active_samples: &mut usize,
+    samples: &[i16],
+) {
+    if samples.is_empty() {
+        return;
+    }
+    *prebuf_samples += samples.len();
+    prebuf.push_back(samples.to_vec());
+    while *prebuf_samples > EMPTY_GREET_EARLY_MIC_MAX_SAMPLES {
+        match prebuf.pop_front() {
+            Some(old) => {
+                *prebuf_samples = prebuf_samples.saturating_sub(old.len());
+                if is_active_early_mic_frame(&old) {
+                    *evicted_active_samples = evicted_active_samples.saturating_add(old.len());
+                }
+            }
+            None => {
+                *prebuf_samples = 0;
+                break;
+            }
+        }
+    }
+}
+
+pub(crate) fn extract_empty_greet_early_mic_frames(
+    prebuf: &mut std::collections::VecDeque<Vec<i16>>,
+    prebuf_samples: &mut usize,
+    evicted_active_samples: &mut usize,
+    eligible: bool,
+) -> EarlyMicExtraction {
+    let drained: Vec<Vec<i16>> = prebuf.drain(..).collect();
+    *prebuf_samples = 0;
+    let evicted = std::mem::replace(evicted_active_samples, 0);
+    if !eligible {
+        return EarlyMicExtraction {
+            frames: Vec::new(),
+            selected_samples: 0,
+            evicted_active_samples: 0,
+            status: "not_early_empty_greet",
+        };
+    }
+    if drained.is_empty() {
+        return EarlyMicExtraction {
+            frames: Vec::new(),
+            selected_samples: 0,
+            evicted_active_samples: evicted,
+            status: if evicted > 0 { "evicted_overflow" } else { "empty_prebuf" },
+        };
+    }
+    let first_active_idx = drained.iter().position(|f| is_active_early_mic_frame(f));
+    let Some(idx) = first_active_idx else {
+        return EarlyMicExtraction {
+            frames: Vec::new(),
+            selected_samples: 0,
+            evicted_active_samples: evicted,
+            status: if evicted > 0 { "evicted_overflow" } else { "all_silenced" },
+        };
+    };
+    let start_idx = if evicted > 0 { 0 } else { idx.saturating_sub(1) };
+    let selected: Vec<Vec<i16>> = drained.into_iter().skip(start_idx).collect();
+    let total_samples: usize = selected.iter().map(Vec::len).sum();
+    EarlyMicExtraction {
+        frames: selected,
+        selected_samples: total_samples,
+        evicted_active_samples: evicted,
+        status: if evicted > 0 { "evicted_overflow" } else { "replayed" },
+    }
+}
+
+pub(crate) fn drain_early_mic_stt_segments(
+    stt_buf: &mut Vec<i16>,
+    stt_segment_samples: usize,
+    stt_pcm_tx: &Option<crate::asr_diagnostics::PcmSender>,
+    early_samples: &[i16],
+) -> (usize, usize) {
+    stt_buf.extend_from_slice(early_samples);
+    let mut queued = 0usize;
+    let mut dropped = 0usize;
+    while stt_buf.len() >= stt_segment_samples {
+        let seg: Vec<i16> = stt_buf.drain(..stt_segment_samples).collect();
+        let seg_len = seg.len();
+        match stt_pcm_tx {
+            Some(tx) if tx.try_send(seg).is_ok() => queued += seg_len,
+            _ => dropped += seg_len,
+        }
+    }
+    (queued, dropped)
+}
+
+pub(crate) fn resolve_early_mic_catchup_outcome(
+    early_mic_eligible: bool,
+    extraction: &EarlyMicExtraction,
+    early_dropped: usize,
+) -> (bool, &'static str) {
+    let incomplete = early_mic_eligible && (extraction.evicted_active_samples > 0 || early_dropped > 0);
+    let status = if early_dropped > 0 {
+        "stt_queue_dropped"
+    } else {
+        extraction.status
+    };
+    (incomplete, status)
+}
+
 /// B23：签发 metadata 里与 ordered 输入相关的受信声明（job 层解析，pipeline 只认这里，不认设备自述）。
 #[derive(Clone, Debug, Default)]
 pub struct OrderedCtx {
@@ -1313,6 +1445,9 @@ pub async fn run_pipeline(
         pending_phase_switch: None,
         rtc_catchup: std::collections::VecDeque::new(),
         rtc_catchup_samples: 0,
+        empty_greet_prebuf: std::collections::VecDeque::new(),
+        empty_greet_prebuf_samples: 0,
+        empty_greet_prebuf_evicted_active: 0,
         turn_first_clause_min: 0,
         ordered_end_stream_pending: false,
         ordered_empty_greet_handoff: false,
@@ -1462,18 +1597,88 @@ pub async fn run_pipeline(
                     }
                 }
             }
+            // 纯唤醒早开麦追补：仅当 ① 严格 0 样本 EmptyGreetHandoff、② 端侧显式声明 early_mic_release（代表播「在呢」期间
+            // 全程由 WakeCaptureSilencer 全零静音、仅在本地播完后才解封）、③ 非 onboarding 屏蔽输入 时，
+            // 剥离前导静音预发帧后，把早到 RTP 人声按原始采样顺序完整送入 STT1 + EOT/声纹/VAD 管线。
+            let early_mic_eligible = reason == "first_turn_no_task"
+                && orch.ordered_empty_greet_handoff
+                && orch.ordered.as_ref().is_some_and(|o| o.early_mic_release())
+                && !orch.onboarding.as_ref().is_some_and(|o| o.blocks_input());
+            let extraction = extract_empty_greet_early_mic_frames(
+                &mut orch.empty_greet_prebuf,
+                &mut orch.empty_greet_prebuf_samples,
+                &mut orch.empty_greet_prebuf_evicted_active,
+                early_mic_eligible,
+            );
+            let mut early_queued = 0usize;
+            let mut early_dropped = 0usize;
+            for early_samples in &extraction.frames {
+                if !early_samples.is_empty() {
+                    in_amp_acc += early_samples.iter().map(|s| u64::from(s.unsigned_abs())).sum::<u64>()
+                        / early_samples.len() as u64;
+                }
+                let (q, d) = drain_early_mic_stt_segments(
+                    &mut stt_buf,
+                    stt_segment_samples,
+                    &stt_pcm_tx,
+                    early_samples,
+                );
+                early_queued += q;
+                early_dropped += d;
+                eot_ring.extend(early_samples.iter().copied());
+                while eot_ring.len() > ring_keep {
+                    eot_ring.pop_front();
+                }
+                if let Some(sp) = orch.speaker.as_mut() {
+                    sp.ring.append(early_samples);
+                }
+                orch.on_pf_frame(early_samples).await;
+                vad_buf.extend_from_slice(early_samples);
+                while vad_buf.len() >= WINDOW {
+                    let chunk: Vec<i16> = vad_buf.drain(..WINDOW).collect();
+                    if let Ok(p) = vad.predict(&chunk) {
+                        let active = p >= gate.activation_threshold;
+                        if active {
+                            if let Some(o) = orch.onboarding.as_mut() { o.speech(); }
+                            if let Some(w) = &ready.business { w.asr_speech(Instant::now()); }
+                        }
+                        let ev = gate.feed(p);
+                        orch.on_vad_frame(&gate, ev, active, &eot_ring).await;
+                    }
+                }
+            }
+            let (early_mic_incomplete, early_status) = resolve_early_mic_catchup_outcome(
+                early_mic_eligible,
+                &extraction,
+                early_dropped,
+            );
             let ordered_info = orch.ordered.as_ref().map(|o| json!({
                 "input_id": o.input_id(), "session_id": o.session_id(), "end_sample": o.end_sample_opt(), "outcome": o.outcome_str(),
                 "no_task_reason": o.no_task_reason(),
             })).unwrap_or(Value::Null);
-            let catchup_info = json!({"samples": fed, "skipped": catchup_skipped});
+            let catchup_info = json!({
+                "samples": fed,
+                "skipped": catchup_skipped,
+                "early_mic_samples": extraction.selected_samples,
+                "early_mic_queued_samples": early_queued,
+                "early_mic_dropped_samples": early_dropped,
+                "early_mic_evicted_active_samples": extraction.evicted_active_samples,
+                "early_mic_incomplete": early_mic_incomplete,
+                "early_mic_status": early_status,
+            });
             if let Some(trace) = ready.trace_id.as_deref() {
                 let v = control::input_phase(trace, now_unix_ms(), &room_name, &reason, ordered_info,
                     spawned_at.elapsed().as_millis() as i64, catchup_info);
-                orch.publish_json(control::TOPIC, v);
+                orch.publish_json_traced(control::TOPIC, v, "session.input_phase", trace.to_string());
             }
             info!(room = %room_name, reason = %reason, catchup_samples = fed,
                   catchup_skipped = catchup_skipped.unwrap_or("-"),
+                  early_mic_samples = extraction.selected_samples,
+                  early_mic_queued = early_queued,
+                  early_mic_dropped = early_dropped,
+                  early_mic_evicted_active = extraction.evicted_active_samples,
+                  early_mic_incomplete,
+                  early_mic_status = early_status,
                   empty_greet_handoff = orch.ordered_empty_greet_handoff,
                   reused_stt1,
                   stt2_spawned_ms_ago = spawned_at.elapsed().as_millis() as u64, "ordered_pcm input phase → rtc");
@@ -1580,6 +1785,15 @@ pub async fn run_pipeline(
                                 None => break,
                             }
                         }
+                    }
+                    // 纯唤醒早开麦预备环：仅 v1 首句房且非 onboarding 屏蔽时保留最近 ≤3.0s RTP 帧（切相时无条件排空释放）
+                    if v1 && !orch.onboarding.as_ref().is_some_and(|o| o.blocks_input()) {
+                        push_empty_greet_prebuf_frame(
+                            &mut orch.empty_greet_prebuf,
+                            &mut orch.empty_greet_prebuf_samples,
+                            &mut orch.empty_greet_prebuf_evicted_active,
+                            &samples,
+                        );
                     }
                     continue;
                 }
@@ -5781,5 +5995,115 @@ mod lookahead_tts_tests {
         assert_eq!(rebuilt_called.load(Ordering::SeqCst), 1);
         assert!(dead_spawned > orig_spawned);
         assert!(dead_pcm_tx.as_ref().unwrap().try_send(vec![1i16; 160]).is_ok());
+    }
+
+    #[test]
+    fn empty_greet_early_mic_prebuf_covers_2000ms_probe_detects_active_eviction_and_guards_eligibility() {
+        let mut prebuf = std::collections::VecDeque::new();
+        let mut count = 0usize;
+        let mut evicted_active = 0usize;
+        // 3 frames of Opus-decoded WakeCaptureSilencer zeros (peak <= 16)
+        push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![0i16; 320]);
+        push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![4i16; 320]);
+        push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![-12i16; 320]);
+        // Followed by 2 frames of unmuted speech onset ("天" consonant + vowel)
+        push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![180i16; 320]);
+        push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![1400i16; 320]);
+        assert_eq!(count, 1600);
+        assert_eq!(evicted_active, 0);
+
+        let ex = extract_empty_greet_early_mic_frames(&mut prebuf, &mut count, &mut evicted_active, true);
+        assert_eq!(ex.status, "replayed");
+        assert_eq!(ex.evicted_active_samples, 0);
+        assert_eq!(ex.frames.len(), 3);
+        assert_eq!(ex.selected_samples, 960);
+        assert_eq!(ex.frames[0][0], -12);
+        assert_eq!(ex.frames[1][0], 180);
+        assert_eq!(ex.frames[2][0], 1400);
+        assert!(prebuf.is_empty() && count == 0);
+
+        // Codex P1-01 scenario: 2000ms slow probe where user speaks ONLY in first 400ms (20 frames)
+        // followed by 1600ms (80 frames) of trailing silence -> 3000ms (150 frames) ring retains ALL 2000ms!
+        for _ in 0..20 {
+            push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![600i16; 320]);
+        }
+        for _ in 0..80 {
+            push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![0i16; 320]);
+        }
+        let ex_2s = extract_empty_greet_early_mic_frames(&mut prebuf, &mut count, &mut evicted_active, true);
+        assert_eq!(ex_2s.status, "replayed");
+        assert_eq!(ex_2s.evicted_active_samples, 0, "2000ms slow probe must NOT evict early 400ms speech");
+        assert_eq!(ex_2s.selected_samples, 100 * 320);
+
+        // Extreme >3000ms active overflow: 20 frames speech + 150 frames silence -> evicts active speech & flags evicted_overflow!
+        for _ in 0..20 {
+            push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![600i16; 320]);
+        }
+        for _ in 0..150 {
+            push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![0i16; 320]);
+        }
+        assert_eq!(count, EMPTY_GREET_EARLY_MIC_MAX_SAMPLES);
+        assert_eq!(evicted_active, 20 * 320);
+        let ex_over = extract_empty_greet_early_mic_frames(&mut prebuf, &mut count, &mut evicted_active, true);
+        assert_eq!(ex_over.status, "evicted_overflow");
+        assert_eq!(ex_over.evicted_active_samples, 20 * 320);
+        assert_eq!(evicted_active, 0, "evicted counter must reset on extraction");
+
+        // Evicting ONLY silenced frames (>3000ms of digital zeros before unmute) must NOT trigger overflow!
+        for _ in 0..160 {
+            push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![0i16; 320]);
+        }
+        push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![500i16; 320]);
+        assert_eq!(evicted_active, 0, "evicting silenced zeros must never count as active speech overflow");
+        let ex_sil_evict = extract_empty_greet_early_mic_frames(&mut prebuf, &mut count, &mut evicted_active, true);
+        assert_eq!(ex_sil_evict.status, "replayed");
+        assert_eq!(ex_sil_evict.evicted_active_samples, 0);
+        assert_eq!(ex_sil_evict.selected_samples, 640); // 1 pre-roll zero frame + 1 active frame
+
+        // Non-eligible session drains and resets everything cleanly
+        push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![900i16; 320]);
+        let ex_no = extract_empty_greet_early_mic_frames(&mut prebuf, &mut count, &mut evicted_active, false);
+        assert_eq!(ex_no.status, "not_early_empty_greet");
+        assert!(ex_no.frames.is_empty() && ex_no.selected_samples == 0 && prebuf.is_empty() && count == 0);
+    }
+
+    #[test]
+    fn early_mic_stt_queue_full_or_closed_reports_dropped_and_incomplete() {
+        let mut prebuf = std::collections::VecDeque::new();
+        let mut count = 0usize;
+        let mut evicted_active = 0usize;
+        for _ in 0..4 {
+            push_empty_greet_prebuf_frame(&mut prebuf, &mut count, &mut evicted_active, &vec![800i16; 400]);
+        }
+        let ex = extract_empty_greet_early_mic_frames(&mut prebuf, &mut count, &mut evicted_active, true);
+        assert_eq!(ex.status, "replayed");
+        assert_eq!(ex.selected_samples, 1600);
+
+        // Case 1: bounded channel of capacity 1 -> first 800-sample segment queued, second 800-sample segment Full -> dropped & incomplete!
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<i16>>(1);
+        let opt_tx = Some(crate::asr_diagnostics::PcmSender::from(tx));
+        let mut stt_buf = Vec::new();
+        let mut queued = 0usize;
+        let mut dropped = 0usize;
+        for f in &ex.frames {
+            let (q, d) = drain_early_mic_stt_segments(&mut stt_buf, 800, &opt_tx, f);
+            queued += q;
+            dropped += d;
+        }
+        assert_eq!(queued, 800);
+        assert_eq!(dropped, 800);
+        assert_eq!(rx.try_recv().unwrap().len(), 800);
+        let (incomplete_full, status_full) = resolve_early_mic_catchup_outcome(true, &ex, dropped);
+        assert!(incomplete_full, "STT queue Full must mark early_mic_incomplete=true");
+        assert_eq!(status_full, "stt_queue_dropped");
+
+        // Case 2: closed channel (receiver dropped) -> all segments dropped & incomplete!
+        drop(rx);
+        let (q_closed, d_closed) = drain_early_mic_stt_segments(&mut stt_buf, 800, &opt_tx, &vec![800i16; 800]);
+        assert_eq!(q_closed, 0);
+        assert_eq!(d_closed, 800);
+        let (incomplete_closed, status_closed) = resolve_early_mic_catchup_outcome(true, &ex, d_closed);
+        assert!(incomplete_closed, "STT queue Closed must mark early_mic_incomplete=true");
+        assert_eq!(status_closed, "stt_queue_dropped");
     }
 }
