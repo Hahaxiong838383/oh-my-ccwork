@@ -135,6 +135,8 @@ pub struct PipelineConfig {
     pub filler_hedge_delay_ms: u64,
     /// P2-1 (2026-12-11): 讯飞 TTS 句间 Lookahead=1 双缓冲并行预合成开关（默认开启，置 0 秒退串行，env TTS_LOOKAHEAD_ENABLED）。
     pub tts_lookahead_enabled: bool,
+    /// v532 退房收口 (2026-12-14): L1/L0 设备命令 `succeeded` 确认语等待端侧 `cancel(device_command_completed)` 的极短合并窗（ms，默认 140，0=关闭，env DEVICE_REPLY_EXIT_COALESCE_MS）。
+    pub device_reply_exit_coalesce_ms: u64,
 }
 
 /// 是否播开场白。抽成函数是为了让**生产用的那条判据**能被单测直接调用——
@@ -268,6 +270,11 @@ impl PipelineConfig {
                 std::env::var("TTS_LOOKAHEAD_ENABLED").ok().as_deref(),
                 true,
             ),
+            device_reply_exit_coalesce_ms: std::env::var("DEVICE_REPLY_EXIT_COALESCE_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(140)
+                .min(500),
         }
     }
 }
@@ -1567,7 +1574,8 @@ pub async fn run_pipeline(
                         .map(|t| crate::business_runtime::reply_deadline(t.business_until,
                             business_last_played.filter(|(id,_,_)| *id == t.id).map(|(_,_,at)| at))));
                     w.activity_until(Activity::Command, orch.pending_cmd.as_ref()
-                        .map(|p| p.sent_at + if p.accepted_acked { DEVICE_RESULT_DEADLINE * 3 } else { DEVICE_RESULT_DEADLINE }));
+                        .map(|p| p.sent_at + if p.accepted_acked { DEVICE_RESULT_DEADLINE * 3 } else { DEVICE_RESULT_DEADLINE })
+                        .or_else(|| orch.deferred_say.coalesce_deadline()));
                     w.activity_until(Activity::Listening, orch.onboarding.as_ref().and_then(|o|o.deadline()));
                     w.activity_until(Activity::Search, orch.search.as_ref().and_then(|s| s.business_deadline()));
                     // Record the accepted terminal handoff before clearing the
@@ -2443,13 +2451,21 @@ impl Orchestrator {
             info!(room = %self.room_name, lane, clip = %r.spoken_clip_key, "device reply spoken locally, worker silent");
             return;
         }
+        if r.will_exit || self.session_close.active() {
+            info!(room = %self.room_name, lane, will_exit = r.will_exit, "device reply skipped (client exiting)");
+            return;
+        }
         if success_reply_silent(&r.status, lane, self.agent_turn.is_some()) {
             info!(room = %self.room_name, lane, reason = %r.reason,
                   "device success reply skipped (LLM reply in flight already acknowledged)");
             return;
         }
         let reply = device_reply(&r.status, relative, &r.reason, action);
-        self.say_after_current(reply);
+        if r.status == "succeeded" {
+            self.say_succeeded_coalesced(reply);
+        } else {
+            self.say_after_current(reply);
+        }
     }
 
     /// v3.1 §3.4/§3.6:L0(芯片本地执行)result——无 pending 槽,按 key 去重(只记终态);accepted 不说;
@@ -2494,11 +2510,15 @@ impl Orchestrator {
             info!(room = %self.room_name, key = %r.idempotency_key, reason, "L0 result 不播报");
             return;
         }
-        if r.spoken_locally == Some(true) || is_silent_result(&r.status, &r.reason) {
+        if r.spoken_locally == Some(true) || r.will_exit || self.session_close.active() || is_silent_result(&r.status, &r.reason) {
             return;
         }
         let reply = device_reply(&r.status, is_relative_action(&r.action), &r.reason, &r.action);
-        self.say_after_current(reply);
+        if r.status == "succeeded" {
+            self.say_succeeded_coalesced(reply);
+        } else {
+            self.say_after_current(reply);
+        }
     }
 
     /// v3.1 账本轮询:无语音活动时未归属的芯片观测超时 → 诊断(deferred 电机=chip_candidate_unconfirmed),不改决策
@@ -2519,6 +2539,26 @@ impl Orchestrator {
         match self.deferred_say.offer(self.agent_turn.is_some(), text) {
             Some(t) => self.start_turn(TurnKind::Say(t)),
             None => info!(room = %self.room_name, "device reply deferred until current turn plays out"),
+        }
+    }
+
+    fn say_succeeded_coalesced(&mut self, text: String) {
+        let win = Duration::from_millis(self.cfg.device_reply_exit_coalesce_ms);
+        match self
+            .deferred_say
+            .arm_exit_coalesce(self.agent_turn.is_some(), text, Instant::now(), win)
+        {
+            Some(t) => self.start_turn(TurnKind::Say(t)),
+            None if self.agent_turn.is_some() => {
+                info!(room = %self.room_name, "device reply deferred until current turn plays out");
+            }
+            None => {
+                info!(
+                    room = %self.room_name,
+                    coalesce_ms = self.cfg.device_reply_exit_coalesce_ms,
+                    "device success reply armed in exit-coalesce window"
+                );
+            }
         }
     }
 
@@ -2749,6 +2789,7 @@ impl Orchestrator {
                       budget_left = self.ready_confirm.budget_left(), "input_ready.request");
             }
             control::Inbound::Cancel => {
+                let reason = control::cancel_reason(ev);
                 if self.device_trace.as_deref()==Some(ev.trace_id.as_str()) { if let Some(o)=self.onboarding.as_mut(){o.cancel();} self.onboarding_deferred=None; }
                 if let Some(search) = &mut self.search { search.suppress_auto_replay(); }
                 // One-shot v0.3:显式取消对有序 PCM 代次立即生效(唯一终态;已 hold 的 final 作废;收流经 pending 标志传导)
@@ -2762,20 +2803,59 @@ impl Orchestrator {
                 if terminated_exit_signal {
                     info!(room = %self.room_name, "session_exit signal terminated by cancel");
                 }
-                // B48 §3:cancel **默认是「停」**——只打断在说的 turn,会话与输入管线都还在,
-                // 补确认能力原封不动(把所有 cancel 置终态会损坏「停了还能接着聊」)。
-                // 唯一例外:它终结了在途退出信令(v140 §4.3 Android 本地 exact 先命中),那是退出终态。
-                self.ready_confirm.apply(crate::ready_confirm::cancel_lifecycle(terminated_exit_signal));
+                let exit_close = terminated_exit_signal || control::is_exit_cancel_reason(reason);
+                // B48 §3 + v532:普通 cancel 默认是「停」;仅当终结在途退出信令或携带显式退出 reason
+                // (touch_exit / device_command_completed 等)才置退出终态并封死输入门。
+                self.ready_confirm.apply(crate::ready_confirm::cancel_lifecycle_with_reason(
+                    terminated_exit_signal,
+                    reason,
+                ));
+                let aborted_spec = if let Some(sp) = self.spec.take() {
+                    sp.task.abort();
+                    true
+                } else {
+                    false
+                };
+                let suppressed_device_reply = self.deferred_say.cancel_coalesced();
+                if suppressed_device_reply {
+                    info!(
+                        room = %self.room_name,
+                        reason = reason.unwrap_or("-"),
+                        "device success reply suppressed by cancel before TTS synthesis"
+                    );
+                }
                 let first = self.ctrl_dedup.first_time(&ev.trace_id, ev.seq);
-                // 有在说的 turn 才谈得上"取消";没有则 cancelled=false 但不报错
-                let had_turn = self.agent_turn.is_some();
+                // 有在说的 turn 或刚挂入合并窗的设备短句才算"取消了播报";没有则 cancelled=false 但不报错
+                let active_turn = self.agent_turn.is_some();
+                let had_turn = active_turn || suppressed_device_reply;
                 let cancelled = first && had_turn;
-                if cancelled {
+                if first && active_turn {
                     self.hard_abort_current();
-                    self.set_state(AgentState::Listening);
+                    if !exit_close {
+                        self.set_state(AgentState::Listening);
+                    }
+                }
+                if exit_close {
+                    self.session_close.begin(Instant::now());
+                    self.pending_cmd = None;
+                    self.deferred_say.clear_on_abort();
+                    self.pending_tts_warm = None;
+                    self.pending_tts_warm_at = None;
+                    self.turn_gate = TurnGate::new(
+                        self.turn_gate.min_delay,
+                        self.turn_gate.max_delay,
+                        self.turn_gate.unlikely_threshold,
+                    );
+                    self.latest_interim.clear();
+                    self.tele_text.clear();
+                    self.pf.reset();
+                    self.paused = None;
+                    self.false_deadline = None;
+                    self.resume_grace = None;
                 }
                 info!(room = %self.room_name, trace_id = %ev.trace_id, seq = ev.seq,
-                      cancelled, already_done = !first, had_turn,
+                      reason = reason.unwrap_or("-"), exit_close, aborted_spec,
+                      suppressed_device_reply, cancelled, already_done = !first, had_turn,
                       "control cancel");
                 self.publish_json(
                     control::TOPIC,
@@ -3343,6 +3423,9 @@ impl Orchestrator {
         // cancel 掉的 canary:turn.task.abort() 后 BufferWatch Drop 异步落槽,tick 兜底补发
         self.try_flush_canary_metrics();
         let now = Instant::now();
+        if let Some(reply) = self.deferred_say.poll_coalesced(self.agent_turn.is_some(), now) {
+            self.start_turn(TurnKind::Say(reply));
+        }
         // 字幕逐句推进(按播出位置;pause 时 played 冻结自然停发)
         self.publish_agent_progress();
         self.log_playout_segments();

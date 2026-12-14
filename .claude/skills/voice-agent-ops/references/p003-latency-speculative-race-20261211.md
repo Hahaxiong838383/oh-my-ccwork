@@ -37,3 +37,18 @@
 - **`L1g` 本地语法控设（`DEVICE_GRAMMAR_MODE=execute`）**：覆盖不在精确短语表内的自然口语变体（如 `0006` 真机 `"颜色调亮一点"` -> `label=4 brightness_up`），同时内置 `number` / `negation` / `question` / `story` 硬否决门（如 `"音量调节到10"` 触发 `device grammar veto: reason=number`，绝不误映射为相对调音）。
 - **慢轮自适应兜底垫音与 `underrun` 判读**：快轮（首句 `<580ms` 切出）零垫音直出，超过 `580ms` 注入短思考音。注意：若打断轮先播了 `~1.0s` 短 `barge` 垫音而当轮 LLM TTFT `>1.1s`，`playout metrics` 会把“垫音播完→首句正文到达”之间的 `200~500ms` 气口计为 1 次 `first_underrun`，排障时对照 `filler playout done` 与 `tts provider first PCM observed` 时间戳即可区分“首句等 LLM 气口”与“正文句间断流”。
 - **真机中途断讲先查退房信令**：遇到“讲故事讲一半停了”，先对撞 LiveKit 断连原因（如 `CLIENT_REQUEST_LEAVE`）与设备 `diaglog` 中 MCU `workState` / `volume_percent` 跳变（`0006` 实案为 `volume_percent 5->0` 触发端侧主动退房），确认非端侧退房后再查 Worker `playout metrics` 的 `ExitWhy` 与 `underrun`。
+
+## 5. `v532+` 退房收口与离线唤醒首轮窗口真值（2026-12-14）
+
+- **离线唤醒“回复慢（~2.5~3s）”三层归因铁律**：
+  1. 先查 Worker `ordered_pcm` 日志 `outcome`：若大比例为 `no_task(wake_only)` 且 `trailing_quiet ≈ 1800~2030ms`（同时 Brain `/v1/device/session` `~8ms`、派单 `~200ms`），根因不在云端，而在**端侧首轮静默等待窗 `FirstTurnSession.DEFAULT_GREETING_SPEECH_GRACE_MS`**（`v274` 初版 `320ms` → `v382` 缺能量快判临时拉到 `1600ms` → `v383` 已补 `96ms` `FirstTurnQuietGuard.speechPossible()` 但未回调；`2026-12-14` 补丁 `49374922` 收回至 **`420ms`**，纯唤醒首字出声 `~0.82s`，保留词后 `~0.60~0.64s` One-Shot 连说窗与 `320ms` `quietReady` 新静音护栏）。
+  2. 再核设备 `ota.db` / `telemetry.db` 实际运行 `versionCode`：低于 `v532` 的旧包（如 `v466`）未启用 `shortCompleteWakePrompts = productMode`（`WakePromptAudibleEnd` 跳过本地 WAV 末尾 `400ms` 纯数字零静音），会比新版额外慢 `~400ms`。
+- **🔴 本地人格音频 WAV 裁剪红线与 `ordered_pcm cancel` 协议陷阱**：
+  1. **只准跳过纯数字零尾静音，严禁按振幅阈值（如 `|sample|<200`）硬裁讯飞 WAV 非零首尾**：`20ms` 波形审计实证中文塞擦音起音（如 `"在"` 首辅音 `"z"` 前 `20ms` `peak=117`）与句尾鼻音韵尾（`"呢"` 末 `60ms` `peak=208->56`）振幅均低于 `200`，硬裁仅省 `~90ms` 却会导致吞首字、句尾发闷和自然气口消失。
+  2. **纯唤醒（`wake_only`）严禁改发 `ordered_pcm cancel`**：协议上 `cancel` 会返回 `outcome="cancelled"`，端侧 `FirstTurnHandoffObserver` 映射为 `FirstTurnOutcome.FAILED -> needsRepeatPrompt=true` 误播 `"请再说一遍。"`；保持标准 `begin + end` 在 `420ms` 窗口下于本地欢迎语播完前即可在后台收到 `no_task(wake_only)` 并无感切回 `rtc`。
+- **`v532+` 点屏/语令统一退房合同与 Worker 四项收口（`19f02d33`）**：
+  - `v532` 起点屏退房（`reason="touch_exit"`）与控设完成退房（`reason="device_command_completed"`）统一先发 `xiaoke.voice.control` `type="cancel"` → mute → disconnect：
+    1. **`succeeded` 确认语 `140ms` 退房合并窗（`say_defer.rs`）**：控设 `succeeded` 后缓冲 `140ms`（或显式 `will_exit: true` 立即抑制），窗口内收到退房 `cancel`/断连则跳过 `"好嘞，调好啦"` 零讯飞 TTS 浪费（日志锚 `suppressed_device_reply=true`）；非退房轮仅延 `140ms` 照常播报。
+    2. **终态退房锁门（`control.rs` / `pipeline.rs` / `ready_confirm.rs`）**：任意 `cancel` 立即终止在途 `S1v3` 投机流；`touch_exit` / `device_command_completed` 立即封死 `session_close` 输入门并将 `ready_confirm` 置 `Closed`，防退房尾窗漏入半截 ASR 废轮。
+    3. **`MuteWarnGate` `350ms` 退房静音消噪（`job.rs`）**：退房前后 `350ms` 内的 `TrackMuted` 降为 `DEBUG`，仅持续存活 `>=350ms` 仍静音（如意外息屏夺麦）才打 `WARN`。
+    4. **口语调音同义词归一（`device_intent.rs`）**：`"调节到/调整到/调成/设成/设置到"` 统一归一为 `"调到"`，解决 `"音量调节到10"` 漏入 LLM 的边角。

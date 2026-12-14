@@ -259,6 +259,7 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
     let beat = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut watchdog = tokio::time::interval(std::time::Duration::from_secs(1));
     watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut mute_gate = MuteWarnGate::default();
 
     let startup_expired = |lifecycle: &StartupParticipant| {
         lifecycle.expired(t0.elapsed().as_millis() as u64) &&
@@ -283,6 +284,14 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
                 break;
             }
             JobWake::Watchdog => {
+                if let Some((ident, trk)) = mute_gate.poll_due(Instant::now()) {
+                    warn!(
+                        room = %room_name,
+                        identity = %ident,
+                        track = %trk,
+                        "user track MUTED(疑似息屏/切后台,上行音频停)"
+                    );
+                }
                 if let Some(w) = &business {
                     let decision = w.evaluate(Instant::now());
                     if business_last_decision != Some(decision) {
@@ -337,6 +346,18 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
                     if let Some(device) = &personal_device {
                         if !matches!(kind, control::Inbound::Cancel) || !participant.as_ref()
                             .is_some_and(|p| current_remote(&room, p) && p.identity().as_str() == device) { continue; }
+                    }
+                    if matches!(kind, control::Inbound::Cancel)
+                        && control::is_exit_cancel_reason(control::cancel_reason(&ev))
+                    {
+                        if let Some((ident, trk)) = mute_gate.on_client_exit() {
+                            info!(
+                                room = %room_name,
+                                identity = %ident,
+                                track = %trk,
+                                "user track muted before client exit(正常退房停采)"
+                            );
+                        }
                     }
                     // participant identity 随包透传:canary.say 的白名单认它,不认 payload 自述
                     let identity = participant.as_ref().map(|p| p.identity().to_string());
@@ -476,26 +497,33 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
                 // 重复订阅(同 trace 重发)幂等:不重建流、不二次启动(合同 9.4)
             }
             // 输入侧观测(2026-08-12 聋窗排查加装):移动端息屏/切后台会 mute 上行轨,
-            // 表现=worker 全聋且零报错;这两行是那类故障的第一现场证据。
+            // 表现=worker 全聋且零报错;真聋窗(房间仍存活 ≥350ms 未退房/未恢复)继续打 WARN,
+            // 而 v532 主动退房停采(与 exit cancel 或 disconnect 紧邻)降级为 INFO,避免 100% 退房刷伪告警。
             RoomEvent::TrackMuted {
                 participant,
                 publication,
             } => {
-                warn!(
-                    room = %room_name,
-                    identity = %participant.identity(),
-                    track = %publication.sid(),
-                    "user track MUTED(疑似息屏/切后台,上行音频停)"
-                );
+                let ident = participant.identity().to_string();
+                let trk = publication.sid().to_string();
+                if mute_gate.on_track_muted(ident.clone(), trk.clone(), Instant::now()) {
+                    info!(
+                        room = %room_name,
+                        identity = %ident,
+                        track = %trk,
+                        "user track muted during client exit(正常退房停采)"
+                    );
+                }
             }
             RoomEvent::TrackUnmuted {
                 participant,
                 publication,
             } => {
+                let trk = publication.sid().to_string();
+                mute_gate.on_track_unmuted(&trk);
                 info!(
                     room = %room_name,
                     identity = %participant.identity(),
-                    track = %publication.sid(),
+                    track = %trk,
                     "user track unmuted(上行音频恢复)"
                 );
             }
@@ -505,6 +533,7 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
                 match action {
                     Departure::Ignore => {},
                     Departure::AwaitReplacement => {
+                        let _ = mute_gate.on_disconnect();
                         discard_pending(&mut ctrl_rx);
                         discard_pending(&mut devres_rx);
                         discard_pending(&mut hist_rx);
@@ -515,10 +544,28 @@ pub async fn run_job(config: Config, job: proto::Job, url: String, token: String
                         drop(prebuilt_task.take());
                         info!(room=%room_name, "startup participant replacement grace armed");
                     },
-                    Departure::Close => break,
+                    Departure::Close => {
+                        if let Some((ident, trk)) = mute_gate.on_disconnect() {
+                            info!(
+                                room = %room_name,
+                                identity = %ident,
+                                track = %trk,
+                                "user track muted on disconnect(正常退房停采)"
+                            );
+                        }
+                        break;
+                    },
                 }
             }
             RoomEvent::Disconnected { reason } => {
+                if let Some((ident, trk)) = mute_gate.on_disconnect() {
+                    info!(
+                        room = %room_name,
+                        identity = %ident,
+                        track = %trk,
+                        "user track muted on room disconnect"
+                    );
+                }
                 info!(room = %room_name, ?reason, "room disconnected");
                 break;
             }
@@ -1014,6 +1061,55 @@ mod style_ark_metadata_tests {
     }
 }
 
+#[derive(Default)]
+struct MuteWarnGate {
+    client_exit_seen: bool,
+    pending: Option<(Instant, String, String)>,
+}
+
+impl MuteWarnGate {
+    const WARN_GRACE: std::time::Duration = std::time::Duration::from_millis(350);
+
+    /// 返回 `true` 表示已知端侧正在主动退房（直接记 INFO，不挂 WARN 定时器）。
+    fn on_track_muted(&mut self, identity: String, track: String, now: Instant) -> bool {
+        if self.client_exit_seen {
+            self.pending = None;
+            return true;
+        }
+        self.pending = Some((now, identity, track));
+        false
+    }
+
+    fn on_track_unmuted(&mut self, track: &str) {
+        if self.pending.as_ref().is_some_and(|(_, _, t)| t == track) {
+            self.pending = None;
+        }
+    }
+
+    /// 收到退出类 `cancel` 时调用；若此前 350ms 内刚发生过 `TrackMuted`（信令 WS 先于 DataChannel 到达），取出转 INFO。
+    fn on_client_exit(&mut self) -> Option<(String, String)> {
+        self.client_exit_seen = true;
+        self.pending.take().map(|(_, i, t)| (i, t))
+    }
+
+    /// 端侧断开时调用；若尚在 350ms 观察窗内，说明是断开停采而非息屏留在房内，取出转 INFO。
+    fn on_disconnect(&mut self) -> Option<(String, String)> {
+        self.pending.take().map(|(_, i, t)| (i, t))
+    }
+
+    /// Watchdog tick 调用：静音持续 >= 350ms 且用户仍在房间内未退房 → 触发真聋窗 WARN。
+    fn poll_due(&mut self, now: Instant) -> Option<(String, String)> {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(at, _, _)| now.saturating_duration_since(*at) >= Self::WARN_GRACE)
+        {
+            return self.pending.take().map(|(_, i, t)| (i, t));
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod startup_queue_tests {
     use super::*;
@@ -1025,5 +1121,41 @@ mod startup_queue_tests {
         tx.send("new-ordered-begin").await.unwrap();
         assert_eq!(rx.as_mut().unwrap().recv().await,Some("new-ordered-begin"));
         assert!(rx.as_mut().unwrap().try_recv().is_err());
+    }
+
+    #[test]
+    fn mute_warn_gate_suppresses_exit_noise_and_keeps_real_background_warn() {
+        let t0 = Instant::now();
+
+        // 1. DataChannel exit cancel 先到，TrackMuted 后到（v532 轮次 1/2/3）→ 直接返回 true 转 INFO
+        let mut g1 = MuteWarnGate::default();
+        assert_eq!(g1.on_client_exit(), None);
+        assert!(g1.on_track_muted("dev-1".into(), "TR_1".into(), t0));
+        assert_eq!(g1.poll_due(t0 + std::time::Duration::from_secs(1)), None);
+
+        // 2. TrackMuted 先到，8~31ms 后 exit cancel 到达（v532 轮次 4/5）→ 消掉 pending 转 INFO，不发 WARN
+        let mut g2 = MuteWarnGate::default();
+        assert!(!g2.on_track_muted("dev-2".into(), "TR_2".into(), t0));
+        assert_eq!(
+            g2.on_client_exit(),
+            Some(("dev-2".into(), "TR_2".into()))
+        );
+        assert_eq!(g2.poll_due(t0 + std::time::Duration::from_secs(1)), None);
+
+        // 3. 真实息屏/切后台留在房间 >= 350ms 未退房 → 照常发出 WARN
+        let mut g3 = MuteWarnGate::default();
+        assert!(!g3.on_track_muted("dev-3".into(), "TR_3".into(), t0));
+        assert_eq!(g3.poll_due(t0 + std::time::Duration::from_millis(200)), None);
+        assert_eq!(
+            g3.poll_due(t0 + std::time::Duration::from_millis(350)),
+            Some(("dev-3".into(), "TR_3".into()))
+        );
+        assert_eq!(g3.poll_due(t0 + std::time::Duration::from_secs(1)), None);
+
+        // 4. 瞬时静音后恢复 unmute → 取消 WARN
+        let mut g4 = MuteWarnGate::default();
+        assert!(!g4.on_track_muted("dev-4".into(), "TR_4".into(), t0));
+        g4.on_track_unmuted("TR_4");
+        assert_eq!(g4.poll_due(t0 + std::time::Duration::from_secs(1)), None);
     }
 }
