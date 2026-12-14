@@ -40,9 +40,17 @@
 
 ## 5. `v532+` 退房收口与离线唤醒首轮窗口真值（2026-12-14）
 
-- **离线唤醒“回复慢（~2.5~3s）”三层归因铁律**：
-  1. 先查 Worker `ordered_pcm` 日志 `outcome`：若大比例为 `no_task(wake_only)` 且 `trailing_quiet ≈ 1800~2030ms`（同时 Brain `/v1/device/session` `~8ms`、派单 `~200ms`），根因不在云端，而在**端侧首轮静默等待窗 `FirstTurnSession.DEFAULT_GREETING_SPEECH_GRACE_MS`**（`v274` 初版 `320ms` → `v382` 缺能量快判临时拉到 `1600ms` → `v383` 已补 `96ms` `FirstTurnQuietGuard.speechPossible()` 但未回调；`2026-12-14` 补丁 `49374922` 收回至 **`420ms`**，纯唤醒首字出声 `~0.82s`，保留词后 `~0.60~0.64s` One-Shot 连说窗与 `320ms` `quietReady` 新静音护栏）。
-  2. 再核设备 `ota.db` / `telemetry.db` 实际运行 `versionCode`：低于 `v532` 的旧包（如 `v466`）未启用 `shortCompleteWakePrompts = productMode`（`WakePromptAudibleEnd` 跳过本地 WAV 末尾 `400ms` 纯数字零静音），会比新版额外慢 `~400ms`。
+- **离线唤醒“回复慢（~2.5~3s）”与“首句前半句被吞”收敛真值（2026-12-14 二轮闭环）**：
+  1. **历史演进与 `14:29:57` 吞半句根因**：`v274` 初版 `320ms` → `v382` 临时拉到 `1600ms` → `v534`（`3c588141`）压回 `420ms` 后，`0021` 真机暴露用户在 `wake+500~600ms` 慢半拍连说 `"天空为什么是蓝色的"` 时被吞成 `"蓝色的"`。逐毫秒对账揭示双盲失聪区高达 **`1,529ms`（`439..1968ms`）**：不仅 `"在呢"` 播报占 `736ms`（`478..1214ms`），**播完后还白等了 `754ms`（`1214..1968ms`）才开麦**（因纯唤醒仍把 `2.44s` 无用静音拆成 61 个 chunk 上传给 Worker `stt1` 做空跑判空并重拉 `stt2`）。
+  2. **三端收敛方案（`600ms` 默认 + 0-sample 零样本秒切 + 保留独立本地 `AudioTrack` + 后台动态调参）**：
+     - **端侧窗口默认 `600ms`（词后 `~0.82s` 连说窗）+ 原子冻结 `tryFreezeForGreeting(requiredQuietMs)`**：覆盖 90%+ 自然换气连说；
+     - **0-sample 零样本空交接（`empty_greet_handoff_enabled=true`）**：纯唤醒（`!localReceipt`）发 `begin(start=F, end=F, keep_from=F, local_receipt=false)` + `end(start=F, end=F)`（**0 个 PCM chunk**）。Worker `ordered_pcm.rs` 严格校验 `0 chunks / 0 samples / first_sample==keep_from==recv_next==start==end` 后走 `Action::EmptyGreetHandoff`，**跳过 `stt1` 静音上传与重拉，原位零延迟复用已预热的 `stt1`（`reuse_or_rebuild_idle_stt`，若空闲关闭则自动重建）**。生产 WebRTC 实测纯唤醒交接 RTT 从 `~754ms+` 压至 **`14.6ms`**，`"在呢"` 播完瞬间（`~1320ms`）即可无缝开麦，双盲窗从 `1,529ms` 砍半至 `~589ms`。
+     - **🔴 Wire 协议兼容红线**：端侧 `FirstTurnHandoffObserver.kt:142` 硬校验 `session.input_phase` 的 `payload.reason == "first_turn_no_task"`（传其他字符串直接抛 `IllegalArgumentException` 废掉交接！），因此 Worker 线协议 `reason` **必须保持 `"first_turn_no_task"`**，仅通过日志/状态字段 `"empty_handoff": true` 与 `"decision_source": "client_greet_empty_handoff"` 区分零样本秒切。
+     - **坚持保留独立本地 `AudioTrack` 播 `"在呢"` + 播完秒开麦（拒绝“边播边开麦”与“纯云端 RTC 播在呢”）**：RK3562 硬件无双讲参考回采，软件 WebRTC AEC3 在独立 `AudioTrack` 下无参考流必自激自听，而把 `"在呢"` 改走云端 RTC 会破坏弱网 100% 兜底确定性并引入首帧抖动。
+  3. **Worker 管理后台可视化动态调参（`Worker 管理 → 🎙 语音链路 → ⚡ 唤醒与延时参数`）**：
+     - Brain 持久化于 `config.db` `runtime_flag`（key: `xiaoke.voice_chain_tuning_v1`），接口 `GET / PUT / DELETE /api/admin/worker-voice/tuning`（支持 `420/500/600/680/1200ms` 五档预设 + 7 项微调，实时展示收益与风险边界）。
+     - **双端下发免重启/免发包**：端侧参数（`greeting_speech_grace_ms` / `empty_greet_handoff_enabled` / `greeting_fresh_quiet_ms`）随 `/v1/device/session` 与 `/v1/device/session/prefetch` 顶层 `voice_tuning` 下发并由 `VoiceFirstTurnTuningStore` 持久化至 `SharedPreferences`；云端参数（`empty_greet_shortcut_enabled` / `filler_hedge_delay_ms` / `tts_first_clause_min` / `tts_lookahead_enabled` / `device_reply_exit_coalesce_ms`）写入签名 `agentMetadata.voice_tuning`，下一通会话即时生效。
+  4. 再核设备 `ota.db` / `telemetry.db` 实际运行 `versionCode`：低于 `v532` 的旧包（如 `v466`）未启用 `shortCompleteWakePrompts = productMode`（`WakePromptAudibleEnd` 跳过本地 WAV 末尾 `400ms` 纯数字零静音），会比新版额外慢 `~400ms`。
 - **🔴 本地人格音频 WAV 裁剪红线与 `ordered_pcm cancel` 协议陷阱**：
   1. **只准跳过纯数字零尾静音，严禁按振幅阈值（如 `|sample|<200`）硬裁讯飞 WAV 非零首尾**：`20ms` 波形审计实证中文塞擦音起音（如 `"在"` 首辅音 `"z"` 前 `20ms` `peak=117`）与句尾鼻音韵尾（`"呢"` 末 `60ms` `peak=208->56`）振幅均低于 `200`，硬裁仅省 `~90ms` 却会导致吞首字、句尾发闷和自然气口消失。
   2. **纯唤醒（`wake_only`）严禁改发 `ordered_pcm cancel`**：协议上 `cancel` 会返回 `outcome="cancelled"`，端侧 `FirstTurnHandoffObserver` 映射为 `FirstTurnOutcome.FAILED -> needsRepeatPrompt=true` 误播 `"请再说一遍。"`；保持标准 `begin + end` 在 `420ms` 窗口下于本地欢迎语播完前即可在后台收到 `no_task(wake_only)` 并无感切回 `rtc`。
