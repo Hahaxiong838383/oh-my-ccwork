@@ -148,6 +148,33 @@ impl Dedup {
     }
 }
 
+/// 提取 `cancel` 包可选 `payload.reason`（白名单字符集 `[a-zA-Z0-9_.-]` 且长度 <= 48，
+/// 非法字符或超长统一归为 `"other"`，防外部输入污染结构化日志；缺失或空串返回 `None`）。
+pub fn cancel_reason(ev: &Envelope) -> Option<&str> {
+    let raw = ev.payload.get("reason").and_then(|v| v.as_str())?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.len() <= 48
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        Some(raw)
+    } else {
+        Some("other")
+    }
+}
+
+/// 判定 `cancel` 的 `reason` 是否代表端侧明确退出会话（如 v532 `touch_exit` / `device_command_completed`）。
+/// 未知或缺失 `reason` 一律返回 `false`（按普通「停/打断」处理，严格遵守 B48 §3「停了还能接着聊」）。
+pub fn is_exit_cancel_reason(reason: Option<&str>) -> bool {
+    matches!(
+        reason,
+        Some("touch_exit" | "device_command_completed" | "session_exit" | "user_exit")
+    )
+}
+
 /// 构造 `cancel.ack`。`cancelled`=本次是否真的执行了取消动作。
 pub fn cancel_ack(
     trace_id: &str,
@@ -348,6 +375,8 @@ pub struct DeviceResult {
     pub source: String,
     /// v3.1:端侧已**开始**本地播报=Some(true)→worker 不补说;老包=None
     pub spoken_locally: Option<bool>,
+    /// v532+:端侧显式声明执行完即退房=true→worker 跳过固定短句 TTS 合成(老包缺省=false)
+    pub will_exit: bool,
     pub spoken_clip_key: String,
     pub execution_ms: Option<u64>,
     pub mcu_tx_count: Option<u64>,
@@ -397,6 +426,7 @@ pub fn parse_device_result(raw: &[u8]) -> Option<DeviceResult> {
         action: p["action"].as_str().unwrap_or("").to_string(),
         source: p["source"].as_str().unwrap_or("").to_string(),
         spoken_locally: p["spoken_locally"].as_bool(),
+        will_exit: p["will_exit"].as_bool().unwrap_or(false),
         spoken_clip_key: p["spoken_clip_key"].as_str().unwrap_or("").to_string(),
         execution_ms: p["execution_ms"].as_u64(),
         mcu_tx_count: p["mcu_tx_count"].as_u64(),
@@ -858,6 +888,45 @@ mod tests {
             "idempotency_key":"voice:r:1:2","payload":{"semantic_label":2,"status":"succeeded","reason":"state_confirmed"}}).to_string();
         let o = parse_device_result(old.as_bytes()).unwrap();
         assert_eq!((o.lane.as_str(), o.action.as_str(), o.source.as_str(), o.spoken_locally), ("L1", "", "", None));
+        assert!(!o.will_exit);
         assert_eq!((o.execution_ms, o.mcu_tx_count, o.steps_done), (None, None, None));
+    }
+
+    #[test]
+    fn cancel_reason_and_exit_classification_and_will_exit() {
+        let touch = json!({"trace_id":"t","ts_ms":1,"src":"android","type":"cancel","seq":6,
+            "payload":{"reason":"touch_exit"}}).to_string();
+        let (ev_t, _) = parse(touch.as_bytes()).unwrap();
+        assert_eq!(cancel_reason(&ev_t), Some("touch_exit"));
+        assert!(is_exit_cancel_reason(cancel_reason(&ev_t)));
+
+        let cmd_done = json!({"trace_id":"t","ts_ms":1,"src":"android","type":"cancel","seq":3,
+            "payload":{"reason":"device_command_completed"}}).to_string();
+        let (ev_c, _) = parse(cmd_done.as_bytes()).unwrap();
+        assert_eq!(cancel_reason(&ev_c), Some("device_command_completed"));
+        assert!(is_exit_cancel_reason(cancel_reason(&ev_c)));
+
+        let barge = json!({"trace_id":"t","ts_ms":1,"src":"android","type":"cancel","seq":2,
+            "payload":{"reason":"user_barge"}}).to_string();
+        let (ev_b, _) = parse(barge.as_bytes()).unwrap();
+        assert_eq!(cancel_reason(&ev_b), Some("user_barge"));
+        assert!(!is_exit_cancel_reason(cancel_reason(&ev_b)));
+
+        let empty = json!({"trace_id":"t","ts_ms":1,"src":"android","type":"cancel","seq":1,
+            "payload":{}}).to_string();
+        let (ev_e, _) = parse(empty.as_bytes()).unwrap();
+        assert_eq!(cancel_reason(&ev_e), None);
+        assert!(!is_exit_cancel_reason(cancel_reason(&ev_e)));
+
+        let dirty = json!({"trace_id":"t","ts_ms":1,"src":"android","type":"cancel","seq":1,
+            "payload":{"reason":"bad reason\nwith spaces"}}).to_string();
+        let (ev_d, _) = parse(dirty.as_bytes()).unwrap();
+        assert_eq!(cancel_reason(&ev_d), Some("other"));
+        assert!(!is_exit_cancel_reason(cancel_reason(&ev_d)));
+
+        let res_exit = json!({"src":"android","type":"device.command.result","trace_id":"t",
+            "idempotency_key":"voice:r:1:37","payload":{"semantic_label":37,"status":"succeeded",
+            "reason":"state_confirmed","will_exit":true}}).to_string();
+        assert!(parse_device_result(res_exit.as_bytes()).unwrap().will_exit);
     }
 }

@@ -154,12 +154,23 @@ pub fn swallow_lifecycle(kind: &str) -> Option<Lifecycle> {
     }
 }
 
-/// `cancel` 包 → 生命周期。worker **无法**从包本身分辨「停」和「退出」
-/// (`Inbound::Cancel` 不带原因字段),唯一可靠判据是它有没有终结在途的退出信令
-/// (v140 §4.3:Android 本地 exact 命中会先发 cancel 充当退出终态)。
-/// **默认按停处理**——绝不把所有 cancel 置终态(B48 §3 明令:那会损坏「停了还能接着聊」)。
+/// `cancel` 包 → 生命周期。
+/// - 传统老包(`reason=None` 或 `user_barge`):仅当终结了在途退出信令(v140 §4.3)才置 `Exit`，默认 `Interrupt`；
+/// - v532+ 显式退出(`touch_exit` / `device_command_completed` 等):直接置 `Exit` 终态。
+/// **未知或缺失 reason 默认按停处理**——绝不把所有 cancel 置终态(B48 §3 明令:那会损坏「停了还能接着聊」)。
 pub fn cancel_lifecycle(terminated_exit_signal: bool) -> Lifecycle {
-    if terminated_exit_signal { Lifecycle::Exit } else { Lifecycle::Interrupt }
+    cancel_lifecycle_with_reason(terminated_exit_signal, None)
+}
+
+pub fn cancel_lifecycle_with_reason(
+    terminated_exit_signal: bool,
+    reason: Option<&str>,
+) -> Lifecycle {
+    if terminated_exit_signal || crate::control::is_exit_cancel_reason(reason) {
+        Lifecycle::Exit
+    } else {
+        Lifecycle::Interrupt
+    }
 }
 
 #[cfg(test)]
@@ -323,11 +334,28 @@ mod tests {
         assert_eq!(swallow_lifecycle(""), None);
     }
 
-    /// cancel 默认是停;只有终结了在途退出信令的那一发才是退出终态。
+    /// cancel 默认是停;终结了在途退出信令或携带显式退出 reason(touch_exit / device_command_completed)才是退出终态。
     #[test]
     fn cancel_lifecycle_matrix() {
         assert_eq!(cancel_lifecycle(false), Lifecycle::Interrupt, "普通 cancel 绝不置终态");
         assert_eq!(cancel_lifecycle(true), Lifecycle::Exit, "终结退出信令的 cancel = 退出终态");
+        assert_eq!(
+            cancel_lifecycle_with_reason(false, Some("user_barge")),
+            Lifecycle::Interrupt,
+            "user_barge 仍为普通打断"
+        );
+        assert_eq!(
+            cancel_lifecycle_with_reason(false, Some("other")),
+            Lifecycle::Interrupt,
+            "未知 reason 保守按打断处理"
+        );
+        for exit_reason in ["touch_exit", "device_command_completed", "session_exit", "user_exit"] {
+            assert_eq!(
+                cancel_lifecycle_with_reason(false, Some(exit_reason)),
+                Lifecycle::Exit,
+                "{exit_reason} 必须置退出终态"
+            );
+        }
     }
 
     /// 端到端:走 apply 分派,「停」的 cancel 之后仍能补确认,「退出」的 cancel 之后一律 Closed。

@@ -171,14 +171,76 @@ const POLITE_PREFIX: &[&str] =
     &["可以帮我", "麻烦", "帮我", "小可", "请", "把", "好", "那", "嗯", "哎", "哦", "啊", "呃", "就"];
 const POLITE_SUFFIX: &[&str] = &["可以吗", "好吗", "一下", "吧", "啊", "呀", "哈", "呢", "哦", "了"];
 
-/// 音量数值句式(合同 §6.6 六句式,归一后收敛为五模板)。
+/// 音量数值句式(合同 §6.6 六句式 + 真机口语「调节到/调整到/调为/设为」与中文数值兜底)。
+fn parse_volume_number(rest: &str) -> Option<u32> {
+    if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+        return rest.parse::<u32>().ok();
+    }
+    match rest {
+        "五" => Some(5),
+        "十" => Some(10),
+        "十五" => Some(15),
+        "二十" => Some(20),
+        "二十五" => Some(25),
+        "三十" => Some(30),
+        "三十五" => Some(35),
+        "四十" => Some(40),
+        "四十五" => Some(45),
+        "五十" => Some(50),
+        "五十五" => Some(55),
+        "六十" => Some(60),
+        "六十五" => Some(65),
+        "七十" => Some(70),
+        "七十五" => Some(75),
+        "八十" => Some(80),
+        "八十五" => Some(85),
+        "九十" => Some(90),
+        "九十五" => Some(95),
+        "一百" => Some(100),
+        _ => None,
+    }
+}
+
 fn match_volume_percent(s: &str) -> Option<u32> {
-    for prefix in ["把音量调到", "音量调到", "把声音设置为", "声音开到", "音量"] {
+    for prefix in [
+        "把音量调节到",
+        "把音量调节为",
+        "把音量调整到",
+        "把音量调到",
+        "把音量调为",
+        "把音量设置为",
+        "把音量设为",
+        "把音量开到",
+        "音量调节到",
+        "音量调节为",
+        "音量调整到",
+        "音量调到",
+        "音量调为",
+        "音量设置为",
+        "音量设为",
+        "音量开到",
+        "把声音调节到",
+        "把声音调节为",
+        "把声音调整到",
+        "把声音调到",
+        "把声音调为",
+        "把声音设置为",
+        "把声音设为",
+        "把声音开到",
+        "声音调节到",
+        "声音调节为",
+        "声音调整到",
+        "声音调到",
+        "声音调为",
+        "声音设置为",
+        "声音设为",
+        "声音开到",
+        "音量",
+    ] {
         if let Some(rest) = s.strip_prefix(prefix)
-            && !rest.is_empty()
-            && rest.chars().all(|c| c.is_ascii_digit())
+            && let Some(n) = parse_volume_number(rest)
         {
-            return rest.parse::<u32>().ok();
+            return Some(n);
         }
     }
     None
@@ -742,17 +804,25 @@ mod tests {
         }
     }
 
-    /// 合同 §10.1.3/6:数值句式六式 + 半角百分号。
+    /// 合同 §10.1.3/6:数值句式六式 + 半角百分号 + 0006 真机实录「调节到/调整到/调为/设为」同义词。
     #[test]
     fn volume_percent_phrases() {
         for text in [
             "音量百分之五十", "音量调到百分之五十", "把音量调到百分之五十",
             "音量调到50%", "把声音设置为50%", "声音开到50%", "音量调到５０％",
+            "音量调节到50", "把音量调节到50%", "把声音调节到百分之五十", "声音调到五十",
         ] {
             let c = cmd(text);
             assert_eq!(c.semantic_label, 69, "「{text}」应映射 50%→label 69");
             assert_eq!(c.action, "volume_50");
         }
+        let c10 = cmd("小可小可音量调节到10");
+        assert_eq!((c10.semantic_label, c10.action), (61, "volume_10"));
+        assert_eq!(
+            match_command("小可小可音量调节到33"),
+            Some(DeviceMatch::VolumeOutOfRange)
+        );
+        none("音量调节得怎么样");
     }
 
     /// 合同 §10.1.4:礼貌前后缀标准化。
