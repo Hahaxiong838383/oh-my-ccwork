@@ -1,0 +1,77 @@
+{
+  "scope": "personal-voice",
+  "published_at": "2026-12-15T09:14:05+00:00",
+  "sampled_at": "2026-12-15T09:18:25+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "4e2be9a0ed90699f9f165432d893e2f73667d113",
+      "source_ref": "refs/tags/release/personal-voice/p0-latency-20261215",
+      "sha256": "5f4dd82ab0c73b1ed5420ee561f706b5848c22ab8149dee5b2b9e0870b55eed0",
+      "previous_sha256": "4f8d78a801d3502e3e3b1299d07424c8794bcf5584db5b1b96b69fa1fd6f2352",
+      "image_id": "sha256:adb1dd01bcda00c61b48a41e3073709af0dac07b57c91ac80be367fdf9e9e020",
+      "previous_image_id": "sha256:66e05402de5112b5547e2f5a3ea94272306cf2d92c1ba580a465838c76ecaf8f",
+      "health": "healthy",
+      "build": "p0lat-5f4dd82ab0c7"
+    },
+    "personal-worker": {
+      "source_commit": "4e2be9a0ed90699f9f165432d893e2f73667d113",
+      "source_ref": "refs/tags/release/personal-voice/p0-latency-20261215",
+      "sha256": "2c30bd6de69a35c08276b6409f65c300b4fd077a4065f2e1a9503db62ab82953",
+      "previous_sha256": "a3f37caa1cdd12f6c5cfceb17eaef70bfe4753729174e569cb59127bda86c0c1",
+      "image_id": "sha256:e4706f65c06f24393ae8655c50d3f9998c02681dfb1e142d0b681f60f29b7bf",
+      "previous_image_id": "sha256:a6552dd0ab360c39c71efb08eaeb5384a3baf2dc41aecfb73ca9f385eefe96b2",
+      "registered": true,
+      "build": "p0lat-2c30bd6de69a"
+    },
+    "personal-worker-eot": {
+      "source_commit": "4e2be9a0ed90699f9f165432d893e2f73667d113",
+      "source_ref": "refs/tags/release/personal-voice/p0-latency-20261215",
+      "sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28",
+      "previous_sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28"
+    }
+  },
+  "runtimeConfig": {
+    "volcAsrSegmentMs": 40,
+    "volcPreflightEnabled": true,
+    "volcPreflightSilenceMs": 140,
+    "volcPreflightTextQuietMs": 110,
+    "volcPreflightVadFreshAnchorMs": 280,
+    "p003DnsKeepwarmV1": true,
+    "p003AsyncDnsV1": true,
+    "p003TtsDnsHedgeV1": true,
+    "p003AsrDnsHedgeV1": true,
+    "p003AsrConnectRecoveryV1": true,
+    "personalTtsCacheDir": "/var/cache/personal-voice/tts-cache",
+    "personalTtsCacheStrictAllowlist": true,
+    "defaultChatProgressWaitMs": 580,
+    "upstreamPoolPrewarmOnHandoffAndHi": true,
+    "autoSelectFamilyDisabled": true,
+    "specIdScopedSettleIsolation": true
+  },
+  "verification": {
+    "codexCrossReview": "6-round audit completed -> Round 6 final verdict GO (task_id=6f9c1632-8b18-4c3c-a08f-e64827134c8d)",
+    "localGates": {
+      "personalBrainStrictTscAndBundle": true,
+      "personalBrainUnitSuites": "22 suites (129/129 passed, 0 failed)",
+      "personalBrainE2eSuites": "11/11 verify-*.mjs passed + verify.mjs passed",
+      "rustWorkerUnitSuites": "716/716 passed, 0 failed",
+      "rustWorkerAbiCeiling": "GLIBC <= 2.39, GLIBCXX <= 3.4.33"
+    },
+    "liveFeiniu2Probes": {
+      "healthBuild": "p0lat-5f4dd82ab0c7",
+      "firstTurnDeepSeekTtftAfterPrewarmMs": 255,
+      "firstTurnDeepSeekTotalMs": 384,
+      "speculativeChatOverviewTtftMs": 270,
+      "firstContactDeterministicDurationFastMs": 23,
+      "generativeStorySwapTtftMs": 604,
+      "speculativeGuardHttpStatusForHomeAndAsr": 204,
+      "workerDnsKeepwarmStartupMs": [2, 4],
+      "conversationRowsUnchanged": { "before": 850, "after": 850 }
+    }
+  },
+  "rollback": {
+    "feiniu2RollbackScript": "/vol1/1000/docker/personal-voice-runtime/backups/p0lat-20261215/rollback.sh",
+    "previousBrainImage": "personal-brain:mtmem-4f8d78a801d3",
+    "previousWorkerImage": "personal-voice-worker:mtmem-a3f37caa1cdd"
+  }
+}
