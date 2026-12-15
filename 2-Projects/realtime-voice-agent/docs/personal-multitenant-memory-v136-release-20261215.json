@@ -1,0 +1,118 @@
+{
+  "scope": "personal-voice",
+  "published_at": "2026-12-15T07:34:54+00:00",
+  "sampled_at": "2026-12-15T07:38:50+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "b6a8f28744182c7cf0dc51afc8b0aeced08177c1",
+      "source_ref": "refs/tags/release/personal-voice/multitenant-memory-v1.0.36-20261215",
+      "sha256": "4f8d78a801d3502e3e3b1299d07424c8794bcf5584db5b1b96b69fa1fd6f2352",
+      "previous_sha256": "3bc2a340779d3823fee625738590ff2ec92d2baaf2ad254145f159db1176c167",
+      "image_id": "sha256:66e05402de5112b5547e2f5a3ea94272306cf2d92c1ba580a465838c76ecaf8f",
+      "previous_image_id": "sha256:9f534f3d9c03b8d3bc80750665f95d180f43f1ee881aa12fac927de1e7c8d64a",
+      "health": "healthy",
+      "build": "mtmem-4f8d78a801d3"
+    },
+    "personal-worker": {
+      "source_commit": "b6a8f28744182c7cf0dc51afc8b0aeced08177c1",
+      "source_ref": "refs/tags/release/personal-voice/multitenant-memory-v1.0.36-20261215",
+      "sha256": "a3f37caa1cdd12f6c5cfceb17eaef70bfe4753729174e569cb59127bda86c0c1",
+      "previous_sha256": "880b0f402ebe73d8c2e92c1cf23b6d0a297ac080d8e0f54d657e1d02be2e3df7",
+      "image_id": "sha256:a6552dd0ab360c39c71efb08eaeb5384a3baf2dc41aecfb73ca9f385eefe96b2",
+      "previous_image_id": "sha256:339257cf3d70b65d56d9d807cf8f301bca526c180b6e1f675d4c81afa77179d9",
+      "registered": true
+    },
+    "personal-worker-eot": {
+      "source_commit": "b6a8f28744182c7cf0dc51afc8b0aeced08177c1",
+      "source_ref": "refs/tags/release/personal-voice/multitenant-memory-v1.0.36-20261215",
+      "sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28",
+      "previous_sha256": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9"
+    },
+    "s24-night-apk": {
+      "source_commit": "b6a8f28744182c7cf0dc51afc8b0aeced08177c1",
+      "source_ref": "refs/tags/release/personal-voice/multitenant-memory-v1.0.36-20261215",
+      "sha256": "ea877409ebd840e6daeb9b5098cc7e100adaa4296a98fd0f8e74d87d55d173c1",
+      "previous_sha256": "f42835a02c320b7d4662aed3d347046143e6b27c7d3911b10d6775554dfa71e3",
+      "files": {
+        "xiaoke-night-1000036.apk": "ea877409ebd840e6daeb9b5098cc7e100adaa4296a98fd0f8e74d87d55d173c1"
+      },
+      "versionCode": 1000036,
+      "versionName": "V1.0.36",
+      "packageName": "cc.hahaxiong.xiaoke.night",
+      "publicDownloadBytes": 1175173,
+      "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+      "studioArchivePath": "/data/home-studio/artifacts/realtime-voice-agent/xiaoke-night-1000036.apk"
+    }
+  },
+  "runtimeConfig": {
+    "multiTenantMaxTenants": 20,
+    "workerMaxJobs": 6,
+    "eotThreadSafePredictLock": true,
+    "immutableRoomToOwnerBinding": true,
+    "hostCapabilitiesPrimaryOwnerOnly": [
+      "HomeHub smart home",
+      "Feishu PersonalMessages drafts",
+      "ASR private interaction.json lexicon",
+      "OwnerConsole custom cue-phrases"
+    ],
+    "contextualEpisodicMemoryCard": true,
+    "crossRoomBridgeUnder30Min": true,
+    "speculativeS1v3PreviewAndSettleAttribution": true,
+    "tenantPreferredAddressNicknameLock": true,
+    "androidOrdinaryTextStoreTrue": true
+  },
+  "verification": {
+    "localGates": {
+      "personalBrainStrictTscAndBundle": true,
+      "personalBrainUnitSuites": "125 passed, 0 failed",
+      "personalBrainE2eSuites": [
+        "verify.mjs",
+        "verify-whitebox.mjs",
+        "verify-memory-scenarios.mjs (24/24)",
+        "verify-multitenant-memory.mjs (8/8)",
+        "verify-memory-workbench.mjs",
+        "verify-owner-console.mjs",
+        "verify-handoff.mjs",
+        "verify-background.mjs",
+        "verify-routines.mjs",
+        "verify-message-drafts.mjs",
+        "verify-calendar-memory.mjs",
+        "verify-story-feedback.mjs"
+      ],
+      "rustWorkerUnitSuites": "personal (58/58) + llm (12/12)",
+      "tenantProvisionSelfTest": true,
+      "androidApkVerify": "90/90 passed + speaker-route.py passed"
+    },
+    "liveFeiniu2Probes": {
+      "healthBuild": "mtmem-4f8d78a801d3",
+      "ownerProfileRepaired": {
+        "before": ["personal-owner", "双阳", ""],
+        "after": ["personal-owner", "川哥", "川哥"]
+      },
+      "ownerDeterministicAddressRecall": "你让我叫你川哥。",
+      "ownerFirstContactRecall": "我记得呀，咱们最早互动是 11 月 26 号，从那天开始的。",
+      "s1v3SpeculativeGreetingFirstChunkMs": 298.6,
+      "s1v3SpeculativeGreetingTotalMs": 534.1,
+      "isolatedTenantRoomHijackHttpStatus": 409,
+      "isolatedTenantCuePhrases": { "revision": 0, "phrases": [] },
+      "isolatedTenantSmartHomeBlocked": "当前账号未绑定智能家居设备。",
+      "isolatedTenantRealExtractionMs": 407,
+      "isolatedTenantNaturalRecallMemoryIdsCount": 2,
+      "ownerRowsClean": { "before": 838, "after": 838, "qaResidualRows": 0 }
+    },
+    "publicOtaReadback": {
+      "manifestUrl": "https://pa.hahaxiong.cc:8666/mobile/night/latest.json",
+      "apkUrl": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000036.apk",
+      "rollbackUrl": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000035.apk",
+      "rollbackHttpStatus": 200,
+      "downloadedBytes": 1175173,
+      "downloadedSha256": "ea877409ebd840e6daeb9b5098cc7e100adaa4296a98fd0f8e74d87d55d173c1"
+    }
+  },
+  "rollback": {
+    "feiniu2RollbackScript": "/vol1/1000/docker/personal-voice-runtime/backups/mtmem-20261215/rollback.sh",
+    "previousBrainImage": "personal-brain:batch3-3bc2a340779d",
+    "previousWorkerImage": "personal-voice-worker:batch3-880b0f402ebe",
+    "previousApkUrl": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000035.apk"
+  }
+}
