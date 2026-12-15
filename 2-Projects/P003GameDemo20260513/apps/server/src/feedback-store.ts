@@ -90,6 +90,8 @@ export type FeedbackAddInput = {
   ip_hash: string;
   // Step 3：可选。鉴权后的 WS 会带；现有匿名调用不传 → 落 null（向后兼容）。
   account_id?: string | null;
+  // P1-07 Round-7：可选幂等去重键（如 `${accountId}:fbgen:${gen}`），跨进程/跨时间窗重试精确幂等。
+  dedup_key?: string | null;
 };
 
 type FeedbackRow = {
@@ -254,7 +256,8 @@ class FeedbackStore {
         theme TEXT NOT NULL DEFAULT '未分类',
         emotion TEXT NOT NULL DEFAULT '中性',
         adoption_kind TEXT,
-        parent_feedback_id TEXT
+        parent_feedback_id TEXT,
+        dedup_key TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_feedback_items_ts
       ON feedback_items (ts DESC);
@@ -273,6 +276,11 @@ class FeedbackStore {
     this.migrateAddColumn('adoption_kind', 'TEXT');
     // 2026-06-30：多人聚合 父子合并字段（旧行为 NULL = 独立顶层项）
     this.migrateAddColumn('parent_feedback_id', 'TEXT');
+    // 2026-12-15 P1-07 Round-7：RTC 吐槽代次幂等去重键（可空，仅对非空 dedup_key 建部分唯一索引）
+    this.migrateAddColumn('dedup_key', 'TEXT');
+    this.db.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS uq_feedback_items_dedup_key ON feedback_items (dedup_key) WHERE dedup_key IS NOT NULL;',
+    );
     // 账号维度查询索引（parent 视角隔离用）；列存在才建
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_feedback_items_account ON feedback_items (account_id, ts DESC);');
     // 主题维度聚合用索引（按 theme 分组 count，主题池实时统计）
@@ -299,11 +307,18 @@ class FeedbackStore {
     const ipHash = input.ip_hash.trim();
     const accountId =
       typeof input.account_id === 'string' && input.account_id.trim() ? input.account_id.trim() : null;
+    const dedupKey =
+      typeof input.dedup_key === 'string' && input.dedup_key.trim() ? input.dedup_key.trim() : null;
     const now = Date.now();
 
-    const existing = this.findDuplicate(sessionId, text, now - DEDUPE_WINDOW_MS);
-    if (existing) {
-      return existing;
+    if (dedupKey) {
+      const existingByKey = this.findByDedupKey(dedupKey);
+      if (existingByKey) return existingByKey;
+    } else {
+      const existing = this.findDuplicate(sessionId, text, now - DEDUPE_WINDOW_MS);
+      if (existing) {
+        return existing;
+      }
     }
 
     const item: FeedbackItem = {
@@ -329,36 +344,45 @@ class FeedbackStore {
       parent_feedback_id: null,
     };
 
-    this.db
-      .prepare(`
-        INSERT INTO feedback_items (
-          id, session_id, turn_id, source, ts, nickname, gender, age, scene_id,
-          text, status, note, updated_at, updated_by, ip_hash, account_id,
-          theme, emotion, adoption_kind, parent_feedback_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        item.id,
-        item.session_id,
-        item.turn_id,
-        item.source,
-        item.ts,
-        item.nickname,
-        item.gender,
-        item.age,
-        item.scene_id,
-        item.text,
-        item.status,
-        item.note,
-        item.updated_at,
-        item.updated_by,
-        item.ip_hash,
-        item.account_id,
-        item.theme,
-        item.emotion,
-        item.adoption_kind,
-        item.parent_feedback_id,
-      );
+    try {
+      this.db
+        .prepare(`
+          INSERT INTO feedback_items (
+            id, session_id, turn_id, source, ts, nickname, gender, age, scene_id,
+            text, status, note, updated_at, updated_by, ip_hash, account_id,
+            theme, emotion, adoption_kind, parent_feedback_id, dedup_key
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          item.id,
+          item.session_id,
+          item.turn_id,
+          item.source,
+          item.ts,
+          item.nickname,
+          item.gender,
+          item.age,
+          item.scene_id,
+          item.text,
+          item.status,
+          item.note,
+          item.updated_at,
+          item.updated_by,
+          item.ip_hash,
+          item.account_id,
+          item.theme,
+          item.emotion,
+          item.adoption_kind,
+          item.parent_feedback_id,
+          dedupKey,
+        );
+    } catch (err) {
+      if (dedupKey && String((err as Error)?.message ?? err).includes('UNIQUE constraint failed')) {
+        const raced = this.findByDedupKey(dedupKey);
+        if (raced) return raced;
+      }
+      throw err;
+    }
 
     return item;
   }
@@ -531,6 +555,13 @@ class FeedbackStore {
       .prepare(`SELECT ${SELECT_COLS} FROM feedback_items WHERE id = ?`)
       .get(id) as FeedbackRow | undefined;
 
+    return toFeedbackItem(row);
+  }
+
+  private findByDedupKey(dedupKey: string): FeedbackItem | null {
+    const row = this.db
+      .prepare(`SELECT ${SELECT_COLS} FROM feedback_items WHERE dedup_key = ? LIMIT 1`)
+      .get(dedupKey) as FeedbackRow | undefined;
     return toFeedbackItem(row);
   }
 

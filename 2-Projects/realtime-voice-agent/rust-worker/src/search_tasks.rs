@@ -152,6 +152,7 @@ enum Event {
 #[derive(Clone)]
 pub struct Speech {
     receipt: Option<ReceiptClip>,
+    ready_after: Option<Instant>,
     grant: Option<String>,
     revision: u64,
     digest: String,
@@ -210,6 +211,8 @@ pub struct SearchSession {
     dialogue_changed: Instant,
     receipts: Option<ReceiptBank>,
     receipt_epoch: Option<u64>,
+    external_receipt: bool,
+    fast_receipt_hold_ms: u64,
     api: Api,
     tx: mpsc::Sender<Command>,
     rx: mpsc::Receiver<Event>,
@@ -254,6 +257,11 @@ impl SearchSession {
             resume_v1: flag("P003_SEARCH_RESUME_V1"),context_v1:flag("P003_SEARCH_CONTEXT_V1"),ack_v1:flag("P003_SEARCH_ACK_V1"),
             closing:false,dialogue:None,dialogue_changed:Instant::now(),
             receipts: ReceiptBank::from_env(provider, voice), receipt_epoch: None,
+            external_receipt: false,
+            fast_receipt_hold_ms: std::env::var("P003_FAST_WEATHER_RECEIPT_HOLD_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(340),
             api,
             tx,
             rx,
@@ -342,13 +350,19 @@ impl SearchSession {
     }
     pub fn on_commit(&mut self) {
         self.generation += 1;
+        self.external_receipt = false;
         self.speech.retain(|s| s.task.is_some());
+    }
+    pub fn set_external_receipt(&mut self, active: bool) {
+        self.external_receipt = active;
     }
     pub fn command(&mut self, action: Intent) -> bool {
         match action {
             Intent::Clarify => {
-                if self.last_route.as_ref().is_some_and(|(_,d)|d.action=="clarify_city") {self.notice("想查哪个城市的天气？请告诉我城市名。");}
-                else {self.clarified_at=Some(Instant::now());if !self.receipt(ReceiptKind::Clarify) {self.notice("想查什么？");}}
+                if let Some((_, d)) = self.last_route.as_ref().filter(|(_, d)| d.action == "clarify_city") {
+                    let msg = if d.reason.starts_with("想查") { d.reason.clone() } else { "想查哪个城市的天气？请告诉我城市名。".into() };
+                    self.notice(&msg);
+                } else {self.clarified_at=Some(Instant::now());if !self.receipt(ReceiptKind::Clarify, false) {self.notice("想查什么？");}}
             },
             Intent::Search(query) => {
                 // One active query per session in v1.
@@ -456,6 +470,8 @@ impl SearchSession {
         let receipt_kind = if self.last_route.as_ref().is_some_and(|(_,d)|d.weather.is_some()||d.auto_weather.is_some()||d.place_weather.is_some()) || query.contains("天气") {
             ReceiptKind::Weather
         } else if query.contains("新闻") {ReceiptKind::News} else {ReceiptKind::Search};
+        let is_clock_or_weather = matches!(receipt_kind, ReceiptKind::Weather)
+            || ["几点", "几号", "星期几", "礼拜几", "周几"].iter().any(|k| query.contains(k));
         let cmd = Command::Submit {
             routing,
             query,
@@ -467,20 +483,30 @@ impl SearchSession {
         if self.tx.try_send(cmd).is_ok() {
             self.busy = true;
             self.cancelled_locally = false;
-            if self.receipt(receipt_kind) { self.receipt_epoch = Some(self.epoch); }
+            if self.external_receipt {
+                self.receipt_epoch = Some(self.epoch);
+                self.speech.retain(|s| s.receipt.is_none());
+                tracing::info!(epoch = self.epoch, "background search receipt skipped: device local receipt active");
+            } else if self.receipt(receipt_kind, is_clock_or_weather) {
+                self.receipt_epoch = Some(self.epoch);
+            }
             true
         } else {
             self.notice("这次搜索没能接单，你可以继续和我聊。");
             false
         }
     }
-    fn receipt(&mut self, kind: ReceiptKind) -> bool {
+    fn receipt(&mut self, kind: ReceiptKind, fast_candidate: bool) -> bool {
         let Some(bank)=&mut self.receipts else {return false;};
         let clip=bank.pick(kind);
+        let now = Instant::now();
+        let hold_ms = if fast_candidate && !matches!(kind, ReceiptKind::Clarify) { self.fast_receipt_hold_ms } else { 0 };
+        let ready_after = (hold_ms > 0).then(|| now + Duration::from_millis(hold_ms));
+        let ttl = if matches!(kind, ReceiptKind::Clarify) { Duration::from_secs(5) } else { Duration::from_secs(2) };
         // Never leave an earlier preparation/clarification cue ahead of a new query.
         self.speech.retain(|s|s.receipt.is_none());
-        self.speech.push_back(Speech{grant:None,revision:1,digest:String::new(),cursor:0,sequence:0,reported_cursor:0,text:clip.text.clone(),receipt:Some(clip),task:None,
-            delivery:String::new(),expires:Instant::now()+Duration::from_secs(2),result_until:None,auto_replayed:false});
+        self.speech.push_back(Speech{grant:None,ready_after,revision:1,digest:String::new(),cursor:0,sequence:0,reported_cursor:0,text:clip.text.clone(),receipt:Some(clip),task:None,
+            delivery:String::new(),expires:now+ttl,result_until:None,auto_replayed:false});
         true
     }
     pub fn active_receipt_pcm(&self) -> Option<Vec<u8>> {
@@ -489,7 +515,7 @@ impl SearchSession {
     fn notice(&mut self, text: &str) {
         if self.speech.len() < 3 {
             self.speech.push_back(Speech {
-                receipt: None,grant:None,revision:1,digest:String::new(),cursor:0,sequence:0,reported_cursor:0,
+                receipt: None,ready_after:None,grant:None,revision:1,digest:String::new(),cursor:0,sequence:0,reported_cursor:0,
                 text: text.into(),
                 task: None,
                 delivery: String::new(),
@@ -561,7 +587,7 @@ impl SearchSession {
             let p=self.pending_topic.take().unwrap();self.last_route=p.route;
             if missing_predicate(&p.query) {
                 self.clarified_at=Some(Instant::now());
-                if !self.receipt(ReceiptKind::Clarify){self.notice("刚才的问题还没说完整，你想查什么？");}
+                if !self.receipt(ReceiptKind::Clarify, false){self.notice("刚才的问题还没说完整，你想查什么？");}
             } else {self.submit(p.query,false);}
         }
         let now = Instant::now();
@@ -599,8 +625,12 @@ impl SearchSession {
         if !safe || self.active.is_some() {
             return None;
         }
-        // Prepared intent receipts can start at the committed-turn boundary.
+        // Prepared intent receipts can start at the committed-turn boundary
+        // (after optional fast-result grace window for weather/clock).
         // Results and diagnostic notices keep the existing quiet-interval contract.
+        if self.speech.front().and_then(|s| s.ready_after).is_some_and(|at| now < at) {
+            return None;
+        }
         let prepared_receipt=self.speech.front().is_some_and(|s|s.receipt.is_some());
         if !prepared_receipt && self.idle_since.map(|t| t.elapsed()).unwrap_or_default() < Duration::from_millis(800) {
             return None;
@@ -743,7 +773,7 @@ fn resumed_speech(v:&Value)->Option<Speech>{
     let id=v["task_id"].as_str()?;uuid::Uuid::parse_str(id).ok()?;
     let digest=v["text_digest"].as_str()?;if digest.len()!=64||!digest.bytes().all(|c|c.is_ascii_hexdigit()){return None;}
     let cursor=v["complete_sentences"].as_u64()? as usize;if cursor>150{return None;}
-    Some(Speech{receipt:None,grant:Some(grant.into()),revision:v["revision"].as_u64()?,digest:digest.into(),cursor,reported_cursor:cursor,sequence:0,text,task:Some(id.into()),delivery:grant.into(),expires:Instant::now()+Duration::from_millis(valid),result_until:Some(Instant::now()+Duration::from_millis(valid)),auto_replayed:true})
+    Some(Speech{receipt:None,ready_after:None,grant:Some(grant.into()),revision:v["revision"].as_u64()?,digest:digest.into(),cursor,reported_cursor:cursor,sequence:0,text,task:Some(id.into()),delivery:grant.into(),expires:Instant::now()+Duration::from_millis(valid),result_until:Some(Instant::now()+Duration::from_millis(valid)),auto_replayed:true})
 }
 async fn report_progress(api:&Api,speech:&Speech,outcome:Option<&str>){
     let Some(id)=&speech.task else{return;};
@@ -777,7 +807,7 @@ fn claimed_speech(task: &Value, id: String, delivery: String) -> Option<Speech> 
     }
     let now = Instant::now();
     Some(Speech {
-        receipt: None,grant:None,revision:task["revision"].as_u64().unwrap_or(1),digest:task["result"]["text"].as_str().map(text_digest).unwrap_or_default(),cursor:0,sequence:0,reported_cursor:0,
+        receipt: None,ready_after:None,grant:None,revision:task["revision"].as_u64().unwrap_or(1),digest:task["result"]["text"].as_str().map(text_digest).unwrap_or_default(),cursor:0,sequence:0,reported_cursor:0,
         text: result_text(task)?,
         task: Some(id),
         delivery,
@@ -817,6 +847,7 @@ async fn run_with_deadline(api: Api, mut commands: mpsc::Receiver<Command>, even
     let mut epoch = 0;
     let mut polling = false;
     let mut replaying = false;
+    let mut fast_poll_until: Option<Instant> = None;
     let mut poll_until = Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
@@ -851,6 +882,7 @@ async fn run_with_deadline(api: Api, mut commands: mpsc::Receiver<Command>, even
                     },
                     Command::RoutingAck {version}=>{let ack_api=api.clone();tokio::spawn(async move {let _=ack_api.request("/routing/ack",Some(json!({"version":version}))).await;});},
                     Command::Submit { routing, query, turn, replace, epoch: e, generation } => {
+                        let submit_t0 = Instant::now();
                         epoch = e; replaying = false;
                         submitted_turn = Some(turn.clone());
                         business.send_replace((epoch, Some(Instant::now() + Duration::from_millis(1500 + 3000))));
@@ -887,8 +919,18 @@ async fn run_with_deadline(api: Api, mut commands: mpsc::Receiver<Command>, even
                             _ if rejected => "这次搜索没有接单，你可以继续和我聊。",
                             _ => "暂时没能确认搜索是否接单，你可以继续和我聊。",
                         };
+                        let is_fast_query = body.get("routing").is_some_and(|r| {
+                            r.get("weather").is_some() || r.get("auto_weather").is_some() || r.get("place_weather").is_some()
+                        }) || ["天气", "气温", "温度", "下雨", "多少度", "空气质量", "带伞", "几点", "几号", "星期几", "礼拜几", "周几"].iter().any(|k| query.contains(k));
                         // A rejected replacement must not revive the superseded query.
                         polling = !rejected; poll_until = Instant::now() + Duration::from_secs(80);
+                        let fast_deadline = submit_t0 + Duration::from_millis(310);
+                        fast_poll_until = if accepted && is_fast_query && Instant::now() < fast_deadline {
+                            Some(fast_deadline)
+                        } else {
+                            None
+                        };
+                        tick.reset();
                         let event=if accepted {Event::Accepted{epoch,generation}} else {Event::Ack{text,epoch,generation}};
                         let _ = events.send(event).await;
                         if let Some((id,revision))=task_meta {let _=events.send(Event::Context{id,revision,epoch}).await;}
@@ -963,15 +1005,39 @@ async fn run_with_deadline(api: Api, mut commands: mpsc::Receiver<Command>, even
                     }
                 }
             }
-            _ = tick.tick(), if polling => {
-                if Instant::now() >= poll_until { polling = false; let _ = events.send(Event::Finished { epoch }).await; continue; }
+            only_fast_boundary = async {
+                if let Some(dl) = fast_poll_until {
+                    let now = Instant::now();
+                    if now < dl {
+                        let rem = dl.duration_since(now);
+                        if rem < Duration::from_millis(35) {
+                            tokio::time::sleep(rem).await;
+                            return true;
+                        }
+                        tokio::time::sleep(Duration::from_millis(35)).await;
+                        return false;
+                    }
+                }
+                tick.tick().await;
+                false
+            }, if polling => {
+                if only_fast_boundary {
+                    fast_poll_until = None;
+                    tick.reset();
+                    continue;
+                }
+                if fast_poll_until.is_some_and(|dl| Instant::now() >= dl) {
+                    fast_poll_until = None;
+                    tick.reset();
+                }
+                if Instant::now() >= poll_until { polling = false; fast_poll_until = None; let _ = events.send(Event::Finished { epoch }).await; continue; }
                 let suffix = if let Some(grant)=&current_grant {format!("/resume/{grant}/playback")} else if replaying { current.as_ref().map(|id| format!("/{id}/playback")).unwrap_or_default() } else { String::new() };
                 let response = api.request(&suffix, None).await;
                 if let Ok(mut v) = response {
                     if current_grant.is_some(){if v["resume"]["valid_for_ms"].as_u64().unwrap_or(0)>0 {if let Some(id)=&current{let _=events.send(Event::Verified{id:id.clone(),epoch}).await;}}else{polling=false;let _=events.send(Event::Revoked{epoch}).await;}continue;}
                     if replaying { v = json!({ "tasks": [v["task"].clone()] }); }
                     if let Some(tasks) = v["tasks"].as_array() {
-                        if tasks.is_empty() { polling = false; let _ = events.send(Event::Revoked { epoch }).await; }
+                        if tasks.is_empty() { polling = false; fast_poll_until = None; let _ = events.send(Event::Revoked { epoch }).await; }
                         for task in tasks {
                             if let (Some(id),Some(text)) = (task["id"].as_str(),result_text(task)) {
                                 // A lost POST acknowledgement can be recovered by the owned ledger.
@@ -981,13 +1047,20 @@ async fn run_with_deadline(api: Api, mut commands: mpsc::Receiver<Command>, even
                                     if submitted_turn.as_deref().is_none_or(|turn| task["turn"].as_str() != Some(turn)) { continue; }
                                     current = Some(id.to_owned());
                                 }
+                                if fast_poll_until.take().is_some() {
+                                    tick.reset();
+                                }
                                 let _ = events.send(Event::Ready { id: id.into(),text,epoch }).await;
                             }
                         }
                     }
                 } else if response.as_ref().err().map(|e| {
                     let code=e.to_string(); ["search_http_503", "search_http_401", "search_http_403", "search_http_404", "search_http_409"].contains(&code.as_str())
-                }).unwrap_or(false) { polling=false; let _=events.send(Event::Revoked { epoch }).await; }
+                }).unwrap_or(false) { polling=false; fast_poll_until=None; let _=events.send(Event::Revoked { epoch }).await; }
+                if fast_poll_until.is_some_and(|dl| Instant::now() >= dl) {
+                    fast_poll_until = None;
+                    tick.reset();
+                }
             }
         }
     }
@@ -1134,6 +1207,8 @@ mod tests {
                 business_deadline: tokio::sync::watch::channel((0, None)).1,
                 resume_v1:false,context_v1:false,ack_v1:false,closing:false,dialogue:None,dialogue_changed:Instant::now(),
                 receipts: None, receipt_epoch: None,
+                external_receipt: false,
+                fast_receipt_hold_ms: 0,
                 api,
                 tx,
                 rx,
@@ -1365,6 +1440,35 @@ mod tests {
         assert!(s.poll(true).is_none());events.send(Event::Accepted{epoch:s.epoch,generation:s.generation}).await.unwrap();
         assert!(s.poll(true).is_none());s.idle_since=Some(Instant::now()-Duration::from_secs(1));
         assert_eq!(s.poll(true),Some("好，我查一下。".into()));assert!(s.active_receipt_pcm().is_none());
+    }
+
+    #[tokio::test]
+    async fn v540_external_local_receipt_skips_both_clip_and_accepted_fallback_notice() {
+        let (mut s, events, _commands) = test_session();
+        s.receipts = Some(ReceiptBank::synthetic());
+        s.on_commit();
+        s.set_external_receipt(true);
+        assert!(s.command(Intent::Search("查一下北京的天气".into())));
+        // Neither prepared clip nor Event::Accepted fallback notice may be queued
+        assert!(s.poll(true).is_none());
+        events.send(Event::Accepted { epoch: s.epoch, generation: s.generation }).await.unwrap();
+        s.idle_since = Some(Instant::now() - Duration::from_secs(1));
+        assert!(s.poll(true).is_none());
+        assert!(s.speech.is_empty());
+    }
+
+    #[tokio::test]
+    async fn v540_fast_weather_result_within_hold_cancels_prepared_receipt() {
+        let (mut s, events, _commands) = test_session();
+        s.receipts = Some(ReceiptBank::synthetic());
+        s.fast_receipt_hold_ms = 220;
+        assert!(s.command(Intent::Search("查一下北京的天气".into())));
+        // Within 220ms hold window, prepared weather receipt does not start playing prematurely
+        assert!(s.poll(true).is_none());
+        // Fast weather answer arrives at e.g. 17ms/157ms -> cancels unspoken receipt!
+        events.send(Event::Ready { id: "w1".into(), text: "北京现在多云，2度。".into(), epoch: s.epoch }).await.unwrap();
+        assert!(s.poll(true).is_none());
+        assert!(s.speech.is_empty(), "fast Ready answer must discard unspoken weather receipt");
     }
 
     #[tokio::test]
@@ -1911,6 +2015,86 @@ mod tests {
         let next=tokio::time::timeout(Duration::from_secs(2),rx.recv()).await.unwrap().unwrap();
         assert!(matches!(next,Event::Finished{epoch:1}),"rejected replacement must release busy and not replay old result");
         actor.abort();server.abort();
+    }
+
+    #[tokio::test]
+    async fn slow_submit_crossing_fast_poll_window_does_not_skip_first_regular_poll() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let get_times = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
+        let get_times_srv = get_times.clone();
+        let t0 = Instant::now();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { break; };
+                let gt = get_times_srv.clone();
+                tokio::spawn(async move {
+                    let mut bytes = Vec::new();
+                    let mut buf = [0; 4096];
+                    loop {
+                        let Ok(n) = socket.read(&mut buf).await else { break; };
+                        if n == 0 { break; }
+                        bytes.extend_from_slice(&buf[..n]);
+                        if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&bytes[..end]);
+                            let len = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").and_then(|v| v.parse::<usize>().ok())).unwrap_or(0);
+                            if bytes.len() < end + 4 + len { continue; }
+                            let is_post = head.starts_with("POST");
+                            if is_post {
+                                tokio::time::sleep(Duration::from_millis(350)).await;
+                            } else {
+                                gt.lock().unwrap().push(t0.elapsed().as_millis() as u64);
+                            }
+                            let body = if is_post {
+                                json!({"task":{"id":"slow-post-weather"}})
+                            } else {
+                                json!({"tasks":[{"id":"slow-post-weather","status":"ready","result":{"text":"北京今天晴，20度。"}}]})
+                            }
+                            .to_string();
+                            let wire = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                            let _ = socket.write_all(wire.as_bytes()).await;
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let api = Api {
+            client: reqwest::Client::new(),
+            url: format!("http://{addr}/tasks").parse().unwrap(),
+            token: "synthetic".into(),
+            key: "synthetic".into(),
+        };
+        let (tx, commands) = mpsc::channel(4);
+        let (events, mut rx) = mpsc::channel(8);
+        let actor = tokio::spawn(run(api, commands, events));
+        tx.send(Command::Submit {
+            routing: Some(json!({"place_weather":{"place":"北京","day_offset":0,"metric":"forecast"}})),
+            query: "北京天气".into(),
+            turn: "slow-post".into(),
+            replace: false,
+            epoch: 1,
+            generation: 1,
+        })
+        .await
+        .unwrap();
+        let ready = tokio::time::timeout(Duration::from_millis(1800), async {
+            loop {
+                if let Some(Event::Ready { id, .. }) = rx.recv().await {
+                    break id;
+                }
+            }
+        })
+        .await
+        .expect("first regular 1000ms poll after 350ms POST must not be skipped to 2350ms");
+        assert_eq!(ready, "slow-post-weather");
+        let recorded = get_times.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 1);
+        assert!(recorded[0] < 1700, "first GET at {}ms must arrive near ~1350ms, not ~2350ms", recorded[0]);
+        actor.abort();
+        server.abort();
     }
 
 }

@@ -16,12 +16,15 @@ pub struct TurnGate {
     pub min_delay: Duration,
     pub max_delay: Duration,
     pub unlikely_threshold: f32,
+    pub interim_hold_max: Duration,
     pending: String,
     last_final_at: Option<Instant>,
     speech_end_at: Option<Instant>, // 已回溯的真实停说时刻
     eot_prob: Option<f32>,          // 本句段 EOT 预测(说话恢复即作废)
     user_speaking: bool,
     input_ended: bool, // ordered_pcm 终局:输入已由设备 end 宣告结束,判停不再等待(提交/说话恢复即复位)
+    has_trailing_interim: bool,
+    interim_hold_deadline: Option<Instant>,
 }
 
 impl TurnGate {
@@ -30,17 +33,43 @@ impl TurnGate {
             min_delay,
             max_delay: max_delay.max(min_delay), // 框架保证 max≥min
             unlikely_threshold,
+            interim_hold_max: Duration::from_millis(400),
             pending: String::new(),
             last_final_at: None,
             speech_end_at: None,
             eot_prob: None,
             user_speaking: false,
             input_ended: false,
+            has_trailing_interim: false,
+            interim_hold_deadline: None,
         }
     }
 
     pub fn pending(&self) -> &str {
         &self.pending
+    }
+
+    pub fn on_interim(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            self.has_trailing_interim = true;
+        }
+    }
+
+    pub fn is_holding_for_interim(&self, now: Instant) -> bool {
+        self.interim_hold_deadline.is_some_and(|dl| now < dl)
+    }
+
+    /// 在 false_deadline 检查前预先锁定在途 interim 定稿等待窗口，防止同一 tick 假打断抢先续播旧话。
+    pub fn arm_interim_hold_if_due(&mut self, now: Instant) {
+        if self.pending.is_empty() || self.user_speaking || self.input_ended || !self.has_trailing_interim || self.interim_hold_max.is_zero() {
+            return;
+        }
+        let Some(anchor) = self.speech_end_at.or(self.last_final_at) else {
+            return;
+        };
+        if now.duration_since(anchor) >= self.chosen_delay() {
+            self.interim_hold_deadline.get_or_insert_with(|| now + self.interim_hold_max);
+        }
     }
 
     pub fn on_final(&mut self, text: &str, now: Instant) {
@@ -52,6 +81,8 @@ impl TurnGate {
         }
         self.pending.push_str(text);
         self.last_final_at = Some(now);
+        self.has_trailing_interim = false;
+        self.interim_hold_deadline = None;
     }
 
     pub fn on_speech_start(&mut self) {
@@ -59,6 +90,7 @@ impl TurnGate {
         self.input_ended = false;
         self.speech_end_at = None;
         self.eot_prob = None; // 说话恢复,上一次预测作废
+        self.interim_hold_deadline = None;
     }
 
     /// VAD END_OF_SPEECH:`silence` 为触发时已累积的静音(min_silence),锚点回溯。
@@ -117,6 +149,16 @@ impl TurnGate {
         if now.duration_since(anchor) < delay {
             return None;
         }
+        if !self.input_ended && self.has_trailing_interim && !self.interim_hold_max.is_zero() {
+            let hold_until = *self
+                .interim_hold_deadline
+                .get_or_insert_with(|| now + self.interim_hold_max);
+            if now < hold_until {
+                return None;
+            }
+            self.has_trailing_interim = false;
+            self.interim_hold_deadline = None;
+        }
         let text = std::mem::take(&mut self.pending);
         let stt_delay = self
             .last_final_at
@@ -127,6 +169,8 @@ impl TurnGate {
         self.speech_end_at = None;
         self.eot_prob = None;
         self.input_ended = false;
+        self.has_trailing_interim = false;
+        self.interim_hold_deadline = None;
         Some(info)
     }
 }
@@ -239,6 +283,52 @@ mod tests {
         g.on_speech_end(t0 + Duration::from_secs(2), Duration::from_millis(300));
         let info = g.poll_commit(t0 + Duration::from_secs(3)).expect("commit");
         assert_eq!(info.text, "第一句 第二句");
+    }
+
+    #[test]
+    fn trailing_interim_holds_commit_once_and_merges_late_final() {
+        let mut g = TurnGate::new(Duration::from_millis(400), Duration::from_millis(950), 0.32);
+        let t0 = Instant::now();
+        g.on_speech_start();
+        g.on_final("你是谁", t0);
+        g.on_interim("等一下北京");
+        g.on_eot_prob(0.69);
+        g.on_speech_end(t0 + Duration::from_millis(900), Duration::from_millis(400)); // anchor = t0 + 500ms
+        // Normal deadline reached at t0 + 905ms, but trailing interim is in flight -> hold up to 400ms
+        assert!(g.poll_commit(t0 + Duration::from_millis(905)).is_none());
+        assert!(g.is_holding_for_interim(t0 + Duration::from_millis(950)));
+        // Second final arrives 99ms later at t0 + 1004ms -> clears hold and merges into one turn!
+        g.on_final("看一下北京的天气吧", t0 + Duration::from_millis(1004));
+        let info = g.poll_commit(t0 + Duration::from_millis(1005)).expect("merged commit");
+        assert_eq!(info.text, "你是谁 看一下北京的天气吧");
+    }
+
+    #[test]
+    fn zombie_interim_expires_once_without_refreshing_deadline() {
+        let mut g = TurnGate::new(Duration::from_millis(400), Duration::from_millis(950), 0.32);
+        let t0 = Instant::now();
+        g.on_speech_start();
+        g.on_final("第一句", t0);
+        g.on_interim("僵尸半句1");
+        g.on_eot_prob(0.8);
+        g.on_speech_end(t0 + Duration::from_millis(400), Duration::from_millis(200)); // anchor = t0 + 200ms -> due at t0 + 600ms
+        assert!(g.poll_commit(t0 + Duration::from_millis(600)).is_none()); // locks hold_until = t0 + 1000ms
+        g.on_interim("僵尸半句2"); // repeated interim MUST NOT extend deadline
+        assert!(g.poll_commit(t0 + Duration::from_millis(990)).is_none());
+        let info = g.poll_commit(t0 + Duration::from_millis(1001)).expect("bounded commit");
+        assert_eq!(info.text, "第一句");
+    }
+
+    #[test]
+    fn ordered_input_ended_bypasses_interim_hold() {
+        let mut g = gate();
+        let t0 = Instant::now();
+        g.on_final("小可小可查一下北京的天气", t0);
+        g.on_interim("残留");
+        g.mark_input_ended();
+        let info = g.poll_commit(t0).expect("immediate ordered commit");
+        assert!(info.input_ended);
+        assert_eq!(info.text, "小可小可查一下北京的天气");
     }
 
     #[test]

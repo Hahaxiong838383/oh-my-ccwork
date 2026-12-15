@@ -680,10 +680,10 @@ adminDataRoute.get('/devices/:sn/isolation', (c) => {
       })),
     };
 
-    // ── 跳2 身份路由一致性自检：现场跑生产同一 resolveDeviceIdentity——喂「web 家长 token 身份 +
-    //    本设备房名」，验证 token 身份被丢弃、路由到设备自己账号（防串号的关键行为，不是文案是现场证据）──
+    // ── 跳2 身份路由一致性自检：现场跑生产同一 resolveDeviceIdentity——喂「worker 通行证 probe 身份 +
+    //    本设备房名」，验证通行证兜底账号被丢弃、路由到设备自己账号（防串号的关键行为，不是文案是现场证据）──
     const PROBE_TOKEN_ACCOUNT = '__isolation_probe__';
-    const resolved = resolveDeviceIdentity({ accountId: PROBE_TOKEN_ACCOUNT, role: 'parent' }, `sn-${sn}-0`);
+    const resolved = resolveDeviceIdentity({ accountId: PROBE_TOKEN_ACCOUNT, role: 'device' }, `sn-${sn}-0`);
     const identity = {
       room_pattern: `sn-${sn}-<unix秒>`,
       probe_token_account: PROBE_TOKEN_ACCOUNT,
@@ -790,7 +790,7 @@ adminDataRoute.get('/isolation-overview', (c) => {
 
     // ── 逐台租户行：每台现场跑一遍生产 resolveDeviceIdentity（防串号自检），并挂上她的数据边界 ──
     const tenants = devices.map((d) => {
-      const resolved = resolveDeviceIdentity({ accountId: PROBE, role: 'parent' }, `sn-${d.sn}-0`);
+      const resolved = resolveDeviceIdentity({ accountId: PROBE, role: 'device' }, `sn-${d.sn}-0`);
       const routeMatch = d.account_id
         ? resolved?.accountId === d.account_id && resolved?.accountId !== PROBE
         : resolved === null;

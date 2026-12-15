@@ -445,15 +445,17 @@ enum InputPhase {
     Rtc,
 }
 
+type PendingHistoryAmend = (Option<(String, String)>, String);
+
 enum TurnKind {
     Say(String),
-    Avatar { device: String, intent: crate::personal_avatar::Intent, question: String, amend: Option<String> },
+    Avatar { device: String, intent: crate::personal_avatar::Intent, question: String, amend: Option<PendingHistoryAmend> },
     // Web evidence must not enter the ordinary chat history / downstream memory extractor.
     BackgroundSay(String),
     BackgroundClip(String, Vec<u8>),
     Reply {
         user_text: String,
-        pending_amend: Option<String>,
+        pending_amend: Option<PendingHistoryAmend>,
         /// 承接音(文案, 24k pcm):先于回复音频入轨,同轨串行(C1 v2 语义)。
         filler: Option<(String, Vec<u8>)>,
         /// P1-4c: 普通轮 t=0ms 未掷中即时垫音时备用的慢轮兜底垫音（首句超过 filler_hedge_delay_ms 仍未切出时入轨）。
@@ -465,10 +467,12 @@ enum TurnKind {
 
 /// 投机生成(preflight 触发的提前 LLM 流;命中=提交文本全等+历史版本未变)。
 struct Speculation {
+    spec_req_id: String,
     search_context: Option<Value>,
     text: String,
     version: u64,
     started: Instant,
+    feedback_gen: Arc<AtomicU64>,
     task: JoinHandle<Result<ChatOutcome>>,
     rx: mpsc::Receiver<String>,
 }
@@ -476,9 +480,119 @@ struct Speculation {
 // While a long sentence is streaming, its start sample is known before its end.
 struct StreamingCaption { start: u64, text: String }
 
+#[derive(Clone, Debug)]
+struct FailedSentenceSpan {
+    start_samples: u64,
+    end_samples: u64,
+    prefix_start_chars: usize,
+    full_sentence: String,
+    delivered_bytes: usize,
+}
+
+#[derive(Clone, Default, Debug)]
+struct ActiveSentenceState {
+    inflight: Option<(String, usize)>,
+    tracked_samples: u64,
+    tracked_chars: usize,
+    failed_spans: Vec<FailedSentenceSpan>,
+}
+
+impl ActiveSentenceState {
+    #[cfg(test)]
+    fn is_none(&self) -> bool {
+        self.inflight.is_none()
+    }
+}
+
+#[derive(Clone)]
+struct LastReplyTurnMeta {
+    turn_key: String,
+    user_text: String,
+    turn_ts_ms: i64,
+    turn_settled: Arc<std::sync::atomic::AtomicBool>,
+    retract_supersede: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[derive(Clone)]
+struct ReplyAuditCtx {
+    turn_key: String,
+    spec_req_id: Option<String>,
+    user_text: String,
+    turn_ts_ms: i64,
+    spec_mode: bool,
+    feedback_gen: Arc<AtomicU64>,
+    streamed_text: Arc<StdMutex<String>>,
+    outcome_partial_text: Arc<StdMutex<Option<String>>>,
+    completed_full_text: Arc<StdMutex<Option<String>>>,
+    llm_finished: Arc<std::sync::atomic::AtomicBool>,
+    turn_settled: Arc<std::sync::atomic::AtomicBool>,
+    retract_supersede: Arc<std::sync::atomic::AtomicBool>,
+    active_sentence: Arc<StdMutex<ActiveSentenceState>>,
+}
+
+struct DeferredTruncateReport {
+    audit: ReplyAuditCtx,
+    spoken_for_brain: String,
+    llm_ref: Arc<Mutex<Llm>>,
+}
+
+impl DeferredTruncateReport {
+    fn spawn_if_runtime(self) {
+        if self.audit.retract_supersede.load(AtomicOrdering::Acquire) {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let Self { audit, spoken_for_brain, llm_ref } = self;
+        rt.spawn(async move {
+            if audit.retract_supersede.load(AtomicOrdering::Acquire) {
+                return;
+            }
+            let (client, cfg, prior_history) = {
+                let g = llm_ref.lock().await;
+                let (c, cfg) = g.prewarm_parts();
+                let hist = g.prior_history_snapshot_for_turn(Some(&audit.turn_key), &audit.user_text);
+                (c, cfg, hist)
+            };
+            if audit.retract_supersede.load(AtomicOrdering::Acquire) || cfg.spoken_truncate_url().is_none() {
+                return;
+            }
+            let full_done = audit.llm_finished.load(AtomicOrdering::Acquire);
+            let raw_gen = best_raw_generated_text(&audit);
+            if !audit.spec_mode
+                && full_done
+                && !raw_gen.trim().is_empty()
+                && spoken_for_brain.trim() == raw_gen.trim()
+            {
+                return;
+            }
+            let allow_insert = !spoken_for_brain.trim().is_empty();
+            let gen_opt = select_audit_generated_text(&audit, &spoken_for_brain);
+            let fb_gen = crate::llm::decode_feedback_gen(audit.feedback_gen.load(AtomicOrdering::Acquire));
+            crate::llm::report_spoken_truncate(
+                client,
+                cfg,
+                audit.turn_key,
+                audit.spec_req_id,
+                audit.user_text,
+                spoken_for_brain,
+                gen_opt,
+                audit.turn_ts_ms,
+                allow_insert,
+                false,
+                fb_gen,
+                prior_history,
+            )
+            .await;
+        });
+    }
+}
+
 struct AgentTurn {
     streaming_caption: Option<Arc<StdMutex<Option<StreamingCaption>>>>,
     search_progress: Option<Arc<StdMutex<crate::search_progress::SearchProgress>>>,
+    reply_audit: Option<ReplyAuditCtx>,
     id: u64,
     task: JoinHandle<()>,
     ctl: PlayoutControl,
@@ -543,10 +657,14 @@ struct Orchestrator {
     pending_tts_warm_at: Option<Instant>,
     /// 本地承接 v1：设备 end 被接受的时刻（worker 单调钟）= 正文门截止锚。
     ordered_end_seen_at: Option<Instant>,
-    /// 本地承接 v1：commit 时定下的正文门截止；start_turn 取走并包装本轮 PCM 管道（只对该轮生效）。
+    /// 本地承接 v1：commit 时定下的正文门截止；覆盖 search / avatar / reply 全出口（到期或下一轮 RTC 清理）。
     pending_local_receipt_deadline: Option<Instant>,
     /// 本地承接 v1：当前轮正文门的放行句柄（receipt_done → true，幂等）。
     local_receipt_release: Option<tokio::sync::watch::Sender<bool>>,
+    local_receipt_rx: Option<tokio::sync::watch::Receiver<bool>>,
+    /// 单房 NativeAudioSource 串行写入锁与打断清缓冲标记，消除新旧 turn 并发 capture_frame 的 InvalidState 竞态。
+    playout_lock: Arc<tokio::sync::Mutex<()>>,
+    playout_clear_pending: Arc<std::sync::atomic::AtomicBool>,
     /// 输出门(gate.rs):Android 未订 agent 轨前扣住可听 PCM,首个待播起 5s fail-closed
     output_gate: crate::gate::OutputGate,
     /// 门超时 → 主循环 fail-closed 的传导通道
@@ -628,8 +746,9 @@ struct Orchestrator {
     eot_tx: mpsc::Sender<(u64, f32)>,
     eot_gap_gen: u64,
     eot_requested: bool,
-    pending_amend: Option<String>,
-    search_history_handoff: Arc<StdMutex<Option<(u64, String)>>>,
+    pending_amend: Option<PendingHistoryAmend>,
+    last_reply_turn: Option<LastReplyTurnMeta>,
+    search_history_handoff: Arc<StdMutex<Option<(u64, String, String)>>>,
     bank: Option<FillerBank>,
     personal_voice_key: Option<Arc<StdMutex<Option<String>>>>,
     pf: PreflightGate,
@@ -1419,6 +1538,7 @@ pub async fn run_pipeline(
         eot_gap_gen: 0,
         eot_requested: false,
         pending_amend: None,
+        last_reply_turn: None,
         search_history_handoff: Arc::new(std::sync::Mutex::new(None)),
         bank,
         personal_voice_key,
@@ -1457,6 +1577,9 @@ pub async fn run_pipeline(
         ordered_end_seen_at: None,
         pending_local_receipt_deadline: None,
         local_receipt_release: None,
+        local_receipt_rx: None,
+        playout_lock: Arc::new(tokio::sync::Mutex::new(())),
+        playout_clear_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     // B34-C:诊断开启才分配取证环(8s@16k ≈ 256KB/job);关 = None = 一个字节不占。
     if orch.isnap.is_some() {
@@ -2252,7 +2375,9 @@ impl Orchestrator {
                 playing: Self::playing_of(t),
                 at_ms: now_ms,
             })
-        } else if self.pending_local_receipt_deadline.is_some() && self.local_receipt_release.is_none() {
+        } else if self.pending_local_receipt_deadline.is_some_and(|dl| Instant::now() < dl)
+            && !self.local_receipt_rx.as_ref().is_some_and(|rx| *rx.borrow())
+        {
             Some(crate::eot_snapshot::PlaybackCtx {
                 turn_id: 0,
                 playing: "device_local_receipt_gate",
@@ -2372,6 +2497,9 @@ impl Orchestrator {
         if self.search_ack(&text,false){return;}
         if self.personal_device.is_some() && crate::personal_avatar::intent(&text).is_some() { return; }
         let search_context=self.search.as_ref().and_then(|s|s.dialogue_context());
+        // Round-7: 上一轮被打断留有未落账的实播截断历史修正（pending_amend）或 split-ASR 搜索移交时，
+        // 严禁基于尚未修正的旧 llm.history 启动投机预热（否则在上一轮流中断未触发 settle() 递增 version 时会误复用未截断旧历史）！
+        if self.pending_amend.is_some() { return; }
         if self.search_history_handoff.lock().unwrap_or_else(|e| e.into_inner()).is_some() { return; }
         if self.search.is_some() && crate::search_policy::intent(&text).is_some() { return; }
         // 吞句词不投机(codex 合同 §3.3「零 LLM」严格判据):急停/退出词的 interim 会先于
@@ -2391,14 +2519,46 @@ impl Orchestrator {
         };
         let (client, cfg, messages, version) = llm_guard.speculation_request(&text);
         drop(llm_guard);
+        static NEXT_SPEC_SEQ: AtomicU64 = AtomicU64::new(1);
+        let spec_seq = NEXT_SPEC_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+        let spec_epoch_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let room_tag: String = if self.room_name.is_empty() {
+            "room".into()
+        } else {
+            self.room_name
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .take(48)
+                .collect()
+        };
+        let spec_req_id = format!("spec-{room_tag}-{spec_epoch_ms}-{spec_seq}");
+        let spec_req_for_http = spec_req_id.clone();
         let (tx, rx) = mpsc::channel::<String>(1024);
         let request_context=search_context.clone();
-        let task = tokio::spawn(async move { llm::stream_chat_speculative(&client, &cfg, messages, tx, request_context).await });
+        let feedback_gen = Arc::new(AtomicU64::new(crate::llm::FEEDBACK_GEN_UNKNOWN));
+        let fb_sink = feedback_gen.clone();
+        let task = tokio::spawn(async move {
+            llm::stream_chat_speculative_with_meta(
+                &client,
+                &cfg,
+                messages,
+                tx,
+                request_context,
+                Some(&spec_req_for_http),
+                Some(fb_sink),
+            )
+            .await
+        });
         self.spec = Some(Speculation {
+            spec_req_id,
             search_context,
             text,
             version,
             started: Instant::now(),
+            feedback_gen,
             task,
             rx,
         });
@@ -2535,6 +2695,11 @@ impl Orchestrator {
         let now_ms = self.now_ms();
         self.pf.on_interim(&t, now_ms);
         self.check_hotword(&t);
+        if !crate::textproc::is_turn_stop(&self.cfg.hotwords, &t)
+            && crate::textproc::session_exit_path(&self.cfg.exit_hotwords, &t, self.cfg.exit_tail_match).is_none()
+        {
+            self.turn_gate.on_interim(&t);
+        }
         self.latest_interim = t;
     }
 
@@ -3374,11 +3539,17 @@ impl Orchestrator {
         self.search_turn&&self.agent_turn.as_ref().is_some_and(|t|self.search.as_ref().is_some_and(|s|s.accepts_ack(text,t.ctl.audio_started(),input_continues)))
     }
     fn hard_abort_current(&mut self) {
+        if let Some(report) = self.hard_abort_current_deferred() {
+            report.spawn_if_runtime();
+        }
+    }
+
+    fn hard_abort_current_deferred(&mut self) -> Option<DeferredTruncateReport> {
         if self.deferred_say.clear_on_abort() {
             info!(room = %self.room_name, "deferred device reply dropped (turn aborted)");
         }
         let Some(turn) = self.agent_turn.take() else {
-            return;
+            return None;
         };
         let was_search = std::mem::take(&mut self.search_turn);
         // B34-B:在这里把「abort 之前在播什么」抄一份。普通 commit 与 STOP/EXIT 都是
@@ -3393,16 +3564,29 @@ impl Orchestrator {
             });
         }
         let played = turn.ctl.played_samples();
+        self.playout_clear_pending.store(true, AtomicOrdering::SeqCst);
         turn.ctl.abort();
         turn.task.abort();
-        self.source.clear_buffer();
-        let synth = turn
-            .synth_text
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default();
-        let progress = turn.progress.lock().map(|p| p.clone()).unwrap_or_default();
-        let spoken = truncate_spoken(&synth, &progress, played);
+        if let Ok(_guard) = self.playout_lock.try_lock() {
+            self.playout_clear_pending.store(false, AtomicOrdering::SeqCst);
+            self.source.clear_buffer();
+        } else {
+            let lock = self.playout_lock.clone();
+            let src = self.source.clone();
+            let flag = self.playout_clear_pending.clone();
+            tokio::spawn(async move {
+                let _guard = lock.lock().await;
+                if flag.swap(false, AtomicOrdering::SeqCst) {
+                    src.clear_buffer();
+                }
+            });
+        }
+        let (synth, progress, spoken) = snapshot_spoken_atomic(
+            &turn.synth_text,
+            &turn.progress,
+            turn.reply_audit.as_ref().map(|a| &a.active_sentence),
+            played,
+        );
         // 字幕:在播句按截断文本收尾 final(Python flush 已推送部分同义)
         self.tr_flush_on_abort(turn.id, &synth, &progress, &spoken, played);
         info!(
@@ -3418,17 +3602,35 @@ impl Orchestrator {
             self.echo_cur_filler.lock().unwrap_or_else(|e| e.into_inner())
         );
         self.echo_playout_end = Some(Instant::now());
+        let mut deferred_report = None;
         if was_search {
             if let Some(search) = &mut self.search {
                 if let Some(p)=&turn.search_progress {let complete=p.lock().unwrap_or_else(|e|e.into_inner()).complete(turn.ctl.captured_samples(),false);search.finish_sentences(true,complete,played/24);}
                 else {search.finish_with_progress(true, spoken.chars().count(), played as u64 / 24, sentence_spans(&synth, &progress).iter().any(|s| played >= s.end_samples));}
             }
         } else {
-            self.pending_amend = Some(spoken);
+            let reply_turn_meta = turn
+                .reply_audit
+                .as_ref()
+                .map(|a| (a.turn_key.clone(), a.user_text.clone()));
+            if let Some(audit) = turn.reply_audit.clone()
+                && !audit.turn_settled.swap(true, AtomicOrdering::AcqRel)
+            {
+                deferred_report = Some(DeferredTruncateReport {
+                    audit,
+                    spoken_for_brain: spoken.clone(),
+                    llm_ref: self.llm.clone(),
+                });
+            }
+            self.pending_amend = Some((reply_turn_meta, spoken));
+            if let Some(old) = self.spec.take() {
+                old.task.abort();
+            }
         }
         self.paused = None;
         self.false_deadline = None;
         self.set_state(AgentState::Listening);
+        deferred_report
     }
 
     /// 字幕逐句推进:句进入播出 → interim(整句);句播完 → final。50ms tick 驱动。
@@ -3810,8 +4012,11 @@ impl Orchestrator {
         self.publish_agent_progress();
         self.log_playout_segments();
         // 假打断定时:超时无 turn → resume 续播(渐起由 playout 配置)+ 契约 FalseInterruption
+        // 先预判是否已进入在途 interim 定稿等待(≤400ms),防止同一 tick 假打断抢先续播旧话。
+        self.turn_gate.arm_interim_hold_if_due(now);
         if let Some(dl) = self.false_deadline
             && now >= dl
+            && !self.turn_gate.is_holding_for_interim(now)
         {
             self.false_deadline = None;
             if self.paused.take().is_some() {
@@ -3831,6 +4036,11 @@ impl Orchestrator {
         }
         // 判停提交
         if let Some(commit) = self.turn_gate.poll_commit(now) {
+            if !commit.input_ended {
+                self.pending_local_receipt_deadline = None;
+                self.local_receipt_release = None;
+                self.local_receipt_rx = None;
+            }
             let user_text = commit.text;
             // B50 §4:裁决已发生 → 默认「这句有资格被处理」,字幕照发。
             // 只有下面三处回声门会改判 Drop;其余 return 分支(STOP/EXIT 吞句、设备命令、
@@ -3877,12 +4087,13 @@ impl Orchestrator {
                     // expires. Exact, ended result acknowledgments must reach the
                     // search-only continue branch below; ordinary input keeps the
                     // original echo verdict and controls keep their priority.
-                    crate::textproc::opening_echo_with_single_char_gate(
+                    crate::textproc::opening_echo_with_handoff_gate(
                         &nu,
                         &bank,
                         control_outlet,
                         self.search_ack(&user_text, self.search_user_speaking),
                         allow_single_char_swallow,
+                        self.ordered_empty_greet_handoff,
                     ).map(str::to_string)
                 };
                 if let Some(slot) = hit {
@@ -3937,7 +4148,14 @@ impl Orchestrator {
                     {
                         let overlap = {
                             let bank = self.echo_local_texts.lock().unwrap();
-                            crate::textproc::opening_overlap_decision(Some(deadline), speech_end_ms, vad_onset_seen, &nu, &bank).map(|(slot, r)| (slot.to_string(), r))
+                            crate::textproc::opening_overlap_decision_scoped(
+                                Some(deadline),
+                                speech_end_ms,
+                                vad_onset_seen,
+                                &nu,
+                                &bank,
+                                self.ordered_empty_greet_handoff,
+                            ).map(|(slot, r)| (slot.to_string(), r))
                         };
                         if let Some((slot, ratio)) = overlap {
                             info!(room = %self.room_name, slot = %slot, lcs = ratio,
@@ -4052,7 +4270,18 @@ impl Orchestrator {
             let backchannel = match &self.agent_turn {
                 Some(turn) if !turn.task.is_finished() || (turn.ctl.audio_started() && !turn.ctl.aborted()) => {
                     let reply_chars = turn.llm_chars.load(AtomicOrdering::Relaxed);
-                    Some((self.cfg.backchannel.decide(&user_text, reply_chars), reply_chars, turn.ctl.played_samples(), turn.ctl.clone()))
+                    let played_samples = turn.ctl.played_samples();
+                    let synth = turn.synth_text.lock().map(|s| s.clone()).unwrap_or_default();
+                    let progress = turn.progress.lock().map(|p| p.clone()).unwrap_or_default();
+                    let spoken_chars = truncate_spoken(&synth, &progress, played_samples).chars().count();
+                    let remaining_chars = reply_chars.max(synth.chars().count()).saturating_sub(spoken_chars);
+                    let ends_with_question = synth.trim_end().ends_with(['？', '?']);
+                    Some((
+                        self.cfg.backchannel.decide_with_progress(&user_text, reply_chars, remaining_chars, ends_with_question),
+                        reply_chars,
+                        played_samples,
+                        turn.ctl.clone(),
+                    ))
                 }
                 _ => None,
             };
@@ -4245,10 +4474,12 @@ impl Orchestrator {
                     return;
                 }
             }
-            // 有在途回答(播放中/已 pause/生成中)→ 提交即接管:硬打断再开新轮
-            if self.agent_turn.is_some() {
-                self.hard_abort_current();
-            }
+            // P2-01: 先执行硬打断但暂缓派发普通 spoken-truncate，同步完成 search_history_handoff 判定后再单次权威派发，零双发竞态
+            let mut deferred_trunc = if self.agent_turn.is_some() {
+                self.hard_abort_current_deferred()
+            } else {
+                None
+            };
             self.contract.user_turn_committed();
             if let Some(s) = &mut self.snap {
                 s.event("turn_commit", &[
@@ -4279,8 +4510,29 @@ impl Orchestrator {
                 sp.on_turn();
             }
             let amend = self.pending_amend.take();
+            // 统一首句本地承接仲裁（提至 search / avatar / reply 全部分支之前，消除提前 return 绕门导致的双轨播音重叠）：
+            let lr_accepted = commit.input_ended && self.ordered.as_ref().map(|s| s.local_receipt_accepted()).unwrap_or(false);
+            let lr_declined = lr_accepted && self.ordered.as_ref().map(|s| s.receipt_done_declined()).unwrap_or(false);
+            if lr_declined {
+                info!(room = %self.room_name, "local receipt declined by device (receipt_done played_ms=0 before commit) → worker filler path");
+            }
+            let local_receipt = lr_accepted && !lr_declined;
+            if local_receipt {
+                let deadline = self.ordered_end_seen_at.unwrap_or_else(Instant::now)
+                    + Duration::from_millis(self.cfg.ordered_local_receipt_max_ms);
+                let already = self.ordered.as_ref().map(|s| s.receipt_done_seen()).unwrap_or(false);
+                let (rtx, rrx) = tokio::sync::watch::channel(already);
+                self.pending_local_receipt_deadline = Some(deadline);
+                self.local_receipt_release = Some(rtx);
+                self.local_receipt_rx = Some(rrx);
+            } else if !commit.input_ended {
+                self.pending_local_receipt_deadline = None;
+                self.local_receipt_release = None;
+                self.local_receipt_rx = None;
+            }
             if let Some(search) = &mut self.search {
                 search.on_commit();
+                search.set_external_receipt(local_receipt);
                 if let Some(action) = search.interpret(&user_text) {
                     // Preserve any prior ordinary-turn history amendment for the next ordinary reply.
                     self.pending_amend = amend;
@@ -4288,12 +4540,63 @@ impl Orchestrator {
                     let handoff=search.take_history_handoff();
                     if search.command(action) {
                         if let Some(question)=handoff {
-                            *self.search_history_handoff.lock().unwrap_or_else(|e|e.into_inner())=Some((self.next_turn_id,question));
+                            let norm = |s: &str| {
+                                s.trim()
+                                    .trim_end_matches(|c: char| "。！!？?，,.；; ".contains(c))
+                                    .to_owned()
+                            };
+                            let mut handoff_turn_key: Option<String> = None;
+                            if let Some(meta) = self
+                                .last_reply_turn
+                                .take()
+                                .filter(|m| !norm(&m.user_text).is_empty() && norm(&m.user_text) == norm(&question))
+                            {
+                                handoff_turn_key = Some(meta.turn_key.clone());
+                                // 搜索接管本轮：直接丢弃暂缓的普通 spoken-truncate 报告，仅发送整轮撤回请求
+                                let _ = deferred_trunc.take();
+                                meta.retract_supersede.store(true, AtomicOrdering::Release);
+                                meta.turn_settled.store(true, AtomicOrdering::Release);
+                                if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                                    let llm_ref = self.llm.clone();
+                                    rt.spawn(async move {
+                                        let (client, cfg, prior_history) = {
+                                            let g = llm_ref.lock().await;
+                                            let (c, cfg) = g.prewarm_parts();
+                                            let hist = g.prior_history_snapshot_for_turn(Some(&meta.turn_key), &meta.user_text);
+                                            (c, cfg, hist)
+                                        };
+                                        crate::llm::report_spoken_truncate(
+                                            client,
+                                            cfg,
+                                            meta.turn_key,
+                                            None,
+                                            meta.user_text,
+                                            String::new(),
+                                            None,
+                                            meta.turn_ts_ms,
+                                            false,
+                                            true,
+                                            None,
+                                            prior_history,
+                                        )
+                                        .await;
+                                    });
+                                }
+                            }
+                            if let Some(htk) = handoff_turn_key {
+                                *self.search_history_handoff.lock().unwrap_or_else(|e|e.into_inner())=Some((self.next_turn_id,htk,question));
+                            }
                         }
+                    }
+                    if let Some(rep) = deferred_trunc.take() {
+                        rep.spawn_if_runtime();
                     }
                     self.set_state(AgentState::Listening);
                     return;
                 }
+            }
+            if let Some(rep) = deferred_trunc.take() {
+                rep.spawn_if_runtime();
             }
             if let Some(device) = &self.personal_device
                 && let Some(intent) = crate::personal_avatar::intent(&user_text) {
@@ -4309,10 +4612,20 @@ impl Orchestrator {
                     Ok(llm_guard) => {
                         let ver_now = llm_guard.history_version();
                         drop(llm_guard);
-                        if crate::textproc::spec_text_matches(&sp.text, &user_text)
-                            && sp.version == ver_now
-                            && sp.search_context == self.search.as_ref().and_then(|s| s.dialogue_context())
-                        {
+                        let handoff_pending = self
+                            .search_history_handoff
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .is_some();
+                        if speculation_reusable_on_commit(
+                            &sp.text,
+                            &user_text,
+                            sp.version,
+                            ver_now,
+                            amend.is_some(),
+                            handoff_pending,
+                            sp.search_context == self.search.as_ref().and_then(|s| s.dialogue_context()),
+                        ) {
                             info!(
                                 room = %self.room_name,
                                 exact = (sp.text == user_text),
@@ -4324,7 +4637,9 @@ impl Orchestrator {
                             info!(
                                 room = %self.room_name,
                                 spec_text = %sp.text.chars().take(24).collect::<String>(),
-                                "preemptive miss (text/ctx changed), discarding"
+                                has_pending_amend = amend.is_some(),
+                                handoff_pending,
+                                "preemptive miss (text/ctx/amend changed), discarding"
                             );
                             sp.task.abort();
                             None
@@ -4338,17 +4653,20 @@ impl Orchestrator {
                 },
                 None => None,
             };
-            // 承接音:打断轮(5s 窗)必播,其余按桶概率
-            let boost = self
-                .last_interrupt_at
-                .map(|t| t.elapsed() < Duration::from_secs(5))
-                .unwrap_or(false);
+            // 承接音:打断轮(5s 窗)必播,但纯短附和/肯定应答(如「嗯/好」)禁触发「你说吧」类强打断 barge 垫音
+            let short_aff = self.cfg.backchannel.is_short_affirmative(&user_text);
+            let boost = !short_aff
+                && self
+                    .last_interrupt_at
+                    .map(|t| t.elapsed() < Duration::from_secs(5))
+                    .unwrap_or(false);
             let room = self.room_name.clone();
             let next_turn = self.next_turn_id + 1; // picked 的轮紧接 start_turn 用此 id
             // B(2026-09-09):ordered 首句 + 隔离开关 → 语义桶最短完整条;打断轮/普通轮/开关关 → 原策略。
             // ordered 来源随 CommitInfo 带出(gate 的标记在 poll_commit 返回前已复位,此处不能再读它)。
             let shortest = (self.cfg.ordered_filler_shortest && commit.input_ended
-                || self.cfg.tts_latency_v1 && self.search.is_some()) && !boost;
+                || self.cfg.tts_latency_v1 && self.search.is_some()
+                || short_aff) && !boost;
             // B11：投机命中 = LLM 已在流、TTS 首块 ≈0.3 s 内到——垫句反而成了唯一等待（真机 …1683：正文 +297 ms 就绪等到 +999）。
             let spec_lead_ms = spec.as_ref().map(|sp| sp.started.elapsed().as_millis() as u64).unwrap_or(0);
             // B12：投机「跑了多久」≠ 正文就绪（真机 …1684 跳了垫句仍静默 1.04 s）。改为三条件：
@@ -4357,25 +4675,12 @@ impl Orchestrator {
             let tts_warm_ready = self.pending_tts_warm.as_ref().map(|w| w.is_finished()).unwrap_or(false);
             let skip_filler = self.cfg.ordered_skip_filler_on_spec && commit.input_ended && !boost && spec.is_some()
                 && spec_done && tts_warm_ready && spec_lead_ms >= self.cfg.ordered_skip_filler_min_lead_ms;
-            // 本地承接 v1（2026-09-09 川哥拍板）：begin 声明 ∧ 房已签 ∧ 开关开 → 端侧自己播承接短语；
-            // 本轮不播垫句，正文 PCM 扣到端侧 receipt_done 或截止（end 到达 + MAX_MS，到点放行）。投机/预热照常。
             // B23:首句逗号切默认只对 ordered 首句轮(未签设备零变化);env TTS_FIRST_CLAUSE_ORDERED_ONLY=0 才全局
             self.turn_first_clause_min = if commit.input_ended || !self.cfg.tts_first_clause_ordered_only { self.cfg.tts_first_clause_min } else { 0 };
-            let lr_accepted = commit.input_ended && self.ordered.as_ref().map(|s| s.local_receipt_accepted()).unwrap_or(false);
-            // B14（codex B13 回执 §1）：端侧候选未成立走旧收尾时发 receipt_done played_ms=0 = 「我没播」。commit 前已知 →
-            // 退回 worker 自己的垫句路径，不然孩子从说完到正文全程无声；commit 后才到 → 门已在，只放行。
-            let lr_declined = lr_accepted && self.ordered.as_ref().map(|s| s.receipt_done_declined()).unwrap_or(false);
-            if lr_declined {
-                info!(room = %self.room_name, "local receipt declined by device (receipt_done played_ms=0 before commit) → worker filler path");
-            }
-            let local_receipt = lr_accepted && !lr_declined;
             if self.cfg.ordered_skip_filler_on_spec && commit.input_ended && spec.is_some() && !skip_filler && !local_receipt {
                 info!(room = %self.room_name, spec_lead_ms, spec_done, tts_warm_ready, "filler kept: body not imminent");
             }
             let filler = if local_receipt {
-                let deadline = self.ordered_end_seen_at.unwrap_or_else(Instant::now)
-                    + Duration::from_millis(self.cfg.ordered_local_receipt_max_ms);
-                self.pending_local_receipt_deadline = Some(deadline);
                 info!(room = %self.room_name, spec_lead_ms, spec_done, tts_warm_ready,
                       receipt_done_seen = self.ordered.as_ref().map(|s| s.receipt_done_seen()).unwrap_or(false),
                       max_ms = self.cfg.ordered_local_receipt_max_ms,
@@ -4440,32 +4745,85 @@ impl Orchestrator {
         // 首段到达起 5s 未就绪即 fatal fail-closed。门开过(绝大多数轮次)零包装零开销。
         // spawn_playout 是全部可听 PCM(TTS+filler)的唯一入口,包在它前面=全覆盖。
         let output_open = self.output_gate.is_open();
+        // 本地承接 v1：正文门（截止即放行）。覆盖 Reply / BackgroundSay / BackgroundClip / Avatar 全出口。
+        let active_gate_deadline = self.pending_local_receipt_deadline.filter(|dl| Instant::now() < *dl);
         let business_until = crate::business_runtime::reply_startup_deadline(turn_started,
-            !output_open, self.pending_local_receipt_deadline);
+            !output_open, active_gate_deadline);
         let pcm_rx = if output_open {
             pcm_rx
         } else {
             self.output_gate.wrap(pcm_rx, self.fatal_tx.clone())
         };
-        // 本地承接 v1：正文门（截止即放行）。包在输出门外侧：输出门语义不变，正文门只扣住已过输出门的可听 PCM；
-        // 本轮无垫句（commit 分支已置 None），管道里全是正文。receipt_done 已先到 → 门一开始就是开的。
-        let pcm_rx = match self.pending_local_receipt_deadline.take() {
-            Some(deadline) => {
-                let already = self.ordered.as_ref().map(|s| s.receipt_done_seen()).unwrap_or(false);
-                let (rtx, rrx) = tokio::sync::watch::channel(already);
-                self.local_receipt_release = Some(rtx);
+        let pcm_rx = match (active_gate_deadline, self.local_receipt_rx.clone()) {
+            (Some(deadline), Some(rrx)) => {
                 crate::gate::wrap_local_receipt(pcm_rx, rrx, deadline, self.room_name.clone(), id)
             }
-            None => pcm_rx,
+            _ => {
+                self.pending_local_receipt_deadline = None;
+                self.local_receipt_release = None;
+                self.local_receipt_rx = None;
+                pcm_rx
+            }
         };
-        let (playout_task, ctl) =
-            playout::spawn_playout(self.source.clone(), pcm_rx, self.room_name.clone(), id);
+        let (playout_task, ctl) = playout::spawn_playout_serialized(
+            self.source.clone(),
+            self.playout_lock.clone(),
+            self.playout_clear_pending.clone(),
+            pcm_rx,
+            self.room_name.clone(),
+            id,
+        );
         let search_progress=if let TurnKind::BackgroundSay(text)=&kind {if self.search.as_ref().is_some_and(|s|s.sentence_progress_enabled()){Some(Arc::new(StdMutex::new(crate::search_progress::SearchProgress::new(text))))}else{None}}else{None};
         let search_progress_task=search_progress.clone();
         let search_context=self.search.as_ref().and_then(|s|s.dialogue_context());
         let synth_text = Arc::new(StdMutex::new(String::new()));
         let progress = Arc::new(StdMutex::new(Vec::new()));
         let llm_chars = Arc::new(AtomicUsize::new(0));
+        let reply_audit = match &kind {
+            TurnKind::Reply { user_text, spec, .. } => {
+                let turn_ts_ms = unix_ms_now();
+                let room_prefix: String = if self.room_name.is_empty() {
+                    "room".into()
+                } else {
+                    self.room_name
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                        .collect()
+                };
+                let turn_key = format!("{room_prefix}:{turn_ts_ms}:{id}");
+                let turn_settled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let retract_supersede = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let feedback_gen = spec
+                    .as_ref()
+                    .map(|s| s.feedback_gen.clone())
+                    .unwrap_or_else(|| Arc::new(AtomicU64::new(crate::llm::FEEDBACK_GEN_UNKNOWN)));
+                let spec_req_id = spec.as_ref().map(|s| s.spec_req_id.clone());
+                self.last_reply_turn = Some(LastReplyTurnMeta {
+                    turn_key: turn_key.clone(),
+                    user_text: user_text.clone(),
+                    turn_ts_ms,
+                    turn_settled: turn_settled.clone(),
+                    retract_supersede: retract_supersede.clone(),
+                });
+                Some(ReplyAuditCtx {
+                    turn_key,
+                    spec_req_id,
+                    user_text: user_text.clone(),
+                    turn_ts_ms,
+                    spec_mode: spec.is_some(),
+                    feedback_gen,
+                    streamed_text: Arc::new(StdMutex::new(String::new())),
+                    outcome_partial_text: Arc::new(StdMutex::new(None)),
+                    completed_full_text: Arc::new(StdMutex::new(None)),
+                    llm_finished: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    turn_settled,
+                    retract_supersede,
+                    active_sentence: Arc::new(StdMutex::new(ActiveSentenceState::default())),
+                })
+            }
+            _ => None,
+        };
+        let reply_audit_task = reply_audit.clone();
 
         // 开播观察者:首帧 capture → AudioStarted(agent_state=speaking 的时刻语义)。
         // 退出条件必须含 abort:hard_abort 只杀外层 turn task,detached 的观察者
@@ -4591,7 +4949,12 @@ impl Orchestrator {
                         TurnKind::Avatar { device, intent, question, amend } => {
                             let response = crate::personal_avatar::answer(&lp, &device, intent).await;
                             let mut history = llm.lock().await;
-                            if let Some(previous) = amend { history.set_last_assistant(&previous); }
+                            if let Some((prev_meta, previous)) = amend {
+                                match prev_meta {
+                                    Some((tk, u)) => history.reconcile_turn_assistant(Some(&tk), &u, &previous),
+                                    None => history.set_last_assistant(&previous),
+                                }
+                            }
                             history.push_user(&question);
                             set_caption(Some(&response));
                             response
@@ -4628,7 +4991,13 @@ impl Orchestrator {
                     // 承接音先入轨(同轨串行,盖住 LLM+TTS 首音;不进历史/不计截断字符
                     // ——track 空句=只登记样本偏移,截断映射因此对齐)
                     if let Some((_ftext, fpcm)) = filler {
-                        track("", fpcm.len());
+                        let fbytes = fpcm.len();
+                        track("", fbytes);
+                        if let Some(audit) = &reply_audit_task
+                            && let Ok(mut ag) = audit.active_sentence.lock()
+                        {
+                            ag.tracked_samples += (fbytes / 2) as u64;
+                        }
                         let _ = pcm_tx.send(fpcm).await;
                     }
                     let mut pending_hedge = hedge_filler.map(|(htext, hpcm)| {
@@ -4638,19 +5007,25 @@ impl Orchestrator {
                         (htext, hpcm, deadline)
                     });
                     // LLM 流:投机命中→消费投机流(需手动落账);未命中→常规 chat(自落账)
-                    let (mut delta_rx, llm_join, spec_mode) = match spec {
+                    let (delta_rx, llm_join, spec_mode) = match spec {
                         Some(sp) => {
                             {
                                 let mut g = llm.lock().await;
-                                if let Some((_, question)) = search_history_handoff.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(after, _)| id > *after) {
+                                if let Some((_, handoff_tk, question)) = search_history_handoff.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(after, _, _)| id > *after) {
                                     // A handoff owns the entire prior pair, including its partial reply.
-                                    // If that reply never entered history, do not amend an unrelated assistant.
-                                    let transferred = g.transfer_last_question_to_search(&question);
+                                    // Keyed transfer strictly deletes only handoff_tk; if already rolled back, it never touches Turn N-1.
+                                    let transferred = g.transfer_turn_question_to_search(Some(&handoff_tk), &question);
                                     info!(transferred, "search history handoff settled");
-                                } else if let Some(spoken) = pending_amend {
-                                    g.set_last_assistant(&spoken);
+                                } else if let Some((prev_meta, spoken)) = pending_amend {
+                                    match prev_meta {
+                                        Some((tk, u)) => g.reconcile_turn_assistant(Some(&tk), &u, &spoken),
+                                        None => g.set_last_assistant(&spoken),
+                                    }
                                 }
-                                g.push_user(&user_text);
+                                g.push_user_with_key(
+                                    &user_text,
+                                    reply_audit_task.as_ref().map(|a| a.turn_key.as_str()),
+                                );
                             }
                             (sp.rx, sp.task, true)
                         }
@@ -4660,19 +5035,40 @@ impl Orchestrator {
                             let ut = user_text.clone();
                             let llm_ctl = ctl_tts.clone();
                             let voice_turn = personal_device.as_ref().map(|_| id);
+                            let audit_for_llm = reply_audit_task.clone();
                             let h = tokio::spawn(async move {
                                 let mut g = llm2.lock().await;
                                 if llm_ctl.aborted() { return Err(anyhow::anyhow!("turn_aborted_before_llm")); }
                                 // 上一轮被打断的历史修正在同一把锁内先落账,保证消息顺序
-                                if let Some((_, question)) = search_history_handoff.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(after, _)| id > *after) {
+                                if let Some((_, handoff_tk, question)) = search_history_handoff.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(after, _, _)| id > *after) {
                                     // A handoff owns the entire prior pair, including its partial reply.
-                                    // If that reply never entered history, do not amend an unrelated assistant.
-                                    let transferred = g.transfer_last_question_to_search(&question);
+                                    // Keyed transfer strictly deletes only handoff_tk; if already rolled back, it never touches Turn N-1.
+                                    let transferred = g.transfer_turn_question_to_search(Some(&handoff_tk), &question);
                                     info!(transferred, "search history handoff settled");
-                                } else if let Some(spoken) = pending_amend {
-                                    g.set_last_assistant(&spoken);
+                                } else if let Some((prev_meta, spoken)) = pending_amend {
+                                    match prev_meta {
+                                        Some((tk, u)) => g.reconcile_turn_assistant(Some(&tk), &u, &spoken),
+                                        None => g.set_last_assistant(&spoken),
+                                    }
                                 }
-                                g.chat_for_turn(&ut, delta_tx, search_context, voice_turn).await
+                                let tk_for_llm = audit_for_llm.as_ref().map(|a| a.turn_key.as_str());
+                                let res = g.chat_for_turn_with_key(&ut, delta_tx, search_context, voice_turn, tk_for_llm).await;
+                                if let (Some(audit), Ok(outcome)) = (&audit_for_llm, &res) {
+                                    if outcome.done && !outcome.interrupted {
+                                        if !outcome.full.is_empty()
+                                            && let Ok(mut full_slot) = audit.completed_full_text.lock()
+                                        {
+                                            *full_slot = Some(outcome.full.clone());
+                                        }
+                                        audit.llm_finished.store(true, AtomicOrdering::Release);
+                                    } else if !outcome.full.is_empty()
+                                        && let Ok(mut part_slot) = audit.outcome_partial_text.lock()
+                                    {
+                                        // P2-02: 独立槽位保存 LLM 非完整结束文本，绝不与 producer 并发写的 streamed_text 叠加重串
+                                        *part_slot = Some(outcome.full.clone());
+                                    }
+                                }
+                                res
                             });
                             (delta_rx, h, false)
                         }
@@ -4683,11 +5079,23 @@ impl Orchestrator {
                             if let Some(task) = &self.0 { task.abort(); }
                         }
                     }
-                    let _personal_cancel = AbortPersonal(personal_device.as_ref().map(|_| llm_join.abort_handle()));
+                    let _personal_cancel = AbortPersonal(
+                        if spec_mode || personal_device.is_some() {
+                            Some(llm_join.abort_handle())
+                        } else {
+                            None
+                        },
+                    );
                     let (prep_tx, prep_rx) = mpsc::channel::<PreparedAudio>(1);
 
                     let producer = async {
+                        // P1-04: producer 独占接管 delta_rx，一旦因 capture 失败或打断退出循环立即 drop(delta_rx)，
+                        // 让上游 LLM 协程在满 64 容量通道上立刻感知接收端关闭，彻底消除 llm_join.await 死锁。
+                        let mut delta_rx = delta_rx;
                         let prep_tx = prep_tx;
+                        let mut producer_clean_ok = true;
+                        let mut stage_direction_stripped = false;
+                        let mut stage_stripper = crate::textproc::StageDirectionStripper::new();
                         let mut seg = Segmenter::new(min_len).with_first_clause_min(first_clause_min);
                         // 2b(2026-09-03):[[DEV:N]] 在流里一解析到就派发(带内 token,见 llm::dev_inband),
                         // 不再等整段回复合成完——动作跟着回复开头走。一轮只派首个,其余 multi_label 记 suppressed。
@@ -4744,7 +5152,16 @@ impl Orchestrator {
                                 continue;
                             }
                             llm_chars2.fetch_add(delta.chars().count(), AtomicOrdering::Relaxed);
-                            let sentences = seg.feed(&delta);
+                            if let Some(audit) = &reply_audit_task
+                                && let Ok(mut s) = audit.streamed_text.lock()
+                            {
+                                s.push_str(&delta);
+                            }
+                            let speakable_delta = stage_stripper.feed(&delta);
+                            if stage_stripper.stripped_any() {
+                                stage_direction_stripped = true;
+                            }
+                            let sentences = seg.feed(&speakable_delta);
                             // B17：首段由逗号切出时打点（对账「首句 TTS 提前了多少」用：与 body first sentence ready 配对）
                             if let Some(chars) = seg.take_clause_split() {
                                 info!(room = %room_name, turn_id = id, chars, first_clause_min,
@@ -4756,7 +5173,11 @@ impl Orchestrator {
                                 }
                                 // 舞台指示剥离(「（笑）」被 TTS 整句念出,2026-08-16 实测):
                                 // TTS/track(字幕+历史+截断映射)统一用净文本;整句是描述则跳过
+                                let raw_trimmed_chars = sentence.trim().chars().count();
                                 let sentence = crate::textproc::strip_stage_directions(&sentence);
+                                if sentence.trim().chars().count() < raw_trimmed_chars {
+                                    stage_direction_stripped = true;
+                                }
                                 if sentence.trim().is_empty() {
                                     continue;
                                 }
@@ -4789,6 +5210,7 @@ impl Orchestrator {
                                         )
                                         .await;
                                         if !ok {
+                                            producer_clean_ok = false;
                                             break 'delta_loop;
                                         }
                                         continue;
@@ -4814,6 +5236,7 @@ impl Orchestrator {
                                     )
                                     .await;
                                     if !ok {
+                                        producer_clean_ok = false;
                                         break 'delta_loop;
                                     }
                                     continue;
@@ -4836,38 +5259,73 @@ impl Orchestrator {
                                 )
                                 .await;
                                 if !ok {
+                                    producer_clean_ok = false;
                                     break 'delta_loop;
                                 }
                             }
                         }
-                        if !ctl_tts.aborted()
-                            && let Some(tail) = seg.flush()
-                        {
-                            let tail = crate::textproc::strip_stage_directions(&tail);
-                            if !tail.trim().is_empty() {
+                        if !ctl_tts.aborted() {
+                            let flushed_stage_rem = stage_stripper.flush();
+                            if stage_stripper.stripped_any() {
+                                stage_direction_stripped = true;
+                            }
+                            let mut tail_sentences = if flushed_stage_rem.is_empty() {
+                                Vec::new()
+                            } else {
+                                seg.feed(&flushed_stage_rem)
+                            };
+                            if let Some(tail) = seg.flush() {
+                                tail_sentences.push(tail);
+                            }
+                            let tail_total = tail_sentences.len();
+                            for (t_idx, raw_tail) in tail_sentences.into_iter().enumerate() {
+                                if ctl_tts.aborted() {
+                                    break;
+                                }
+                                let raw_tail_chars = raw_tail.trim().chars().count();
+                                let tail = crate::textproc::strip_stage_directions(&raw_tail);
+                                if tail.trim().chars().count() < raw_tail_chars {
+                                    stage_direction_stripped = true;
+                                }
+                                if tail.trim().is_empty() {
+                                    continue;
+                                }
+                                let is_last_tail = t_idx + 1 == tail_total;
                                 // 尾句之后已无下一句，在拿到槽位许可后直接消费当前 warm 且不再多余重连下一条连接
                                 let cfg_c = tts_cfg.clone();
                                 let ctl_c = ctl_tts.clone();
                                 let tail_c = tail.clone();
-                                let _ = submit_prepared_sentence(
+                                let tail_ok = submit_prepared_sentence(
                                     &prep_tx,
                                     tail,
                                     true,
                                     tts_lookahead_enabled,
                                     |s_tx| {
-                                        let tail_warm = std::mem::replace(&mut warm, crate::tts::Prewarm::off());
+                                        let next_warm = if is_last_tail {
+                                            crate::tts::Prewarm::off()
+                                        } else {
+                                            tts_cfg.start_prewarm()
+                                        };
+                                        let tail_warm = std::mem::replace(&mut warm, next_warm);
                                         tokio::spawn(async move {
                                             let res = cfg_c.synthesize_with_owned_warm(&tail_c, &s_tx, &ctl_c, tail_warm).await;
-                                            SentenceSynthOutcome::Normal { is_tail: true, res }
+                                            SentenceSynthOutcome::Normal { is_tail: is_last_tail, res }
                                         })
                                     },
                                 )
                                 .await;
+                                if !tail_ok {
+                                    producer_clean_ok = false;
+                                    break;
+                                }
                             }
                         }
                         drop(prep_tx);
+                        drop(delta_rx);
+                        (producer_clean_ok, stage_direction_stripped)
                     };
 
+                    let active_sent_slot = reply_audit_task.as_ref().map(|a| a.active_sentence.clone());
                     let drainer = drain_prepared_audio_stream(
                         prep_rx,
                         &pcm_tx,
@@ -4878,23 +5336,43 @@ impl Orchestrator {
                         preview_enabled,
                         &echo_cur_filler_task,
                         &filler_samples_task,
+                        active_sent_slot.as_ref(),
                         &mut track,
                         &set_caption,
                         &publish,
                     );
 
-                    tokio::join!(producer, drainer);
+                    let ((producer_clean_ok, stage_direction_stripped), drain_clean_ok) = tokio::join!(producer, drainer);
+                    let mut deferred_spec_persist = None;
+                    let mut llm_clean_done = false;
+                    let mut llm_nonempty_text = false;
                     match llm_join.await {
                         Ok(Ok(outcome)) => {
+                            llm_clean_done = outcome.done && !outcome.interrupted;
+                            llm_nonempty_text = !outcome.full.trim().is_empty();
+                            if let Some(audit) = &reply_audit_task {
+                                if llm_clean_done {
+                                    if !outcome.full.is_empty()
+                                        && let Ok(mut full_slot) = audit.completed_full_text.lock()
+                                    {
+                                        *full_slot = Some(outcome.full.clone());
+                                    }
+                                    audit.llm_finished.store(true, AtomicOrdering::Release);
+                                } else if !outcome.full.is_empty()
+                                    && let Ok(mut part_slot) = audit.outcome_partial_text.lock()
+                                {
+                                    *part_slot = Some(outcome.full.clone());
+                                }
+                            }
                             if let (Some(device), Some(metadata)) = (&personal_device, &outcome.personal)
                                 && !ctl_tts.aborted() {
                                 let _ = crate::personal::send(&lp, device,
                                     json!({"type":"voice_result", "id":id.to_string(), "metadata":metadata})).await;
                             }
                             if spec_mode {
-                                let persist_req = {
+                                deferred_spec_persist = {
                                     let mut g = llm.lock().await;
-                                    let snap = if !ctl_tts.aborted() {
+                                    let snap = if !ctl_tts.aborted() && llm_clean_done {
                                         g.speculative_persist_snapshot(&outcome)
                                     } else {
                                         None
@@ -4902,44 +5380,22 @@ impl Orchestrator {
                                     g.settle(&outcome);
                                     snap
                                 };
-                                if let Some((p_client, p_cfg, p_hist, p_assistant)) = persist_req {
-                                    let p_user = user_text.clone();
-                                    tokio::spawn(async move {
-                                        crate::llm::persist_speculative_turn(
-                                            p_client,
-                                            p_cfg,
-                                            p_user,
-                                            p_assistant,
-                                            p_hist,
-                                        )
-                                        .await;
-                                    });
-                                }
                             }
-                            // Phase 2a 观察打点(2026-08-20):LLM 输出的 [[DEV:N]] 已被
-                            // DevMarkStripper 剥离(不进 TTS/字幕/历史),此处只记日志**不执行**
-                            // ——LLM→DEVICE commit 被 codex 标 BLOCKED_PENDING_VAD_CANDIDATE_ID,
-                            // 关联合同落地前禁止提交。统计:grep 'llm device intent observed'。
                             for label in &outcome.dev_labels {
                                 if *label == crate::device_intent::SESSION_EXIT_LABEL {
-                                    // B 案(2026-08-28):慢路退出意图观察打点——ASR 错转/表达
-                                    // 变体兜底层,统计 grep 'llm session_exit intent observed'。
                                     info!(
                                         room = %room_name,
                                         "llm session_exit intent observed (observe-only, not executed)"
                                     );
                                 } else {
-                                    // 观察打点保留(2a 数据不断);执行与否由主循环 on_l2_intent 门序决定
                                     info!(
                                         room = %room_name,
                                         label,
                                         known = crate::device_intent::known_label(*label),
                                         "llm device intent observed"
                                     );
-                                    // 派发已在流中提前完成(split_dev_inband);这里只留观察打点
                                 }
                             }
-                            // tps=字符/秒近似(SSE chunk≠token,诚实口径;web 面板显示用)
                             publish(json!({
                                 "k": "llm",
                                 "ttft_ms": outcome.ttft_ms,
@@ -4951,6 +5407,141 @@ impl Orchestrator {
                     }
                     drop(pcm_tx);
                     let _ = playout_task.await;
+                    let (_, _, post_playout_spoken) = snapshot_spoken_atomic(
+                        &synth2,
+                        &prog2,
+                        reply_audit_task.as_ref().map(|a| &a.active_sentence),
+                        ctl_tts.played_samples(),
+                    );
+                    let natural_full_ok = should_treat_turn_as_natural_full_ok(
+                        ctl_tts.aborted(),
+                        ctl_tts.capture_failed(),
+                        llm_clean_done,
+                        producer_clean_ok,
+                        drain_clean_ok,
+                        stage_direction_stripped,
+                        llm_nonempty_text,
+                        &post_playout_spoken,
+                    );
+                    let spec_clean_stage_stripped = spec_mode
+                        && stage_direction_stripped
+                        && !ctl_tts.aborted()
+                        && !ctl_tts.capture_failed()
+                        && llm_clean_done
+                        && producer_clean_ok
+                        && drain_clean_ok
+                        && !post_playout_spoken.trim().is_empty();
+                    if natural_full_ok || spec_clean_stage_stripped {
+                        if spec_clean_stage_stripped {
+                            let mut g = llm.lock().await;
+                            if !ctl_tts.aborted() {
+                                g.reconcile_turn_assistant(
+                                    reply_audit_task.as_ref().map(|a| a.turn_key.as_str()),
+                                    &user_text,
+                                    &post_playout_spoken,
+                                );
+                            }
+                        }
+                        let can_persist = !ctl_tts.aborted()
+                            && reply_audit_task
+                                .as_ref()
+                                .is_none_or(|a| {
+                                    !a.retract_supersede.load(AtomicOrdering::Acquire)
+                                        && !a.turn_settled.swap(true, AtomicOrdering::AcqRel)
+                                });
+                        if can_persist
+                            && let Some((p_client, p_cfg, p_hist, p_assistant)) = deferred_spec_persist
+                        {
+                            let (p_spoken, p_gen) = if spec_clean_stage_stripped {
+                                (post_playout_spoken.clone(), Some(p_assistant))
+                            } else {
+                                (p_assistant, None)
+                            };
+                            let p_user = user_text.clone();
+                            let p_tk = reply_audit_task.as_ref().map(|a| a.turn_key.clone());
+                            let p_sid = reply_audit_task.as_ref().and_then(|a| a.spec_req_id.clone());
+                            let p_fb_gen = reply_audit_task.as_ref().and_then(|a| {
+                                crate::llm::decode_feedback_gen(a.feedback_gen.load(AtomicOrdering::Acquire))
+                            });
+                            tokio::spawn(async move {
+                                crate::llm::persist_speculative_turn(
+                                    p_client,
+                                    p_cfg,
+                                    p_tk,
+                                    p_sid,
+                                    p_user,
+                                    p_spoken,
+                                    p_gen,
+                                    p_fb_gen,
+                                    p_hist,
+                                )
+                                .await;
+                            });
+                        }
+                    } else if !ctl_tts.aborted()
+                        && let Some(audit) = reply_audit_task.clone()
+                        && !audit.retract_supersede.load(AtomicOrdering::Acquire)
+                    {
+                        // P1-B + P2-08 + Round-6 零竞态结算:
+                        // 1) 在发出 PlayedOut 释放轮次【之前】先拿 llm.lock().await，但【不】提前置 turn_settled=true：
+                        //    若等待锁期间用户打断触发 turn.task.abort()，hard_abort_current_deferred 看到 turn_settled=false 会完整接管本地历史修正与 HTTP 上报（零取消漏报）；
+                        // 2) 一旦拿到锁且确认未打断，在锁内同步完成原位历史修正并快照上下文，随后在零后续 await 处原子领取 turn_settled=true 并立即 spawn 独立上报任务，
+                        //    最后才发 PlayedOut(id)，彻底消除「PlayedOut 先释放导致下一轮先入历史与异步修正竞争」！
+                        let (_, _, spoken) = snapshot_spoken_atomic(
+                            &synth2,
+                            &prog2,
+                            Some(&audit.active_sentence),
+                            ctl_tts.played_samples(),
+                        );
+                        let maybe_report = {
+                            let mut g = llm.lock().await;
+                            if !ctl_tts.aborted()
+                                && !audit.retract_supersede.load(AtomicOrdering::Acquire)
+                                && !audit.turn_settled.swap(true, AtomicOrdering::AcqRel)
+                            {
+                                g.reconcile_turn_assistant(
+                                    Some(&audit.turn_key),
+                                    &audit.user_text,
+                                    &spoken,
+                                );
+                                let (c, cfg) = g.prewarm_parts();
+                                let hist = g.prior_history_snapshot_for_turn(
+                                    Some(&audit.turn_key),
+                                    &audit.user_text,
+                                );
+                                Some((c, cfg, hist))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some((client, cfg, prior_history)) = maybe_report
+                            && !audit.retract_supersede.load(AtomicOrdering::Acquire)
+                            && cfg.spoken_truncate_url().is_some()
+                        {
+                            let allow_insert = !spoken.trim().is_empty();
+                            let gen_opt = select_audit_generated_text(&audit, &spoken);
+                            let fb_gen = crate::llm::decode_feedback_gen(
+                                audit.feedback_gen.load(AtomicOrdering::Acquire),
+                            );
+                            tokio::spawn(async move {
+                                crate::llm::report_spoken_truncate(
+                                    client,
+                                    cfg,
+                                    audit.turn_key,
+                                    audit.spec_req_id,
+                                    audit.user_text,
+                                    spoken,
+                                    gen_opt,
+                                    audit.turn_ts_ms,
+                                    allow_insert,
+                                    false,
+                                    fb_gen,
+                                    prior_history,
+                                )
+                                .await;
+                            });
+                        }
+                    }
                     watcher.abort();
                     let _ = ev_tx.send(TurnEvent::PlayedOut(id)).await;
                 }
@@ -4959,6 +5550,7 @@ impl Orchestrator {
         self.agent_turn = Some(AgentTurn {
             streaming_caption,
             search_progress,
+            reply_audit,
             id,
             task,
             ctl,
@@ -5055,6 +5647,16 @@ where
     true
 }
 
+fn partial_failed_sentence_prefix(sentence: &str, delivered_bytes: usize) -> String {
+    let total_chars = sentence.chars().count();
+    if total_chars <= 1 {
+        return sentence.to_owned();
+    }
+    // 24kHz 16-bit mono ≈ 9600 bytes/字(200ms/字)；TTS 中途报错时严格封顶 <= total_chars - 1，绝不把未合成尾句算作已播
+    let est = (delivered_bytes / 9_600).max(1).min(total_chars - 1);
+    sentence.chars().take(est).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
     mut prep_rx: mpsc::Receiver<PreparedAudio>,
@@ -5066,18 +5668,55 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
     mut preview_enabled: bool,
     echo_cur_filler_task: &Arc<StdMutex<String>>,
     filler_samples_task: &Arc<AtomicU64>,
+    active_sentence: Option<&Arc<StdMutex<ActiveSentenceState>>>,
     track: &mut FTrack,
     set_caption: &FCap,
     publish: &FPub,
-) where
+) -> bool
+where
     FTrack: FnMut(&str, usize),
     FCap: Fn(Option<&str>),
     FPub: Fn(Value),
 {
+    let set_active = |val: Option<(String, usize)>| {
+        if let Some(slot) = active_sentence
+            && let Ok(mut g) = slot.lock()
+        {
+            g.inflight = val;
+        }
+    };
+    let mut commit_tracked = |sentence: &str, bytes: usize, clear_active: bool, failed_full: Option<&str>| {
+        if let Some(slot) = active_sentence
+            && let Ok(mut g) = slot.lock()
+        {
+            let start_samples = g.tracked_samples;
+            let start_chars = g.tracked_chars;
+            let end_samples = start_samples + (bytes / 2) as u64;
+            g.tracked_samples = end_samples;
+            g.tracked_chars = start_chars + sentence.chars().count();
+            track(sentence, bytes);
+            if let Some(full) = failed_full {
+                g.failed_spans.push(FailedSentenceSpan {
+                    start_samples,
+                    end_samples,
+                    prefix_start_chars: start_chars,
+                    full_sentence: full.to_owned(),
+                    delivered_bytes: bytes,
+                });
+            }
+            if clear_active {
+                g.inflight = None;
+            }
+            return;
+        }
+        track(sentence, bytes);
+    };
+    let mut all_clean_ok = true;
     // B 观测:正文首段 ready(TTS 首块)只记一次;tail 路径同样覆盖。
     let mut body_ready_logged = false;
     while let Some(item) = prep_rx.recv().await {
         if ctl_tts.aborted() {
+            all_clean_ok = false;
             break;
         }
         match item {
@@ -5089,7 +5728,7 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
                             htext.clone();
                         filler_samples_task
                             .store((hlen / 2) as u64, AtomicOrdering::Release);
-                        track("", hlen);
+                        commit_tracked("", hlen, false, None);
                         info!(
                             room = %room_name,
                             turn_id = id,
@@ -5098,6 +5737,7 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
                             "filler hedge triggered (slow first clause)"
                         );
                     } else {
+                        all_clean_ok = false;
                         break;
                     }
                 }
@@ -5106,6 +5746,7 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
                 if preview_enabled && prep.set_preview {
                     set_caption(Some(&prep.sentence));
                 }
+                set_active(Some((prep.sentence.clone(), 0)));
                 let mut delivered_bytes = 0usize;
                 let mut downstream_aborted = false;
                 while let Some(chunk) = prep.pcm_rx.recv().await {
@@ -5115,26 +5756,33 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
                     }
                     if crate::tts_xfyun::send_or_abort(pcm_tx, chunk, ctl_tts).await.is_ok() {
                         delivered_bytes += clen;
+                        set_active(Some((prep.sentence.clone(), delivered_bytes)));
                     } else {
                         downstream_aborted = true;
                         break;
                     }
                 }
                 if downstream_aborted {
+                    all_clean_ok = false;
                     drop(prep.outcome_task);
-                    if delivered_bytes > 0 {
-                        track(&prep.sentence, delivered_bytes);
+                    if delivered_bytes >= 2 {
+                        // P1-05: 下游关闭（如 capture 失败或打断）时该句尚未完成全部合成，统一按保守前缀结算，绝不登记整句文本
+                        let part = partial_failed_sentence_prefix(&prep.sentence, delivered_bytes);
+                        commit_tracked(&part, delivered_bytes, true, Some(&prep.sentence));
+                    } else {
+                        set_active(None);
                     }
                     if prep.set_preview {
                         set_caption(None);
                     }
                     break;
                 }
+                // P2-A + P1-05: 保持 active_sentence 不清空直至 outcome_task.join() 返回并在同一把锁内与 track() 原子交接；非空句零 PCM 一律判失败
                 if let Some(Ok(outcome)) = prep.outcome_task.join().await {
                     match outcome {
                         SentenceSynthOutcome::PersonalCached { voice, bytes } => {
                             let tracked = if delivered_bytes > 0 { delivered_bytes } else { bytes };
-                            if tracked > 0 {
+                            if tracked >= 2 {
                                 info!(
                                     room = %room_name,
                                     turn_id = id,
@@ -5145,29 +5793,46 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
                                     "personal filler cache hit"
                                 );
                                 publish(json!({"k": "tts", "ttfb_ms": 0}));
-                                track(&prep.sentence, tracked);
+                                commit_tracked(&prep.sentence, tracked, true, None);
+                            } else {
+                                if !prep.sentence.trim().is_empty() {
+                                    all_clean_ok = false;
+                                }
+                                set_active(None);
                             }
                         }
                         SentenceSynthOutcome::PersonalSynth { voice, res } => match res {
                             Ok((ttfb, bytes, cached)) => {
                                 let tracked = if delivered_bytes > 0 { delivered_bytes } else { bytes };
-                                info!(
-                                    room = %room_name,
-                                    turn_id = id,
-                                    voice = %voice,
-                                    phrase = %prep.sentence,
-                                    bytes = tracked,
-                                    ttfb_ms = ttfb,
-                                    cached,
-                                    since_turn_ms = prep.synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
-                                    "personal filler cache miss"
-                                );
-                                publish(json!({"k": "tts", "ttfb_ms": ttfb}));
-                                track(&prep.sentence, tracked);
+                                if tracked >= 2 {
+                                    info!(
+                                        room = %room_name,
+                                        turn_id = id,
+                                        voice = %voice,
+                                        phrase = %prep.sentence,
+                                        bytes = tracked,
+                                        ttfb_ms = ttfb,
+                                        cached,
+                                        since_turn_ms = prep.synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
+                                        "personal filler cache miss"
+                                    );
+                                    publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                    commit_tracked(&prep.sentence, tracked, true, None);
+                                } else {
+                                    if !prep.sentence.trim().is_empty() {
+                                        all_clean_ok = false;
+                                        warn!(room = %room_name, "tts returned zero pcm bytes (personal filler)");
+                                    }
+                                    set_active(None);
+                                }
                             }
                             Err(e) => {
-                                if delivered_bytes > 0 {
-                                    track(&prep.sentence, delivered_bytes);
+                                all_clean_ok = false;
+                                if delivered_bytes >= 2 {
+                                    let part = partial_failed_sentence_prefix(&prep.sentence, delivered_bytes);
+                                    commit_tracked(&part, delivered_bytes, true, Some(&prep.sentence));
+                                } else {
+                                    set_active(None);
                                 }
                                 warn!(room = %room_name, error = %e, "tts synthesize failed (personal filler)");
                             }
@@ -5175,21 +5840,33 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
                         SentenceSynthOutcome::Normal { is_tail, res } => match res {
                             Ok((ttfb, bytes)) => {
                                 let tracked = if delivered_bytes > 0 { delivered_bytes } else { bytes };
-                                if !std::mem::replace(&mut body_ready_logged, true) {
-                                    info!(
-                                        room = %room_name,
-                                        turn_id = id,
-                                        ttfb_ms = ttfb,
-                                        body_ready_since_turn_ms = prep.synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
-                                        "body first sentence ready"
-                                    );
+                                if tracked >= 2 {
+                                    if !std::mem::replace(&mut body_ready_logged, true) {
+                                        info!(
+                                            room = %room_name,
+                                            turn_id = id,
+                                            ttfb_ms = ttfb,
+                                            body_ready_since_turn_ms = prep.synth_t0.duration_since(turn_started).as_millis() as u64 + ttfb,
+                                            "body first sentence ready"
+                                        );
+                                    }
+                                    publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                    commit_tracked(&prep.sentence, tracked, true, None);
+                                } else {
+                                    if !prep.sentence.trim().is_empty() {
+                                        all_clean_ok = false;
+                                        warn!(room = %room_name, "tts returned zero pcm bytes for non-empty sentence");
+                                    }
+                                    set_active(None);
                                 }
-                                publish(json!({"k": "tts", "ttfb_ms": ttfb}));
-                                track(&prep.sentence, tracked);
                             }
                             Err(e) => {
-                                if delivered_bytes > 0 {
-                                    track(&prep.sentence, delivered_bytes);
+                                all_clean_ok = false;
+                                if delivered_bytes >= 2 {
+                                    let part = partial_failed_sentence_prefix(&prep.sentence, delivered_bytes);
+                                    commit_tracked(&part, delivered_bytes, true, Some(&prep.sentence));
+                                } else {
+                                    set_active(None);
                                 }
                                 if is_tail {
                                     warn!(room = %room_name, error = %e, "tts synthesize failed (tail)");
@@ -5200,8 +5877,14 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
                             }
                         },
                     }
-                } else if delivered_bytes > 0 {
-                    track(&prep.sentence, delivered_bytes);
+                } else {
+                    all_clean_ok = false;
+                    if delivered_bytes >= 2 {
+                        let part = partial_failed_sentence_prefix(&prep.sentence, delivered_bytes);
+                        commit_tracked(&part, delivered_bytes, true, Some(&prep.sentence));
+                    } else {
+                        set_active(None);
+                    }
                 }
                 if prep.set_preview {
                     set_caption(None);
@@ -5212,7 +5895,30 @@ async fn drain_prepared_audio_stream<FTrack, FCap, FPub>(
             }
         }
     }
+    if ctl_tts.aborted() {
+        all_clean_ok = false;
+    }
     drop(prep_rx);
+    all_clean_ok
+}
+
+fn should_treat_turn_as_natural_full_ok(
+    aborted: bool,
+    capture_failed: bool,
+    llm_clean_done: bool,
+    producer_clean_ok: bool,
+    drain_clean_ok: bool,
+    stage_direction_stripped: bool,
+    llm_nonempty_text: bool,
+    post_playout_spoken: &str,
+) -> bool {
+    !aborted
+        && !capture_failed
+        && llm_clean_done
+        && producer_clean_ok
+        && drain_clean_ok
+        && !stage_direction_stripped
+        && (!llm_nonempty_text || !post_playout_spoken.trim().is_empty())
 }
 
 /// 已播样本数 → 真实说出的文本(整句边界 + 句内按样本比例折算字符,截断历史用)。
@@ -5243,9 +5949,214 @@ fn truncate_spoken(synth: &str, progress: &[(usize, u64)], played_samples: u64) 
     chars.into_iter().take(prev_chars).collect()
 }
 
+fn partial_spoken_from_samples(
+    sent: &str,
+    delivered_samples: u64,
+    played_in_seg: u64,
+    cap_incomplete: bool,
+) -> String {
+    let sent_chars = sent.chars().count();
+    if sent_chars == 0 || delivered_samples == 0 || played_in_seg == 0 {
+        return String::new();
+    }
+    if sent_chars == 1 {
+        return sent.to_owned();
+    }
+    let eff_played = if cap_incomplete {
+        played_in_seg.min(delivered_samples)
+    } else {
+        played_in_seg
+    };
+    let est_samples = delivered_samples.max((sent_chars as u64).saturating_mul(4_800));
+    let frac = (eff_played as f64 / est_samples as f64).min(1.0);
+    let max_chars = if cap_incomplete { sent_chars - 1 } else { sent_chars };
+    let extra = ((sent_chars as f64 * frac).floor() as usize).clamp(1, max_chars);
+    sent.chars().take(extra).collect()
+}
+
+/// P1-05 Round-5: 对中途失败句直接使用保留的原文 + 交付字节数按实播样本做【单次折算】，彻底消除先折算 1 字再 floor(1*4800/7200)=0 的双重向下取整丢字！
+fn truncate_spoken_with_failed_spans(
+    synth: &str,
+    progress: &[(usize, u64)],
+    failed_spans: &[FailedSentenceSpan],
+    played_samples: u64,
+) -> String {
+    if synth.is_empty() || progress.is_empty() {
+        return String::new();
+    }
+    let chars: Vec<char> = synth.chars().collect();
+    let mut prev_chars = 0usize;
+    let mut prev_samples = 0u64;
+    for &(chars_cum, samples_cum) in progress {
+        if played_samples >= samples_cum {
+            prev_chars = chars_cum;
+            prev_samples = samples_cum;
+            continue;
+        }
+        if played_samples <= prev_samples {
+            break;
+        }
+        let sent_samples = samples_cum - prev_samples;
+        if sent_samples == 0 {
+            break;
+        }
+        if let Some(failed) = failed_spans.iter().find(|f| {
+            f.start_samples == prev_samples
+                && f.end_samples == samples_cum
+                && f.prefix_start_chars == prev_chars
+        }) {
+            let mut out: String = chars.into_iter().take(prev_chars).collect();
+            let part = partial_spoken_from_samples(
+                &failed.full_sentence,
+                (failed.delivered_bytes / 2) as u64,
+                played_samples - prev_samples,
+                true,
+            );
+            out.push_str(&part);
+            return out;
+        }
+        let sent_chars = chars_cum - prev_chars;
+        let frac = (played_samples - prev_samples) as f64 / sent_samples as f64;
+        let extra = (sent_chars as f64 * frac).floor() as usize;
+        prev_chars += extra;
+        break;
+    }
+    chars.into_iter().take(prev_chars).collect()
+}
+
+/// P1-06 + P1-05 Round-5: 显式持有 active_sentence 的 MutexGuard 直至 synth_text 与 progress 全部复制完毕后才释放，
+/// 并在同一快照上统一处理在播句与已提交失败句的单次样本比例折算。
+fn snapshot_spoken_atomic(
+    synth_slot: &Arc<StdMutex<String>>,
+    prog_slot: &Arc<StdMutex<Vec<(usize, u64)>>>,
+    active_slot: Option<&Arc<StdMutex<ActiveSentenceState>>>,
+    played_samples: u64,
+) -> (String, Vec<(usize, u64)>, String) {
+    if let Some(slot) = active_slot {
+        let active_guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let state = active_guard.clone();
+        let synth = synth_slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let progress = prog_slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        drop(active_guard);
+        let last_samples = progress.last().map_or(0, |&(_, s)| s);
+        let spoken = if let Some((sent, bytes)) = state
+            .inflight
+            .as_ref()
+            .filter(|(s, b)| !s.is_empty() && *b >= 2)
+            && played_samples > last_samples
+        {
+            let mut out = truncate_spoken_with_failed_spans(&synth, &progress, &state.failed_spans, last_samples);
+            out.push_str(&partial_spoken_from_samples(
+                sent,
+                (*bytes / 2) as u64,
+                played_samples - last_samples,
+                false,
+            ));
+            out
+        } else {
+            truncate_spoken_with_failed_spans(&synth, &progress, &state.failed_spans, played_samples)
+        };
+        (synth, progress, spoken)
+    } else {
+        let synth = synth_slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let progress = prog_slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let spoken = truncate_spoken(&synth, &progress, played_samples);
+        (synth, progress, spoken)
+    }
+}
+
+fn best_raw_generated_text(audit: &ReplyAuditCtx) -> String {
+    if let Some(full) = audit.completed_full_text.lock().ok().and_then(|g| g.clone())
+        && !full.trim().is_empty()
+    {
+        return full;
+    }
+    let part = audit
+        .outcome_partial_text
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_default();
+    let streamed = audit
+        .streamed_text
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    if part.chars().count() >= streamed.chars().count() && !part.is_empty() {
+        part
+    } else {
+        streamed
+    }
+}
+
+/// P2-B + P2-02: 仅当候选生成文本非空且字符数严格长于实播 spoken（或 spoken 为空）时才上报 generated_text。
+fn select_audit_generated_text(audit: &ReplyAuditCtx, spoken: &str) -> Option<String> {
+    let raw = best_raw_generated_text(audit);
+    let gen_trimmed = raw.trim();
+    if gen_trimmed.is_empty() {
+        return None;
+    }
+    let spoken_trimmed = spoken.trim();
+    if spoken_trimmed.is_empty() || gen_trimmed.chars().count() > spoken_trimmed.chars().count() {
+        Some(gen_trimmed.to_owned())
+    } else {
+        None
+    }
+}
+
+/// P2-1: 当前句已在流式推送并实际播出 PCM 帧、但尚未合成收尾调用 track() 时被打断，
+/// 按已送入音轨字节与 24kHz 中文平均语速(4800 samples/字)估算在播句折算前缀，避免误判为 0 字未播误删回复。
+fn truncate_spoken_with_inflight(
+    synth: &str,
+    progress: &[(usize, u64)],
+    inflight: Option<&(String, usize)>,
+    played_samples: u64,
+) -> String {
+    let last_samples = progress.last().map_or(0, |&(_, s)| s);
+    let Some((sent, bytes)) = inflight.filter(|(s, b)| !s.is_empty() && *b >= 2) else {
+        return truncate_spoken(synth, progress, played_samples);
+    };
+    if played_samples <= last_samples {
+        return truncate_spoken(synth, progress, played_samples);
+    }
+    let sent_chars = sent.chars().count();
+    if sent_chars == 0 {
+        return truncate_spoken(synth, progress, played_samples);
+    }
+    let delivered_samples = (*bytes / 2) as u64;
+    let est_samples = delivered_samples.max((sent_chars as u64).saturating_mul(4_800));
+    let frac = ((played_samples - last_samples) as f64 / est_samples as f64).min(1.0);
+    let extra = ((sent_chars as f64 * frac).floor() as usize).clamp(1, sent_chars);
+    let mut out = synth.to_owned();
+    out.extend(sent.chars().take(extra));
+    out
+}
+
 #[cfg(test)]
 mod greeting_gate_tests {
-    use super::{parse_flag, should_greet};
+    use super::{parse_flag, should_greet, truncate_spoken_with_inflight};
+
+    #[test]
+    fn inflight_streaming_sentence_with_played_body_samples_never_truncates_to_empty() {
+        let inflight = ("在遥远的星云深处，有一颗会唱歌的小星球。".to_string(), 28_800usize);
+        // 尚在播前置承接音（played <= last_samples=12000）时打断 -> 正文 0 字
+        assert_eq!(
+            truncate_spoken_with_inflight("", &[(0, 12_000)], Some(&inflight), 10_000),
+            ""
+        );
+        // 正文已实际播出 9600 samples(400ms @ 24kHz)、但首句尚未合成完毕未调 track() -> 按比例保留已播前缀，绝不判空误删
+        let partial = truncate_spoken_with_inflight("", &[(0, 12_000)], Some(&inflight), 21_600);
+        assert_eq!(partial, "在遥");
+        // 前一句已 track 落账 + 第二句流式半途打断 -> 拼接前一句全文与第二句实播前缀
+        let second = ("每天夜晚它都会轻轻哼起摇篮曲。".to_string(), 19_200usize);
+        let combined = truncate_spoken_with_inflight(
+            "第一句播完了。",
+            &[(7, 36_000)],
+            Some(&second),
+            36_000 + 14_400,
+        );
+        assert!(combined.starts_with("第一句播完了。每天"), "got {combined}");
+    }
 
     // --- 开关解析(codex 联调规格 §4.1 逐行对应) -------------------------------
 
@@ -5308,6 +6219,22 @@ mod greeting_gate_tests {
     fn disabled_and_empty_does_not_greet() {
         assert!(!should_greet(false, ""));
     }
+}
+
+fn speculation_reusable_on_commit(
+    spec_text: &str,
+    user_text: &str,
+    spec_version: u64,
+    ver_now: u64,
+    has_pending_amend: bool,
+    has_search_handoff: bool,
+    search_ctx_matches: bool,
+) -> bool {
+    !has_pending_amend
+        && !has_search_handoff
+        && crate::textproc::spec_text_matches(spec_text, user_text)
+        && spec_version == ver_now
+        && search_ctx_matches
 }
 
 #[cfg(test)]
@@ -5762,11 +6689,13 @@ mod lookahead_tts_tests {
             false,
             &echo_filler,
             &filler_samples,
+            None,
             &mut track,
             &set_caption,
             &publish,
         );
-        tokio::join!(producer, drainer);
+        let (_, drain_ok) = tokio::join!(producer, drainer);
+        assert!(drain_ok);
         drop(pcm_tx);
 
         let (arrivals, tags) = consumer.await.unwrap();
@@ -5807,13 +6736,13 @@ mod lookahead_tts_tests {
 
         let s2_flag = s2_synthesized.clone();
         let producer = async move {
-            // Sentence 1: emits chunk 1 immediately, then waits 250ms before chunk 2
+            // Sentence 1: emits chunk 1 (38,400 bytes ≈ 4 chars @ 24kHz) immediately, then waits 250ms before chunk 2
             let _ = submit_prepared_sentence(&prep_tx, "第一句正在播放。".into(), false, true, move |s_tx| {
                 tokio::spawn(async move {
-                    let _ = s_tx.send(vec![1u8; 80]).await;
+                    let _ = s_tx.send(vec![1u8; 38_400]).await;
                     tokio::time::sleep(Duration::from_millis(250)).await;
-                    let _ = s_tx.send(vec![1u8; 80]).await;
-                    SentenceSynthOutcome::Normal { is_tail: false, res: Ok((10, 160)) }
+                    let _ = s_tx.send(vec![1u8; 38_400]).await;
+                    SentenceSynthOutcome::Normal { is_tail: false, res: Ok((10, 76_800)) }
                 })
             })
             .await;
@@ -5858,6 +6787,7 @@ mod lookahead_tts_tests {
         let set_caption = |_: Option<&str>| {};
         let publish = |_: Value| {};
 
+        let active_sent = Arc::new(StdMutex::new(ActiveSentenceState::default()));
         let t0 = Instant::now();
         let drainer = drain_prepared_audio_stream(
             prep_rx,
@@ -5869,21 +6799,24 @@ mod lookahead_tts_tests {
             false,
             &echo_filler,
             &filler_samples,
+            Some(&active_sent),
             &mut track,
             &set_caption,
             &publish,
         );
-        tokio::join!(producer, drainer);
+        let (_, drain_ok) = tokio::join!(producer, drainer);
+        assert!(!drain_ok, "barge-in abort must mark drain_clean_ok = false");
         drop(pcm_tx);
 
         let rest = consumer.await.unwrap();
         assert_eq!(s2_synthesized.load(Ordering::SeqCst), 1, "Sentence 2 really was pre-synthesized");
         assert!(!rest.contains(&2), "Sentence 2 PCM must never leak to playout after barge-in");
         let recorded_synth = synth_text.lock().unwrap().clone();
-        assert_eq!(recorded_synth, "第一句正在播放。", "Only Sentence 1 (partially delivered) may be tracked");
+        assert_eq!(recorded_synth, "第一句正", "P1-05: Unfinished aborted sentence must cap tracked text to conservative delivered prefix");
         let prog = progress.lock().unwrap().clone();
-        assert_eq!(prog, vec![(8, 40)], "Exact partial sample count (80 bytes = 40 samples) must be recorded for truncate_spoken");
-        assert_eq!(truncate_spoken(&recorded_synth, &prog, 20), "第一句正");
+        assert_eq!(prog, vec![(4, 19_200)], "Exact partial sample count (38400 bytes = 19200 samples) must be recorded");
+        assert!(active_sent.lock().unwrap().is_none(), "active_sentence must clear after track() finishes");
+        assert_eq!(truncate_spoken(&recorded_synth, &prog, 9_600), "第一");
     }
 
     #[test]
@@ -6105,5 +7038,405 @@ mod lookahead_tts_tests {
         let (incomplete_closed, status_closed) = resolve_early_mic_catchup_outcome(true, &ex, d_closed);
         assert!(incomplete_closed, "STT queue Closed must mark early_mic_incomplete=true");
         assert_eq!(status_closed, "stt_queue_dropped");
+    }
+
+    #[tokio::test]
+    async fn p2_a_and_p1_b_atomic_inflight_handoff_and_failed_tts_sentence_accounting() {
+        // 1) P2-A: PCM 已全部推完、正在等待 outcome_task.join().await 期间读取 snapshot_spoken_atomic，绝不出现 0 字空窗！
+        let (_guards, ctl) = crate::playout::detached_control("sn-BJP00326070804800006-1797300900");
+        let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<u8>>(8);
+        let (prep_tx, prep_rx) = mpsc::channel::<PreparedAudio>(1);
+        let synth_text = Arc::new(StdMutex::new(String::new()));
+        let progress = Arc::new(StdMutex::new(Vec::<(usize, u64)>::new()));
+        let active_sent = Arc::new(StdMutex::new(ActiveSentenceState::default()));
+        let echo_filler = Arc::new(StdMutex::new(String::new()));
+        let filler_samples = Arc::new(AtomicU64::new(0));
+        let (chunk_delivered_tx, chunk_delivered_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_join_tx, release_join_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let producer = async move {
+            // Sentence 1: 推送 19200 bytes (9600 samples = 400ms)，随后关闭 s_tx，使 drainer 退出 chunk 循环进入 outcome_task.join().await 等待！
+            let _ = submit_prepared_sentence(
+                &prep_tx,
+                "第一句正在收尾交接中。".into(),
+                false,
+                true,
+                move |s_tx| {
+                    tokio::spawn(async move {
+                        let _ = s_tx.send(vec![1u8; 19_200]).await;
+                        drop(s_tx); // 关闭流，drainer 立即走出 while chunk 循环进入 outcome_task.join().await
+                        let _ = chunk_delivered_tx.send(());
+                        let _ = release_join_rx.await;
+                        SentenceSynthOutcome::Normal { is_tail: false, res: Ok((15, 19_200)) }
+                    })
+                },
+            )
+            .await;
+            // Sentence 2 (P1-B): 发送部分 9600 bytes 后 TTS 合成报错 Err -> drain_clean_ok 必须为 false，且只登记保守前缀，绝不登记整句未播承诺！
+            let _ = submit_prepared_sentence(
+                &prep_tx,
+                "我答应你明天一定给你讲太空故事。".into(),
+                false,
+                true,
+                move |s_tx| {
+                    tokio::spawn(async move {
+                        let _ = s_tx.send(vec![2u8; 9_600]).await;
+                        SentenceSynthOutcome::Normal {
+                            is_tail: true,
+                            res: Err(anyhow::anyhow!("upstream tts reset")),
+                        }
+                    })
+                },
+            )
+            .await;
+            drop(prep_tx);
+        };
+
+        let consumer = tokio::spawn(async move {
+            while pcm_rx.recv().await.is_some() {}
+        });
+
+        let synth2 = synth_text.clone();
+        let prog2 = progress.clone();
+        let mut samples_cum = 0u64;
+        let mut chars_cum = 0usize;
+        let mut track = move |sentence: &str, bytes: usize| {
+            samples_cum += (bytes / 2) as u64;
+            chars_cum += sentence.chars().count();
+            synth2.lock().unwrap().push_str(sentence);
+            prog2.lock().unwrap().push((chars_cum, samples_cum));
+        };
+        let set_caption = |_: Option<&str>| {};
+        let publish = |_: Value| {};
+        let active_for_drain = active_sent.clone();
+        let drainer = tokio::spawn(async move {
+            let ok = drain_prepared_audio_stream(
+                prep_rx,
+                &pcm_tx,
+                &ctl,
+                "sn-test",
+                1,
+                Instant::now(),
+                false,
+                &echo_filler,
+                &filler_samples,
+                Some(&active_for_drain),
+                &mut track,
+                &set_caption,
+                &publish,
+            )
+            .await;
+            drop(pcm_tx);
+            ok
+        });
+
+        let prod_handle = tokio::spawn(producer);
+        chunk_delivered_rx.await.unwrap();
+        // 让 drainer 走出 while chunk 循环并停在 outcome_task.join().await 上
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let (snap_synth, _snap_prog, snap_spoken) =
+            snapshot_spoken_atomic(&synth_text, &progress, Some(&active_sent), 9_600);
+        assert!(
+            snap_synth.is_empty(),
+            "track() has not run yet while awaiting outcome_task.join()"
+        );
+        assert!(
+            snap_spoken.starts_with("第一"),
+            "P2-A: during outcome_task.join(), active_sentence must still hold delivered PCM so spoken is NEVER empty, got {snap_spoken:?}"
+        );
+        let _ = release_join_tx.send(());
+
+        prod_handle.await.unwrap();
+        let drain_ok = drainer.await.unwrap();
+        consumer.await.unwrap();
+
+        assert!(!drain_ok, "P1-B: failed tail TTS sentence must mark drain_clean_ok = false");
+        let final_synth = synth_text.lock().unwrap().clone();
+        assert!(
+            !final_synth.contains("明天一定给你讲太空故事"),
+            "P1-B: mid-sentence TTS failure must never register unspoken promise tail, got {final_synth}"
+        );
+        assert!(active_sent.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn p1_04_and_p1_05_capture_failure_drops_delta_rx_with_120_deltas_and_zero_pcm_marks_unclean() {
+        // 1) P1-05: 供应商对非空句返回 Ok((0, 0)) 零 PCM 时，drain_clean_ok 必须为 false 且绝不登记整句文本！
+        let (_guards, ctl) = crate::playout::detached_control("sn-BJP00326070804800006-1797300901");
+        let (pcm_tx, _pcm_rx) = mpsc::channel::<Vec<u8>>(8);
+        let (prep_tx, prep_rx) = mpsc::channel::<PreparedAudio>(1);
+        let synth_text = Arc::new(StdMutex::new(String::new()));
+        let progress = Arc::new(StdMutex::new(Vec::<(usize, u64)>::new()));
+        let active_sent = Arc::new(StdMutex::new(ActiveSentenceState::default()));
+        let echo_filler = Arc::new(StdMutex::new(String::new()));
+        let filler_samples = Arc::new(AtomicU64::new(0));
+        let _ = submit_prepared_sentence(&prep_tx, "我答应你明天讲故事。".into(), false, true, |_s_tx| {
+            tokio::spawn(async move { SentenceSynthOutcome::Normal { is_tail: true, res: Ok((5, 0)) } })
+        })
+        .await;
+        drop(prep_tx);
+        let synth2 = synth_text.clone();
+        let prog2 = progress.clone();
+        let mut sc = 0u64;
+        let mut cc = 0usize;
+        let mut track = move |s: &str, b: usize| {
+            sc += (b / 2) as u64;
+            cc += s.chars().count();
+            synth2.lock().unwrap().push_str(s);
+            prog2.lock().unwrap().push((cc, sc));
+        };
+        let drain_ok = drain_prepared_audio_stream(
+            prep_rx,
+            &pcm_tx,
+            &ctl,
+            "sn-test",
+            1,
+            Instant::now(),
+            false,
+            &echo_filler,
+            &filler_samples,
+            Some(&active_sent),
+            &mut track,
+            &|_: Option<&str>| {},
+            &|_: Value| {},
+        )
+        .await;
+        assert!(!drain_ok, "P1-05: non-empty sentence with 0 PCM bytes must mark drain_clean_ok=false");
+        assert!(synth_text.lock().unwrap().is_empty(), "0-byte sentence must never enter synth_text");
+
+        // 2) P1-05 Round-5 非整除双重取整回归:
+        //    8 字句「我们明天去公园玩」在已发 14,400 字节(7,200 样本)后失败提交，实播 4,800 样本：
+        //    在播快照与失败提交后快照都必须单次折算为「我」，严禁因 floor(1 * 4800 / 7200) = 0 退化成空串！
+        for delivered in [19_200usize, 14_400usize] {
+            let (_guards2, ctl2) = crate::playout::detached_control("sn-BJP00326070804800006-1797300902");
+            let (pcm_tx2, mut pcm_rx2) = mpsc::channel::<Vec<u8>>(1);
+            let (prep_tx2, prep_rx2) = mpsc::channel::<PreparedAudio>(1);
+            let synth_cf = Arc::new(StdMutex::new(String::new()));
+            let prog_cf = Arc::new(StdMutex::new(Vec::<(usize, u64)>::new()));
+            let active_cf = Arc::new(StdMutex::new(ActiveSentenceState::default()));
+            let prod_cf = tokio::spawn(async move {
+                let _ = submit_prepared_sentence(&prep_tx2, "我们明天去公园玩".into(), false, true, move |s_tx| {
+                    tokio::spawn(async move {
+                        let _ = s_tx.send(vec![1u8; delivered]).await;
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        let _ = s_tx.send(vec![1u8; 19_200]).await;
+                        SentenceSynthOutcome::Normal { is_tail: false, res: Ok((10, delivered + 19_200)) }
+                    })
+                })
+                .await;
+                drop(prep_tx2);
+            });
+            let cons_cf = tokio::spawn(async move {
+                let _ = pcm_rx2.recv().await;
+                // 模拟 capture_failed 导致 playout 提前退出 drop(pcm_rx2)（此时 ctl2.aborted() 仍为 false！）
+                drop(pcm_rx2);
+            });
+            let s_cf = synth_cf.clone();
+            let p_cf = prog_cf.clone();
+            let mut sc2 = 0u64;
+            let mut cc2 = 0usize;
+            let mut track2 = move |s: &str, b: usize| {
+                sc2 += (b / 2) as u64;
+                cc2 += s.chars().count();
+                s_cf.lock().unwrap().push_str(s);
+                p_cf.lock().unwrap().push((cc2, sc2));
+            };
+            let drain_ok2 = drain_prepared_audio_stream(
+                prep_rx2,
+                &pcm_tx2,
+                &ctl2,
+                "sn-test",
+                1,
+                Instant::now(),
+                false,
+                &echo_filler,
+                &filler_samples,
+                Some(&active_cf),
+                &mut track2,
+                &|_: Option<&str>| {},
+                &|_: Value| {},
+            )
+            .await;
+            prod_cf.await.unwrap();
+            cons_cf.await.unwrap();
+            assert!(!drain_ok2);
+            let (_, _, spoken_cf) = snapshot_spoken_atomic(&synth_cf, &prog_cf, Some(&active_cf), 4_800);
+            assert_eq!(
+                spoken_cf,
+                "我",
+                "P1-05: {delivered} delivered bytes + 4800 played samples must yield '我' (never double-round to empty)"
+            );
+        }
+
+        // 3) P1-04: capture 失败退出后上游 LLM 仍有 120 个 delta (>64 通道容量) 待发，producer 独占 drop(delta_rx) 后绝不死锁！
+        let (delta_tx, delta_rx) = mpsc::channel::<String>(64);
+        let llm_sender = tokio::spawn(async move {
+            for i in 0..120 {
+                if delta_tx.send(format!("第{i}句测试内容。")).await.is_err() {
+                    return i;
+                }
+            }
+            120
+        });
+        let (prep_tx3, prep_rx3) = mpsc::channel::<PreparedAudio>(1);
+        drop(prep_rx3); // 模拟 drainer 已因 capture_failed 退出
+        let producer_sim = async move {
+            let mut delta_rx = delta_rx;
+            let prep_tx = prep_tx3;
+            while let Some(d) = delta_rx.recv().await {
+                let ok = submit_prepared_sentence(&prep_tx, d, true, true, |_s_tx| {
+                    tokio::spawn(async move { SentenceSynthOutcome::Normal { is_tail: false, res: Ok((1, 2)) } })
+                })
+                .await;
+                if !ok {
+                    break;
+                }
+            }
+            drop(prep_tx);
+            drop(delta_rx);
+        };
+        tokio::time::timeout(Duration::from_millis(500), async move {
+            producer_sim.await;
+            let sent_before_close = llm_sender.await.unwrap();
+            assert!(sent_before_close < 120, "LLM sender must observe closed delta_rx without blocking at 64");
+        })
+        .await
+        .expect("P1-04: >64 deltas after capture failure must never deadlock");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p1_06_concurrent_writer_and_reader_never_duplicate_or_drop_inflight_sentence() {
+        let full_sentences: Vec<String> = (0..200)
+            .map(|i| format!("第{i:03}句故事开始啦。"))
+            .collect();
+        let expected_full: String = full_sentences.concat();
+        let synth_slot = Arc::new(StdMutex::new(String::new()));
+        let prog_slot = Arc::new(StdMutex::new(Vec::<(usize, u64)>::new()));
+        let active_slot = Arc::new(StdMutex::new(ActiveSentenceState::default()));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let s_w = synth_slot.clone();
+        let p_w = prog_slot.clone();
+        let a_w = active_slot.clone();
+        let done_w = done.clone();
+        let writer = tokio::spawn(async move {
+            let mut samples_cum = 0u64;
+            let mut chars_cum = 0usize;
+            for sent in full_sentences {
+                let bytes = sent.chars().count() * 9_600;
+                a_w.lock().unwrap().inflight = Some((sent.clone(), bytes));
+                tokio::task::yield_now().await;
+                {
+                    let mut ag = a_w.lock().unwrap();
+                    samples_cum += (bytes / 2) as u64;
+                    chars_cum += sent.chars().count();
+                    ag.tracked_samples = samples_cum;
+                    ag.tracked_chars = chars_cum;
+                    s_w.lock().unwrap().push_str(&sent);
+                    p_w.lock().unwrap().push((chars_cum, samples_cum));
+                    ag.inflight = None;
+                }
+                tokio::task::yield_now().await;
+            }
+            done_w.store(true, AtomicOrdering::Release);
+        });
+
+        while !done.load(AtomicOrdering::Acquire) {
+            let (_s, _p, spoken) = snapshot_spoken_atomic(&synth_slot, &prog_slot, Some(&active_slot), u64::MAX / 4);
+            assert!(
+                expected_full.starts_with(&spoken),
+                "P1-06: snapshot produced corrupted/duplicated non-prefix text: {spoken:?}"
+            );
+        }
+        writer.await.unwrap();
+        let (_, _, final_spoken) = snapshot_spoken_atomic(&synth_slot, &prog_slot, Some(&active_slot), u64::MAX / 4);
+        assert_eq!(final_spoken, expected_full);
+    }
+
+    #[test]
+    fn speculation_must_miss_when_pending_amend_or_search_handoff_exists() {
+        assert!(speculation_reusable_on_commit("再讲一个", "再讲一个。", 3, 3, false, false, true));
+        assert!(
+            !speculation_reusable_on_commit("再讲一个", "再讲一个", 3, 3, true, false, true),
+            "pending_amend must force speculation miss even when llm.history_version() has not bumped yet"
+        );
+        assert!(
+            !speculation_reusable_on_commit("再讲一个", "再讲一个", 3, 3, false, true, true),
+            "pending search_history_handoff must force speculation miss"
+        );
+    }
+
+    #[test]
+    fn stage_direction_only_or_mixed_body_forces_spoken_reconcile() {
+        let stripped_zero = crate::textproc::strip_stage_directions("【我答应你明天去滑冰】");
+        assert!(stripped_zero.trim().is_empty());
+        assert!(
+            !should_treat_turn_as_natural_full_ok(false, false, true, true, true, true, true, &stripped_zero),
+            "non-empty LLM reply whose body becomes empty after stage-direction stripping must NOT settle as natural_full_ok"
+        );
+        let raw_mixed = "今天先休息吧。【我答应你明天去滑冰】";
+        let stripped_mixed = crate::textproc::strip_stage_directions(raw_mixed);
+        assert_eq!(stripped_mixed, "今天先休息吧。");
+        let mixed_was_stripped = stripped_mixed.trim().chars().count() < raw_mixed.trim().chars().count();
+        assert!(mixed_was_stripped);
+        assert!(
+            !should_treat_turn_as_natural_full_ok(false, false, true, true, true, mixed_was_stripped, true, &stripped_mixed),
+            "mixed body + stage direction must force spoken reconcile so unspoken bracketed text never remains in history"
+        );
+        assert!(should_treat_turn_as_natural_full_ok(false, false, true, true, true, false, true, "好呀。"));
+        assert!(should_treat_turn_as_natural_full_ok(false, false, true, true, true, false, false, ""));
+
+        // P1-03 Round-28: 舞台指示内部含句号（整段或逐字流式输入）必须在 Segmenter 切句前完整剥离！
+        let punct_in_stage = "今天先休息吧。【我答应你明天去滑冰。】";
+        for char_by_char in [false, true] {
+            let mut st = crate::textproc::StageDirectionStripper::new();
+            let mut seg = Segmenter::new(6);
+            let mut tts_out = Vec::new();
+            if char_by_char {
+                for ch in punct_in_stage.chars() {
+                    let s = ch.to_string();
+                    for sent in seg.feed(&st.feed(&s)) {
+                        let c = crate::textproc::strip_stage_directions(&sent);
+                        if !c.trim().is_empty() {
+                            tts_out.push(c);
+                        }
+                    }
+                }
+            } else {
+                for sent in seg.feed(&st.feed(punct_in_stage)) {
+                    let c = crate::textproc::strip_stage_directions(&sent);
+                    if !c.trim().is_empty() {
+                        tts_out.push(c);
+                    }
+                }
+            }
+            let rem = st.flush();
+            if !rem.is_empty() {
+                for sent in seg.feed(&rem) {
+                    let c = crate::textproc::strip_stage_directions(&sent);
+                    if !c.trim().is_empty() {
+                        tts_out.push(c);
+                    }
+                }
+            }
+            if let Some(tail) = seg.flush() {
+                let c = crate::textproc::strip_stage_directions(&tail);
+                if !c.trim().is_empty() {
+                    tts_out.push(c);
+                }
+            }
+            assert_eq!(tts_out, vec!["今天先休息吧。".to_string()], "char_by_char={char_by_char}");
+            assert!(st.stripped_any(), "char_by_char={char_by_char}");
+            assert!(!should_treat_turn_as_natural_full_ok(
+                false,
+                false,
+                true,
+                true,
+                true,
+                st.stripped_any(),
+                true,
+                "今天先休息吧。"
+            ));
+        }
     }
 }

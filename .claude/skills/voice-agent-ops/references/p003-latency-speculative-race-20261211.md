@@ -60,3 +60,20 @@
     2. **终态退房锁门（`control.rs` / `pipeline.rs` / `ready_confirm.rs`）**：任意 `cancel` 立即终止在途 `S1v3` 投机流；`touch_exit` / `device_command_completed` 立即封死 `session_close` 输入门并将 `ready_confirm` 置 `Closed`，防退房尾窗漏入半截 ASR 废轮。
     3. **`MuteWarnGate` `350ms` 退房静音消噪（`job.rs`）**：退房前后 `350ms` 内的 `TrackMuted` 降为 `DEBUG`，仅持续存活 `>=350ms` 仍静音（如意外息屏夺麦）才打 `WARN`。
     4. **口语调音同义词归一（`device_intent.rs`）**：`"调节到/调整到/调成/设成/设置到"` 统一归一为 `"调到"`，解决 `"音量调节到10"` 漏入 LLM 的边角。
+
+## 6. `v538~v542` 早开麦零吞字、开场回声精准收敛、天气口播净化与反过度工程化铁律（2026-12-16）
+
+- **🔴 反过度工程化铁律（最高协作纪律）**：
+  1. **先跑起来再迭代，修真实问题而非穷举合成幻象**：双引擎评审与实现严格聚焦有生产日志/真机证据的主路径问题与 P0 风险（崩溃/丢数据/失声/越权），**最多 1～2 轮有界收敛**，严禁为“多重极端异常叠加 + 罕见合成句式”堆叠复杂状态机、拖慢主线交付。
+  2. **最小改动面优先**：能利用现成状态标志（如 `ordered_empty_greet_handoff`）10～20 行纯函数在云端热修闭环的，绝不扩协议、不逼端侧重发 APK。
+- **纯唤醒播完即开麦零吞字与签票 `RPM=0`（`v538~v542`）**：
+  - Brain `DEVICE_SESSION_RPM=0`、`DEVICE_SESSION_PREFETCH_RPM=0`（`<=0` 彻底不限流、独立分桶），下发 `"empty_greet_early_mic_v1"`；端侧本地欢迎语播完 `0ms` 解开 `capture_silence` 推 RTP，Worker 用 `3,000ms`（`48,000` 样本）`early_mic` 环形预缓冲无损回灌热 `stt1`。
+  - `kidshub-ai---godot` 中 `v540`（`2022fcf3`）与 `v541`（`d170cd30` G2 `terminalExitTraceId` 终态退房 ACK 跨会话保护）语音栈在 **`v542`（`3b5b2a1e`，`1.2.2-canary.542`）** 已 100% 无损合包。
+- **开场 15s 本地欢迎语回声门误杀「你好」根治与时间窗边界（`textproc.rs` / `pipeline.rs`）**：
+  - **事故根因**：`textproc::local_audio_echo_hit` 早期假设“「你好」不是任何招呼语子串”，后因词库加入 `greeting.cover_open`（`「灯亮啦，你好呀。」`）与 `greeting.builtin`（`「哎，你好呀。」`），全槽位混装 + `2~3` 字 `contains` 子串匹配导致普通唤醒后 15s 内用户说「你好」100% 被误吞并撤回字幕。
+  - **方案 A 真值**：当 `ordered_empty_greet_handoff == true`（普通唤醒捂麦交接完成）时，`is_normal_wake_echo_slot_allowed` 仅允许对撞 `greeting.normal` / `greeting.builtin`（自动排除 `cover_open` / `presence_return`），且 `is_human_opening_greeting_exempt` 豁免整句 `"你好" | "你好呀" | "你好啊"`。
+  - **严禁盲目将 15s 窗口砍到 `2.5~3.0s`**：独立本地播放通道不进 RTC AEC 参考流，真实长欢迎语回声到达判停点的物理上界 = `最长欢迎语(3.0~3.2s) + ASR定稿(0.3~0.5s) + EOU判停(0.6~0.9s) ≈ 4.0~4.8s`；砍到 `2.5~3.0s` 会导致开盖长欢迎语与旧版未捂麦 APK 穿窗自激。
+- **天气查询精准化、口播净化、打断实播截断与动态 `80%-TTL` DNS 保温**：
+  - 查天气工具轮禁播重复衔接词消除重叠；墨迹+百度双源融合并**隐藏“百度天气预报”来源口播**；
+  - 打断轮经 `POST /v1/internal/spoken-truncate` 按真实已播文本截断对话与记忆账本；
+  - Worker `voice_connect` 按上游真实 TTL 的 `80%`（`1s~45s`）动态刷新 DNS 缓存。

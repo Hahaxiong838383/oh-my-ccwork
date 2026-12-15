@@ -74,13 +74,27 @@ class ParentConversationReader {
    this.checkScope(scope);return result;
   }catch(error){if(this.db.isTransaction)this.db.exec('ROLLBACK');throw error;}
  }
+ private hasFeedbackLedger():boolean {
+  const hasTable=this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='feedback_arm_ledger'").get()!==undefined;
+  if(!hasTable)return false;
+  const cols=this.db.prepare('PRAGMA table_info(conversation)').all() as Array<{name:string}>;
+  return cols.some(col=>col.name==='turn_key');
+ }
+ private feedbackExclusionSql(alias:string):string {
+  if(!this.hasFeedbackLedger())return '';
+  const fbCols=this.db.prepare('PRAGMA table_info(feedback_arm_ledger)').all() as Array<{name:string}>;
+  const realPred=fbCols.some(c=>c.name==='claimed_key_is_real')?' AND (f.claimed_key_is_real=1 OR instr(f.claimed_turn_key,char(9))=0)':' AND instr(f.claimed_turn_key,char(9))=0';
+  return ` AND (${alias}.turn_key IS NULL OR ${alias}.turn_key='' OR NOT EXISTS (SELECT 1 FROM feedback_arm_ledger f WHERE f.account_id=${alias}.account_id${realPred} AND f.claimed_turn_key=${alias}.turn_key))`;
+ }
  private where(scope:Scope,query:Pick<Query,'from_day'|'to_day'>,water:number){
-  let sql="c.account_id=? AND c.rowid<=? AND c.role IN ('user','assistant')";const args:(string|number)[]=[scope.account_id,water];
+  let sql=`c.account_id=? AND c.rowid<=? AND c.role IN ('user','assistant')${this.feedbackExclusionSql('c')}`;const args:(string|number)[]=[scope.account_id,water];
   if(query.from_day){sql+=' AND c.ts>=?';args.push(Date.parse(query.from_day+'T00:00:00+08:00'));}
   if(query.to_day){sql+=' AND c.ts<?';args.push(Date.parse(query.to_day+'T00:00:00+08:00')+86400000);}
   return {sql,args};
  }
- private highWater(scope:Scope){return this.db.prepare('SELECT rowid water,id anchor FROM conversation WHERE account_id=? ORDER BY rowid DESC LIMIT 1').get(scope.account_id) as {water:number;anchor:string}|undefined;}
+ private highWater(scope:Scope){
+  return this.db.prepare(`SELECT c.rowid water,c.id anchor FROM conversation c WHERE c.account_id=?${this.feedbackExclusionSql('c')} ORDER BY c.rowid DESC LIMIT 1`).get(scope.account_id) as {water:number;anchor:string}|undefined;
+ }
  private stats(where:ReturnType<ParentConversationReader['where']>):Stats {
   return this.db.prepare(`SELECT COUNT(*) message_count,COALESCE(SUM(c.role='user'),0) user_message_count,
    COALESCE(SUM(c.role='assistant'),0) assistant_message_count,MIN(c.ts) first_message_at_ms,MAX(c.ts) last_message_at_ms
@@ -95,7 +109,7 @@ class ParentConversationReader {
   const cursor=query.cursor?decodeCursor(query.cursor):null,now=Date.now();
   if(cursor&&(cursor.scope!==scopeHash||cursor.filter!==filterHash))throw new HistoryError(400,'invalid_cursor');
   if(cursor&&cursor.expires<=now)throw new HistoryError(410,'cursor_expired');
-  if(cursor&&!this.db.prepare('SELECT 1 FROM conversation WHERE rowid=? AND id=? AND account_id=?').get(cursor.water,cursor.anchor,scope.account_id))throw new HistoryError(410,'cursor_expired');
+  if(cursor&&!this.db.prepare(`SELECT 1 FROM conversation c WHERE c.rowid=? AND c.id=? AND c.account_id=?${this.feedbackExclusionSql('c')}`).get(cursor.water,cursor.anchor,scope.account_id))throw new HistoryError(410,'cursor_expired');
   const high=cursor?{water:cursor.water,anchor:cursor.anchor}:this.highWater(scope);
   const where=this.where(scope,query,high?.water??0),args=[...where.args];let after='';
   if(cursor){after=' AND (c.ts<? OR (c.ts=? AND c.id<?))';args.push(cursor.last.ts,cursor.last.ts,cursor.last.id);}

@@ -10,6 +10,12 @@ const fail=(code:string):never=>{throw new Error('weather_'+code);};
 const day=(ms:number)=>new Date(ms+28_800_000).toISOString().slice(0,10);
 const temp=(v:unknown)=>typeof v==='string'&&/^-?\d{1,2}$/.test(v)&&Number(v)>=-70&&Number(v)<=60?Number(v):fail('temperature');
 const words=(v:unknown)=>typeof v==='string'&&/^[\u4e00-\u9fff]{1,12}$/.test(v)?v:fail('wording');
+function tryCurrentObs(data:any):{weather:string;temp:number}|null {
+ const w=data?.weather?.weather,t=data?.weather?.temperature;
+ if(typeof w!=='string'||!/^[\u4e00-\u9fff]{1,12}$/.test(w))return null;
+ if(typeof t!=='string'||!/^-?\d{1,2}$/.test(t))return null;
+ const n=Number(t);return n>=-70&&n<=60?{weather:w,temp:n}:null;
+}
 function decode(html:string):any {
  const match=/window\.tplData\s*=\s*\{/.exec(html);if(!match)return fail('payload');
  const start=match.index+match[0].length-1;let depth=0,quoted=false,escaped=false;
@@ -25,14 +31,20 @@ function parse(data:any,q:PlaceWeatherRequest,p:WeatherPlace,now:number,requeste
  if(data?.weather?.site!=='moji'||data?.base?.date!==day(now)||typeof stamp!=='string'||!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(stamp))return fail('timestamp');
  const updated=stamp.replace(' ','T')+':00+08:00',ms=Date.parse(updated);
  if(!Number.isFinite(ms)||new Date(ms+28_800_000).toISOString().slice(0,16)!==stamp.replace(' ','T')||ms>now+300_000||now-ms>2*3600_000)return fail('stale');
- const target=day((q.metric==='forecast'?requestedAt:now)+q.day_offset*86_400_000);let text:string;
- if(q.metric==='current')text=`百度天气显示，${p.label}截至${stamp.slice(11)}，${words(data.weather.weather)}，${temp(data.weather.temperature)}摄氏度。`;
+ const today=day(now),target=day((q.metric==='forecast'?requestedAt:now)+q.day_offset*86_400_000);let text:string;
+ if(q.metric==='current')text=`${p.label}现在${words(data.weather.weather)}，${temp(data.weather.temperature)}度。`;
  else {
   const rows=data?.long_day_forecast?.info;if(!Array.isArray(rows))return fail('payload');
   const found=rows.filter((x:any)=>x?.date===target);if(found.length!==1)return fail('target_date');const r=found[0];
   const low=temp(r.temperature_night),high=temp(r.temperature_day);if(low>high)return fail('temperature_range');
-  const relative=Math.round((Date.parse(target)-Date.parse(day(now)))/86_400_000);
-  text=`百度天气预报，${p.label}${['今天','明天','后天'][relative]??''}${target.slice(5).replace('-','月')}日，白天${words(r.weather_day)}，夜间${words(r.weather_night)}，${low}到${high}摄氏度。预报会变化。`;
+  const wDay=words(r.weather_day),wNight=words(r.weather_night);
+  const sky=wDay===wNight?wDay:`白天${wDay}，夜里${wNight}`;
+  const relative=Math.round((Date.parse(target)-Date.parse(today))/86_400_000);
+  const dayLabel=`${['今天','明天','后天'][relative]??''}${target.slice(5).replace('-','月')}日`;
+  const cur=target===today?tryCurrentObs(data):null;
+  text=cur
+   ?`${p.label}现在${cur.weather}，${cur.temp}度；${dayLabel}${sky}，${low}到${high}度。`
+   :`${p.label}${dayLabel}${sky}，${low}到${high}度。`;
  }
  const url='https://weathernew.pae.baidu.com/weathernew/pc?'+new URLSearchParams({query,srcid:'4982',forecast:'long_day_forecast'});
  return {text,sources:[{title:'百度天气 · '+p.label,url,date:updated}],weather:{provider:'baidu-public-web',city_name:p.label,station_id:p.station,province:p.province,target_date:target,updated_at:updated,fetched_at:new Date(now).toISOString(),cache_hit:false,metric:q.metric}};
