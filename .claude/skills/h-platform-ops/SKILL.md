@@ -1,6 +1,6 @@
 ---
 name: h-platform-ops
-description: H 平台（BYOS 多用户飞书 agent 网关）运维：开通新用户、真机验收、引擎排障、需求与缺陷闭环、合并部署。适用 dev198 feishu-grok-bridge + aliyun-hk 控制面 ai.kidshub.cn。触发词："H 平台"、"开通 H 用户"、"给用户开通飞书 agent"、"BYOS 开通"、"feishu-grok bridge 多用户"、"需求与缺陷闭环"、"H-P 运维"
+description: H 平台（BYOS 多用户飞书 agent 网关）运维：开通新用户、真机验收、引擎排障、Antigravity 执行模式与更新、投递重试与飞书 230013、需求与缺陷闭环、合并部署。适用 dev198 feishu-grok-bridge + aliyun-hk 控制面 ai.kidshub.cn。触发词："H 平台"、"开通 H 用户"、"给用户开通飞书 agent"、"BYOS 开通"、"feishu-grok bridge 多用户"、"需求与缺陷闭环"、"H-P 运维"
 layer: 项目层
 authorization: B区（生产 bridge + 控制面变更需明确 scope）
 output_levels: L2
@@ -9,6 +9,48 @@ output_levels: L2
 # H 平台运维 Skill
 
 BYOS 多用户飞书 agent 网关。用户扫码得自己的 Bot + 隔离 agent 实例，用**自己的订阅**（grok/kimi）对话。
+
+## Antigravity 席位授权、文件和日历验收
+
+用户说“已全选还弹窗”时，先按消息时间查本人席位待审队列的实际工具、参数及动作阶段。只在实机取必要字段，遮去用户标识。对照卡片绑定的原消息、策略版本、实际范围和 CLI 只读挂载，再用同一条业务意图跑通。历史待审单有时限，排查时优先采样。
+
+- **席位判定**。四项工作区查看由正式 CLI 的 PreToolUse 钩子逐项判定。文档写入、任务日志追加、原私聊回传附件、会议室查询和本人日程预订另由执行器以真实服务身份独立复查。用未列入清单的普通命令作对照。核验授权时只运行判定，不执行被判定的写入或外发动作。
+- **能力定位**。任务快照的 Skill 入口为当前目录的 `.agents/skills/<名称>/SKILL.md`。原生席位的日历通过 `find_free_rooms` 与 `book_my_room` 使用本人飞书身份。遇到搜索多个根目录的 Shell 请求，先核对工具是否已注册、提示是否指出正确入口。
+- **结果验收**。个人文档和当前任务生成的附件都要覆盖。目录层检查用非特权 Linux 身份，文件投递后下载核验摘要。会议室验收用单独标题与时段，按顺序回读本人主日历、资源参与者 RSVP、重复请求的日程数量；删除确切的测试日程后，再查原时段会议室恢复空闲。
+- **生产记录**。分别从网关、执行器的主进程入口校验实物摘要。记录发布时默认勾选与随后本人保存的范围。授权卡送达、勾选草稿、写入生效和业务完成分开记录。单席结果只适用于该席位。[dev198 实测及回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/7efe001a4cad4f8f34c86dea18cdf574afc55a5a/docs/rollbacks/2026-12-07-antigravity-seat-scopes.md)
+
+### Antigravity 执行模式与 CLI 更新
+
+- **模式按助手核对。** 2026-12-15 上线时，仅通过验证的本人席位默认 Accept Edits。网页「引擎」与本人原私聊共用设置，下一次交互任务生效。私聊用 `执行模式` 查询，用 `/mode default`、`/mode accept-edits`、`/mode plan` 切换。验收需比对飞书回复、H 端回读和实际任务行为。代发命令须有明确授权，测完恢复约定模式。
+- **区分原生模式和 H 层策略。** 本席位的 1.5.31 经 ACP 回读提供 Default、Accept Edits、Plan。H 的 Turbo 基于 Accept Edits，对允许清单内的原生工具逐次自动批准，可能直接运行命令和修改文件。网页需确认，飞书用 `/mode turbo` 后在原私聊两分钟内按提示确认。高风险业务及附件权限独立。勿在生产席位擅自开启。控制面不可用时不能沿用旧 Turbo。
+- **单次审批按原卡核验。** 本人点拒绝或确认单次允许后，核对卡片、请求、操作者、回调时间及实际文件结果。过期后新建独立样本。聊天中说“已点”、连接在线、文字入站时间都无法单独证明回调成功。[私聊审批双向回执](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/230abe54474e55a707343ba7b2ebc49085a12ed2/docs/rollbacks/2026-12-14-dev198-dm-bound-round2.json)
+- **自动检测和手动安装分别验收。** `h-agy-update.timer` 每轮结束约 45 秒后触发检查，官方清单缓存 240 秒。先核对服务实际触发时间，再等缓存过期，确认 H 端 `checkedAt` 前移且当前版本与官方版本均有值。若仅本机版本可读，比较登录环境和 systemd 服务的 HTTPS 代理、TLS 结果。服务退出码 0 也可能只上报了错误。仅检测到更新版本时允许本人确认安装。无新版时用隔离测试验证升级失败恢复。
+
+[1.5.31 单席发布与模式验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/2dc6a788612a64c9a1d7f0b93ecd17cd90327b64/docs/rollbacks/2026-12-15-dev198-antigravity-1531.json)
+
+### 从真实飞书入口验收引擎能力
+
+先核对 H 为此助手绑定的应用、用户、沙箱和实际模型。把飞书凭据、作用范围和回读留在 H 的租户执行层。新增运行时可以调用同一官方 CLI。将能力按本人资源与动作归类，避免按每种文件各做一套授权。席位卡上的全选只代表其目录中的动作。
+
+用真实原私聊、真实历史和原文件经过飞书分发验收。独立 runner 会漏掉分发层追加的提示。Wiki 链接先解析对象类型；多维表格参数 `table=blk…` 可能是仪表盘。写入后核对精确记录字段、图表配置和原私聊的最终卡片正文。飞书交互卡回读需 `card_msg_content_type=user_card_content`。测试在专用资源上执行，清理后再次读取确认。规格与实机证据保存在项目发布记录 `2026-12-07-rayman-tenant-lark`。
+
+### 飞书 `/help` 的引擎与运行参数
+
+帮助卡标题错、模型看起来没切换时，先定位这条消息的处理者。`/help` 由网关直接回卡。查看业务任务实际走哪个引擎，要另查同一助手的任务执行记录。
+
+1. 标题取当前助手的 `ctx.engine`。轮数和超时复用执行器的取值函数。Grok 才展示首轮最大轮数。Kimi 的单轮预算还受自身上限约束。网关的普通文本合并等待单列，与执行超时分别核对。
+2. Antigravity 用与执行器相同的 `readActiveSeatUser` 读取模型偏好，核对助手、应用、执行站点、绑定用户与席位状态。偏好为空显示跟随官方 CLI 当前会话，读取失败显示当前不可读。判断某次实际使用的模型另取该次执行证据。
+3. 回归时给五种引擎传入可区分的参数，并覆盖偏好为空及读取失败。线上用本人身份在原私聊实发 `/help`，只验本次请求之后由绑定 Bot 发到同一私聊的新卡。把标题、偏好、四档超时和普通文本合并等待逐项对照执行器与网关配置，保存请求和回卡的摘要。 [生产回执](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/b7444d610ba150bca89c89a6825eb77010ad213e/docs/rollbacks/2026-12-10-dev198-help-card.json)
+
+### 飞书原私聊与测试基线
+
+- 验 Excel 日期汇总时，核对本人原私聊的文件消息和 SHA-256。已收到的同一文件可以直接复用，另外发送一条带随机码的汇总请求，给出日期、金额列和范围，预期数字留在验收端。确认生产执行器调用了 `read_xlsx`，从完成卡读回笔数、金额，并与同任务最终答复核对。读取原始行再手算无法覆盖日期筛选。
+- 从完整源码计算网关与执行器依赖清单，再对比独立候选包。对 `personal_documents.py` 和 `read_xlsx.py` 分别做缺失与改写回归。发布时分别记录两个进程的在途数、静默秒数、实际代码目录与清单摘要，核对发布前后的 Bot 身份集合。
+- 验「全选并开启」要记录新卡绑定的原私聊与消息摘要，取得本人实点回调，再核对策略版本、卡片随机值和各项权限服务的实际答复。若旧策略本已全选，数量相同仍须看到本次写入的新版本。[dev198 生产验收与回滚](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/de7210d641af405f51e82bc1422b0a91d414c589/docs/rollbacks/2026-12-07-dev198-pr4-production.md)
+
+- 验普通对话时，在已授权的本人原私聊实发一条需要拼接两段随机字符的消息。回读该 Bot 的完成卡，核对正文与预期逐字一致，再用同一任务的 `task_end.reply` 交叉核对。验续聊时再比对发送前后的 H 会话和原生 CLI 会话。
+- 验「新会话」时分别走文字 `/new` 和本人点击原卡两个入口。核对各自的来源身份、会话轮换和就绪卡，再发送校验消息。仅在已获准重置会话时运行仓内 `scripts/verify-feishu-new-session.mjs`；两个入口分别使用 `--send-and-reset` 和 `--wait-for-click-and-send`。
+- RPC 回收与定时任务重启测试要先把请求推进到待验证状态。前者等执行器 ACK 后从 `rpc.inspect` 确认活请求，后者进入任务回调后从磁盘核对 `startedAt`。新增测试文件要用覆盖清单检查并跑项目根目录的 `npm test`。并行跑两套全量前先确认 H-Lite 使用独立的临时数据库。[复现与验收记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/e50bd5088235744d17cb845357e2373dd017c1d9/docs/rollbacks/2026-12-07-feishu-new-session.md)
 
 ## 铁律（每次操作自查）
 
@@ -1550,6 +1592,17 @@ jq -r 'select(.type=="task_end") | "ok=\(.ok) \(.durationMs)ms in=\(.usage.input
 - 验收口令：给用户 L2 放探针技能（description 写触发条件+暗号）→ 问引擎
   「执行 XX 探针」→ 回暗号 = 元数据注入+正文阅读全链通。测完删探针。
 
+## 每日回执反复重试与飞书 230013
+
+**先分清任务数、投递数和尝试次数。** 在执行站点读实际网关的 `/healthz`。核对 `deploy.commit` 和 `deliveryOutbox`。其中 `pending` 已包含 `retrying`，`blocked` 单列为未送达。旧版可能没有该字段。只看待投递数无法判定已送达。
+
+1. 按作用域和 `deliveryId` 取最新事件，用 `taskId` 找到原任务与定时定义。以原 App 和 UID 对照作用域哈希，核对接收者类型、身份绑定和时区。停用后若执行面已无该用户，查控制面和变更前快照。
+2. 对齐同一笔投递的尝试时间、原卡、备用文字和队列日志。若只有 `status code 400`，先查 SDK 结构化业务码。并发时不能只靠相邻日志认定原因。明确 `230013` 时停止对同一目标的文字降级和自动重试，查通讯录状态及应用可用范围。限流、网络中断和服务端错误仍走原退避逻辑。
+3. 暂停源任务、停用账号和处置旧消息分别核对授权。旧每日任务可能没有 ID，按同一用户、名称、时刻和任务类型确认唯一记录。写入前重读配置，保留别人刚改过的状态。仅暂停时保留任务定义和历史。
+4. 旧回执只处理有逐条证据、无送达 ACK 的批准清单。备份后先用副本演练，在网关停止写入时经生产队列接口追加阻断原因。回读 SQLite 和 JSONL，确认原事件未改、成功 ACK 数不变、没有新消息。重启后核对不重投、不重算，旧版本回滚也要能识别终态。禁止将旧清单当成下次发布的默认例外。
+
+[12 月 15 日投递回执与回滚依据](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/0dbc635f794989feffb0ad20074047f38571bc04/docs/rollbacks/2026-12-15-dev198-feishu-230013.json)
+
 ## F3 定时任务运维（2026-07-27）
 
 - 定义：控制面 store user.schedules（dashboard 定时任务 pane 编辑）；
@@ -1567,7 +1620,7 @@ jq -r 'select(.type=="task_end") | "ok=\(.ok) \(.durationMs)ms in=\(.usage.input
 
 - 身份边界：`open_id` 按 App 隔离，不能把 A 应用拿到的 `open_id` 交给 B 应用直发；同一开发者体系内跨 App 收件人使用 `union_id`，但**发送 Bot 的应用可用范围必须覆盖目标用户**。
 - 授权边界：跨用户提醒必须有显式收件人授权记录；执行时固定使用创建者 Bot 的应用身份发送，禁止静默改由 owner Bot 或其他 Bot 代发。
-- 飞书错误 `230013`（目标用户不在应用可用范围）属于**永久阻断**，不得重试风暴或假报“提醒已创建/已送达”。用户提示必须明确：先在飞书开发者后台发布应用新版本，并把目标用户加入应用可用范围，随后再重新创建或重试。
+- 飞书 `230013` 表示当前 Bot 对目标用户不可用。先核对原 App、账号状态、可用与禁用范围。仅在收件人仍应接收且获授权时调整应用范围。已离职、冻结或明确禁用的账号不自动扩权，旧回执不得标记已送达。见[每日回执排障](#每日回执反复重试与飞书-230013)。
 - 真机验收必须留下五元证据：来源 Bot、创建者、目标收件人、`receive_id_type=union_id`、飞书 `message_id`。只看到 timer 到点、Runner 完成或本 Bot 自提醒成功，都不能证明跨用户提醒成功。
 - 直发探针必须捕获 SDK/Axios 异常，只打印 HTTP 状态、飞书业务码和脱敏后的短消息；严禁把原始错误对象交给 `console.error`、未捕获异常或 Node 默认打印器，否则 `err.config.data` 可能展开临时 token 或应用凭据。
 
@@ -6917,3 +6970,31 @@ ssh dev198 'systemctl --user restart feishu-grok-bridge'
 - 任务被重启杀掉：trace 只有 `task_begin` 没 `task_end` + worker 日志同刻 `shutdown SIGTERM`
 - 任务被 pending 丢失：state `lastSlotMs` = 今天 slot 但 bridge.log 无该任务 `schedule fire`
 - `runnerRpc.orphaned` = 被杀任务的残留记录，重启即清，**不是在途**
+
+### 工时日报在周末或节假日报错
+
+1. 以失败卡对应的北京时间查本人定时任务的开始、结束和当日写入锁，只读核对当日工时。链路自检和工时任务要分别取证。若任务已进入填报或审批阶段，先核对业务回执和审批节点，再决定如何处理。
+2. 在席位沙箱用失败日期运行 `is-workday.sh`，同时取子进程退出码与标准输出最后一行 `WORKDAY_STATUS`。核对请求日期、`kind` 和 `workday`。退出码 0 配 `workday/makeup` 与 `workday=yes` 时进入工作日流程。退出码 1 配 `weekend/holiday` 与 `workday=no` 时正常返回“今天非工作日，不催工时”。其余退出状态、信号终止、缺失或矛盾的回执均报日历错误，停在业务写入前。
+3. 修改调用方时运行 `node --test test/antigravity-workday.test.mjs test/antigravity-schedule.test.mjs`。回归要让真实子进程退出，覆盖普通工作日、周末、法定假日、调休补班，以及日期错配和异常退出。集成验收用实际 Skill 回放失败日期，只向非工作日流程提供日历读取能力；能正常结束才证明没有调用填报、审批或写入锁。飞书原私聊再实发校验并回读 Bot 完成卡，分别记录两项结果。
+
+[生产验收与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/c99aa4e58d96443065d3da0c91317b7547eea6f5/docs/rollbacks/2026-12-14-dev198-hours-calendar.json)
+
+### Antigravity 定时任务的身份和飞书验收
+
+定时触发从 H 重读已保存的本人任务，核对租户、Bot、收件人、定义摘要及本次触发。仅需生成文本的定时任务使用空的临时目录、新 CLI 会话和完整输入。交互工作区可能引导模型探查文件和运行命令，遇到无正文应核对该次官方工具调用及终态。
+
+验收从调度器触发无副作用的自检，在原私聊回读完成卡，将正文与同次执行轨迹对应，再从本人私聊实发独立校验消息。涉及工时填报、审批的任务分别记录真实读取、模拟写入与首次实际业务回读。发布如获准豁免一条已有送达重试，要按持久记录标识核对前后状态，其余在途和静默时间逐项核对。[dev198 实例与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/d5ddfd6b4b934bcd5cb0a28663dcb46171a8527c/docs/rollbacks/2026-12-08-dev198-antigravity-schedules.md)
+
+工时审批回读需同时看 `approvalRecordId`、`approvalStage` 和 `actionable`。同一记录可能由同一人先做直属领导审批，再做项目经理审批。验收覆盖同一 ID 的两次节点回执、同节点暂未刷新、部分失败与权限变化。分别核对当日工时和审批结果，避免把后段失败误报为整次填报失败。[两级审批故障与验收实例](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/f7c45b2dfd0f4789fb3dc3f295916e69f0fa5d9a/docs/rollbacks/2026-12-09-dev198-hours-approval-stages.md)
+
+### 飞书逐条转发附件与并行任务
+
+用户说转发的文件没收到时，按这条原私聊消息依次核对飞书消息类型与来源、网关下载文件的大小及摘要、执行器本次提示中的附件路径、Bot 实际读出的内容。文字和文件可以在同一秒分别到达，下载完成顺序会颠倒。按入站时间登记同批消息，待下载结束后连同说明提交。对已经落盘的漏件，先核对原私聊和当前会话，再只读找回。
+
+并行验收用两份仅在内容中含校验值的专用文件，分别转发后给出读取说明。第一项开始后另发一条独立指令；核对两个官方会话及各自目录、两段执行时间确实重叠、两张原私聊完成卡逐一命中预期，以及主会话可继续。校验值放在文件里，发给 Bot 的说明只写读取位置。专门测一次说明先完成、较大附件后完成的情况，再测首项仍在执行时发来的独立指令。将实际转发方式和已读格式写入回执。[dev198 实测](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/3dda34a82d87b09a1aa098961bdb8714847aa0e4/docs/rollbacks/2026-12-09-dev198-forwarded-attachments.md)
+
+### 混合附件正文与飞书电子表格追加
+
+附件路径齐全时，继续核对官方 CLI 最后使用的工具、读取结果以及原私聊完成卡。用虚构 DOCX（含正文或表格文字）、PDF 和多张图片区分文档解析、图片识别与投递故障。链接可在同批另一条说明中，须回查本人原消息、私聊、工作表与单元格范围。对 Wiki 先查目标对象类型，再选择 Sheets 或 Base 工具。[混合批次生产验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/6bab36bc5b5e3f5fa8173688090364cce9230720/docs/rollbacks/2026-12-09-dev198-word-sheet-read.md)
+
+Sheets 追加行先核对真实表头及业务键列。以同一个键测试首次提交、重复提交及同键不同值，核对实际行数和全行单元格。回执丢失时先查表。另用新键验证撤权后的写入被拒且表内零行。用专用表存虚构行，分别记录候选工具的真实 API 结果、当前线上执行器版本和本人启用的授权范围。[单席候选验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/4027adc7795f5afc2b7ed10a3a420b4300971278/docs/rollbacks/2026-12-09-dev198-sheets-append-candidate.md)
