@@ -244,3 +244,232 @@ test('P0-4 & P0-5: broad chat overview ("是吗我们都聊过什么了") avoids
     rmSync(stage, { recursive: true, force: true });
   }
 });
+
+test('P1-1: LlmRace dual-lane (fast primary no-hedge, slow primary Volc win + abort, instant 5xx failover, dual-fail lock, tool_calls) & double-dash claim flush', async () => {
+  const stage = mkdtempSync(join(tmpdir(), 'p1-llm-race-test-'));
+  const savedEnv: Record<string, string | undefined> = {};
+  const envKeys = [
+    'BRAIN_VOLC_ALLOW_HTTP_FOR_TEST',
+    'BRAIN_PREWARM_ALLOW_LOCAL',
+    'BRAIN_UPSTREAM_BASE_URL',
+    'BRAIN_UPSTREAM_API_KEY',
+    'BRAIN_UPSTREAM_MODEL',
+    'BRAIN_VOLC_LLM_API_KEY',
+    'BRAIN_VOLC_LLM_BASE_URL',
+    'BRAIN_VOLC_LLM_MODEL',
+    'BRAIN_LLM_RACE_HEDGE_MS',
+    'BRAIN_STRICT_LLM_MODEL',
+    'PERSONAL_PROVIDERS_FILE',
+  ];
+  for (const k of envKeys) savedEnv[k] = process.env[k];
+
+  let primaryMode: 'fast' | 'slow' | 'http503' = 'fast';
+  let volcMode: 'fast' | 'tool' | 'http502' = 'fast';
+  let primaryHits = 0;
+  let volcHits = 0;
+  let primaryModelHits = 0;
+  let volcModelHits = 0;
+  let primaryAbortedCount = 0;
+
+  const primarySrv = createServer((req, res) => {
+    if (req.url === '/v1/models') {
+      primaryModelHits += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'keep-alive' });
+      res.end('{"data":[{"id":"deepseek-v4-flash"}]}');
+      return;
+    }
+    primaryHits += 1;
+    if (primaryMode === 'http503') {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end('{"error":"overloaded"}');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    // Send empty role chunk immediately — must NOT prematurely claim winner!
+    res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}\n\n');
+    const delayMs = primaryMode === 'fast' ? 15 : 550;
+    const timer = setTimeout(() => {
+      res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"主路回答川哥"},"finish_reason":"stop"}]}\n\n');
+      res.write('data: [DONE]\n\n');
+      res.end();
+    }, delayMs);
+    res.on('close', () => {
+      if (!res.writableEnded) primaryAbortedCount += 1;
+      clearTimeout(timer);
+    });
+  });
+
+  const volcSrv = createServer((req, res) => {
+    if (req.url === '/api/coding/v3/models') {
+      volcModelHits += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'keep-alive' });
+      res.end('{"data":[{"id":"doubao-seed-2.0-mini"}]}');
+      return;
+    }
+    volcHits += 1;
+    let bodyRaw = '';
+    req.on('data', (c) => { bodyRaw += String(c); });
+    req.on('end', () => {
+      const parsed = JSON.parse(bodyRaw || '{}');
+      assert.deepEqual(parsed.thinking, { type: 'disabled' }, 'Volc lane must explicitly disable thinking');
+      if (volcMode === 'http502') {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end('{"error":"bad_gateway"}');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      if (volcMode === 'tool') {
+        res.write('data: {"model":"doubao-seed-2-0-mini","choices":[{"index":0,"delta":{"role":"assistant","content":"","tool_calls":[{"index":0,"type":"function","function":{"name":"lookup_current_public_question","arguments":""}}]},"finish_reason":null}]}\n\n');
+        res.write('data: {"model":"doubao-seed-2-0-mini","choices":[{"index":0,"delta":{"content":"","tool_calls":[{"index":0,"function":{"arguments":"{}"}}]},"finish_reason":null}]}\n\n');
+        res.write('data: {"model":"doubao-seed-2-0-mini","choices":[{"index":0,"delta":{"content":""},"finish_reason":"tool_calls"}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      // Also emit a reasoning_content chunk first — must be ignored and not yielded!
+      res.write('data: {"model":"doubao-seed-2-0-mini","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"hidden"},"finish_reason":null}]}\n\n');
+      setTimeout(() => {
+        res.write('data: {"model":"doubao-seed-2-0-mini","choices":[{"index":0,"delta":{"content":"火山兜底秒回川哥"},"finish_reason":"stop"}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+      }, 25);
+    });
+  });
+
+  await Promise.all([
+    new Promise<void>((r) => primarySrv.listen(0, '127.0.0.1', () => r())),
+    new Promise<void>((r) => volcSrv.listen(0, '127.0.0.1', () => r())),
+  ]);
+  const pPort = (primarySrv.address() as { port: number }).port;
+  const vPort = (volcSrv.address() as { port: number }).port;
+
+  try {
+    writeFileSync(join(stage, 'package.json'), '{"type":"module"}');
+    execFileSync('ln', ['-sfn', join(here, '.build/deps/node_modules'), join(stage, 'node_modules')]);
+    for (const name of ['upstream', 'providers', 'search-claim-stream']) {
+      copyFileSync(join(here, `${name}.ts`), join(stage, `${name}.ts`));
+      writeFileSync(join(stage, `${name}.js`), `export * from './${name}.ts';\n`);
+    }
+    mkdirSync(join(stage, 'p003/tools'), { recursive: true });
+    writeFileSync(join(stage, 'p003/tools/search-tasks.js'), 'export {};\n');
+
+    process.env.BRAIN_VOLC_ALLOW_HTTP_FOR_TEST = '1';
+    process.env.BRAIN_PREWARM_ALLOW_LOCAL = '1';
+    process.env.BRAIN_UPSTREAM_BASE_URL = `http://127.0.0.1:${pPort}/v1`;
+    process.env.BRAIN_UPSTREAM_API_KEY = 'sk-primary-test-key';
+    process.env.BRAIN_UPSTREAM_MODEL = 'deepseek-v4-flash';
+    process.env.BRAIN_VOLC_LLM_API_KEY = 'ark-test-personal-volc-key-123456';
+    process.env.BRAIN_VOLC_LLM_BASE_URL = `http://127.0.0.1:${vPort}/api/coding/v3`;
+    process.env.BRAIN_VOLC_LLM_MODEL = 'doubao-seed-2.0-mini';
+    process.env.BRAIN_LLM_RACE_HEDGE_MS = '90';
+    delete process.env.BRAIN_STRICT_LLM_MODEL;
+    delete process.env.PERSONAL_PROVIDERS_FILE;
+
+    const { chatDeltas, prewarmUpstreamPools, resetUpstreamPrewarmStateForTest } = await import(pathToFileURL(join(stage, 'upstream.ts')).href);
+    const { PersonalModelUnavailable } = await import(pathToFileURL(join(stage, 'providers.ts')).href);
+    const { createSearchClaimFilter } = await import(pathToFileURL(join(stage, 'search-claim-stream.ts')).href);
+
+    // 0. Dual-origin prewarm warms both primary and Volc concurrently
+    resetUpstreamPrewarmStateForTest();
+    assert.equal(await prewarmUpstreamPools({ force: true }), true);
+    assert.equal(primaryModelHits, 1);
+    assert.equal(volcModelHits, 1);
+
+    // 1. Fast primary (<90ms hedge) -> primary wins alone, Volc receives 0 requests
+    primaryMode = 'fast';
+    volcMode = 'fast';
+    const rec1: Record<string, unknown> = { locked: 'deepseek-v4-flash', profile: null, requested: null, reported: null };
+    let out1 = '';
+    for await (const d of chatDeltas('sys', [{ role: 'user', content: '你好' }], new AbortController().signal, false, true, rec1 as never)) {
+      if ('text' in d) out1 += d.text;
+    }
+    assert.equal(out1, '主路回答川哥');
+    assert.equal(primaryHits, 1);
+    assert.equal(volcHits, 0);
+    assert.equal(rec1.raceWinner, 'primary');
+    assert.equal(rec1.raceHedged, false);
+    assert.equal(rec1.reported, 'deepseek-v4-flash');
+
+    // 2. Slow primary (550ms > 90ms hedge) -> Volc hedges at 90ms, wins at ~115ms, and aborts slow primary!
+    primaryMode = 'slow';
+    volcMode = 'fast';
+    const rec2: Record<string, unknown> = { locked: 'deepseek-v4-flash', profile: null, requested: null, reported: null };
+    const t2 = performance.now();
+    let out2 = '';
+    for await (const d of chatDeltas('sys', [{ role: 'user', content: '来个绕口令' }], new AbortController().signal, false, true, rec2 as never)) {
+      if ('text' in d) out2 += d.text;
+    }
+    const elapsed2 = performance.now() - t2;
+    assert.equal(out2, '火山兜底秒回川哥');
+    assert.ok(elapsed2 < 380, `Volc hedge should cut 550ms stall down to <380ms, got ${elapsed2.toFixed(1)}ms`);
+    assert.equal(volcHits, 1);
+    assert.equal(rec2.raceWinner, 'volc');
+    assert.equal(rec2.raceHedged, true);
+    assert.equal(rec2.reported, 'doubao-seed-2-0-mini');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(primaryAbortedCount >= 1, 'slow primary stream must be aborted immediately when Volc wins');
+
+    // 3. Primary immediate HTTP 503 -> instant 0ms Volc failover (does NOT wait 500ms hedge!)
+    process.env.BRAIN_LLM_RACE_HEDGE_MS = '500';
+    primaryMode = 'http503';
+    volcMode = 'fast';
+    const rec3: Record<string, unknown> = { locked: 'deepseek-v4-flash', profile: null, requested: null, reported: null };
+    const t3 = performance.now();
+    let out3 = '';
+    for await (const d of chatDeltas('sys', [{ role: 'user', content: '在吗' }], new AbortController().signal, false, true, rec3 as never)) {
+      if ('text' in d) out3 += d.text;
+    }
+    const elapsed3 = performance.now() - t3;
+    assert.equal(out3, '火山兜底秒回川哥');
+    assert.ok(elapsed3 < 250, `instant failover should not wait 500ms hedge, got ${elapsed3.toFixed(1)}ms`);
+    assert.equal(rec3.raceWinner, 'volc');
+
+    // 4. Volc tool_calls ({ search: true }) works seamlessly on hedged lookup turn
+    process.env.BRAIN_LLM_RACE_HEDGE_MS = '40';
+    primaryMode = 'slow';
+    volcMode = 'tool';
+    let sawSearch = false;
+    for await (const d of chatDeltas('sys', [{ role: 'user', content: '今天金价多少' }], new AbortController().signal, true, true)) {
+      if ('search' in d && d.search) sawSearch = true;
+    }
+    assert.equal(sawSearch, true);
+
+    // 5. Dual failure throws PersonalModelUnavailable when receipt.locked is set
+    primaryMode = 'http503';
+    volcMode = 'http502';
+    const rec5 = { locked: 'deepseek-v4-flash', profile: null, requested: null, reported: null };
+    await assert.rejects(
+      async () => {
+        for await (const _ of chatDeltas('sys', [{ role: 'user', content: '测试双败' }], new AbortController().signal, false, true, rec5)) {
+          // expect throw
+        }
+      },
+      (err: unknown) => err instanceof PersonalModelUnavailable,
+    );
+
+    // 6. search-claim-stream flushes first-person clause immediately at double em-dash (——) while still catching claims across —
+    const f1 = createSearchClaimFilter(true);
+    let untilDash = '';
+    for (const ch of '好，川哥，那我来个长句实测一下——') {
+      untilDash += f1.feed(ch);
+    }
+    assert.equal(untilDash, '好，川哥，那我来个长句实测一下——', 'must flush immediately at —— without holding for next comma');
+    assert.equal(f1.feed('清晨的雾还没散尽。') + f1.flush(), '清晨的雾还没散尽。');
+
+    const f2 = createSearchClaimFilter(true);
+    let caught = '';
+    for (const ch of '我—帮你查。') {
+      caught += f2.feed(ch);
+    }
+    caught += f2.flush();
+    assert.match(caught, /要查询资料，请说“帮我查一下”/);
+  } finally {
+    primarySrv.close();
+    volcSrv.close();
+    for (const k of envKeys) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+    rmSync(stage, { recursive: true, force: true });
+  }
+});

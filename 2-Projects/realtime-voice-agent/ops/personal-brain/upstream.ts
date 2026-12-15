@@ -1,7 +1,7 @@
 import dns from 'node:dns';
 import net, { isIP } from 'node:net';
 import { z } from 'zod';
-import { DEEPSEEK_CHAT_BASE, planChat, planResponses, resolvePersonalLlm, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
+import { DEEPSEEK_CHAT_BASE, planChat, planResponses, resolvePersonalLlm, resolveVolcRaceLlm, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import type { SearchResult } from './p003/tools/search-tasks.js';
 
 try {
@@ -48,7 +48,11 @@ void tuneGlobalUndiciPool();
 
 export type TextTurn = { role: 'user' | 'assistant'; content: string };
 const upstream = new URL(process.env.BRAIN_UPSTREAM_BASE_URL ?? '');
-if (upstream.protocol !== 'https:' || upstream.username || upstream.password || upstream.search || upstream.hash) {
+const allowTestUpstreamHttp =
+  process.env.BRAIN_VOLC_ALLOW_HTTP_FOR_TEST === '1' &&
+  upstream.protocol === 'http:' &&
+  (upstream.hostname === '127.0.0.1' || upstream.hostname === 'localhost');
+if ((!allowTestUpstreamHttp && upstream.protocol !== 'https:') || upstream.username || upstream.password || upstream.search || upstream.hash) {
   throw new Error('invalid_upstream');
 }
 const upstreamBase = upstream.href.replace(/\/$/, '');
@@ -71,40 +75,18 @@ export function resetUpstreamPrewarmStateForTest(): void {
   inflightByOrigin.clear();
 }
 
-export async function prewarmUpstreamPools(opts?: {
-  cooldownMs?: number;
-  timeoutMs?: number;
-  force?: boolean;
-  targetUrl?: string;
-  apiKey?: string;
-}): Promise<boolean> {
-  if (!opts?.targetUrl && (typeof globalThis.fetch !== 'function' || globalThis.fetch.name !== 'fetch')) {
-    return false;
-  }
-  await tuneGlobalUndiciPool().catch(() => false);
-  let url = opts?.targetUrl;
-  let key = opts?.apiKey;
-  if (!url) {
-    try {
-      const llm = resolvePersonalLlm();
-      if (llm.provider === 'deepseek') {
-        url = `${DEEPSEEK_CHAT_BASE}/models`;
-        key = llm.apiKey;
-      } else {
-        url = `${upstreamBase}/models`;
-        key = providerKey;
-      }
-    } catch {
-      return false;
-    }
-  }
+async function warmSingleOrigin(
+  url: string,
+  key: string | undefined,
+  opts?: { cooldownMs?: number; timeoutMs?: number; force?: boolean; explicitTarget?: boolean },
+): Promise<boolean> {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     return false;
   }
-  const allowLocal = Boolean(opts?.force || opts?.targetUrl || process.env.BRAIN_PREWARM_ALLOW_LOCAL === '1');
+  const allowLocal = Boolean(opts?.force || opts?.explicitTarget || process.env.BRAIN_PREWARM_ALLOW_LOCAL === '1');
   if (!allowLocal && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' ||
       /(?:^|\.)(?:local|test|invalid|example)$/i.test(parsed.hostname))) {
     return false;
@@ -143,9 +125,47 @@ export async function prewarmUpstreamPools(opts?: {
   return p;
 }
 
+export async function prewarmUpstreamPools(opts?: {
+  cooldownMs?: number;
+  timeoutMs?: number;
+  force?: boolean;
+  targetUrl?: string;
+  apiKey?: string;
+}): Promise<boolean> {
+  if (!opts?.targetUrl && (typeof globalThis.fetch !== 'function' || globalThis.fetch.name !== 'fetch')) {
+    return false;
+  }
+  await tuneGlobalUndiciPool().catch(() => false);
+  if (opts?.targetUrl) {
+    return warmSingleOrigin(opts.targetUrl, opts.apiKey, { ...opts, explicitTarget: true });
+  }
+  const targets: Array<{ url: string; key?: string }> = [];
+  try {
+    const llm = resolvePersonalLlm();
+    if (llm.provider === 'deepseek') {
+      targets.push({ url: `${DEEPSEEK_CHAT_BASE}/models`, key: llm.apiKey });
+    } else {
+      targets.push({ url: `${upstreamBase}/models`, key: providerKey });
+    }
+  } catch {
+    // primary may be locked/unavailable; still allow secondary prewarm if configured
+  }
+  const volc = resolveVolcRaceLlm();
+  if (volc) {
+    targets.push({ url: volc.modelsUrl, key: volc.apiKey });
+  }
+  if (!targets.length) return false;
+  const results = await Promise.all(targets.map((t) => warmSingleOrigin(t.url, t.key, opts)));
+  return results.some(Boolean);
+}
+
 function postJson(url: string, apiKey: string, body: object, signal: AbortSignal) {
   const target = new URL(url);
-  if (target.protocol !== 'https:' || target.username || target.password || target.search || target.hash ||
+  const allowTestHttp =
+    process.env.BRAIN_VOLC_ALLOW_HTTP_FOR_TEST === '1' &&
+    target.protocol === 'http:' &&
+    (target.hostname === '127.0.0.1' || target.hostname === 'localhost');
+  if ((!allowTestHttp && target.protocol !== 'https:') || target.username || target.password || target.search || target.hash ||
       (target.hostname === 'api.deepseek.com' && target.pathname !== '/v1/chat/completions')) {
     throw new Error('invalid_upstream');
   }
@@ -277,30 +297,17 @@ const lookupTool = {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
 };
-export async function* chatDeltas(system: string, messages: TextTurn[], signal: AbortSignal, allowLookup: boolean, quickConversation = false,
-  receipt?: PersonalModelReceipt): AsyncGenerator<ChatDelta> {
-  let response: Response;
-  try {
-    response = await requestChat({
-    stream: true, max_tokens: 2048,
-    ...(quickConversation ? {thinking: {type: 'disabled'}} : {}),
-    ...(allowLookup ? { tools: [lookupTool], tool_choice: 'auto' } : {}),
-    messages: [{ role: 'system', content: system }, ...messages],
-    }, signal, receipt);
-  } catch (error) {
-    if (error instanceof PersonalModelUnavailable || signal.aborted || !receipt?.locked) throw error;
-    throw new PersonalModelUnavailable(receipt);
-  }
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    if (receipt?.locked) throw new PersonalModelUnavailable(receipt);
-    throw new Error(`chat_upstream_${response.status}`);
-  }
+async function* parseChatSseStream(
+  response: Response,
+  signal: AbortSignal,
+  allowLookup: boolean,
+  receipt?: PersonalModelReceipt,
+): AsyncGenerator<ChatDelta> {
   let pending = '';
   let stopped = false;
   let functionName = '', args = '';
   let hasCall = false;
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -345,4 +352,222 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
     reader.releaseLock();
   }
   if (!stopped) throw new Error('chat_upstream_interrupted');
+}
+
+export async function* chatDeltas(system: string, messages: TextTurn[], signal: AbortSignal, allowLookup: boolean, quickConversation = false,
+  receipt?: PersonalModelReceipt): AsyncGenerator<ChatDelta> {
+  const volc = resolveVolcRaceLlm();
+  if (!volc) {
+    let response: Response;
+    try {
+      response = await requestChat({
+        stream: true, max_tokens: 2048,
+        ...(quickConversation ? { thinking: { type: 'disabled' } } : {}),
+        ...(allowLookup ? { tools: [lookupTool], tool_choice: 'auto' } : {}),
+        messages: [{ role: 'system', content: system }, ...messages],
+      }, signal, receipt);
+    } catch (error) {
+      if (error instanceof PersonalModelUnavailable || signal.aborted || !receipt?.locked) throw error;
+      throw new PersonalModelUnavailable(receipt);
+    }
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      if (receipt?.locked) throw new PersonalModelUnavailable(receipt);
+      throw new Error(`chat_upstream_${response.status}`);
+    }
+    yield* parseChatSseStream(response, signal, allowLookup, receipt);
+    return;
+  }
+
+  type LaneTag = 'primary' | 'volc';
+  type QueueEvent =
+    | { kind: 'delta'; delta: ChatDelta }
+    | { kind: 'done' }
+    | { kind: 'error'; error: unknown };
+
+  const primaryAbort = new AbortController();
+  const volcAbort = new AbortController();
+  const primaryReceipt: PersonalModelReceipt = { locked: receipt?.locked ?? null, profile: null, requested: null, reported: null };
+  const volcReceipt: PersonalModelReceipt = { locked: receipt?.locked ?? null, profile: 'volc-ark', requested: volc.model, reported: null };
+
+  let winner: LaneTag | null = null;
+  let volcStarted = false;
+  let volcHedgedByTimer = false;
+  let primaryDone = false;
+  let volcDone = false;
+  let primaryErr: unknown = null;
+  let volcErr: unknown = null;
+  let terminal = false;
+  let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const queue: QueueEvent[] = [];
+  let wake: (() => void) | null = null;
+  const push = (ev: QueueEvent) => {
+    if (terminal) return;
+    if (ev.kind === 'done' || ev.kind === 'error') terminal = true;
+    queue.push(ev);
+    const fn = wake;
+    wake = null;
+    fn?.();
+  };
+
+  const syncReceipt = (tag: LaneTag) => {
+    if (!receipt) return;
+    const src = tag === 'primary' ? primaryReceipt : volcReceipt;
+    receipt.profile = src.profile;
+    receipt.requested = src.requested;
+    receipt.reported = src.reported;
+    receipt.raceWinner = tag;
+    receipt.raceHedged = volcHedgedByTimer || (volcStarted && tag === 'volc');
+  };
+
+  const claimWinner = (tag: LaneTag) => {
+    if (winner !== null) return;
+    winner = tag;
+    if (hedgeTimer !== undefined) {
+      clearTimeout(hedgeTimer);
+      hedgeTimer = undefined;
+    }
+    if (tag === 'primary') volcAbort.abort();
+    else primaryAbort.abort();
+  };
+
+  const running: Promise<void>[] = [];
+
+  const handleLaneError = (tag: LaneTag, err: unknown) => {
+    if (tag === 'primary') {
+      primaryDone = true;
+      primaryErr = err;
+    } else {
+      volcDone = true;
+      volcErr = err;
+    }
+    if (signal.aborted) {
+      push({ kind: 'error', error: err });
+      return;
+    }
+    if (winner === tag) {
+      syncReceipt(tag);
+      push({ kind: 'error', error: err });
+      return;
+    }
+    if (winner !== null) return;
+    if (tag === 'primary' && !volcStarted) {
+      startVolc(false);
+      return;
+    }
+    if (primaryDone && volcDone) {
+      syncReceipt('primary');
+      if (receipt?.locked) {
+        push({ kind: 'error', error: new PersonalModelUnavailable(receipt) });
+      } else {
+        push({ kind: 'error', error: primaryErr ?? volcErr ?? new Error('chat_race_failed') });
+      }
+    }
+  };
+
+  const runLane = async (tag: LaneTag) => {
+    const laneSignal = AbortSignal.any([signal, tag === 'primary' ? primaryAbort.signal : volcAbort.signal]);
+    const laneReceipt = tag === 'primary' ? primaryReceipt : volcReceipt;
+    try {
+      const response = tag === 'primary'
+        ? await requestChat({
+            stream: true, max_tokens: 2048,
+            ...(quickConversation ? { thinking: { type: 'disabled' } } : {}),
+            ...(allowLookup ? { tools: [lookupTool], tool_choice: 'auto' } : {}),
+            messages: [{ role: 'system', content: system }, ...messages],
+          }, laneSignal, laneReceipt)
+        : await postJson(volc.chatUrl, volc.apiKey, {
+            model: volc.model,
+            stream: true,
+            max_tokens: 2048,
+            thinking: { type: 'disabled' },
+            ...(allowLookup ? { tools: [lookupTool], tool_choice: 'auto' } : {}),
+            messages: [{ role: 'system', content: system }, ...messages],
+          }, laneSignal);
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new Error(`chat_upstream_${response.status}`);
+      }
+      let sawVisible = false;
+      for await (const delta of parseChatSseStream(response, laneSignal, allowLookup, laneReceipt)) {
+        if ('text' in delta && delta.text.length === 0) {
+          if (winner === tag) {
+            syncReceipt(tag);
+            push({ kind: 'delta', delta });
+          }
+          continue;
+        }
+        if (winner === null) claimWinner(tag);
+        if (winner !== tag) return;
+        sawVisible = true;
+        syncReceipt(tag);
+        push({ kind: 'delta', delta });
+      }
+      if (tag === 'primary') primaryDone = true;
+      else volcDone = true;
+      if (winner === tag) {
+        syncReceipt(tag);
+        push({ kind: 'done' });
+      } else if (!sawVisible) {
+        throw new Error('chat_empty_lane');
+      }
+    } catch (err) {
+      handleLaneError(tag, err);
+    }
+  };
+
+  function startVolc(fromTimer: boolean) {
+    if (volcStarted || winner !== null || terminal || signal.aborted) return;
+    volcStarted = true;
+    if (fromTimer) volcHedgedByTimer = true;
+    if (hedgeTimer !== undefined) {
+      clearTimeout(hedgeTimer);
+      hedgeTimer = undefined;
+    }
+    running.push(runLane('volc'));
+  }
+
+  const onCallerAbort = () => {
+    push({ kind: 'error', error: signal.reason ?? new Error('aborted') });
+  };
+  if (signal.aborted) {
+    signal.throwIfAborted();
+  }
+  signal.addEventListener('abort', onCallerAbort, { once: true });
+
+  try {
+    running.push(runLane('primary'));
+    if (quickConversation) {
+      if (volc.hedgeMs === 0) {
+        startVolc(true);
+      } else {
+        hedgeTimer = setTimeout(() => startVolc(true), volc.hedgeMs);
+        hedgeTimer.unref?.();
+      }
+    }
+
+    for (;;) {
+      while (queue.length > 0) {
+        const ev = queue.shift()!;
+        if (ev.kind === 'delta') {
+          yield ev.delta;
+        } else if (ev.kind === 'done') {
+          return;
+        } else {
+          throw ev.error;
+        }
+      }
+      await new Promise<void>((r) => { wake = r; });
+    }
+  } finally {
+    signal.removeEventListener('abort', onCallerAbort);
+    if (hedgeTimer !== undefined) {
+      clearTimeout(hedgeTimer);
+      hedgeTimer = undefined;
+    }
+    primaryAbort.abort();
+    volcAbort.abort();
+    await Promise.allSettled(running);
+  }
 }

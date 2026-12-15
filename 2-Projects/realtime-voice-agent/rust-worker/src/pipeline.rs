@@ -2181,10 +2181,25 @@ impl Orchestrator {
             return;
         }
         self.ensure_tts_prewarm();
-        if self.pf.is_enabled() && self.spec.is_none() {
+        let stale_mismatch = self
+            .spec
+            .as_ref()
+            .is_some_and(|sp| !crate::textproc::spec_text_matches(&sp.text, &pending));
+        if self.pf.is_enabled() && (self.spec.is_none() || stale_mismatch) {
+            if stale_mismatch {
+                if let Some(old) = self.spec.take() {
+                    old.task.abort();
+                }
+            }
             let sil_ms = 0u64;
             let quiet_ms = 0u64;
-            info!(room = %self.room_name, sil_ms, quiet_ms, "S1v3 definite-final preflight emitted");
+            info!(
+                room = %self.room_name,
+                sil_ms,
+                quiet_ms,
+                replaced_stale = stale_mismatch,
+                "S1v3 definite-final preflight emitted"
+            );
             self.start_speculation(pending).await;
         }
     }

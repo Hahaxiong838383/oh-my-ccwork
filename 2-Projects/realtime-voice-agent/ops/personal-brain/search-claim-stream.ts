@@ -1,7 +1,7 @@
 // Personal voice stream guard: preserves 100% interception of ungrounded search/denial
 // claims while releasing safe conversational clauses (including first-person "我/小可"
 // clauses) immediately at full-width clause separators (，/：) so first-clause TTS can start.
-const IGNORABLE = /[\s，,：:]/;
+const IGNORABLE = /[\s，,：:—]/;
 const CLAUSE_BREAK = /[，：]/;
 const END = /[。！？!?；;…~～\n]/;
 const ACTORS = ['我', '小可'];
@@ -106,7 +106,7 @@ export function createSearchClaimFilter(enabled: boolean) {
           out += pending; reset();
         } else if (pending.length > 512) {
           out += fallback(); pending = ''; dropping = true;
-        } else if (CLAUSE_BREAK.test(char)) {
+        } else if (CLAUSE_BREAK.test(char) || pending.endsWith('——')) {
           // At a full-width clause break (，/：), check whether any suffix can form an active
           // search/denial claim without the blanket 18-char actor hold. If clean, flush the
           // completed clause immediately so TTS can synthesize it, while carrying the remaining

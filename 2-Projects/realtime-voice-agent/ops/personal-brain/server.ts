@@ -1261,7 +1261,8 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
   }
   if (!text.trim()) throw new Error('chat_empty');
   if (voice) {
-    report(`voice_llm_ms:prompt=${promptMs},ttft=${firstDeltaMs ?? -1},total=${Math.round(performance.now() - llmT0)},spec=0`);
+    const raceTag = modelReceipt.raceWinner ? `,win=${modelReceipt.raceWinner},hedge=${Number(Boolean(modelReceipt.raceHedged))}` : '';
+    report(`voice_llm_ms:prompt=${promptMs},ttft=${firstDeltaMs ?? -1},total=${Math.round(performance.now() - llmT0)},spec=0${raceTag}`);
   }
   style?.consume?.();
   dialogue.recordExternalTurn(room,{userText:user,replyText:text,topic:'chat'});
@@ -1437,7 +1438,8 @@ function prepareSpeculativeAnswer(
       await forward(brief ? brief.feed(tail) + brief.finish() : tail);
     }
     if (!text.trim()) throw new Error('chat_empty');
-    report(`voice_llm_ms:prompt=${specPromptMs},ttft=${specFirstDeltaMs ?? -1},total=${Math.round(performance.now() - specLlmT0)},spec=1`);
+    const specRaceTag = modelReceipt.raceWinner ? `,win=${modelReceipt.raceWinner},hedge=${Number(Boolean(modelReceipt.raceHedged))}` : '';
+    report(`voice_llm_ms:prompt=${specPromptMs},ttft=${specFirstDeltaMs ?? -1},total=${Math.round(performance.now() - specLlmT0)},spec=1${specRaceTag}`);
     rememberSpeculative(tenant.accountId, room, {
       user: raw,
       selection,

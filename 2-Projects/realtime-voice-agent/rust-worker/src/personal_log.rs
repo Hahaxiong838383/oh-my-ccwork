@@ -39,7 +39,7 @@ impl Visit for Measurements<'_, '_> {
     fn record_u64(&mut self, field: &Field, value: u64) { self.number(field, value); }
     fn record_i64(&mut self, field: &Field, value: i64) { self.number(field, value); }
     fn record_bool(&mut self, field: &Field, value: bool) {
-        if matches!(field.name(), "finished" | "registered" | "used_warm" | "skipped") {
+        if matches!(field.name(), "finished" | "registered" | "used_warm" | "skipped" | "replaced_stale") {
             self.result = self.result.and_then(|()| write!(self.writer, " {}={value}", field.name()));
         }
     }
