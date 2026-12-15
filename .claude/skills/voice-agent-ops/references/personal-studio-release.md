@@ -67,3 +67,17 @@
 - **诊断库与隐私日志判读铁律**：
   - `night-ota` 的 `diagnostics.sqlite3` 中 `events.ts` 是 **10 位秒级时间戳**，且 `events` 表为 `PRIMARY KEY (device, id) WITHOUT ROWID`（`id` 为随机 UUIDv4）——**同一秒内的 `mic_on`、`connected`、`rx_audio` 排序由随机 UUID 决定，严禁按 SQLite 行序推断亚秒先后**。
   - 私人版 `rust-worker/src/personal_log.rs` 会擦除自由文本，新增性能埋点必须走白名单数值字段（`key=123`），否则生产容器日志只剩行号。
+
+## 私人版多租户记忆卡与真机低时延排障五锚点
+
+2026-12-15 上线 `V1.0.36`（`1000036`，标签 `release/personal-voice/multitenant-memory-v1.0.36-20261215` → `b6a8f287`）：支持 `<=20` 多租户硬隔离（`tenant_provision.py` 签发/吊销、Worker `(owner, device)` 抢麦与媒体隔离、Brain `TenantContext` SQLite `account_id` 隔离且非主租户封禁本机智能家居/消息草稿/全局热词、EOT 线程锁 + `WORKER_MAX_JOBS=6`）、成人化情境记忆卡（`<=450` 字领域触发 + `due_at` 时间提示 + `<30min` 跨房间续聊桥接 + `S1v3` `/v1/speculative-settle` 归因）、`preferred_address` 称呼防漂移及 Android 普通文字 `store: true`（回执见 `docs/personal-multitenant-memory-v136-release-20261215.json`）。
+
+- **飞牛 2 构建与运维两条铁律**：
+  1. 飞牛 fnOS 默认镜像源 `docker.fnnas.com` 在 BuildKit 下会对本地缓存基础镜像请求远端元数据报 `403`；基于本地镜像层增量构建须用 `DOCKER_BUILDKIT=0 docker build --pull=false`。
+  2. 远程 `sudo -S` 禁止与 `python3 - <<PY` 共抢 `stdin`；先把脚本写到 `/tmp/<task>.py`（`chmod 700`，执行完即删），再单喂密码跑 `sudo -S -p '' python3 /tmp/<task>.py`。
+- **真机觉得“比公司版慢”时的五层必查锚点**（详见[取证复盘](../../../../2-Projects/realtime-voice-agent/docs/personal-v136-multitenant-memory-and-latency-forensics-20261215.md)）：
+  1. **核 `S1v3` 真实触发率（勿只看配置）**：查容器日志 `pipeline` 是否有 `sil_ms=/quiet_ms=` 与 `lead_ms=`；排查 `VOLC_ASR_SEGMENT_MS` 是否被源码 `.clamp()` 抬高、以及火山 `bigmodel_async`（静音期不重发未变包）叠加免提底噪（`mean_amp ~400–660`）是否卡死 `fresh_anchor_ms` 新鲜度窗口。
+  2. **核 Brain 上游冷连接（首轮 `>2s`、后续 `<350ms` 必为此因）**：Worker 匿名 `hi` 预热不能停在 Brain 空返回，必须在 `/v1/handoff` / 匿名预热时对**当前生效的 `resolvePersonalLlm()` 上游**（如 `https://api.deepseek.com/v1/models`，切勿误碰已于 2026-12-14 下线的旧日本 CPA 域名）执行 `GET /models` + `arrayBuffer()` + `setImmediate` 归还 60s 连接池，并开启 `net.setDefaultAutoSelectFamily(false)` 封死无 IPv6 容器 Happy Eyeballs `AAAA` 探测。
+  3. **核容器重建后的 `turn_id=0` 垫音合成风暴与开场白缓存**：`personal_cache` 必须落盘 `/var/cache/personal-voice/tts-cache/`（含固定开场白），避免重启后进房头 10s 串行跑十余次讯飞 WebSocket 合成争抢首轮并发。
+  4. **核讯飞预建连前移与 `personal-xiaoke` DNS 保温接线**：`S1v3` 触发即预建讯飞连接（9s 保鲜），并确保 `voice_connect` 45s TTL DNS 保温对 `AGENT_NAME=personal-xiaoke` 与个人供应商快照同样放行。
+  5. **核窄规则截胡自然口语**：`"哎我们认识多久了"` 应直答首次互动日期+天数；`"我们都聊过什么了"` 应交由会话记忆卡+近期历史自然总结（禁被窄事实表截胡回“不记得”）；故事/笑话上下文说 `"换一个"` 应走快判停并直接换故事而非硬回“换个话题”。
