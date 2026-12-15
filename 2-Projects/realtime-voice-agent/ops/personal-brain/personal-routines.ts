@@ -17,8 +17,8 @@ function describe(step:Step) {
 export class PersonalRoutines {
   private db:DatabaseSync;
   private active=new Set<string>();
-  constructor(dir:string,private owner:string,private home:PersonalHome,private lists:PersonalListsStore){
-    this.db=new DatabaseSync(join(dir,'profile.sqlite'));
+  constructor(dir:string,private owner:string,private home:PersonalHome|null,private lists:PersonalListsStore,sharedDb?:DatabaseSync){
+    this.db=sharedDb ?? new DatabaseSync(join(dir,'profile.sqlite'));
     this.db.exec(`PRAGMA busy_timeout=3000;
       CREATE TABLE IF NOT EXISTS personal_routine(owner TEXT,phrase TEXT,steps TEXT NOT NULL,PRIMARY KEY(owner,phrase));
       CREATE TABLE IF NOT EXISTS personal_routine_run(id TEXT PRIMARY KEY,owner TEXT NOT NULL,room TEXT NOT NULL,
@@ -85,6 +85,7 @@ export class PersonalRoutines {
         if(candidates.length!==1) return response('清单“'+list[1]+'”没有唯一匹配，请先指定已有清单的名称或标签。');
         const l=candidates[0];steps.push({kind:'list',id:l.id,label:l.name,after});
       }else{
+        if(!this.home) return response('当前账号未绑定智能家居开关设备，仅支持绑定清单播报口令。');
         const device=this.home.bindSwitch(action);
         if(!device) return response('“'+action+'”没有匹配到唯一授权的开关动作，这次没有绑定。');
         steps.push({kind:'switch',device,after});
@@ -132,6 +133,7 @@ export class PersonalRoutines {
           s.status='waiting';s.result=describe(s.step)+'要等上一步成功。';this.save(run);continue;
         }
         if(s.step.kind==='switch' && (s.status==='running' || s.status==='failed')){
+          if(!this.home){s.status='failed';s.result='当前账号未授权操作智能家居设备。';this.save(run);continue;}
           const current=await this.home.readBound('routine-'+run.id,s.step.device,signal);
           const changedDuringRead=this.changedRun(run);
           if(changedDuringRead) return changedDuringRead;
@@ -143,8 +145,11 @@ export class PersonalRoutines {
         // Persist intent before dispatch. A retry uses the same HomeHub idempotency key.
         s.status='running';this.save(run);
         if(s.step.kind==='switch'){
-          const reply=await this.home.runBound('routine-'+run.id,s.step.device,signal,run.id+':'+index);
-          s.status=reply.verified?'done':'failed';s.result=reply.text;
+          if(!this.home){s.status='failed';s.result='当前账号未授权操作智能家居设备。';}
+          else{
+            const reply=await this.home.runBound('routine-'+run.id,s.step.device,signal,run.id+':'+index);
+            s.status=reply.verified?'done':'failed';s.result=reply.text;
+          }
         }else{
           const list=this.lists.getList(s.step.id);
           s.status=list?'done':'failed';

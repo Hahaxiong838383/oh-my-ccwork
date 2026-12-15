@@ -19,10 +19,13 @@ struct Endpoint {
 impl Endpoint {
     async fn post(&self, mut body: Value) -> Option<Value> {
         body["worker"] = json!(self.worker);
-        self.client
-            .post(&self.url)
-            .bearer_auth(&self.key)
-            .header("x-personal-session", &self.room)
+        personal::with_owner_header(
+            self.client
+                .post(&self.url)
+                .bearer_auth(&self.key)
+                .header("x-personal-session", &self.room),
+            &self.room,
+        )
             .json(&body)
             .send()
             .await

@@ -147,6 +147,7 @@ impl Floor {
             .post(&self.brain)
             .bearer_auth(&self.brain_key)
             .header("x-personal-session", room)
+            .header("x-personal-owner", &self.owner)
             .json(&json!({"op":op,"previous":previous,"recover":recover}))
             .send()
             .await?;

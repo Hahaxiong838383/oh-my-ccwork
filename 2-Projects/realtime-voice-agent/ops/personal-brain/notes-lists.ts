@@ -143,11 +143,13 @@ export function formatDraftPreview(draft: NoteDraft): string {
 
 export class PersonalNotesStore {
   private readonly db: DatabaseSync;
+  private readonly sharedDb: boolean;
   private readonly owner: string;
 
-  constructor(dataDir: string, owner: string) {
+  constructor(dataDir: string, owner: string, sharedDb?: DatabaseSync) {
     this.owner = owner;
-    this.db = new DatabaseSync(join(dataDir, 'profile.sqlite'));
+    this.sharedDb = Boolean(sharedDb);
+    this.db = sharedDb ?? new DatabaseSync(join(dataDir, 'profile.sqlite'));
     this.db.exec(`PRAGMA busy_timeout=3000;
       CREATE TABLE IF NOT EXISTS personal_note_draft(
         id TEXT PRIMARY KEY,account_id TEXT NOT NULL,session_id TEXT NOT NULL,title TEXT NOT NULL,
@@ -162,7 +164,7 @@ export class PersonalNotesStore {
       CREATE INDEX IF NOT EXISTS personal_note_acct ON personal_note(account_id,updated_at DESC);`);
   }
 
-  close(): void { this.db.close(); }
+  close(): void { if (!this.sharedDb) this.db.close(); }
 
   private toDraft(r: Record<string, unknown>): NoteDraft {
     return {
@@ -423,13 +425,15 @@ type PendingListChoice = {
 
 export class PersonalListsStore {
   private readonly db: DatabaseSync;
+  private readonly sharedDb: boolean;
   private readonly owner: string;
   private readonly selectedListByRoom = new Map<string, string>();
   private readonly pendingChoiceByRoom = new Map<string, PendingListChoice>();
 
-  constructor(dataDir: string, owner: string) {
+  constructor(dataDir: string, owner: string, sharedDb?: DatabaseSync) {
     this.owner = owner;
-    this.db = new DatabaseSync(join(dataDir, 'profile.sqlite'));
+    this.sharedDb = Boolean(sharedDb);
+    this.db = sharedDb ?? new DatabaseSync(join(dataDir, 'profile.sqlite'));
     this.db.exec(`PRAGMA busy_timeout=3000;
       CREATE TABLE IF NOT EXISTS personal_list(
         id TEXT PRIMARY KEY,account_id TEXT NOT NULL,name TEXT NOT NULL,label TEXT NOT NULL DEFAULT '',
@@ -451,7 +455,7 @@ export class PersonalListsStore {
         PRIMARY KEY(account_id,request_id));`);
   }
 
-  close(): void { this.db.close(); }
+  close(): void { if (!this.sharedDb) this.db.close(); }
 
   selectedList(room:string):string|null {
     return this.selectedListByRoom.get(room) ?? null;

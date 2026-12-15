@@ -85,22 +85,42 @@ export class OwnerConsole {
     }
     this.sampleDailyState();setInterval(()=>this.sampleDailyState(),60_000).unref();
   }
-  private sampleDailyState() {
-    // Persist one observation per local day, updating it only after the measured state changes.
+  sampleAccountState(accountId: string, cache?: Map<string, string>) {
     try {
       const now=Date.now(),day=new Date(now+8*3600000).toISOString().slice(0,10);
-      const live=relationStateStore.getInjectionView(this.owner,now);
+      const live=relationStateStore.getInjectionView(accountId,now);
       const relation=live?{tier:live.tier,sessionCount:live.sessionCount,daysKnown:live.daysKnown,mood:live.mood}:null;
-      const current=traitStore.get(this.owner), traits=Object.fromEntries(TRAIT_DIMS.map(key=>[key,current[key]]));
-      const template=this.style(),signature=JSON.stringify([day,traits,template,relation]);
-      if (signature===this.lastSnapshot) return;
+      const current=traitStore.get(accountId), traits=Object.fromEntries(TRAIT_DIMS.map(key=>[key,current[key]]));
+      const template=traitStore.getTemplate(accountId) ?? 'default',signature=JSON.stringify([day,traits,template,relation]);
+      if (cache ? cache.get(accountId)===signature : signature===this.lastSnapshot) return;
       this.db.prepare(`INSERT INTO trait_snapshot(account_id,day,state,template,created_at,personal_relation) VALUES(?,?,?,?,?,?)
         ON CONFLICT(account_id,day) DO UPDATE SET state=excluded.state,template=excluded.template,created_at=excluded.created_at,
         personal_relation=excluded.personal_relation
         WHERE trait_snapshot.state IS NOT excluded.state OR trait_snapshot.template IS NOT excluded.template
-           OR trait_snapshot.personal_relation IS NOT excluded.personal_relation`).run(this.owner,day,JSON.stringify(traits),template,now,JSON.stringify(relation));
-      this.lastSnapshot=signature;
+           OR trait_snapshot.personal_relation IS NOT excluded.personal_relation`).run(accountId,day,JSON.stringify(traits),template,now,JSON.stringify(relation));
+      if (cache) cache.set(accountId, signature);
+      else this.lastSnapshot=signature;
     } catch {console.warn('private_trait_snapshot_unavailable');}
+  }
+  private sampleDailyState() {
+    // Persist one observation per local day, updating it only after the measured state changes.
+    this.sampleAccountState(this.owner);
+  }
+  toolsFor(accountId: string): ConsoleTools {
+    const r=this.db.prepare('SELECT search,weather,clock FROM personal_tool_settings WHERE account_id=?').get(accountId) as {search?:number;weather?:number;clock?:number}|undefined;
+    return r?{search:!!r.search,weather:!!r.weather,clock:!!r.clock}:{...defaults};
+  }
+  recordToolFor(accountId: string, tool:string, sources:readonly {title:string;url:string}[]|undefined, turnMs:number, room:string, replyId:string|null, operation?:{verified:boolean;transaction?:string}) {
+    if (!['clock','weather','search','search_cancel','memory','memory_action','style','capabilities','home','routine','message_draft','route_receipt','document','notes','lists','privacy','hanzi_dict','hanzi_clarify','calculator','translation','translation_playback','practice','dialogue_settings','dialogue_hold','asr_words'].includes(tool)) return;
+    const now=Date.now();
+    this.searchlog.exec('BEGIN IMMEDIATE');
+    try {
+      this.searchlog.prepare('INSERT INTO personal_tool_result(account_id,at,tool,outcome,source_count,turn_ms,session_id,reply_id,sources_json,operation_json) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(accountId,now,tool,sources===undefined?'handled':sources.length?'with_sources':'without_sources',sources?.length??null,Math.round(turnMs),room,replyId,JSON.stringify(publicSources(sources,safe)),operation?JSON.stringify(operation):null);
+      this.searchlog.prepare('DELETE FROM personal_tool_result WHERE account_id=? AND (at<? OR id <= COALESCE((SELECT id FROM personal_tool_result WHERE account_id=? ORDER BY id DESC LIMIT 1 OFFSET 1000),-1))')
+        .run(accountId,now-7*86_400_000,accountId);
+      this.searchlog.exec('COMMIT');
+    } catch (e) { this.searchlog.exec('ROLLBACK'); throw e; }
   }
   tools():ConsoleTools {
     const r=this.db.prepare('SELECT search,weather,clock FROM personal_tool_settings WHERE account_id=?').get(this.owner);
@@ -252,16 +272,7 @@ export class OwnerConsole {
     return Number(this.db.prepare('SELECT COUNT(*) AS n FROM growth_event WHERE account_id=?').get(this.owner)?.n ?? 0);
   }
   recordTool(tool:string,sources:readonly {title:string;url:string}[]|undefined,turnMs:number,room:string,replyId:string|null,operation?:{verified:boolean;transaction?:string}) {
-    if (!['clock','weather','search','search_cancel','memory','memory_action','style','capabilities','home','routine','message_draft','route_receipt','document','notes','lists','privacy','hanzi_dict','hanzi_clarify','calculator','translation','translation_playback','practice','dialogue_settings','dialogue_hold','asr_words'].includes(tool)) return;
-    const now=Date.now();
-    this.searchlog.exec('BEGIN IMMEDIATE');
-    try {
-      this.searchlog.prepare('INSERT INTO personal_tool_result(account_id,at,tool,outcome,source_count,turn_ms,session_id,reply_id,sources_json,operation_json) VALUES(?,?,?,?,?,?,?,?,?,?)')
-        .run(this.owner,now,tool,sources===undefined?'handled':sources.length?'with_sources':'without_sources',sources?.length??null,Math.round(turnMs),room,replyId,JSON.stringify(publicSources(sources,safe)),operation?JSON.stringify(operation):null);
-      this.searchlog.prepare('DELETE FROM personal_tool_result WHERE account_id=? AND (at<? OR id <= COALESCE((SELECT id FROM personal_tool_result WHERE account_id=? ORDER BY id DESC LIMIT 1 OFFSET 1000),-1))')
-        .run(this.owner,now-7*86_400_000,this.owner);
-      this.searchlog.exec('COMMIT');
-    } catch (e) { this.searchlog.exec('ROLLBACK'); throw e; }
+    this.recordToolFor(this.owner, tool, sources, turnMs, room, replyId, operation);
   }
   private overview() {
     const state=traitStore.get(this.owner), baseline=traitStore.baselineFor(this.owner);

@@ -396,10 +396,13 @@ pub async fn settle_personal_speculative(
     if let Some(tl) = tool {
         body["tool"] = json!(tl);
     }
-    let res = client
-        .post(&url)
-        .bearer_auth(&cfg.api_key)
-        .header("x-personal-session", &cfg.room)
+    let res = crate::personal::with_owner_header(
+        client
+            .post(&url)
+            .bearer_auth(&cfg.api_key)
+            .header("x-personal-session", &cfg.room),
+        &cfg.room,
+    )
         .timeout(std::time::Duration::from_secs(5))
         .json(&body)
         .send()
@@ -445,7 +448,10 @@ async fn stream_chat_inner(
     }
     let url = cfg.chat_url();
     let t0 = std::time::Instant::now();
-    let mut request = client.post(&url).bearer_auth(&cfg.api_key);
+    let mut request = crate::personal::with_owner_header(
+        client.post(&url).bearer_auth(&cfg.api_key),
+        &cfg.room,
+    );
     if let Some(key) = request_id.filter(|_| personal) {
         request = request.header("x-personal-request-id", key);
     }

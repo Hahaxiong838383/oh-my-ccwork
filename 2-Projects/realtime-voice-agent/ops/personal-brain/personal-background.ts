@@ -5,7 +5,7 @@ type Action = { kind:'start'; query:string } | { kind:'cancel'|'collect'; id?:st
 type Receipt = 'completed'|'interrupted'|'unheard'|'deferred';
 type State = 'running'|'ready'|'playing'|'completed'|'interrupted'|'unheard'|'cancelled';
 type Job = {
-  id:string; room:string; movable:boolean; controller:AbortController; state:State;
+  id:string; owner:string; room:string; movable:boolean; controller:AbortController; state:State;
   expires:number; result?:SearchResult; token?:string; request?:string; worker?:string; takenAt?:number;
 };
 const digits='零一二三四五六七八九';
@@ -31,14 +31,14 @@ export class PersonalBackground {
       job.controller.abort();this.jobs.delete(id);
     }
   }
-  start(room:string,query:string,store:boolean,request?:string){
+  start(room:string,query:string,store:boolean,request?:string,owner='default'){
     this.sweep();
-    const existing=request && [...this.jobs.values()].find(j=>j.request===request && j.room===room);
+    const existing=request && [...this.jobs.values()].find(j=>j.request===request && j.room===room && j.owner===owner);
     if(existing) return existing.id;
     if(this.jobs.size>=128) return;
     let id:string;
     do {id=String(randomInt(1000,10000));} while(this.jobs.has(id));
-    const job:Job={id,room,movable:store,request,state:'running',controller:new AbortController(),expires:this.now()+600_000};
+    const job:Job={id,owner,room,movable:store,request,state:'running',controller:new AbortController(),expires:this.now()+600_000};
     this.jobs.set(id,job);
     const finish=(result:SearchResult)=>{
       if(job.state!=='running') return;
@@ -60,13 +60,13 @@ export class PersonalBackground {
   private cancel(job:Job){
     job.state='cancelled';delete job.result;delete job.token;job.controller.abort();
   }
-  command(room:string,action:Exclude<Action,{kind:'start'}>,store:boolean):SearchResult{
+  command(room:string,action:Exclude<Action,{kind:'start'}>,store:boolean,owner='default'):SearchResult{
     this.sweep();
     const say=(text:string)=>({text,sources:[]});
-    const local=[...this.jobs.values()].filter(j=>j.room===room && ['ready','running','playing','unheard','interrupted'].includes(j.state));
+    const local=[...this.jobs.values()].filter(j=>j.owner===owner && j.room===room && ['ready','running','playing','unheard','interrupted'].includes(j.state));
     if(!action.id && local.length>1) return say('本通有多个后台任务，请告诉我要操作的四位任务号。');
     const job=action.id?this.jobs.get(action.id):local[0];
-    if(!job || (job.room!==room && (!job.movable || !store))) return say('没有找到可领取的后台任务，请核对四位任务号。');
+    if(!job || job.owner!==owner || (job.room!==room && (!job.movable || !store))) return say('没有找到可领取的后台任务，请核对四位任务号。');
     if(job.state==='completed') return say('这个后台任务的结果已经交付了。');
     if(job.state==='cancelled') return say('这个后台任务已经取消。');
     if(action.kind==='cancel'){this.cancel(job);return say('已取消后台任务'+job.id+'。');}
@@ -77,16 +77,16 @@ export class PersonalBackground {
     job.state='completed';
     return job.result;
   }
-  take(room:string,worker:string) {
+  take(room:string,worker:string,owner?:string) {
     this.sweep();
-    const job=[...this.jobs.values()].find(j=>j.room===room && j.state==='ready');
+    const job=[...this.jobs.values()].find(j=>j.room===room && (!owner || j.owner===owner) && j.state==='ready');
     if(!job?.result) return;
     job.state='playing';job.token=randomUUID();job.worker=worker;job.takenAt=this.now();
     return {id:job.id,token:job.token,text:job.result.text,sources:job.result.sources};
   }
-  receipt(room:string,id:string,token:string,outcome:Receipt,onDelivered?:(result:SearchResult)=>void) {
+  receipt(room:string,id:string,token:string,outcome:Receipt,onDelivered?:(result:SearchResult)=>void,owner?:string) {
     const j=this.jobs.get(id);
-    if(!j || j.state!=='playing' || j.room!==room || j.token!==token) return false;
+    if(!j || (owner && j.owner!==owner) || j.state!=='playing' || j.room!==room || j.token!==token) return false;
     j.state=outcome==='deferred'?'ready':outcome;
     delete j.token;
     if(outcome==='completed' && j.result) onDelivered?.(j.result);

@@ -34,7 +34,11 @@ type Saved = {
   scopeLabel?: string | null; validFrom?: number | null; validUntil?: number | null;
   endCondition?: string | null; scopeStatus?: string | null;
 };
-type Item = {id: string; sourceMsgId:string; updatedAt: number; role: string; type: string; subject: string; content: string; original: string; source_quote: string};
+type Item = {
+  id: string; sourceMsgId: string; updatedAt: number; role: string; type: string;
+  subject: string; content: string; original: string; source_quote: string;
+  source?: string; due_text?: string; due_at?: number | null;
+};
 
 const unknown = '我不记得这件事，没有能核实的记录。';
 const nickname = /(?:怎么|如何)(?:叫|称呼|喊)我|(?:叫|称呼|喊)我(?:什么|啥)|我(?:的)?(?:名字|称呼|姓名|昵称|外号)|我叫(?:什么|啥)|我是谁|怎么叫我/u;
@@ -94,6 +98,7 @@ function say(e: Evidence) {
   if (e.kind === 'name') return '你让我叫你' + e.value + '。';
   if (e.kind === 'preference') return '你说过你' + e.value + e.topic + s + '。';
   if (e.kind === 'assistant-promise') return '我当时答应过：“' + e.quote + '”。';
+  if (e.kind === 'relation') return '你提过，' + e.value + '。';
   if (e.kind === 'fact') return '你说过，你的' + e.topic + '是' + e.value + s + '。';
   return '你当时说的是：“' + e.quote + '”。';
 }
@@ -104,10 +109,83 @@ function saySource(e: Evidence) {
   return `因为${who}：“${e.quote}”${s}。`;
 }
 
+const DIETARY_QUERY_RE = /(?:吃|喝|餐|饭|菜|火锅|烧烤|零食|夜宵|早饭|早餐|午饭|午餐|晚饭|晚餐|咖啡|美式|拿铁|茶|奶茶|饮|饮料|水果|甜品|点心|口味|忌口|过敏|饿|渴|食谱|做菜)/u;
+const SCHEDULE_WORK_QUERY_RE = /(?:安排|计划|日程|约定|预约|提醒|待办|这周|本周|下周|明天|后天|周末|今天要|近期|最近|工作|项目|方案|内测|进度|进展|忙|会议|开会|出差|看牙|牙医|体检|医院|理发)/u;
+const PEOPLE_QUERY_RE = /(?:家人|家里|家庭|老婆|老公|爱人|伴侣|孩子|儿子|女儿|爸|妈|父母|朋友|同事|老板|领导|上司|团队)/u;
+const OPEN_COMPANION_RE = /(?:随便聊|聊点什么|聊啥|有什么建议|给点建议|心情|有点累|好累|心累|烦|焦虑|压力|开心|高兴|郁闷|难过|无聊|睡不着|失眠|陪我|放松|周末干嘛|周末怎么过)/u;
+const CONTINUATION_RE = /(?:刚才|刚刚|上次|上回|上通|上一通|前面说的|之前聊|接着|继续|那个事|那件事|后来呢)/u;
+const PURE_GENERIC_TASK_RE = /^(?:(?:只这次|这次|仅限这次|请|麻烦|小可)[，,、\s]*)*(?:(?:简短点|慢一点|快一点|幽默点|只说一两句|表情收一点)[，,、\s]*)*(?:给我讲|讲一?个|说一?个|来一?个|编一?个).{0,16}(?:故事|童话|寓言|笑话)|^(?:为什么|请问为什么|科普一下)(?:地球|天空|太阳|月亮|海水|彩虹|闪电|打雷|四季)/u;
+
+function extractTokens(s: string): string[] {
+  const norm = normalize(s);
+  const out: string[] = [];
+  for (let i = 0; i <= norm.length - 2; i++) {
+    const bi = norm.slice(i, i + 2);
+    if (!/^(?:喜欢|不喜|我们|你们|他们|这个|那个|什么|怎么|可以|没有|已经|现在|今天|明天|昨天|一下|一个|自己|本人)$/u.test(bi)) {
+      out.push(bi);
+    }
+  }
+  return out;
+}
+
+function hasGroundedOverlap(content: string, subject: string, original: string): boolean {
+  const normOrig = normalize(original);
+  if (!normOrig) return false;
+  if (subject && !['owner', 'child', 'xiaoke', ''].includes(subject) && normOrig.includes(normalize(subject))) {
+    return true;
+  }
+  const cleanContent = content.replace(/^(?:主人|孩子|小可|最|很|特别)?(?:不喜欢吃|不喜欢喝|不喜欢|喜欢吃|喜欢喝|喜欢|讨厌|不吃|不喝)/u, '');
+  const normContent = normalize(cleanContent);
+  if (normContent.length >= 2 && normOrig.includes(normContent)) return true;
+  const tokens = extractTokens(cleanContent);
+  if (!tokens.length) return false;
+  let hits = 0;
+  for (const tk of new Set(tokens)) {
+    if (normOrig.includes(tk)) hits++;
+  }
+  return hits >= Math.min(2, tokens.length);
+}
+
+function formatCstDay(ts: number): string {
+  return new Date(ts + 8 * 3600_000).toISOString().slice(0, 10);
+}
+
+function formatDueHint(dueText?: string, dueAt?: number | null, now = Date.now()): string {
+  if (typeof dueAt === 'number' && Number.isFinite(dueAt) && dueAt > 0) {
+    const today = formatCstDay(now);
+    const dueDay = formatCstDay(dueAt);
+    if (dueDay === today) return `（时间：${dueText || dueDay}，就是今天，适合自然关心或提醒）`;
+    if (dueDay < today) return `（原定：${dueText || dueDay}，已过时间，若话题相关可问问进展）`;
+    return `（时间：${dueText || dueDay}）`;
+  }
+  return dueText ? `（时间：${dueText}）` : '';
+}
+
+function formatGapLabel(gapMs: number): string {
+  const mins = Math.max(1, Math.round(gapMs / 60_000));
+  if (mins < 60) return `${mins}分钟前`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}小时前`;
+  const days = Math.round(hours / 24);
+  return `${days}天前`;
+}
+
 export class PersonalRecall {
   private db: DatabaseSync;
   private readonly lastRecalledByRoom = new Map<string, Evidence[]>();
-  private evidenceCache: { key: string; expiresAt: number; items: Evidence[] } | null = null;
+  private readonly evidenceCache = new Map<string, { key: string; computedAt: number; expiresAt: number; items: Evidence[] }>();
+  private schemaCache: {
+    hasMeta: boolean;
+    hasMask: boolean;
+    hasRetired: boolean;
+    hasLegacyCut: boolean;
+    hasTombstone: boolean;
+    hasHandoff: boolean;
+    hasMemSource: boolean;
+    hasMemDue: boolean;
+    hasConvSession: boolean;
+  } | null = null;
+
   constructor(dataDir: string) {
     this.db = new DatabaseSync(join(dataDir,'profile.sqlite'), {readOnly:true});
     this.db.exec('PRAGMA query_only=ON');
@@ -115,9 +193,21 @@ export class PersonalRecall {
   }
   close(): void { this.db.close(); }
 
-  clearRoomCache(room: string): void {
-    this.lastRecalledByRoom.delete(room);
-    this.evidenceCache = null;
+  private roomKey(owner: string, room: string): string {
+    return `${owner}:${room}`;
+  }
+
+  clearRoomCache(room: string, owner?: string): void {
+    if (owner) {
+      this.lastRecalledByRoom.delete(this.roomKey(owner, room));
+      this.evidenceCache.delete(owner);
+    } else {
+      for (const k of this.lastRecalledByRoom.keys()) {
+        if (k === room || k.endsWith(':' + room)) this.lastRecalledByRoom.delete(k);
+      }
+      this.evidenceCache.clear();
+    }
+    this.schemaCache = null;
   }
 
   private dbVersionKey(owner: string): string {
@@ -126,16 +216,61 @@ export class PersonalRecall {
     return `${owner}:${mainVer}:${convVer}`;
   }
 
-  private hasMetaTable(): boolean {
-    return !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_memory_fact_meta'").get();
+  private schema() {
+    if (this.schemaCache) return this.schemaCache;
+    const hasTable = (name: string) => !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+    const memCols = hasTable('memory_item')
+      ? new Set((this.db.prepare("PRAGMA table_info('memory_item')").all() as {name:string}[]).map(c => c.name))
+      : new Set<string>();
+    const convCols = new Set((this.db.prepare("PRAGMA conv.table_info('conversation')").all() as {name:string}[]).map(c => c.name));
+    this.schemaCache = {
+      hasMeta: hasTable('personal_memory_fact_meta'),
+      hasMask: hasTable('personal_history_mask'),
+      hasRetired: hasTable('personal_whitebox_retired'),
+      hasLegacyCut: hasTable('personal_legacy_boundary'),
+      hasTombstone: hasTable('personal_fact_tombstone'),
+      hasHandoff: hasTable('personal_handoff_room'),
+      hasMemSource: memCols.has('source'),
+      hasMemDue: memCols.has('due_text') && memCols.has('due_at'),
+      hasConvSession: convCols.has('session_id'),
+    };
+    return this.schemaCache;
+  }
+
+  private isMsgHidden(owner: string, msgId?: string, ts?: number): boolean {
+    if (!msgId) return false;
+    const sc = this.schema();
+    if (sc.hasLegacyCut && typeof ts === 'number') {
+      const cut = Number((this.db.prepare('SELECT cut FROM personal_legacy_boundary WHERE account_id=?').get(owner) as {cut?:number}|undefined)?.cut ?? 0);
+      if (ts <= cut) return true;
+    }
+    if (sc.hasMask && this.db.prepare('SELECT 1 FROM personal_history_mask WHERE account_id=? AND msg_id=?').get(owner, msgId)) {
+      return true;
+    }
+    if (sc.hasRetired && this.db.prepare('SELECT 1 FROM personal_whitebox_retired WHERE account_id=? AND msg_id=?').get(owner, msgId)) {
+      return true;
+    }
+    return false;
+  }
+
+  private isTombstoned(owner: string, content: string, sourceTs: number): boolean {
+    if (!this.schema().hasTombstone) return false;
+    const rows = this.db.prepare('SELECT topic,value_text,revoked_at FROM personal_fact_tombstone WHERE account_id=?').all(owner) as
+      {topic:string; value_text:string; revoked_at:number}[];
+    return rows.some(t => sourceTs <= t.revoked_at && (
+      (t.topic && content.includes(t.topic)) || (t.value_text && t.value_text.length > 1 && content.includes(t.value_text))
+    ));
   }
 
   evidence(owner: string, now = Date.now()): Evidence[] {
     const cacheKey = this.dbVersionKey(owner);
-    if (this.evidenceCache && this.evidenceCache.key === cacheKey && now < this.evidenceCache.expiresAt) {
-      return this.evidenceCache.items;
+    const cached = this.evidenceCache.get(owner);
+    if (cached && cached.key === cacheKey && now >= cached.computedAt && now < cached.expiresAt) {
+      return cached.items;
     }
-    const withMeta = this.hasMetaTable();
+    this.schemaCache = null;
+    const sc = this.schema();
+    const withMeta = sc.hasMeta;
     const explicit = (withMeta
       ? this.db.prepare(`SELECT c.id AS sourceMsgId,f.kind,f.topic,f.value,f.source_quote,f.updated_at AS updatedAt,c.text AS original,
           m.fact_id AS factId,m.speaker,m.subject,m.scope_label AS scopeLabel,m.valid_from AS validFrom,m.valid_until AS validUntil,
@@ -150,11 +285,14 @@ export class PersonalRecall {
     const result: Evidence[] = [];
     for (const f of explicit) {
       if (!cleanEvidence(f.topic) || !cleanEvidence(f.value) || !f.source_quote || !f.original.includes(f.source_quote)) continue;
+      if (sc.hasRetired && this.db.prepare('SELECT 1 FROM personal_whitebox_retired WHERE account_id=? AND msg_id=?').get(owner, f.sourceMsgId)) continue;
       const subject = f.subject || 'owner';
       if (subject !== 'owner') continue;
       const scopeStatus = f.scopeStatus === 'expired' ? 'expired' : 'active';
+      const hasScopeWindow = Boolean(f.scopeLabel) || (typeof f.validUntil === 'number' && Number.isFinite(f.validUntil));
+      const notYetValid = hasScopeWindow && typeof f.validFrom === 'number' && Number.isFinite(f.validFrom) && now < f.validFrom;
       const expiredByTime = typeof f.validUntil === 'number' && Number.isFinite(f.validUntil) && now >= f.validUntil;
-      if (scopeStatus === 'expired' || expiredByTime) continue;
+      if (scopeStatus === 'expired' || notYetValid || expiredByTime) continue;
       result.push({
         kind: f.kind,
         topic: f.topic,
@@ -176,9 +314,9 @@ export class PersonalRecall {
     const profile = this.db.prepare('SELECT nickname,interests FROM family_member WHERE account_id=?').get(owner) as {nickname:string;interests:string}|undefined;
     if (profile?.nickname && !result.some(e=>e.kind==='name')) {
       const name = profile.nickname;
-      const turns = this.db.prepare(`SELECT id,text FROM conv.conversation WHERE account_id=? AND role='user'
-        AND memory_excluded=0 AND instr(text,?)>0 ORDER BY ts DESC`).all(owner,name) as {id:string;text:string}[];
-      const supported = turns.find(({text}) => clauses(text).some(part=>affirmative(part) &&
+      const turns = this.db.prepare(`SELECT id,text,ts FROM conv.conversation WHERE account_id=? AND role='user'
+        AND memory_excluded=0 AND instr(text,?)>0 ORDER BY ts DESC`).all(owner,name) as {id:string;text:string;ts:number}[];
+      const supported = turns.find(({id,text,ts}) => !this.isMsgHidden(owner, id, ts) && clauses(text).some(part=>affirmative(part) &&
         checkRenameCandidate(name,part,[{role:'user',content:text}],'').ok));
       if (supported) result.push({kind:'name',topic:'称呼',value:name,quote:name,sourceMsgId:supported.id,speaker:'user',subject:'owner',origin:'owner_quote'});
     }
@@ -186,9 +324,23 @@ export class PersonalRecall {
       JOIN conv.conversation c ON c.id=m.source_msg_id AND c.account_id=m.account_id
       WHERE m.account_id=? AND m.status='active' AND (c.role='user' OR (m.type='promise' AND m.subject='xiaoke' AND c.role='assistant')) AND c.memory_excluded=0 ORDER BY m.created_at DESC`).all(owner) as Item[];
     for (const row of rows) {
-      if (!cleanEvidence(row.content)) continue;
+      if (!cleanEvidence(row.content) || this.isMsgHidden(owner, row.sourceMsgId, row.updatedAt)) continue;
       let item = row.type === 'preference' ? legacyPreference(row) : undefined;
-      if (!item && row.type !== 'preference') {
+      if (!item && row.type === 'relation' && row.role === 'user' && row.subject && !['owner', 'child', 'xiaoke'].includes(row.subject)) {
+        const quote = clauses(row.original).find(x => !asks.test(x) && cleanEvidence(x) && x.includes(row.subject));
+        if (quote) {
+          item = {
+            kind: 'relation',
+            topic: row.subject,
+            value: row.content,
+            quote,
+            speaker: 'user',
+            subject: row.subject,
+            origin: 'model_summary',
+          };
+        }
+      }
+      if (!item && row.type !== 'preference' && row.type !== 'relation') {
         if (row.role === 'user' && row.subject && !['owner', 'child', ''].includes(row.subject)) continue;
         const quote = clauses(row.original).find(x => affirmative(x) && cleanEvidence(x) &&
           normalize(x).includes(normalize(row.content)) && (!row.source_quote || row.original.includes(row.source_quote)));
@@ -205,14 +357,15 @@ export class PersonalRecall {
           };
         }
       }
-      if (item && !result.some(e=>e.topic===item!.topic)) result.push({...item,id:row.id,updatedAt:row.updatedAt,sourceMsgId:row.sourceMsgId});
+      if (item && !result.some(e=>e.topic===item!.topic && e.kind===item!.kind)) result.push({...item,id:row.id,updatedAt:row.updatedAt,sourceMsgId:row.sourceMsgId});
     }
     if (profile?.interests) {
-      const source = this.db.prepare("SELECT text FROM conv.conversation WHERE id=? AND account_id=? AND role='user' AND memory_excluded=0");
+      const source = this.db.prepare("SELECT text,ts FROM conv.conversation WHERE id=? AND account_id=? AND role='user' AND memory_excluded=0");
       for (const i of JSON.parse(profile.interests) as {state?:string;value:string;evidence?:string;source_msg_id?:string}[]) {
         if (i.state!=='verified' || !i.source_msg_id || !i.evidence || !cleanEvidence(i.value) || result.some(e=>e.topic===i.value)) continue;
-        const original = source.get(i.source_msg_id,owner)?.text;
-        if (typeof original==='string' && clauses(original).some(clause =>
+        const row = source.get(i.source_msg_id,owner) as {text?:string;ts?:number}|undefined;
+        const original = row?.text;
+        if (typeof original==='string' && !this.isMsgHidden(owner, i.source_msg_id, row?.ts) && clauses(original).some(clause =>
           clause.includes(i.evidence!) && affirmative(clause) &&
           /^(?:请记住|记住)?(?:我自己|我本人|本人|我)(?:最|很|特别|一直|平时|比较|真的)*(?:喜欢|爱吃|爱喝)/u.test(clause) &&
           fold(clause).includes('喜欢'+fold(i.value)) && !fold(clause).includes('不喜欢'))) {
@@ -220,38 +373,269 @@ export class PersonalRecall {
         }
       }
     }
-    const nextExpiry = result.reduce((min, e) => (
-      typeof e.validUntil === 'number' && Number.isFinite(e.validUntil) && e.validUntil > now
-        ? Math.min(min, e.validUntil)
-        : min
-    ), now + 15_000);
-    this.evidenceCache = { key: cacheKey, expiresAt: nextExpiry, items: result };
+    const nextExpiry = result.reduce((min, e) => {
+      let next = min;
+      if (typeof e.validUntil === 'number' && Number.isFinite(e.validUntil) && e.validUntil > now) next = Math.min(next, e.validUntil);
+      if (typeof e.validFrom === 'number' && Number.isFinite(e.validFrom) && e.validFrom > now) next = Math.min(next, e.validFrom);
+      return next;
+    }, now + 15_000);
+    if (this.evidenceCache.size >= 32 && !this.evidenceCache.has(owner)) {
+      this.evidenceCache.delete(this.evidenceCache.keys().next().value!);
+    }
+    this.evidenceCache.set(owner, { key: cacheKey, computedAt: now, expiresAt: nextExpiry, items: result });
     return result;
   }
 
-  chatPrompt(base:string,owner:{accountId:string;role:string},text:string,previousUser='',preview=false,now=Date.now()) {
-    // Ellipsis can inherit the preceding subject inside a room. A new request starts a new selection.
-    const reference = /^(?:那[它他她这]|[它他她]呢|这个呢|那个呢|继续刚才|接着刚才|再说说这个)/u.test(text.trim()) ? previousUser : '';
-    const facts = this.evidence(owner.accountId, now);
-    const selected = [
-      ...facts.filter(f=>positiveHit(text,f)),
-      ...facts.filter(f=>!positiveHit(text,f) && reference && positiveHit(reference,f)),
-    ];
-    const lines:string[]=[];
-    const included:{e:Evidence;line:string}[]=[];
-    let chars=0;
-    for (const e of selected) {
-      const line=e.kind==='assistant-promise' ? '小可当时的承诺 '+JSON.stringify(e.quote)
-        : '主人已核实的信息 '+JSON.stringify({主题:e.topic,内容:e.value,...(e.scopeLabel?{有效范围:e.scopeLabel}:{})});
-      if (chars+line.length>300 || lines.includes(line)) continue;
-      included.push({e,line});lines.push(line);chars+=line.length;
-      if (included.length===2) break;
+  /**
+   * Grounded contextual memories for conversational prompt injection (paraphrase-tolerant,
+   * while strictly enforcing tenant isolation, source turn existence, mask/retired/tombstone, and polarity).
+   */
+  private contextualEpisodic(owner: string, strictFacts: Evidence[], now = Date.now()): (Evidence & { dueHint?: string; dueUrgent?: boolean })[] {
+    const sc = this.schema();
+    const extraCols = `${sc.hasMemSource ? ',m.source' : ''}${sc.hasMemDue ? ',m.due_text,m.due_at' : ''}`;
+    const rows = this.db.prepare(`SELECT c.id AS sourceMsgId,m.id,m.type,m.subject,m.content,m.source_quote,m.created_at AS updatedAt,c.role,c.text AS original,c.ts AS sourceTs${extraCols}
+      FROM memory_item m
+      JOIN conv.conversation c ON c.id=m.source_msg_id AND c.account_id=m.account_id
+      WHERE m.account_id=? AND m.status='active'
+        AND (c.role='user' OR (m.type='promise' AND m.subject='xiaoke' AND c.role='assistant'))
+        AND (c.memory_excluded=0 OR ${sc.hasMemSource ? "m.source='personal-owner'" : '0'})
+      ORDER BY m.created_at DESC LIMIT 40`).all(owner) as (Item & { sourceTs: number })[];
+    const knownIds = new Set(strictFacts.map(e => e.id).filter(Boolean));
+    const knownTopics = new Set(strictFacts.map(e => `${e.kind}:${normalize(e.topic)}`));
+    const out: (Evidence & { dueHint?: string; dueUrgent?: boolean })[] = [];
+    for (const row of rows) {
+      if (knownIds.has(row.id) || !cleanEvidence(row.content)) continue;
+      if (this.isMsgHidden(owner, row.sourceMsgId, row.sourceTs ?? row.updatedAt)) continue;
+      if (this.isTombstoned(owner, row.content, row.sourceTs ?? row.updatedAt)) continue;
+      if (row.source === 'personal-owner') continue; // Already represented with full scope metadata in explicit facts
+      if (row.type === 'emotion' && now - row.updatedAt > 14 * 86_400_000) continue;
+      if (row.type === 'concern' && !row.due_at && now - row.updatedAt > 21 * 86_400_000) continue;
+      if (row.type === 'event' && now - row.updatedAt > 45 * 86_400_000) continue;
+
+      const isAssistantPromise = row.type === 'promise' && row.subject === 'xiaoke' && row.role === 'assistant';
+      const quoteOk = Boolean(row.source_quote && row.original.includes(row.source_quote));
+      const grounded = isAssistantPromise
+        ? quoteOk || hasGroundedOverlap(row.content, '', row.original)
+        : (quoteOk || (clauses(row.original).some(cl => !asks.test(cl) && !/[“”「」"]|假设|如果|假如|没(?:有)?说过/u.test(cl)) &&
+            hasGroundedOverlap(row.content, row.subject, row.original)));
+      if (!grounded) continue;
+
+      if (row.type === 'preference') {
+        const sign = row.content.startsWith('不喜欢') ? '不喜欢' : row.content.startsWith('喜欢') ? '喜欢' : '';
+        const topic = sign ? row.content.slice(sign.length).trim() : row.content;
+        if (!topic || knownTopics.has(`preference:${normalize(topic)}`)) continue;
+        // Reject third-party preference attribution
+        if (clauses(row.original).every(cl => thirdParty.test(cl))) continue;
+        out.push({
+          id: row.id,
+          kind: 'preference',
+          topic,
+          value: sign || '偏好',
+          quote: row.source_quote || row.original.slice(0, 80),
+          updatedAt: row.updatedAt,
+          sourceMsgId: row.sourceMsgId,
+          speaker: 'user',
+          subject: 'owner',
+          origin: 'model_summary',
+        });
+        knownTopics.add(`preference:${normalize(topic)}`);
+        continue;
+      }
+
+      const kind = isAssistantPromise ? 'assistant-promise' : row.type;
+      const topic = row.type === 'relation' && row.subject ? row.subject : row.content;
+      if (knownTopics.has(`${kind}:${normalize(topic)}`)) continue;
+      const dueHint = (row.type === 'promise' || row.type === 'concern') ? formatDueHint(row.due_text, row.due_at, now) : '';
+      const dueUrgent = Boolean(typeof row.due_at === 'number' && row.due_at > 0 && formatCstDay(row.due_at) <= formatCstDay(now));
+      out.push({
+        id: row.id,
+        kind,
+        topic,
+        value: row.content,
+        quote: row.source_quote || row.original.slice(0, 80),
+        updatedAt: row.updatedAt,
+        sourceMsgId: row.sourceMsgId,
+        speaker: isAssistantPromise ? 'assistant' : 'user',
+        subject: isAssistantPromise ? 'xiaoke' : (row.subject || 'owner'),
+        origin: isAssistantPromise ? 'assistant_promise' : 'model_summary',
+        dueHint,
+        dueUrgent,
+      });
+      knownTopics.add(`${kind}:${normalize(topic)}`);
     }
-    const prompt=assembleSystemPrompt(base,null,owner,null,null,null,null,null,
-      {skipInjectReceipt:preview,personalMemory:{lines,ids:included.flatMap(({e})=>e.id?[e.id]:[])}});
+
+    // Also include recent unverified interests (<14 days) as soft conversational hooks
+    const profile = this.db.prepare('SELECT interests FROM family_member WHERE account_id=?').get(owner) as {interests?:string}|undefined;
+    if (profile?.interests) {
+      const source = this.db.prepare("SELECT text,ts FROM conv.conversation WHERE id=? AND account_id=? AND role='user' AND memory_excluded=0");
+      for (const i of JSON.parse(profile.interests) as {state?:string;value:string;evidence?:string;source_msg_id?:string;last_updated?:number}[]) {
+        if (i.state === 'retracted' || !i.source_msg_id || !cleanEvidence(i.value)) continue;
+        if (knownTopics.has(`preference:${normalize(i.value)}`)) continue;
+        if (i.last_updated && now - i.last_updated > 14 * 86_400_000) continue;
+        const row = source.get(i.source_msg_id, owner) as {text?:string;ts?:number}|undefined;
+        if (!row?.text || this.isMsgHidden(owner, i.source_msg_id, row.ts) || this.isTombstoned(owner, i.value, row.ts ?? 0)) continue;
+        if (clauses(row.text).every(cl => thirdParty.test(cl))) continue;
+        out.push({
+          kind: 'recent-interest',
+          topic: i.value,
+          value: '近期聊到过感兴趣',
+          quote: i.evidence || i.value,
+          updatedAt: i.last_updated ?? row.ts,
+          sourceMsgId: i.source_msg_id,
+          speaker: 'user',
+          subject: 'owner',
+          origin: 'model_summary',
+        });
+        knownTopics.add(`preference:${normalize(i.value)}`);
+      }
+    }
+    return out;
+  }
+
+  private crossRoomBridge(owner: string, currentRoom: string, allowReunion: boolean, forceContinuation: boolean, now = Date.now()): { lines: string[]; sourceIds: string[] } {
+    const sc = this.schema();
+    if (!sc.hasConvSession || !currentRoom) return { lines: [], sourceIds: [] };
+    const openOtherRooms = new Set<string>();
+    if (sc.hasHandoff) {
+      const openRows = this.db.prepare("SELECT room FROM personal_handoff_room WHERE owner=? AND phase='open' AND room!=?").all(owner, currentRoom) as {room:string}[];
+      for (const r of openRows) openOtherRooms.add(r.room);
+    }
+    const recentRows = this.db.prepare(`SELECT id,session_id,role,text,ts FROM conv.conversation
+      WHERE account_id=? AND session_id!=? AND memory_excluded=0
+      ORDER BY ts DESC, rowid DESC LIMIT 24`).all(owner, currentRoom) as {id:string;session_id:string;role:string;text:string;ts:number}[];
+    const eligible = recentRows.filter(r =>
+      r.session_id &&
+      !r.session_id.startsWith('diag-') &&
+      !openOtherRooms.has(r.session_id) &&
+      !this.isMsgHidden(owner, r.id, r.ts) &&
+      !this.isTombstoned(owner, r.text, r.ts) &&
+      cleanEvidence(r.text.slice(0, 140)),
+    );
+    if (!eligible.length) return { lines: [], sourceIds: [] };
+    const prevSession = eligible[0]!.session_id;
+    const prevTurns = eligible.filter(r => r.session_id === prevSession).reverse();
+    const lastTurn = prevTurns.at(-1)!;
+    const gapMs = Math.max(0, now - lastTurn.ts);
+    if (gapMs > 14 * 86_400_000) return { lines: [], sourceIds: [] };
+
+    // Short-gap call reconnect (<30 min) or explicit continuation (“刚才/上次聊的那个事”)
+    if (gapMs < 30 * 60_000 || forceContinuation) {
+      const tail = prevTurns.slice(-4);
+      const sourceIds = tail.filter(t => t.role === 'user').map(t => t.id);
+      if (!sourceIds.length) return { lines: [], sourceIds: [] };
+      const snippet = tail
+        .map(t => `${t.role === 'user' ? '主人' : '小可'}：“${t.text.replace(/\s+/g, ' ').slice(0, 65)}”`)
+        .join(' / ')
+        .slice(0, 260);
+      return {
+        lines: [`【上一通对话衔接·${formatGapLabel(gapMs)}】${snippet}`],
+        sourceIds,
+      };
+    }
+
+    if (!allowReunion) return { lines: [], sourceIds: [] };
+    const prevUserTurns = prevTurns.filter(t => t.role === 'user' && t.text.trim().length >= 4).slice(-2);
+    if (!prevUserTurns.length) return { lines: [], sourceIds: [] };
+    const topicQuote = prevUserTurns.map(t => `“${t.text.replace(/\s+/g, ' ').slice(0, 55)}”`).join('、');
+    return {
+      lines: [`【上次聊到·${formatGapLabel(gapMs)}】主人曾提到 ${topicQuote}（仅在寒暄或话题自然相关时顺带一提，不生硬复述）`],
+      sourceIds: prevUserTurns.map(t => t.id),
+    };
+  }
+
+  chatPrompt(
+    base: string,
+    owner: {accountId: string; role: string},
+    text: string,
+    previousUser = '',
+    preview = false,
+    now = Date.now(),
+    opts?: { room?: string; isFirstRoomTurn?: boolean },
+  ) {
+    // Ellipsis can inherit the preceding subject inside a room. A new request starts a new selection.
+    const reference = /^(?:那[它他她这]|[它他她]呢|这个呢|那个呢|继续刚才|接着刚才|再说说这个|换一个)/u.test(text.trim()) ? previousUser : '';
+    const strictFacts = this.evidence(owner.accountId, now);
+    const contextual = this.contextualEpisodic(owner.accountId, strictFacts, now);
+    const allCandidates: (Evidence & { dueHint?: string; dueUrgent?: boolean })[] = [...strictFacts, ...contextual];
+
+    const pureGeneric = PURE_GENERIC_TASK_RE.test(text.trim());
+    const combinedQuery = reference ? `${text} ${reference}` : text;
+    const isDietary = !pureGeneric && DIETARY_QUERY_RE.test(combinedQuery);
+    const isScheduleOrWork = !pureGeneric && SCHEDULE_WORK_QUERY_RE.test(combinedQuery);
+    const isPeople = !pureGeneric && PEOPLE_QUERY_RE.test(combinedQuery);
+    const isOpenCompanion = !pureGeneric && OPEN_COMPANION_RE.test(text);
+    const isContinuation = CONTINUATION_RE.test(text);
+
+    const tokenMatch = (item: Evidence): boolean => {
+      if (item.kind === 'name') return false;
+      if (positiveHit(text, item) || (reference && positiveHit(reference, item))) return true;
+      const qNorm = normalize(combinedQuery);
+      if (qNorm.length < 2) return false;
+      const tks = extractTokens(item.topic + ' ' + (item.kind === 'fact' || item.kind === 'relation' ? item.value : ''));
+      return tks.some(tk => tk.length >= 2 && qNorm.includes(tk));
+    };
+
+    const domainMatch = (item: Evidence & { dueUrgent?: boolean }): number => {
+      if (tokenMatch(item)) return 100;
+      if (pureGeneric) return 0;
+      if (isDietary && (item.kind === 'preference' || item.kind === 'recent-interest')) return 85;
+      if (isScheduleOrWork && (item.kind === 'promise' || item.kind === 'assistant-promise' || item.kind === 'concern' || item.kind === 'event' ||
+          (item.kind === 'fact' && /(?:约定|预约|安排|会议|日程|计划|出差|项目|工作)/u.test(item.topic)))) return 85;
+      if (isPeople && (item.kind === 'relation' || (item.subject && item.subject !== 'owner' && item.subject !== 'xiaoke'))) return 85;
+      if (item.dueUrgent && (item.kind === 'promise' || item.kind === 'concern')) return 80;
+      if (isOpenCompanion || isContinuation) {
+        if (item.kind === 'concern' || item.kind === 'promise' || item.kind === 'assistant-promise') return 75;
+        if (item.kind === 'emotion' || item.kind === 'event' || item.kind === 'preference' || item.kind === 'recent-interest' || item.kind === 'relation') return 65;
+      }
+      return 0;
+    };
+
+    const scored = allCandidates
+      .map((item, idx) => ({ item, score: domainMatch(item), idx }))
+      .filter(x => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+    const lines: string[] = [];
+    const included: { e: Evidence; line: string }[] = [];
+    let chars = 0;
+    const formatLine = (e: Evidence & { dueHint?: string }): string => {
+      if (e.kind === 'assistant-promise') return `【小可曾答应的事】"${e.quote}"${e.dueHint ?? ''}`;
+      if (e.kind === 'promise') return `【主人的约定/计划】${e.value}${e.dueHint ?? ''}`;
+      if (e.kind === 'concern') return `【主人近期挂心事】${e.value}${e.dueHint ?? ''}`;
+      if (e.kind === 'relation') return `【人物关系】${e.value}`;
+      if (e.kind === 'emotion') return `【近期情绪背景】${e.value}（仅作温柔承接背景，不主动揭伤疤）`;
+      if (e.kind === 'event') return `【近期动态】${e.value}`;
+      if (e.kind === 'recent-interest') return `【近期聊到过的话题】${e.topic}（顺着接话即可，勿宣称早就知道）`;
+      if (e.kind === 'preference') return `【主人偏好】${e.value}${e.topic}${e.scopeLabel ? `（有效范围：${e.scopeLabel}）` : ''}`;
+      return '主人已核实的信息 ' + JSON.stringify({主题:e.topic,内容:e.value,...(e.scopeLabel?{有效范围:e.scopeLabel}:{})});
+    };
+
+    for (const { item } of scored) {
+      const line = formatLine(item);
+      if (chars + line.length > 450 || lines.includes(line)) continue;
+      included.push({ e: item, line });
+      lines.push(line);
+      chars += line.length;
+      if (included.length >= 6) break;
+    }
+
+    const bridge = (!pureGeneric && opts?.room && (opts.isFirstRoomTurn || isContinuation))
+      ? this.crossRoomBridge(owner.accountId, opts.room, Boolean(opts.isFirstRoomTurn && isOpenCompanion), isContinuation, now)
+      : { lines: [], sourceIds: [] };
+    const allLines = [...lines, ...bridge.lines];
+
+    const prompt = assembleSystemPrompt(base, null, owner, null, null, null, null, null,
+      { skipInjectReceipt: preview, personalMemory: { lines: allLines, ids: included.flatMap(({ e }) => e.id ? [e.id] : []) } });
     // The assembler may fall back to the base prompt, e.g. when the profile store is unavailable.
-    const actual=included.filter(({line})=>prompt.includes(line)).map(({e})=>e);
-    return {prompt,memoryIds:actual.map(evidenceId),sourceIds:actual.flatMap(e=>e.sourceMsgId?[e.sourceMsgId]:[])};
+    const actual = included.filter(({ line }) => prompt.includes(line)).map(({ e }) => e);
+    const bridgeIncluded = bridge.lines.every(l => prompt.includes(l)) ? bridge.sourceIds : [];
+    const sourceIds = [...new Set([...actual.flatMap(e => e.sourceMsgId ? [e.sourceMsgId] : []), ...bridgeIncluded])];
+    return {
+      prompt,
+      memoryIds: actual.map(evidenceId),
+      sourceIds,
+      itemIds: actual.flatMap(e => e.id ? [e.id] : []),
+    };
   }
 
   answer(owner:string,text:string,store:boolean,used?:Map<string,Evidence>,opts?:{room?:string;now?:number}):string|undefined {
@@ -262,8 +646,11 @@ export class PersonalRecall {
     const localUsed = used ?? new Map<string,Evidence>();
     const recordRoom = (reply:string) => {
       if (opts?.room && localUsed.size) {
-        if (this.lastRecalledByRoom.size >= 100) this.lastRecalledByRoom.delete(this.lastRecalledByRoom.keys().next().value!);
-        this.lastRecalledByRoom.set(opts.room, [...localUsed.values()]);
+        const rk = this.roomKey(owner, opts.room);
+        if (this.lastRecalledByRoom.size >= 100 && !this.lastRecalledByRoom.has(rk)) {
+          this.lastRecalledByRoom.delete(this.lastRecalledByRoom.keys().next().value!);
+        }
+        this.lastRecalledByRoom.set(rk, [...localUsed.values()]);
       }
       return reply;
     };
@@ -277,7 +664,7 @@ export class PersonalRecall {
       // Bare follow-up like “你怎么知道？” inside the same room after a recall.
       const bare = /^(?:小可[，,、\s]*)?(?:那)?(?:你怎么知道|你是怎么知道的|你从哪(?:里|儿)?知道的|凭什么这么说|来源是什么|原话是什么)[呢啊呀吗？?。！!\s]*$/u.test(text.trim());
       if (bare && opts?.room) {
-        const last = this.lastRecalledByRoom.get(opts.room);
+        const last = this.lastRecalledByRoom.get(this.roomKey(owner, opts.room));
         if (last?.length) {
           // Re-verify that the previously recalled evidence is still currently active/valid.
           const currentById = new Map(facts.map(f => [evidenceId(f), f]));

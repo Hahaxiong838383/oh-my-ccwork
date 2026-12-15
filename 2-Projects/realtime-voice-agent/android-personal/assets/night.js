@@ -800,7 +800,7 @@
       if (btnTextSendEl.disabled) return;
       var imageId = currentState.visionEnabled && imagePreviewEl && !imagePreviewEl.hidden
         ? imagePreviewEl.dataset.imageId : undefined;
-      callVoice('sendText', text, { approvedImageId: imageId });
+      callVoice('sendText', text, { approvedImageId: imageId, store: !imageId });
     });
   }
   if (btnTextCancelEl) {

@@ -36,6 +36,7 @@ MAX_SPEAKER_BYTES = 16000 * 2 * 20  # 声纹上限 20s(识别只需 5-12s)
 OP_EOT = 1
 OP_SPEAKER_EMBED = 2
 
+_eot_lock = threading.Lock()
 _speaker_lock = threading.Lock()
 _speaker_extractor = None
 
@@ -125,7 +126,8 @@ def _handle(conn: socket.socket, eot) -> None:  # noqa: ANN001
                 raise ConnectionError(f"invalid eot payload size {nbytes}")
             payload = _recv_exact(conn, nbytes)
             pcm = np.frombuffer(payload, dtype=np.int16)
-            prob = float(eot.predict(pcm))
+            with _eot_lock:
+                prob = float(eot.predict(pcm))
             conn.sendall(struct.pack("<f", prob))
         elif op == OP_SPEAKER_EMBED:
             if nbytes == 0 or nbytes > MAX_SPEAKER_BYTES:

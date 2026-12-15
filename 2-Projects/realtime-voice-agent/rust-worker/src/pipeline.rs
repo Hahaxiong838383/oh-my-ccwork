@@ -905,9 +905,14 @@ pub async fn prebuild(room_name: String) -> Result<Prebuilt> {
 pub async fn prebuild_with(room_name: String, metadata: String) -> Result<Prebuilt> {
     let started_at = Instant::now();
     let speech = crate::personal_providers::prepare(&room_name, &metadata)?;
-    let words = speech.as_ref().and_then(|_| std::env::var_os("PERSONAL_PROVIDERS_FILE")).map(|file| {
-        crate::personal_words::WordSnapshot::read(&std::path::Path::new(&file).with_file_name("interaction.json"))
-    });
+    let is_primary_owner = crate::personal::is_primary_owner_metadata(&metadata);
+    let words = speech
+        .as_ref()
+        .filter(|_| is_primary_owner)
+        .and_then(|_| std::env::var_os("PERSONAL_PROVIDERS_FILE"))
+        .map(|file| {
+            crate::personal_words::WordSnapshot::read(&std::path::Path::new(&file).with_file_name("interaction.json"))
+        });
     let mut stt_cfg = match &speech {
         Some(plan) => plan.stt.clone(),
         None => stt_cfg_for_room(&room_name),

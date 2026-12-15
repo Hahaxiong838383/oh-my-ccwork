@@ -93,10 +93,13 @@ pub async fn capabilities(client: &reqwest::Client, cfg: &LlmConfig) -> (bool,bo
     if !personal::brain_route(cfg) || !personal::is_room(&cfg.room) {
         return (false,false);
     }
-    let request = client
-        .get(format!("{}/vision", cfg.base_url.trim_end_matches('/')))
-        .bearer_auth(&cfg.api_key)
-        .header("x-personal-session", &cfg.room)
+    let request = personal::with_owner_header(
+        client
+            .get(format!("{}/vision", cfg.base_url.trim_end_matches('/')))
+            .bearer_auth(&cfg.api_key)
+            .header("x-personal-session", &cfg.room),
+        &cfg.room,
+    )
         .timeout(Duration::from_millis(900));
     let Ok(response) = request.send().await else {
         return (false,false);
@@ -123,11 +126,14 @@ pub async fn inspect(
         return failed.into();
     }
     let body = image_request(image, text, request_id, approval);
-    let request = client
-        .post(format!("{}/vision", cfg.base_url.trim_end_matches('/')))
-        .bearer_auth(&cfg.api_key)
-        .header("x-personal-session", &cfg.room)
-        .header("x-personal-request-id", request_id)
+    let request = personal::with_owner_header(
+        client
+            .post(format!("{}/vision", cfg.base_url.trim_end_matches('/')))
+            .bearer_auth(&cfg.api_key)
+            .header("x-personal-session", &cfg.room)
+            .header("x-personal-request-id", request_id),
+        &cfg.room,
+    )
         .timeout(Duration::from_secs(27))
         .json(&body);
     let Ok(resp) = request.send().await else {

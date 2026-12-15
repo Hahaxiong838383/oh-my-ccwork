@@ -18,9 +18,10 @@ services:
       AGENT_NAME: personal-xiaoke
       PERSONAL_LOCAL_SPEECH_URL: ${PERSONAL_LOCAL_SPEECH_URL:-}
       PERSONAL_PROVIDERS_FILE: /run/personal-providers/providers.json
-      PERSONAL_OWNER_ID: owner
+      PERSONAL_OWNER_ID: ${PERSONAL_OWNER_ID:-owner}
+      PERSONAL_OWNER_ALLOWLIST: ${PERSONAL_OWNER_ALLOWLIST:-*}
       PERSONAL_STATUS_FILE: /var/cache/personal-voice/state/worker.json
-      WORKER_MAX_JOBS: "2"
+      WORKER_MAX_JOBS: "${WORKER_MAX_JOBS:-6}"
       VAD_MODEL_PATH: /opt/voice/assets/silero_vad.onnx
       EOT_SIDECAR_PYTHON: /opt/voice/venv/bin/python
       EOT_SIDECAR_SCRIPT: /opt/voice/eot_sidecar.py

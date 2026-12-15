@@ -279,15 +279,20 @@ const legacyFactId = (accountId:string, kind:string, topic:string) =>
 /** Single-owner private service. Daily persona stores are initialized before this adapter. */
 export class PersonalMemoryActions {
   private db:DatabaseSync;
+  private readonly sharedDb:boolean;
   private readonly owner:string;
   private readonly recallVersions?:()=>RecallVersion[];
   private readonly pendingDisambiguation = new Map<string, PendingDisambiguation>();
 
-  constructor(dataDir:string,owner:string,recallVersions?:()=>RecallVersion[]) {
+  constructor(dataDir:string,owner:string,recallVersions?:()=>RecallVersion[],sharedDb?:DatabaseSync) {
     this.owner=owner;
     this.recallVersions=recallVersions;
-    this.db=new DatabaseSync(join(dataDir,'profile.sqlite'));
-    this.db.prepare('ATTACH DATABASE ? AS dialogs').run(join(dataDir,'conversations.sqlite'));
+    this.sharedDb=Boolean(sharedDb);
+    this.db=sharedDb ?? new DatabaseSync(join(dataDir,'profile.sqlite'));
+    const attached = this.db.prepare('PRAGMA database_list').all() as {name?:string}[];
+    if (!attached.some(d => d.name === 'dialogs')) {
+      this.db.prepare('ATTACH DATABASE ? AS dialogs').run(join(dataDir,'conversations.sqlite'));
+    }
     this.db.exec(`CREATE TABLE IF NOT EXISTS personal_memory_fact(
         account_id TEXT NOT NULL,kind TEXT NOT NULL,topic TEXT NOT NULL,value TEXT NOT NULL,
         source_quote TEXT NOT NULL,source_msg_id TEXT NOT NULL,updated_at INTEGER NOT NULL,
@@ -506,13 +511,19 @@ export class PersonalMemoryActions {
     if (date) return {op:'set',facts:[directFact('fact',m[1],date[1],input.trim())]};
   }
 
-  replyHistory(room:string,workerHistory:Chat[]):Chat[] {
+  replyHistory(room:string,workerHistory:Chat[],now=Date.now()):Chat[] {
     if (!workerHistory.length || (!this.revision && !/^pv-[a-f0-9]{32}$/.test(room))) return workerHistory;
     // Resolve the worker's unversioned text against authoritative, still-eligible turns in this room.
     return this.db.prepare(`SELECT c.role,c.text AS content FROM dialogs.conversation c
       WHERE c.account_id=? AND c.session_id=? AND c.ts>(SELECT cut FROM personal_legacy_boundary WHERE account_id=c.account_id)
         AND NOT EXISTS(SELECT 1 FROM personal_history_mask h WHERE h.account_id=c.account_id AND h.msg_id=c.id)
-      ORDER BY c.ts DESC,c.rowid DESC LIMIT ?`).all(this.owner,room,workerHistory.length).reverse() as unknown as Chat[];
+        AND NOT EXISTS(
+          SELECT 1 FROM personal_memory_fact f
+          JOIN personal_memory_fact_meta m ON m.account_id=f.account_id AND m.kind=f.kind AND m.topic=f.topic
+          WHERE f.account_id=c.account_id AND f.source_msg_id=c.id
+            AND (m.scope_status='expired' OR (m.valid_until IS NOT NULL AND m.valid_until<=?))
+        )
+      ORDER BY c.ts DESC,c.rowid DESC LIMIT ?`).all(this.owner,room,now,workerHistory.length).reverse() as unknown as Chat[];
   }
   private maskHistory(sourceIds:Set<string>,mentions:(text:string)=>boolean,versions:Map<string,Set<string>>) {
     // Keep raw transcripts viewable. Exclude the whole old exchange when a source, literal or
@@ -533,7 +544,7 @@ export class PersonalMemoryActions {
       if (paired && paired.role!==turn.role && paired.session_id===turn.session_id) hide(paired.id);
     }
   }
-  close():void { this.db.close(); }
+  close():void { if (!this.sharedDb) this.db.close(); }
 
   /** Update scope/expiry metadata of an existing fact by factId (used by Console or tests). */
   setFactScope(factId:string, scope:FactScope & {scopeStatus?:'active'|'expired'}): boolean {

@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{Arc, OnceLock, RwLock},
     time::Duration,
 };
 use tokio::{
@@ -83,9 +83,116 @@ pub fn audio_configured() -> bool {
     asr && tts
 }
 
+pub fn primary_owner_id() -> String {
+    std::env::var("PERSONAL_OWNER_ID").unwrap_or_else(|_| "owner".to_owned())
+}
+
+pub fn is_primary_owner(owner: &str) -> bool {
+    slug(owner) && owner == primary_owner_id()
+}
+
+pub fn multi_tenant_enabled() -> bool {
+    if std::env::var("PERSONAL_MULTI_TENANT").ok().as_deref() == Some("1") {
+        return true;
+    }
+    let primary = primary_owner_id();
+    std::env::var("PERSONAL_OWNER_ALLOWLIST")
+        .ok()
+        .is_some_and(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .any(|item| item == "*" || item != primary)
+        })
+}
+
+fn matches_owner_with_env(owner: &str, primary: &str, allowlist: Option<&str>) -> bool {
+    if !slug(owner) {
+        return false;
+    }
+    if slug(primary) && owner == primary {
+        return true;
+    }
+    let Some(raw) = allowlist else {
+        return false;
+    };
+    for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if entry == "*" || (slug(entry) && entry == owner) {
+            return true;
+        }
+    }
+    false
+}
+
 fn matches_owner(owner: &str) -> bool {
-    let configured = std::env::var("PERSONAL_OWNER_ID").unwrap_or_else(|_| "owner".to_owned());
-    slug(owner) && owner == configured
+    let primary = primary_owner_id();
+    let allowlist = std::env::var("PERSONAL_OWNER_ALLOWLIST").ok();
+    matches_owner_with_env(owner, &primary, allowlist.as_deref())
+}
+
+struct RoomOwnerMap {
+    by_room: HashMap<String, String>,
+    order: VecDeque<String>,
+}
+
+fn room_owner_store() -> &'static RwLock<RoomOwnerMap> {
+    static STORE: OnceLock<RwLock<RoomOwnerMap>> = OnceLock::new();
+    STORE.get_or_init(|| {
+        RwLock::new(RoomOwnerMap {
+            by_room: HashMap::new(),
+            order: VecDeque::new(),
+        })
+    })
+}
+
+pub fn register_room_owner(room: &str, owner: &str) -> bool {
+    if !personal_room(room) || !slug(owner) {
+        return false;
+    }
+    let Ok(mut guard) = room_owner_store().write() else {
+        return false;
+    };
+    if let Some(existing) = guard.by_room.get(room) {
+        return existing == owner;
+    }
+    if guard.by_room.len() >= 128
+        && let Some(evicted) = guard.order.pop_front()
+    {
+        guard.by_room.remove(&evicted);
+    }
+    guard.by_room.insert(room.to_owned(), owner.to_owned());
+    guard.order.push_back(room.to_owned());
+    true
+}
+
+pub fn room_owner(room: &str) -> Option<String> {
+    if !personal_room(room) {
+        return None;
+    }
+    room_owner_store()
+        .read()
+        .ok()
+        .and_then(|g| g.by_room.get(room).cloned())
+}
+
+pub fn with_owner_header(req: reqwest::RequestBuilder, room: &str) -> reqwest::RequestBuilder {
+    match room_owner(room) {
+        Some(owner) => req.header("x-personal-owner", owner),
+        None => req,
+    }
+}
+
+pub fn is_primary_owner_metadata(metadata: &str) -> bool {
+    #[derive(Deserialize)]
+    struct MetaOwner {
+        owner_id: String,
+    }
+    if metadata.trim().is_empty() {
+        return true;
+    }
+    serde_json::from_str::<MetaOwner>(metadata)
+        .ok()
+        .is_some_and(|m| is_primary_owner(&m.owner_id))
 }
 
 pub fn assigned_device(agent: &str, room: &str, metadata: &str) -> Option<String> {
@@ -98,8 +205,13 @@ pub fn assigned_device(agent: &str, room: &str, metadata: &str) -> Option<String
         return None;
     }
     let binding: Binding = serde_json::from_str(metadata).ok()?;
-    (matches_owner(&binding.owner_id) && slug(&binding.device_id))
-        .then(|| format!("personal:{}:{}", binding.owner_id, binding.device_id))
+    if !matches_owner(&binding.owner_id) || !slug(&binding.device_id) {
+        return None;
+    }
+    if !register_room_owner(room, &binding.owner_id) {
+        return None;
+    }
+    Some(format!("personal:{}:{}", binding.owner_id, binding.device_id))
 }
 
 fn device_identity(identity: &str) -> bool {
@@ -522,8 +634,11 @@ async fn serve(
                                 tokio::spawn(async move{
                                     let missing=||TextAnswer{text:"本通未取得一次定位的地图结果，可口述公共地标。".into(),metadata:None,keep_history:false};
                                     if !enabled || !brain_route(&cfg) || !is_room(&cfg.room) || !valid_map_point(&point) {return Ok(missing());}
-                                    let response=http.post(format!("{}/places",cfg.base_url.trim_end_matches('/')))
-                                        .bearer_auth(&cfg.api_key).header("x-personal-session",&cfg.room).json(&point)
+                                    let response=crate::personal::with_owner_header(
+                                        http.post(format!("{}/places",cfg.base_url.trim_end_matches('/')))
+                                            .bearer_auth(&cfg.api_key).header("x-personal-session",&cfg.room),
+                                        &cfg.room,
+                                    ).json(&point)
                                         .timeout(Duration::from_secs(14)).send().await?;
                                     if !response.status().is_success(){return Ok(missing());}
                                     let reply:Value=response.json().await?;
@@ -600,8 +715,8 @@ pub fn in_room(room: &Room, device: &str, sid: &ParticipantSid) -> bool {
 // Temporary data-only participant. Uses the existing ListRooms grant on the NAS;
 // each RTC ticket is limited to data publication in one personal room.
 pub async fn relay(config: Config) -> Result<()> {
-    // The admitted primary Worker also serves text. The polling relay has no signed generation.
-    if config.agent_name==AGENT && crate::personal_floor::required() {
+    // The admitted primary Worker also serves text. The polling relay has no signed generation or tenant grant.
+    if config.agent_name==AGENT && (crate::personal_floor::required() || multi_tenant_enabled()) {
         tracing::info!("private text is served by the admitted room Worker");
         return std::future::pending().await;
     }
@@ -844,5 +959,20 @@ mod tests {
         for normal in ["我们刚才聊了什么", "他说了不算", "继续聊", "再说一点"] {
             assert!(!is_barge_clipped_stop(normal), "{normal}");
         }
+    }
+
+    #[test]
+    fn multi_tenant_owner_allowlist_and_immutable_room_binding() {
+        assert!(matches_owner_with_env("owner", "owner", None));
+        assert!(!matches_owner_with_env("tenant-02", "owner", None));
+        assert!(matches_owner_with_env("tenant-02", "owner", Some("owner,tenant-02")));
+        assert!(matches_owner_with_env("tenant-19", "owner", Some("*")));
+        assert!(!matches_owner_with_env("Bad_Slug", "owner", Some("*")));
+
+        let room = "pv-abcdef0123456789abcdef0123456789";
+        assert!(register_room_owner(room, "tenant-02"));
+        assert!(register_room_owner(room, "tenant-02"));
+        assert!(!register_room_owner(room, "tenant-03"));
+        assert_eq!(room_owner(room).as_deref(), Some("tenant-02"));
     }
 }

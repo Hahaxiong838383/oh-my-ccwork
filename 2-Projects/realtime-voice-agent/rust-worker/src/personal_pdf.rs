@@ -38,7 +38,10 @@ pub(crate) async fn select(client:&reqwest::Client,cfg:&crate::llm::LlmConfig,da
         Some(body)=>client.put(url).header("content-type","application/json").body(body),
         None=>client.delete(url),
     };
-    let mut request=request.bearer_auth(&cfg.api_key).header("x-personal-session",&cfg.room).timeout(Duration::from_secs(4));
+    let mut request=crate::personal::with_owner_header(
+        request.bearer_auth(&cfg.api_key).header("x-personal-session",&cfg.room),
+        &cfg.room,
+    ).timeout(Duration::from_secs(4));
     if let Some(version)=expected {request=request.header("if-match",version);}
     let response=request.send().await.ok()?.error_for_status().ok()?;
     response.json().await.ok()

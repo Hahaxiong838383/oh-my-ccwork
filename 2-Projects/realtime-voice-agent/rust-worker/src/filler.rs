@@ -605,10 +605,18 @@ pub mod personal_cache {
         brain: crate::llm::LlmConfig,
     ) {
         tokio::spawn(async move {
-            if crate::personal::voice_brain(&brain) {
+            if crate::personal::voice_brain(&brain)
+                && crate::personal::room_owner(&room)
+                    .as_deref()
+                    .is_none_or(crate::personal::is_primary_owner)
+            {
                 let url = format!("{}/cue-phrases", brain.base_url.trim_end_matches('/'));
                 let catalog = async {
-                    client.get(url).bearer_auth(&brain.api_key).timeout(Duration::from_secs(2))
+                    crate::personal::with_owner_header(
+                        client.get(url).bearer_auth(&brain.api_key),
+                        &room,
+                    )
+                        .timeout(Duration::from_secs(2))
                         .send().await?.error_for_status()?.json::<Catalog>().await
                 }.await;
                 match catalog {

@@ -130,10 +130,10 @@ export function parsePrivacyCommand(input:string, hasPendingDelete=false): Priva
   if (/^(?:请(?:你)?|帮我)?(?:恢复|打开|开启|允许)(?:外部搜索|外搜|联网搜索)$/u.test(t)) {
     return {op:'search_allow'};
   }
-  if (/^(?:预览)?(?:删掉|删除|清理)(?:刚才|上一轮|上一段)(?:那段|这段|那个)?(?:原话|对话|记录)$/u.test(t)) {
+  if (/^(?:预览)?(?:删掉|删除|清理)(?:刚才|上一轮|上一段)(?:那段|这段|那轮|这轮|那个)?(?:原话|对话|记录)$/u.test(t)) {
     return {op:'delete_last_preview'};
   }
-  if (/^确认(?:删掉|删除|清理)(?:刚才|上一轮|上一段)(?:那段|这段|那个)?(?:原话|对话|记录)$/u.test(t)) {
+  if (/^确认(?:删掉|删除|清理)(?:刚才|上一轮|上一段)(?:那段|这段|那轮|这轮|那个)?(?:原话|对话|记录)$/u.test(t)) {
     return {op:'delete_last_confirm'};
   }
   if (/^(?:我还能在后台看见什么|现在(?:的)?保存范围是什么|临时(?:谈话|对话)(?:会)?保存什么|现在保存什么)$/u.test(t)) {
@@ -194,21 +194,24 @@ type Interest = {value:string; source_msg_id?:string; [key:string]:unknown};
 
 export class TurnDeletionService {
   private readonly db: DatabaseSync;
+  private readonly sharedDb: boolean;
   private readonly owner: string;
 
-  constructor(dataDir: string, owner: string) {
+  constructor(dataDir: string, owner: string, sharedDb?: DatabaseSync) {
     this.owner = owner;
-    this.db = new DatabaseSync(join(dataDir, 'profile.sqlite'));
+    this.sharedDb = Boolean(sharedDb);
+    this.db = sharedDb ?? new DatabaseSync(join(dataDir, 'profile.sqlite'));
     this.db.exec('PRAGMA busy_timeout=3000');
-    this.db.prepare('ATTACH DATABASE ? AS dialogs').run(join(dataDir, 'conversations.sqlite'));
-    this.db.prepare('ATTACH DATABASE ? AS searches').run(join(dataDir, 'search.sqlite'));
+    const attached = new Set((this.db.prepare('PRAGMA database_list').all() as {name: string}[]).map(r => r.name));
+    if (!attached.has('dialogs')) this.db.prepare('ATTACH DATABASE ? AS dialogs').run(join(dataDir, 'conversations.sqlite'));
+    if (!attached.has('searches')) this.db.prepare('ATTACH DATABASE ? AS searches').run(join(dataDir, 'search.sqlite'));
     this.db.exec(`CREATE TABLE IF NOT EXISTS searches.personal_turn_search_task(
       account_id TEXT NOT NULL, session_id TEXT NOT NULL, reply_id TEXT NOT NULL, task_id TEXT NOT NULL,
       PRIMARY KEY(account_id,session_id,reply_id,task_id))`);
   }
 
   close(): void {
-    this.db.close();
+    if (!this.sharedDb) this.db.close();
   }
 
   private tableExists(db: DatabaseSync, name: string, schema?: string): boolean {

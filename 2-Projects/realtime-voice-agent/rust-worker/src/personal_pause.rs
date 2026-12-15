@@ -64,13 +64,16 @@ impl Pause {
                     .build()
                     .ok()?;
                 Some(
-                    client
-                        .get(format!(
-                            "{}/pause-window",
-                            cfg.base_url.trim_end_matches('/')
-                        ))
-                        .bearer_auth(&cfg.api_key)
-                        .header("x-personal-session", &cfg.room),
+                    personal::with_owner_header(
+                        client
+                            .get(format!(
+                                "{}/pause-window",
+                                cfg.base_url.trim_end_matches('/')
+                            ))
+                            .bearer_auth(&cfg.api_key)
+                            .header("x-personal-session", &cfg.room),
+                        &cfg.room,
+                    ),
                 )
             });
         Self {
