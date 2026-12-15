@@ -2,9 +2,9 @@
   "default_branch": "main",
   "branches": {
     "personal/date-recall-20261210": {
-      "task": "私人小可 V1.0.34 3D 字幕透视、语音响应提速第 1-3 批及 V1.0.35 S24 扬声器外放路由与 WebView 回放时序修复",
+      "task": "私人小可 <=20 多租户长期记忆卡、跨房间对话衔接、S1v3 投机归因、称呼防串改锁与 V1.0.36 文字存储修复",
       "state": "keep",
-      "until": "2026-12-11 23:44 CST 川哥 S24 真机升级 V1.0.35 (1000035) 完成 12 轮外放与低时延实测验收通过（out_speaker 全程锁定，常规轮首音均值 667ms/最快 267ms）。保留私人语音维护工作树供后续迭代。"
+      "until": "2026-12-15 飞牛2已上线 personal-brain:mtmem-4f8d78a801d3、personal-voice-worker:mtmem-a3f37caa1cdd 及 V1.0.36 (1000036) OTA，实机多租户隔离与记忆召回验收通过；保留私人版维护工作树供川哥 S24 实机体验迭代。"
     },
     "personal/s24-night-apk": {
       "task": "私人暗夜剧场 S24 头像、交互与 APK 发布维护",
@@ -358,12 +358,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "3f9661d9ead59350a8bff398a70e6d97e5d4e46a",
-      "source_ref": "refs/tags/release/personal-voice/latency-batch3-20261211",
+      "source_commit": "b6a8f28744182c7cf0dc51afc8b0aeced08177c1",
+      "source_ref": "refs/tags/release/personal-voice/multitenant-memory-v1.0.36-20261215",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "3bc2a340779d3823fee625738590ff2ec92d2baaf2ad254145f159db1176c167",
+      "sha256": "4f8d78a801d3502e3e3b1299d07424c8794bcf5584db5b1b96b69fa1fd6f2352",
       "proof": {
-        "object": "166949beb896afe8f04c224fcefd649acdbff14b:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch3-release-20261211.json",
+        "object": "367a1922d0a48cedd3f69e28f63ad6f1514a05c1:2-Projects/realtime-voice-agent/docs/personal-multitenant-memory-v136-release-20261215.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -373,12 +373,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "3f9661d9ead59350a8bff398a70e6d97e5d4e46a",
-      "source_ref": "refs/tags/release/personal-voice/latency-batch3-20261211",
+      "source_commit": "b6a8f28744182c7cf0dc51afc8b0aeced08177c1",
+      "source_ref": "refs/tags/release/personal-voice/multitenant-memory-v1.0.36-20261215",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "880b0f402ebe73d8c2e92c1cf23b6d0a297ac080d8e0f54d657e1d02be2e3df7",
+      "sha256": "a3f37caa1cdd12f6c5cfceb17eaef70bfe4753729174e569cb59127bda86c0c1",
       "proof": {
-        "object": "166949beb896afe8f04c224fcefd649acdbff14b:2-Projects/realtime-voice-agent/docs/personal-voice-latency-batch3-release-20261211.json",
+        "object": "367a1922d0a48cedd3f69e28f63ad6f1514a05c1:2-Projects/realtime-voice-agent/docs/personal-multitenant-memory-v136-release-20261215.json",
         "keys": [
           "deployments",
           "personal-worker"
@@ -388,12 +388,12 @@
     },
     "personal-worker-eot": {
       "scope": "personal-voice",
-      "source_commit": "d3bad2815d6123d87129b3060149ca00f8317b3d",
-      "source_ref": "refs/heads/main",
-      "maintainer_branch": "main",
-      "sha256": "779953dbe1fc648bf632270aecd020e8bbdb948d6a28714da9ecb9d44e41b4b9",
+      "source_commit": "b6a8f28744182c7cf0dc51afc8b0aeced08177c1",
+      "source_ref": "refs/tags/release/personal-voice/multitenant-memory-v1.0.36-20261215",
+      "maintainer_branch": "personal/date-recall-20261210",
+      "sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28",
       "proof": {
-        "object": "0fd02a510ce50bb1faddc43217f2389d0ae731b5:2-Projects/realtime-voice-agent/docs/personal-release-20261125.json",
+        "object": "367a1922d0a48cedd3f69e28f63ad6f1514a05c1:2-Projects/realtime-voice-agent/docs/personal-multitenant-memory-v136-release-20261215.json",
         "keys": [
           "deployments",
           "personal-worker-eot"
@@ -433,12 +433,12 @@
     },
     "s24-night-apk": {
       "scope": "personal-voice",
-      "source_commit": "416a15d0dd6cc648775823268b4383e4e8ca0ab4",
-      "source_ref": "refs/tags/release/personal-voice/v1.0.35",
+      "source_commit": "b6a8f28744182c7cf0dc51afc8b0aeced08177c1",
+      "source_ref": "refs/tags/release/personal-voice/multitenant-memory-v1.0.36-20261215",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "f42835a02c320b7d4662aed3d347046143e6b27c7d3911b10d6775554dfa71e3",
+      "sha256": "ea877409ebd840e6daeb9b5098cc7e100adaa4296a98fd0f8e74d87d55d173c1",
       "proof": {
-        "object": "ecb9ca8637962a737a4afae1b7440597113eacd8:2-Projects/realtime-voice-agent/docs/personal-s24-v135-speaker-fix-release-20261211.json",
+        "object": "367a1922d0a48cedd3f69e28f63ad6f1514a05c1:2-Projects/realtime-voice-agent/docs/personal-multitenant-memory-v136-release-20261215.json",
         "keys": [
           "deployments",
           "s24-night-apk"
