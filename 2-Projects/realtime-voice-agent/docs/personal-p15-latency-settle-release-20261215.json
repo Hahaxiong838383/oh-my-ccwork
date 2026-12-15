@@ -1,0 +1,95 @@
+{
+  "scope": "personal-voice",
+  "published_at": "2026-12-15T12:39:14+00:00",
+  "sampled_at": "2026-12-15T12:40:15+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "16a9f8e71caf7ad5cf91331895175d43ada263ee",
+      "source_ref": "refs/tags/release/personal-voice/p15-latency-settle-20261215",
+      "sha256": "6744bf26011cb3e341f8b6442a4b9103153b85a8559a03c1b87e80a8dd6d24cf",
+      "previous_sha256": "9a633898bc9b74af8202b6fce06d3e851422219cb10f2c5a3611728b51d9cefe",
+      "image_id": "sha256:9660c1f41503ca4c15c194778332bf61fb6212d25f45cb6f5a20400c2a72c744",
+      "previous_image_id": "sha256:51d0a8001709ea389c54aee8a996d0b0ffe7b7f94aae273f877b8eb3ce8c7cfa",
+      "health": "healthy",
+      "build": "p15lat-6744bf26011c"
+    },
+    "personal-worker": {
+      "source_commit": "16a9f8e71caf7ad5cf91331895175d43ada263ee",
+      "source_ref": "refs/tags/release/personal-voice/p15-latency-settle-20261215",
+      "sha256": "9b19898863a2820b38420cf0a559c7a8eb13d8f6d3a9bc44817ddbb03581b1ff",
+      "previous_sha256": "01b8dbb5aaff5f3314572fca5c48657c04190e4fb8e89df9f2f2ccd5b9410592",
+      "image_id": "sha256:1aa855f45923f71c47e279ccbfc24b8cd410b1adc984fe38ea8883e39f3d2858",
+      "previous_image_id": "sha256:3184079e7b47ac35c3cfe43ff93ee5f28070fbb71f1c92eaff7b8259ff0d530f",
+      "registered": true,
+      "build": "p15lat-9b19898863a2"
+    },
+    "personal-worker-eot": {
+      "source_commit": "16a9f8e71caf7ad5cf91331895175d43ada263ee",
+      "source_ref": "refs/tags/release/personal-voice/p15-latency-settle-20261215",
+      "sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28",
+      "previous_sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28"
+    }
+  },
+  "runtimeConfig": {
+    "primaryLlmModel": "deepseek-v4-flash",
+    "volcLlmBaseUrl": "https://ark.cn-beijing.volces.com/api/coding/v3",
+    "volcLlmModel": "doubao-seed-2.0-mini",
+    "volcThinkingDisabled": true,
+    "llmRaceHedgeMs": 0,
+    "lookupToolHeadStartHedgeMs": 260,
+    "whitespaceWinnerGuard": true,
+    "sameLaneTextThenToolGuard": true,
+    "speculativeConcurrencyCaps": {
+      "maxActiveSpeculative": 12,
+      "maxTenantSpeculative": 2
+    },
+    "volcPreflightSilenceMs": 180,
+    "preflightPostEmitTailRefreshMax1": true,
+    "eventDrivenFinalSpeechEndCommit": true,
+    "asciiSpaceFollowedClauseAndAbbrevSplit": true,
+    "synchronousSentence1LocalWarmAcquire": true,
+    "detachedSerialBargeInSpecSettle": true,
+    "persistentSpecIdIdempotencyTable": "personal_speculative_settled"
+  },
+  "verification": {
+    "codexCrossReview": {
+      "taskId": "1e6f6039-b8fe-4b3b-b7b1-8259d2980e13",
+      "verdict": "修正后 GO (all 8 refinements incorporated)"
+    },
+    "localGates": {
+      "personalBrainStrictTscAndBundle": true,
+      "personalBrainUnitSuites": "22 suites (131/131 passed, 0 failed, 1 live-weather skipped)",
+      "personalBrainE2eSuites": "20/20 verify-*.mjs passed (including duplicate spec_id idempotency)",
+      "rustWorkerUnitSuites": "716 unit tests passed + release binary compiled cleanly"
+    },
+    "liveFeiniu2Probes": {
+      "healthBuild": "p15lat-6744bf26011c",
+      "eveningPeak0msRaceZhProbe1": {
+        "winner": "volc",
+        "hedged": true,
+        "ttftMs": 433,
+        "firstChunkMs": 513
+      },
+      "eveningPeak0msRaceZhProbe2": {
+        "winner": "volc",
+        "hedged": true,
+        "ttftMs": 375,
+        "firstChunkMs": 401
+      },
+      "eveningPeak0msRaceFrenchAsciiClauseProbe": {
+        "winner": "primary",
+        "hedged": true,
+        "ttftMs": 265,
+        "firstChunkMs": 286,
+        "firstFourChunks": ["Bon", "jour", ",", " Ch"]
+      },
+      "workerStartupDnsKeepwarmMs": [6, 9],
+      "conversationRowsUnchanged": { "before": 884, "after": 884 }
+    }
+  },
+  "rollback": {
+    "feiniu2RollbackScript": "/vol1/1000/docker/personal-voice-runtime/backups/p15-latency-settle-20261215/rollback.sh",
+    "previousBrainImage": "personal-brain:p1race-9a633898bc9b",
+    "previousWorkerImage": "personal-voice-worker:p1race-01b8dbb5aaff"
+  }
+}
