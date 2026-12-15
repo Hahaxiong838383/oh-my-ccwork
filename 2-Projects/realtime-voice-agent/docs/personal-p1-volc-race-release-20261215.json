@@ -1,0 +1,65 @@
+{
+  "scope": "personal-voice",
+  "published_at": "2026-12-15T10:01:32+00:00",
+  "sampled_at": "2026-12-15T10:02:45+00:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "ac5a8c836522adf99765199943af0bcc344c2e4e",
+      "source_ref": "refs/tags/release/personal-voice/p1-volc-race-20261215",
+      "sha256": "9a633898bc9b74af8202b6fce06d3e851422219cb10f2c5a3611728b51d9cefe",
+      "previous_sha256": "5f4dd82ab0c73b1ed5420ee561f706b5848c22ab8149dee5b2b9e0870b55eed0",
+      "image_id": "sha256:51d0a8001709ea389c54aee8a996d0b0ffe7b7f94aae273f877b8eb3ce8c7cfa",
+      "previous_image_id": "sha256:adb1dd01bcda00c61b48a41e3073709af0dac07b57c91ac80be367fdf9e9e020",
+      "health": "healthy",
+      "build": "p1race-9a633898bc9b"
+    },
+    "personal-worker": {
+      "source_commit": "ac5a8c836522adf99765199943af0bcc344c2e4e",
+      "source_ref": "refs/tags/release/personal-voice/p1-volc-race-20261215",
+      "sha256": "01b8dbb5aaff5f3314572fca5c48657c04190e4fb8e89df9f2f2ccd5b9410592",
+      "previous_sha256": "2c30bd6de69a35c08276b6409f65c300b4fd077a4065f2e1a9503db62ab82953",
+      "image_id": "sha256:3184079e7b47ac35c3cfe43ff93ee5f28070fbb71f1c92eaff7b8259ff0d530f",
+      "previous_image_id": "sha256:e4706f65c06f24393ae8655c50d3f9998c02681dfb1e142d0b681f60f29b7bf",
+      "registered": true,
+      "build": "p1race-01b8dbb5aaff"
+    },
+    "personal-worker-eot": {
+      "source_commit": "ac5a8c836522adf99765199943af0bcc344c2e4e",
+      "source_ref": "refs/tags/release/personal-voice/p1-volc-race-20261215",
+      "sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28",
+      "previous_sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28"
+    }
+  },
+  "runtimeConfig": {
+    "primaryLlmModel": "deepseek-v4-flash",
+    "volcLlmBaseUrl": "https://ark.cn-beijing.volces.com/api/coding/v3",
+    "volcLlmModel": "doubao-seed-2.0-mini",
+    "volcThinkingDisabled": true,
+    "llmRaceHedgeMs": 260,
+    "dualOriginUpstreamPrewarm": true,
+    "doubleEmDashSearchClaimFlush": true,
+    "definiteFinalStaleS1v3Replacement": true
+  },
+  "verification": {
+    "localGates": {
+      "personalBrainStrictTscAndBundle": true,
+      "personalBrainUnitSuites": "22 suites (130/130 passed, 0 failed)",
+      "personalBrainE2eSuites": "21/21 verify-*.mjs passed",
+      "rustWorkerUnitSuites": "713/713 unit tests passed + release binary GLIBC <= 2.38, GLIBCXX <= 3.4.31"
+    },
+    "liveFeiniu2Probes": {
+      "healthBuild": "p1race-9a633898bc9b",
+      "volcWarmTtftMs": 354,
+      "speculativeFastPrimaryTtftMs": 149,
+      "speculativeFirstChunkWithDoubleDashMs": 193,
+      "hedgedTurnTriggeredAt260Ms": true,
+      "workerStartupDnsKeepwarmMs": [0, 0],
+      "conversationRowsUnchanged": { "before": 868, "after": 868 }
+    }
+  },
+  "rollback": {
+    "feiniu2RollbackScript": "/vol1/1000/docker/personal-voice-runtime/backups/p1-volc-race-20261215/rollback.sh",
+    "previousBrainImage": "personal-brain:p0lat-5f4dd82ab0c7",
+    "previousWorkerImage": "personal-voice-worker:p0lat-2c30bd6de69a"
+  }
+}
