@@ -99,6 +99,53 @@ impl BackchannelCfg {
             _ => Decision::Observe,
         }
     }
+
+    /// 结合当前已播进度的附和判定:
+    /// 1) 若小可本轮是以问句结尾且即将播完(剩余未播 <8 字,如长故事末尾「要不要继续听？」),放行给真实肯定回答;
+    /// 2) 当小可一句话/问题尚未播到尾段(剩余未播 ≥12 字,如正在枚举故事选项)时,单字纯倾听鼻音(「嗯/哦/噢/唔/啊」)
+    ///    即使整句 < min_reply_chars 也视为在听而非抢答。
+    pub fn decide_with_progress(
+        &self,
+        text: &str,
+        reply_chars: usize,
+        remaining_unspoken_chars: usize,
+        ends_with_question: bool,
+    ) -> Decision {
+        if self.mode == Mode::Off {
+            return Decision::NotCandidate;
+        }
+        if ends_with_question && remaining_unspoken_chars < 8 {
+            return Decision::NotCandidate;
+        }
+        let base = self.decide(text, reply_chars);
+        if base != Decision::NotCandidate {
+            return base;
+        }
+        if remaining_unspoken_chars < 12 {
+            return Decision::NotCandidate;
+        }
+        let norm = normalize_utterance(text);
+        if matches!(norm.as_str(), "嗯" | "哦" | "噢" | "唔" | "啊") && self.words.contains(&norm) {
+            return match self.mode {
+                Mode::Enforce => Decision::Ignore,
+                _ => Decision::Observe,
+            };
+        }
+        Decision::NotCandidate
+    }
+
+    /// 短促附和/肯定应答(≤2 字):若最终进入 LLM 回答轮,不应触发「你说吧」类强打断 barge 垫音。
+    pub fn is_short_affirmative(&self, text: &str) -> bool {
+        let norm = normalize_utterance(text);
+        !norm.is_empty()
+            && norm.chars().count() <= MAX_WORD_CHARS
+            && !CONTROL_BLACKLIST.contains(&norm.as_str())
+            && (self.words.contains(&norm)
+                || matches!(
+                    norm.as_str(),
+                    "嗯" | "嗯嗯" | "好" | "好的" | "好呀" | "好啊" | "可以" | "行" | "对" | "是" | "是的"
+                ))
+    }
 }
 
 #[cfg(test)]
@@ -117,6 +164,25 @@ mod tests {
         assert!(!c.words.contains("换一个") && !c.words.contains("小可小可"), "控制词/唤醒词剔除");
         assert!(!c.words.contains("嗯嗯嗯"), "超两字剔除");
         assert_eq!(c.words.len(), 3);
+    }
+
+    #[test]
+    fn mid_question_single_grunt_is_ignored_while_end_of_question_allows_answer() {
+        let c = BackchannelCfg::from_values(Some(A_LIST), Some("enforce"), Some("80"));
+        // 35-char question with 16 chars still unspoken -> "嗯" ignored so question finishes
+        assert_eq!(c.decide_with_progress("嗯", 35, 16, true), Decision::Ignore);
+        // Question nearly finished (only 4 chars remaining) -> "嗯" allowed as real answer
+        assert_eq!(c.decide_with_progress("嗯", 35, 4, true), Decision::NotCandidate);
+        // Long 120-char story ending with "要不要继续听？" and only 1 char remaining -> "嗯" allowed as answer!
+        assert_eq!(c.decide_with_progress("嗯", 120, 1, true), Decision::NotCandidate);
+        // Long 120-char declarative story with 1 char remaining (no trailing question) -> still backchannel
+        assert_eq!(c.decide_with_progress("嗯", 120, 1, false), Decision::Ignore);
+        // Explicit choice or multi-char word during short question still interrupts
+        assert_eq!(c.decide_with_progress("可以", 35, 16, true), Decision::NotCandidate);
+        assert!(c.is_short_affirmative("嗯"));
+        assert!(c.is_short_affirmative("好的"));
+        assert!(!c.is_short_affirmative("换一个"));
+        assert!(!c.is_short_affirmative("看一下北京天气"));
     }
 
     #[test]

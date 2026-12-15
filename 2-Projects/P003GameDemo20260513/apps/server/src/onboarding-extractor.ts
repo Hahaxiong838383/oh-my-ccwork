@@ -1,6 +1,6 @@
 import type { FamilyMember } from './profile-store.js';
 import { isValidNickname } from './rename-gate.js';
-import { callExtractionLlm } from './llm-extract.js';
+import { callExtractionLlm, type ResolvedExtractLlm } from './llm-extract.js';
 
 // 小可 onboarding 建档信息抽取：从对话抽取孩子【首次自报】的 昵称/性别/出生年月，
 // 产出 OnboardingPatch 写回 profile-store（custom-llm / pipeline onboarding 期每轮异步调用，失败不阻断语音）。
@@ -27,8 +27,12 @@ const EXTRACT_SYSTEM =
 const EXTRACT_TIMEOUT_MS = 8000;
 
 // 非流式抽取，按 LLM_PROVIDER 走对话同源模型（minimax/deepseek/gemini）。失败返回 null（不阻断、不更新）。
-async function callExtractLlm(prompt: string): Promise<string | null> {
-  return callExtractionLlm(EXTRACT_SYSTEM, prompt, { maxTokens: 256, timeoutMs: EXTRACT_TIMEOUT_MS });
+async function callExtractLlm(prompt: string, llmConfig?: ResolvedExtractLlm): Promise<string | null> {
+  return callExtractionLlm(EXTRACT_SYSTEM, prompt, {
+    maxTokens: 256,
+    timeoutMs: EXTRACT_TIMEOUT_MS,
+    ...(llmConfig ? { configOverride: llmConfig } : {}),
+  });
 }
 
 /**
@@ -39,10 +43,11 @@ async function callExtractLlm(prompt: string): Promise<string | null> {
 export async function extractOnboarding(
   history: ChatTurn[],
   current: FamilyMember | null,
+  opts?: { llmConfig?: ResolvedExtractLlm },
 ): Promise<OnboardingPatch | null> {
   if (!history.length) return null;
   const convo = history.map((t) => `${t.role === 'user' ? '孩子' : '小可'}: ${t.content}`).join('\n');
-  const raw = await callExtractLlm(`对话数据：\n"""\n${convo}\n"""`);
+  const raw = await callExtractLlm(`对话数据：\n"""\n${convo}\n"""`, opts?.llmConfig);
   if (!raw) return null;
   return parseOnboarding(raw, current);
 }

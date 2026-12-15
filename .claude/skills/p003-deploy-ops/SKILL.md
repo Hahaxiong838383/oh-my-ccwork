@@ -19,7 +19,7 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 - [小程序真实数据与历史授权对账](references/miniapp-realdata-reconciliation.md)
 - [家长任务联调与到账对账](references/parent-task-reconciliation.md)
 - [P003 PRnas 检查点与容量验证](references/prnas-checkpoint-capacity.md)
-- [P003 实时语音提速、投机隔离、v532退房收口与600ms零样本秒切动态调参真值](../voice-agent-ops/references/p003-latency-speculative-race-20261211.md)
+- [P003 实时语音提速、投机隔离、v532退房收口、早开麦零吞字、开场回声收敛与反过度工程化真值](../voice-agent-ops/references/p003-latency-speculative-race-20261211.md)
 - [周报计算与验收](references/weekly-report-reconciliation.md)
 
 > 2026-06-16 沉淀。配套项目记忆 `project_p003_3end_integration`。场景美术化另见 `p003-scene-art`（主题不同）。
@@ -62,7 +62,8 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 
 - **端点**:`POST /v1/device/session` + `/session/prefetch`(Base=kidshub-ai.hahaxiong.cc;nginx `/v1/` 反代本就存在零改动)。
 - **文件**:`src/device-sn.ts`(SN 纯函数)/`src/routes/device-session.ts`/`scripts/device-session.test.ts`(16 项,`npx tsx` 直跑)/`scripts/sign-device-credential.ts`。
-- **env 键**(.env.local 尾部):`LIVEKIT_API_KEY=voicekey`/`LIVEKIT_API_SECRET`(源=47.239 /etc/livekit/config.yaml,管道直传别落盘)/`LIVEKIT_URL`/`DEVICE_SN_ALLOW`(白名单 fail-closed,逗号分隔)/`DEVICE_SESSION_TTL_S=3600`/`DEVICE_SESSION_RPM=10`。
+- **env 键**(.env.local 尾部):`LIVEKIT_API_KEY=voicekey`/`LIVEKIT_API_SECRET`(源=47.239 /etc/livekit/config.yaml,管道直传别落盘)/`LIVEKIT_URL`/`DEVICE_SN_ALLOW`(白名单 fail-closed,逗号分隔)/`DEVICE_SESSION_TTL_S=3600`/`DEVICE_SESSION_RPM=0`+`DEVICE_SESSION_PREFETCH_RPM=0`(2026-12-14 起代码默认与生产均设为 `0`=彻底不限流零 `429`,且正式签票与预热物理分桶;同时下发 `empty_greet_early_mic_v1`)。
+- **🔴 工程交付铁律（避免过度工程化）**:遵循「先跑起来再迭代，够用就行」——只针对有真机/生产日志证据的问题和 P0 风险做最小改动面修复，双引擎交叉评审最多 1～2 轮有界收敛，严禁为极低频合成组合堆叠状态机拖慢上线。
 - **添加设备手机号预绑(2026-08-31)**:admin 添加表单「家长手机号(选填)」——已注册即绑/未注册设备照加+8s warning(响应 parent_bound/parent_bind_warning);未注册号预建走 `upsertPhoneAccount`(幂等,家长短信登录命中同一账号),绑定必须走 `PATCH /api/admin/devices/:sn/parent`(吃建档同步副作用,别直写 DB);**筛选框≠表单字段**(旧根因)。E2E 测试 SN 形态=`BJP003+YYMMDD(真实日期)+8位`,断 400 必须连 error 文本(同码不同因,只查 status 假绿)。
 - **加新设备**:SN 追加进 `DEVICE_SN_ALLOW` → `pm2 restart p003-voice` → 服务器上签凭据:`set -a; . ./.env.local; set +a; npx tsx scripts/sign-device-credential.ts <SN> 30`(输出即凭据,管道接走禁回显/进 git)。
 - **新设备接 brain(2026-08-20 起零配置)**:admin 台账加 SN → 点「开通 brain」即完成——身份由房名 SN 自动路由,**无 token 要配**(brain_token 分发已取消,commit af8d3cf0d;开通响应只回 account_id)。设备命令 canary 已全量(env 列表空=sn- 房全开),新设备开箱即用;**二遍 ASR 仍名单制**(火山账单口径观察中):`VOLC_ASR_NONSTREAM_CANARY_SN` 追加 SN 小写+64.90 纪律重启,不加=一遍链路(热词只 100 tokens)。
