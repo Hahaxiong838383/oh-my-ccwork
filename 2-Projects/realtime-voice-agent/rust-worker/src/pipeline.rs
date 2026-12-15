@@ -254,7 +254,7 @@ impl PipelineConfig {
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(100)
-                .clamp(80, 200) as usize)
+                .clamp(40, 200) as usize)
                 * 16,
         }
     }
@@ -410,6 +410,7 @@ struct Speculation {
     started: Instant,
     skipped: Arc<std::sync::atomic::AtomicBool>,
     delivery: Option<crate::personal::DeliverySlot>,
+    spec_id: Option<String>,
     task: JoinHandle<Result<ChatOutcome>>,
     rx: mpsc::Receiver<String>,
 }
@@ -437,7 +438,7 @@ async fn play_personal_cue(
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(4);
     let synth = async {
         let result = if let Some(key) = voice_key {
-            if let Some(pcm) = crate::filler::personal_cache::get(key, text) {
+            if let Some(pcm) = crate::filler::personal_cache::get_async(key, text).await {
                 let adjusted: Option<Vec<u8>> = night_volume.then(|| {
                     pcm.chunks_exact(2)
                         .flat_map(|b| {
@@ -543,8 +544,9 @@ struct Orchestrator {
     ordered_end_stream_pending: bool,
     /// B9 #2：本 job 是否已记过候选日志（ack 字段幂等，只记第一次）。
     ordered_end_candidate_logged: bool,
-    /// B12：ordered held final 时提前预建的 TTS 连接（真机 …1684：commit 后 TTS 预热 632 ms + 首块 410 ms = 1.04 s 静默）；start_turn 取走。
+    /// B12 + P0-2：ordered held final 与 RTC S1v3 preflight 提前预建的 TTS 连接；start_turn 取走。
     pending_tts_warm: Option<crate::tts::Prewarm>,
+    pending_tts_warm_at: Option<Instant>,
     /// 本地承接 v1：设备 end 被接受的时刻（worker 单调钟）= 正文门截止锚。
     ordered_end_seen_at: Option<Instant>,
     /// 本地承接 v1：commit 时定下的正文门截止；start_turn 取走并包装本轮 PCM 管道（只对该轮生效）。
@@ -1274,6 +1276,7 @@ pub async fn run_pipeline(
         ordered_end_stream_pending: false,
         ordered_end_candidate_logged: false,
         pending_tts_warm: None,
+        pending_tts_warm_at: None,
         ordered_end_seen_at: None,
         pending_local_receipt_deadline: None,
         local_receipt_release: None,
@@ -1588,7 +1591,8 @@ pub async fn run_pipeline(
                         orch.on_ordered_final_held().await;
                     } else {
                         if let Some(w) = &ready.business { w.asr_final(Instant::now()); }
-                        orch.on_final(t)
+                        orch.on_final(t);
+                        orch.on_rtc_final_held().await;
                     }
                 }
                 Some(SttEvent::Interrupted) => {
@@ -2129,11 +2133,13 @@ impl Orchestrator {
         let request_context=search_context.clone();
         let skipped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let delivery = personal_spec.then(|| Arc::new(StdMutex::new(None)));
+        let spec_id = personal_spec.then(|| uuid::Uuid::new_v4().simple().to_string());
         let task = if personal_spec {
             let skip_flag = skipped.clone();
             let delivery_slot = delivery.clone();
+            let sid = spec_id.clone();
             tokio::spawn(async move {
-                llm::stream_personal_speculative(&client, &cfg, messages, tx, delivery_slot, skip_flag).await
+                llm::stream_personal_speculative(&client, &cfg, messages, tx, delivery_slot, skip_flag, sid.as_deref()).await
             })
         } else {
             tokio::spawn(async move { llm::stream_chat_with_context(&client, &cfg, messages, tx,request_context).await })
@@ -2145,9 +2151,42 @@ impl Orchestrator {
             started: Instant::now(),
             skipped,
             delivery,
+            spec_id,
             task,
             rx,
         });
+        // RTC S1v3 preflight 与 ordered 同享讯飞 TTS 提前预建连（9s 保鲜刷新）
+        self.ensure_tts_prewarm();
+    }
+
+    fn ensure_tts_prewarm(&mut self) {
+        let stale = self
+            .pending_tts_warm_at
+            .is_some_and(|t| t.elapsed() >= Duration::from_secs(9));
+        if self.pending_tts_warm.is_none() || stale {
+            self.pending_tts_warm = Some(self.tts_cfg.start_prewarm());
+            self.pending_tts_warm_at = Some(Instant::now());
+        }
+    }
+
+    async fn on_rtc_final_held(&mut self) {
+        if self.personal_device.is_none() {
+            return;
+        }
+        if !self.personal_pause.as_ref().is_some_and(|p| p.is_two_pass_definite() && !p.is_holding()) {
+            return;
+        }
+        let pending = self.turn_gate.pending().trim().to_owned();
+        if pending.is_empty() {
+            return;
+        }
+        self.ensure_tts_prewarm();
+        if self.pf.is_enabled() && self.spec.is_none() {
+            let sil_ms = 0u64;
+            let quiet_ms = 0u64;
+            info!(room = %self.room_name, sil_ms, quiet_ms, "S1v3 definite-final preflight emitted");
+            self.start_speculation(pending).await;
+        }
     }
 
     /// B9 #3：ordered 模式 held final 到达即投机 LLM（RTC 路径的 preflight 在此模式旁路，故显式挂钩）。
@@ -2162,10 +2201,7 @@ impl Orchestrator {
         }
         info!(room = %self.room_name, chars = text.chars().count(), "ordered_pcm speculation on held final");
         self.start_speculation(text).await;
-        // B12：TTS 预建连也提前到这里（原来在 start_turn 才起，commit 后要等 225–632 ms 握手）。
-        if self.pending_tts_warm.is_none() {
-            self.pending_tts_warm = Some(self.tts_cfg.start_prewarm());
-        }
+        self.ensure_tts_prewarm();
     }
 
     fn aec_active(&self, now: Instant) -> bool {
@@ -2189,6 +2225,7 @@ impl Orchestrator {
                 self.first_speech_onset_at.get_or_insert(now);
                 // 用户继续说话:丢弃上一段静音间隙预建的 TTS 连接,等真正停说再建新鲜连接
                 self.pending_tts_warm = None;
+                self.pending_tts_warm_at = None;
                 self.turn_gate.on_speech_start();
                 // v3.1 账本:停说 ≥ NEW_UTTERANCE_GAP 后再开口 = 新句;上一句若从未 commit(ASR 缺失),其芯片观测作孤儿(只诊断)
                 let gate_has_pending = !self.turn_gate.pending().is_empty();
@@ -2223,9 +2260,7 @@ impl Orchestrator {
                     .on_speech_end(now.checked_sub(Duration::from_secs_f32(gate.min_silence_s())).unwrap_or(now));
                 self.eot_requested = false;
                 // 停说瞬间提前启动讯飞 TTS 握手,将其完全藏进 320ms 判停窗(快路轮与短首句同样 0ms 建连等待)
-                if self.pending_tts_warm.is_none() {
-                    self.pending_tts_warm = Some(self.tts_cfg.start_prewarm());
-                }
+                self.ensure_tts_prewarm();
                 if let Some(timeout) = self.paused {
                     self.false_deadline = Some(now + timeout);
                 }
@@ -3462,6 +3497,7 @@ impl Orchestrator {
         if let Some(mut search) = self.search.take() { search.close(); }
         if let Some(sp) = self.spec.take() { sp.task.abort(); }
         self.pending_tts_warm = None;
+        self.pending_tts_warm_at = None;
         self.false_deadline = None;
         self.paused = None;
         self.resume_grace = None;
@@ -4250,8 +4286,26 @@ impl Orchestrator {
         // 等第一句文本出来时握手早已完成 → 首句省掉 ~220ms 建连。
         // (火山线返回关闭态,行为不变)
         // B12：held final 时已预热的连接优先；没有就按原样现起。
-        let mut warm = if matches!(&kind,TurnKind::BackgroundClip(..)) {
-            // Prepared PCM needs no provider connection. Drop any unused prewarm.
+        // 仅固定开场白与已授权衔接短语允许走共享/持久化 PCM 缓存;任何动态/私人回执一律禁止读写缓存。
+        let allow_say_cache = matches!(
+            &kind,
+            TurnKind::Say(text)
+                if self.personal_device.is_some()
+                    && !night_volume
+                    && crate::filler::personal_cache::is_cacheable_phrase(text)
+        );
+        let cached_say_hit = match &kind {
+            TurnKind::Say(text) if allow_say_cache => {
+                self.personal_voice_key
+                    .as_ref()
+                    .and_then(|s| s.lock().ok().and_then(|g| g.clone()))
+                    .and_then(|vk| crate::filler::personal_cache::get_mem_only(&vk, text))
+            }
+            _ => None,
+        };
+        self.pending_tts_warm_at = None;
+        let mut warm = if matches!(&kind,TurnKind::BackgroundClip(..)) || cached_say_hit.is_some() {
+            // Prepared/cached PCM needs no provider connection. Drop any unused prewarm.
             self.pending_tts_warm.take();
             crate::tts::Prewarm::off()
         } else {self.pending_tts_warm.take().unwrap_or_else(|| tts_cfg.start_prewarm())};
@@ -4371,16 +4425,46 @@ impl Orchestrator {
                         TurnKind::Say(text) | TurnKind::BackgroundSay(text) => text,
                         _ => unreachable!(),
                     };
-                    match tts_cfg
-                        .synthesize(&text, &pcm_tx, &ctl_tts, &mut warm)
-                        .await
-                    {
-                        Ok((ttfb, bytes)) => {
-                            info!(room = %room_name, ttfb_ms = ttfb, bytes, "say synthesized");
-                            publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                    let say_voice_key = allow_say_cache
+                        .then(|| personal_voice_key.as_ref().and_then(|s| s.lock().ok().and_then(|g| g.clone())))
+                        .flatten();
+                    let resolved_cache_hit = match (cached_say_hit, say_voice_key.as_deref()) {
+                        (Some(pcm), _) => Some(pcm),
+                        (None, Some(vk)) => crate::filler::personal_cache::get_async(vk, &text).await,
+                        (None, None) => None,
+                    };
+                    if let Some(pcm) = resolved_cache_hit {
+                        let bytes = pcm.len();
+                        if crate::filler::personal_cache::send_cached_or_abort(&pcm, &pcm_tx, &ctl_tts).await.is_ok() {
+                            info!(room = %room_name, ttfb_ms = 0u64, cached_hit = 1u64, bytes, "say delivered from cache");
+                            publish(json!({"k": "tts", "ttfb_ms": 0}));
                             track(&text, bytes);
                         }
-                        Err(e) => warn!(room = %room_name, error = %e, "say tts failed"),
+                    } else if let Some(vk) = say_voice_key {
+                        match crate::filler::personal_cache::synthesize_and_cache(
+                            &tts_cfg, &vk, &text, &pcm_tx, &ctl_tts, &mut warm,
+                        )
+                        .await
+                        {
+                            Ok((ttfb, bytes, _)) => {
+                                info!(room = %room_name, ttfb_ms = ttfb, cached_hit = 0u64, bytes, "say synthesized and cached");
+                                publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                track(&text, bytes);
+                            }
+                            Err(e) => warn!(room = %room_name, error = %e, "say tts failed"),
+                        }
+                    } else {
+                        match tts_cfg
+                            .synthesize(&text, &pcm_tx, &ctl_tts, &mut warm)
+                            .await
+                        {
+                            Ok((ttfb, bytes)) => {
+                                info!(room = %room_name, ttfb_ms = ttfb, bytes, "say synthesized");
+                                publish(json!({"k": "tts", "ttfb_ms": ttfb}));
+                                track(&text, bytes);
+                            }
+                            Err(e) => warn!(room = %room_name, error = %e, "say tts failed"),
+                        }
                     }
                     set_caption(None);
                     drop(pcm_tx);
@@ -4406,7 +4490,7 @@ impl Orchestrator {
                     let mut delivery_slot = delivery_slot;
                     let (cue_tx, mut cue_rx) = tokio::sync::oneshot::channel::<String>();
                     let mut await_cue = personal_device.is_some() && spec.is_none();
-                    let (mut delta_rx, mut llm_join, mut spec_mode) = match spec {
+                    let (mut delta_rx, mut llm_join, mut spec_mode, mut spec_id) = match spec {
                         Some(sp) => {
                             if sp.delivery.is_some() {
                                 delivery_slot = sp.delivery;
@@ -4423,7 +4507,7 @@ impl Orchestrator {
                                 }
                                 g.push_user(&user_text);
                             }
-                            (sp.rx, sp.task, true)
+                            (sp.rx, sp.task, true, sp.spec_id)
                         }
                         None => {
                             let (delta_tx, delta_rx) = mpsc::channel::<String>(64);
@@ -4447,7 +4531,7 @@ impl Orchestrator {
                                 }
                                 g.chat_with_delivery(&ut, delta_tx, sc_initial, voice_turn,speech_delivery,voice_turn.map(|_|cue_tx)).await
                             });
-                            (delta_rx, h, false)
+                            (delta_rx, h, false, None)
                         }
                     };
                     struct AbortPersonal(Option<tokio::task::AbortHandle>);
@@ -4524,6 +4608,7 @@ impl Orchestrator {
                         });
                         _personal_cancel = AbortPersonal(Some(llm_join.abort_handle()));
                         spec_mode = false;
+                        spec_id = None;
                         loop {
                             tokio::select! {
                                 biased;
@@ -4585,7 +4670,7 @@ impl Orchestrator {
                                 None
                             };
                             if let Some(vk) = filler_voice {
-                                if let Some(cached) = crate::filler::personal_cache::get(&vk, &sentence) {
+                                if let Some(cached) = crate::filler::personal_cache::get_async(&vk, &sentence).await {
                                     return Some(PreparedSentence::CachedHit { sentence, voice: vk, pcm: cached.to_vec() });
                                 }
                                 let Ok(permit) = sem.acquire_owned().await else { return None; };
@@ -4821,7 +4906,7 @@ impl Orchestrator {
                                     None
                                 };
                                 if let Some(vk) = filler_voice {
-                                    if let Some(cached) = crate::filler::personal_cache::get(&vk, &sentence) {
+                                    if let Some(cached) = crate::filler::personal_cache::get_async(&vk, &sentence).await {
                                         if crate::filler::personal_cache::send_cached_or_abort(&cached, &pcm_tx, &ctl_tts).await.is_ok() {
                                             let bytes = cached.len();
                                             info!(
@@ -4950,8 +5035,9 @@ impl Orchestrator {
                                 };
                                 if let Some(((client, bcfg), text_to_save, tool)) = settle_req {
                                     let ut = user_text.clone();
+                                    let sid = spec_id.clone();
                                     tokio::spawn(async move {
-                                        llm::settle_personal_speculative(&client, &bcfg, &ut, &text_to_save, Some(id), tool.as_deref()).await;
+                                        llm::settle_personal_speculative(&client, &bcfg, &ut, &text_to_save, Some(id), tool.as_deref(), sid.as_deref()).await;
                                     });
                                 }
                             }

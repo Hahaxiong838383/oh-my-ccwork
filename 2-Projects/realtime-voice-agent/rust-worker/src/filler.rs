@@ -356,7 +356,8 @@ pub mod personal_cache {
         "我看下资料。",
     ];
 
-    const MAX_ENTRIES: usize = 36;
+    const MAX_ENTRIES: usize = 64;
+    const MAX_DISK_FILES: usize = 72;
     const MAX_CLIP_BYTES: usize = 512_000;
     const PREWARM_PHRASE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -407,12 +408,21 @@ pub mod personal_cache {
 
         fn try_start_prewarm(&mut self, voice_key: &str) -> Option<Vec<String>> {
             // Bound startup synthesis costs even if the owner creates many scenes.
-            let choices: Vec<_> = match &self.catalog {
-                Some(c) => c.phrases.iter().take(12).map(String::as_str).collect(),
-                None => PHRASES.to_vec(),
+            let mut choices: Vec<String> = match &self.catalog {
+                Some(c) => c.phrases.iter().take(12).cloned().collect(),
+                None => PHRASES.iter().map(|s| (*s).to_owned()).collect(),
             };
-            let missing: Vec<_> = choices.into_iter()
-                .filter(|p| self.get(voice_key, p).is_none()).map(str::to_owned).collect();
+            // Append greeting at the tail so foreground t=0 greeting synthesis wins
+            // without racing background prewarm on cold boot.
+            if let Some(gt) = configured_greeting()
+                && !choices.iter().any(|p| p == &gt)
+            {
+                choices.push(gt);
+            }
+            let missing: Vec<_> = choices
+                .into_iter()
+                .filter(|p| self.get(voice_key, p).is_none())
+                .collect();
             if missing.is_empty() || !self.in_flight.insert(voice_key.to_string()) {
                 return None;
             }
@@ -438,11 +448,59 @@ pub mod personal_cache {
         CACHE.get_or_init(|| Mutex::new(Store::default()))
     }
 
+    fn synth_inflight() -> &'static Mutex<HashMap<(String, String), Arc<tokio::sync::Notify>>> {
+        static INFLIGHT: OnceLock<Mutex<HashMap<(String, String), Arc<tokio::sync::Notify>>>> =
+            OnceLock::new();
+        INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    struct PhraseInFlightGuard {
+        key: (String, String),
+        notify: Arc<tokio::sync::Notify>,
+    }
+    enum PhraseSlot {
+        Leader(PhraseInFlightGuard),
+        Follower(Arc<tokio::sync::Notify>),
+    }
+    fn acquire_phrase_slot(voice_key: &str, phrase: &str) -> PhraseSlot {
+        let key = (voice_key.to_owned(), phrase.trim().to_owned());
+        let mut map = synth_inflight().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(&key) {
+            return PhraseSlot::Follower(existing.clone());
+        }
+        let notify = Arc::new(tokio::sync::Notify::new());
+        map.insert(key.clone(), notify.clone());
+        PhraseSlot::Leader(PhraseInFlightGuard { key, notify })
+    }
+    impl Drop for PhraseInFlightGuard {
+        fn drop(&mut self) {
+            if let Ok(mut map) = synth_inflight().lock()
+                && map.get(&self.key).is_some_and(|cur| Arc::ptr_eq(cur, &self.notify))
+            {
+                map.remove(&self.key);
+            }
+            self.notify.notify_waiters();
+        }
+    }
+
     fn valid_pcm(pcm: &[u8]) -> bool {
         !pcm.is_empty()
             && pcm.len() <= MAX_CLIP_BYTES
             && pcm.len() % 2 == 0
             && pcm.chunks_exact(2).any(|s| s != [0, 0])
+    }
+
+    pub fn configured_greeting() -> Option<String> {
+        let greet_on = std::env::var("AGENT_GREETING_ENABLED")
+            .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+            .unwrap_or(true);
+        if !greet_on {
+            return None;
+        }
+        let greet = std::env::var("AGENT_GREETING")
+            .unwrap_or_else(|_| "你好，我在。你可以直接打断我。".into());
+        let gt = greet.trim();
+        (!gt.is_empty() && gt.chars().count() <= 64).then(|| gt.to_owned())
     }
 
     pub fn is_phrase(text: &str) -> bool {
@@ -453,6 +511,13 @@ pub mod personal_cache {
             }
         }
         PHRASES.contains(&t)
+    }
+
+    /// 严格缓存白名单:仅固定开场白与已授权的衔接短语允许读写内存/磁盘 PCM 缓存,
+    /// 任何私人日程、提醒、后台结果、动态回复一律拒绝落盘或进共享缓存。
+    pub fn is_cacheable_phrase(text: &str) -> bool {
+        let t = text.trim();
+        !t.is_empty() && (is_phrase(t) || configured_greeting().as_deref() == Some(t))
     }
 
     /// 仅包含决定听感的非敏感音色标识(不含任何密钥);非个人快照路径返回 None。
@@ -478,15 +543,133 @@ pub mod personal_cache {
         }
     }
 
+    fn disk_cache_dir() -> Option<std::path::PathBuf> {
+        if let Some(explicit) = std::env::var_os("PERSONAL_TTS_CACHE_DIR") {
+            let p = std::path::PathBuf::from(explicit);
+            return (!p.as_os_str().is_empty()).then_some(p);
+        }
+        let status = std::env::var_os("PERSONAL_STATUS_FILE")?;
+        let base = std::path::Path::new(&status).parent()?.parent()?;
+        Some(base.join("tts-cache"))
+    }
+
+    fn disk_entry_path(dir: &std::path::Path, voice_key: &str, phrase: &str) -> std::path::PathBuf {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"personal-tts-pcm-v1\0");
+        h.update(voice_key.as_bytes());
+        h.update(b"\0");
+        h.update(phrase.trim().as_bytes());
+        dir.join(format!("{:x}.pcm", h.finalize()))
+    }
+
+    pub(crate) fn disk_get_at(dir: &std::path::Path, voice_key: &str, phrase: &str) -> Option<Vec<u8>> {
+        let path = disk_entry_path(dir, voice_key, phrase);
+        let bytes = std::fs::read(&path).ok()?;
+        valid_pcm(&bytes).then_some(bytes)
+    }
+
+    pub(crate) fn disk_put_at(dir: &std::path::Path, voice_key: &str, phrase: &str, pcm: &[u8]) -> bool {
+        if !valid_pcm(pcm) || std::fs::create_dir_all(dir).is_err() {
+            return false;
+        }
+        let dst = disk_entry_path(dir, voice_key, phrase);
+        let tmp = dst.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+        if std::fs::write(&tmp, pcm).and_then(|()| std::fs::rename(&tmp, &dst)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return false;
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut files: Vec<_> = entries
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("pcm"))
+                .filter_map(|e| {
+                    let mtime = e.metadata().ok()?.modified().ok()?;
+                    Some((mtime, e.path()))
+                })
+                .collect();
+            if files.len() > MAX_DISK_FILES {
+                let excess = files.len() - MAX_DISK_FILES;
+                files.sort_by_key(|(m, _)| *m);
+                for (_, old_path) in files.into_iter().take(excess) {
+                    let _ = std::fs::remove_file(old_path);
+                }
+            }
+        }
+        true
+    }
+
+    pub fn get_mem_only(voice_key: &str, phrase: &str) -> Option<Arc<Vec<u8>>> {
+        let trimmed = phrase.trim();
+        if !is_cacheable_phrase(trimmed) {
+            return None;
+        }
+        store().lock().ok()?.get(voice_key, trimmed)
+    }
+
     pub fn get(voice_key: &str, phrase: &str) -> Option<Arc<Vec<u8>>> {
-        store().lock().ok()?.get(voice_key, phrase.trim())
+        let trimmed = phrase.trim();
+        if !is_cacheable_phrase(trimmed) {
+            return None;
+        }
+        if let Some(hit) = store().lock().ok()?.get(voice_key, trimmed) {
+            return Some(hit);
+        }
+        let dir = disk_cache_dir()?;
+        let pcm = disk_get_at(&dir, voice_key, trimmed)?;
+        let mut guard = store().lock().ok()?;
+        let _ = guard.put(voice_key, trimmed, pcm);
+        guard.get(voice_key, trimmed)
+    }
+
+    pub async fn get_async(voice_key: &str, phrase: &str) -> Option<Arc<Vec<u8>>> {
+        let trimmed = phrase.trim();
+        if !is_cacheable_phrase(trimmed) {
+            return None;
+        }
+        if let Some(hit) = store().lock().ok().and_then(|g| g.get(voice_key, trimmed)) {
+            return Some(hit);
+        }
+        let dir = disk_cache_dir()?;
+        let vk = voice_key.to_owned();
+        let ph = trimmed.to_owned();
+        let pcm = tokio::task::spawn_blocking(move || disk_get_at(&dir, &vk, &ph))
+            .await
+            .ok()??;
+        let mut guard = store().lock().ok()?;
+        let _ = guard.put(voice_key, trimmed, pcm);
+        guard.get(voice_key, trimmed)
     }
 
     pub fn put(voice_key: &str, phrase: &str, pcm: Vec<u8>) -> bool {
+        let trimmed = phrase.trim();
+        if !is_cacheable_phrase(trimmed) || !valid_pcm(&pcm) {
+            return false;
+        }
+        if let Some(dir) = disk_cache_dir() {
+            let _ = disk_put_at(&dir, voice_key, trimmed, &pcm);
+        }
         store()
             .lock()
-            .map(|mut g| g.put(voice_key, phrase.trim(), pcm))
+            .map(|mut g| g.put(voice_key, trimmed, pcm))
             .unwrap_or(false)
+    }
+
+    pub async fn put_async(voice_key: &str, phrase: &str, pcm: Vec<u8>) -> bool {
+        let trimmed = phrase.trim();
+        if !is_cacheable_phrase(trimmed) || !valid_pcm(&pcm) {
+            return false;
+        }
+        let mem_ok = store()
+            .lock()
+            .map(|mut g| g.put(voice_key, trimmed, pcm.clone()))
+            .unwrap_or(false);
+        if mem_ok && let Some(dir) = disk_cache_dir() {
+            let vk = voice_key.to_owned();
+            let ph = trimmed.to_owned();
+            let _ = tokio::task::spawn_blocking(move || disk_put_at(&dir, &vk, &ph, &pcm)).await;
+        }
+        mem_ok
     }
 
     /// 打断感知的缓存 PCM 投递:pause 满队列时轮询 ctl.aborted(),与 tts_xfyun::send_or_abort 同契约。
@@ -518,6 +701,56 @@ pub mod personal_cache {
         ctl: &PlayoutControl,
         warm: &mut Prewarm,
     ) -> Result<(u64, usize, bool)> {
+        let mut _inflight = None;
+        if is_cacheable_phrase(phrase) {
+            let wait_deadline = tokio::time::Instant::now() + PREWARM_PHRASE_TIMEOUT;
+            loop {
+                if ctl.aborted() {
+                    anyhow::bail!("aborted");
+                }
+                if let Some(hit) = get_async(voice_key, phrase).await {
+                    let bytes = hit.len();
+                    send_cached_or_abort(&hit, pcm_tx, ctl).await.map_err(anyhow::Error::msg)?;
+                    return Ok((0, bytes, true));
+                }
+                match acquire_phrase_slot(voice_key, phrase) {
+                    PhraseSlot::Leader(guard) => {
+                        if let Some(hit) = get_mem_only(voice_key, phrase) {
+                            let bytes = hit.len();
+                            send_cached_or_abort(&hit, pcm_tx, ctl).await.map_err(anyhow::Error::msg)?;
+                            return Ok((0, bytes, true));
+                        }
+                        _inflight = Some(guard);
+                        break;
+                    }
+                    PhraseSlot::Follower(notify) => {
+                        let waiter = notify.notified();
+                        tokio::pin!(waiter);
+                        waiter.as_mut().enable();
+                        if let Some(hit) = get_mem_only(voice_key, phrase) {
+                            let bytes = hit.len();
+                            send_cached_or_abort(&hit, pcm_tx, ctl).await.map_err(anyhow::Error::msg)?;
+                            return Ok((0, bytes, true));
+                        }
+                        if tokio::time::Instant::now() >= wait_deadline {
+                            anyhow::bail!("phrase_inflight_wait_timeout");
+                        }
+                        let _ = tokio::time::timeout_at(wait_deadline, async {
+                            loop {
+                                if ctl.aborted() {
+                                    break;
+                                }
+                                tokio::select! {
+                                    () = &mut waiter => break,
+                                    () = tokio::time::sleep(Duration::from_millis(100)) => {}
+                                }
+                            }
+                        })
+                        .await;
+                    }
+                }
+            }
+        }
         let (tee_tx, mut tee_rx) = mpsc::channel::<Vec<u8>>(32);
         let out_tx = pcm_tx.clone();
         let tee_ctl = ctl.clone();
@@ -554,7 +787,7 @@ pub mod personal_cache {
         let (collected, complete) = tee.await.unwrap_or_else(|_| (Vec::new(), false));
         let cached = if complete && !ctl.aborted() && bytes > 0 {
             if let Some(actual_key) = resolved_key {
-                put(&actual_key, phrase, collected)
+                put_async(&actual_key, phrase, collected).await
             } else {
                 false
             }
@@ -643,14 +876,79 @@ pub mod personal_cache {
             let Some(vk) = vk else {
                 return;
             };
-            let missing = match store().lock().ok().and_then(|mut g| g.try_start_prewarm(&vk)) {
+            let candidates = match store().lock().ok().and_then(|mut g| g.try_start_prewarm(&vk)) {
                 Some(m) => m,
                 None => return,
             };
             let _guard = InFlightGuard(vk.clone());
+            // Check disk cache outside store().lock() on blocking pool so slow disks never stall rooms.
+            let missing = if let Some(dir) = disk_cache_dir() {
+                let vk_disk = vk.clone();
+                let (loaded, still_missing) = tokio::task::spawn_blocking(move || {
+                    let mut hits = Vec::new();
+                    let mut miss = Vec::new();
+                    for p in candidates {
+                        if let Some(pcm) = disk_get_at(&dir, &vk_disk, &p) {
+                            hits.push((p, pcm));
+                        } else {
+                            miss.push(p);
+                        }
+                    }
+                    (hits, miss)
+                })
+                .await
+                .unwrap_or_else(|_| (Vec::new(), Vec::new()));
+                if !loaded.is_empty()
+                    && let Ok(mut g) = store().lock()
+                {
+                    for (p, pcm) in loaded {
+                        let _ = g.put(&vk, &p, pcm);
+                    }
+                }
+                still_missing
+            } else {
+                candidates
+            };
+            if missing.is_empty() {
+                info!(
+                    room = %room,
+                    voice = %vk,
+                    warmed = 0usize,
+                    total = 0usize,
+                    "personal filler cache prewarmed"
+                );
+                return;
+            }
             let mut warmed = 0usize;
             let total = missing.len();
             for phrase in &missing {
+                if get_mem_only(&vk, phrase).is_some() {
+                    continue;
+                }
+                let _phrase_guard = match acquire_phrase_slot(&vk, phrase) {
+                    PhraseSlot::Leader(guard) => {
+                        if get_mem_only(&vk, phrase).is_some() {
+                            continue;
+                        }
+                        guard
+                    }
+                    PhraseSlot::Follower(notify) => {
+                        let waiter = notify.notified();
+                        tokio::pin!(waiter);
+                        waiter.as_mut().enable();
+                        if get_mem_only(&vk, phrase).is_some() {
+                            continue;
+                        }
+                        let _ = tokio::time::timeout(PREWARM_PHRASE_TIMEOUT, waiter).await;
+                        if get_mem_only(&vk, phrase).is_some() {
+                            continue;
+                        }
+                        match acquire_phrase_slot(&vk, phrase) {
+                            PhraseSlot::Leader(guard) => guard,
+                            PhraseSlot::Follower(_) => continue,
+                        }
+                    }
+                };
                 match tokio::time::timeout(
                     PREWARM_PHRASE_TIMEOUT,
                     synth_one_detached(&tts_cfg, &vk, phrase),
@@ -658,7 +956,7 @@ pub mod personal_cache {
                 .await
                 {
                     Ok(Ok((actual_key, pcm))) => {
-                        if put(&actual_key, phrase, pcm) {
+                        if put_async(&actual_key, phrase, pcm).await {
                             warmed += 1;
                         }
                     }
@@ -753,6 +1051,29 @@ pub mod personal_cache {
         }
 
         #[test]
+        fn disk_cache_persists_across_store_reset_and_isolates_voice_keys() {
+            let dir = std::env::temp_dir().join(format!("personal-tts-disk-{}", uuid::Uuid::new_v4().simple()));
+            let pcm_greet = vec![12u8, 34, 56, 78, 90, 12];
+            let pcm_cue = vec![21u8, 43, 65, 87];
+            assert!(disk_put_at(&dir, "xfyun_tts:x6_lingxiaoxuan_pro:50:mid", "你好，我在。你可以直接打断我。", &pcm_greet));
+            assert!(disk_put_at(&dir, "xfyun_tts:x6_lingxiaoxuan_pro:50:mid", "让我想一想。", &pcm_cue));
+            // Reject silent PCM on disk too
+            assert!(!disk_put_at(&dir, "xfyun_tts:x6_lingxiaoxuan_pro:50:mid", "沉默。", &[0, 0, 0, 0]));
+            // Reload cleanly as after container restart
+            assert_eq!(
+                disk_get_at(&dir, "xfyun_tts:x6_lingxiaoxuan_pro:50:mid", "你好，我在。你可以直接打断我。").unwrap(),
+                pcm_greet
+            );
+            assert_eq!(
+                disk_get_at(&dir, "xfyun_tts:x6_lingxiaoxuan_pro:50:mid", "让我想一想。").unwrap(),
+                pcm_cue
+            );
+            // Voice switch never hits old voice PCM
+            assert!(disk_get_at(&dir, "xfyun_tts:x6_other:50:mid", "你好，我在。你可以直接打断我。").is_none());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
         fn phrases_match_brain_set_exactly() {
             for p in [
                 "让我想一想。",
@@ -766,6 +1087,19 @@ pub mod personal_cache {
             }
             assert!(!is_phrase("现在是北京时间十二点。"));
             assert!(!is_phrase("让我想一想，今天天气不错。"));
+            assert!(is_cacheable_phrase("让我想一想。"));
+            assert!(is_cacheable_phrase("你好，我在。你可以直接打断我。"));
+            for dynamic_private in [
+                "今天下午三点与老张开会。",
+                "没有取得手机的提醒回执，请在日程里核对。",
+                "好，这通我轻声说。",
+                "已切换到暗夜头像。",
+                "后台查到：明天晴转多云。",
+            ] {
+                assert!(!is_cacheable_phrase(dynamic_private), "must reject dynamic/private reply: {dynamic_private}");
+                assert!(!put("xfyun_tts:x6_lingxiaoxuan_pro:50:mid", dynamic_private, vec![1, 2, 3, 4]));
+                assert!(get("xfyun_tts:x6_lingxiaoxuan_pro:50:mid", dynamic_private).is_none());
+            }
         }
 
         #[tokio::test]

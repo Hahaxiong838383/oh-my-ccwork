@@ -28,11 +28,11 @@ import { articlePublication, officialEvidence } from './official-evidence.js';
 import { parseLinkRequest } from './link-question.js';
 import { officialSearchKey, publicProviderStatus, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import { parsePracticeStart } from './practice-mode.js';
-import { correctedRecognition, takeWordCandidate } from './personal-asr-words.js';
+import { correctedRecognition, matchesAsrLexiconTurn, takeWordCandidate } from './personal-asr-words.js';
 import { parseHanziQuery } from './hanzi-dict.js';
-import { PrivateDialogue, startsNewTopic, type DialogueTurnMetadata } from './private-dialogue.js';
+import { PrivateDialogue, startsNewTopic, isGenerativeSwapOne, type DialogueTurnMetadata } from './private-dialogue.js';
 import type {PlaceWeatherRequest} from './p003/tools/baidu-weather.js';
-import { chatCompletion, chatDeltas, cpaWebSearch, cpaWebSearchEnabled, searchFetch, type TextTurn } from './upstream.js';
+import { chatCompletion, chatDeltas, cpaWebSearch, cpaWebSearchEnabled, prewarmUpstreamPools, searchFetch, type TextTurn } from './upstream.js';
 
 const dataDir = process.env.BRAIN_DATA_DIR;
 const ownerId = process.env.BRAIN_OWNER_ID;
@@ -535,12 +535,45 @@ type SpeculativeCachedEntry = {
   at: number;
 };
 const speculativeCache = new Map<string, SpeculativeCachedEntry>();
-function rememberSpeculative(accountId: string, room: string, entry: SpeculativeCachedEntry) {
-  const key = `${accountId}:${room}`;
+function specCacheKey(accountId: string, room: string, specId?: string): string {
+  return specId ? `${accountId}:${room}:${specId}` : `${accountId}:${room}`;
+}
+function rememberSpeculative(accountId: string, room: string, entry: SpeculativeCachedEntry, specId?: string) {
+  const key = specCacheKey(accountId, room, specId);
   if (!speculativeCache.has(key) && speculativeCache.size >= 256) {
     speculativeCache.delete(speculativeCache.keys().next().value!);
   }
   speculativeCache.set(key, entry);
+}
+function takeSpeculativeEntry(
+  accountId: string,
+  room: string,
+  user: string,
+  privacyRevision: number,
+  specId?: string,
+  now = Date.now(),
+): SpeculativeCachedEntry | undefined {
+  const key = specCacheKey(accountId, room, specId);
+  const entry = speculativeCache.get(key);
+  if (!entry) return undefined;
+  const fresh = now - entry.at <= 120_000 && entry.privacyRevision === privacyRevision;
+  if (!fresh) {
+    speculativeCache.delete(key);
+    return undefined;
+  }
+  if (!softSpecTextMatches(entry.user, user)) {
+    return undefined;
+  }
+  speculativeCache.delete(key);
+  return entry;
+}
+function clearRoomSpeculativeCache(accountId: string, room: string) {
+  const legacyKey = `${accountId}:${room}`;
+  const prefix = `${legacyKey}:`;
+  speculativeCache.delete(legacyKey);
+  for (const k of [...speculativeCache.keys()]) {
+    if (k.startsWith(prefix)) speculativeCache.delete(k);
+  }
 }
 
 const NON_PRIMARY_ASR_LEXICON_RE = /^(?:(?:请)?(?:把|将).{1,24}(?:加到|加进|加入|添加到)(?:我的|个人)?(?:语音)?识别热词(?:表|库)?|(?:(?:请)?(?:从|在)(?:我的|个人)?(?:识别)?热词(?:表|库)?(?:里|中)?(?:删除|移除|删掉)|(?:删除|移除)(?:识别)?热词).{1,24})$/u;
@@ -713,8 +746,10 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
   const { owner: tenantOwner, memory, listsStore, notesStore, turnDeletion, handoff, routines } = tenant;
   const tenantTools = () => admin.toolsFor(tenant.accountId);
   let raw = messages.at(-1)!.content;
+  const trailingUser = messages.slice(0, -1).findLast(t => t.role === 'user')?.content ?? '';
+  const trailingAssistant = messages.slice(0, -1).findLast(t => t.role === 'assistant')?.content ?? '';
   // A landmark or provider reply only completes the immediately preceding question.
-  const topicSwitch=startsNewTopic(raw);
+  const topicSwitch=startsNewTopic(raw, trailingUser, trailingAssistant);
   const pendingPlace=followups.get(room);
   const mapRequest=!topicSwitch && pendingPlace?.place && pendingPlace.expires>=Date.now() ? pendingPlace.place : undefined;
   if(pendingPlace?.place)followups.delete(room);
@@ -809,7 +844,7 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
       }
       if (!receipt) return sayPrivacy('未找到对应的原话轮次。', true);
       recall.clearRoomCache(room, tenant.accountId);
-      speculativeCache.delete(`${tenant.accountId}:${room}`);
+      clearRoomSpeculativeCache(tenant.accountId, room);
       dialogue.clearRoom(room); followups.delete(room);
       memory.clearRoomPending(room);
       return sayPrivacy(
@@ -1024,7 +1059,7 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
       return direct(`我查到${clockText}但这次保存记忆失败了，还没有记下来。`, 'memory');
     }
     recall.clearRoomCache(room, tenant.accountId);
-    speculativeCache.delete(`${tenant.accountId}:${room}`);
+    clearRoomSpeculativeCache(tenant.accountId, room);
     return {...await direct(`${clockText}已经记下，你的${queryRemember.label}是${resolvedDate}。`, 'memory_action'), committedReplyId: receipt.replyId};
   }
 
@@ -1040,7 +1075,7 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
     try { receipt = await completed; }
     catch { signal.throwIfAborted(); report('memory_action_failed'); return direct('这次没有成功修改记忆。','memory'); }
     recall.clearRoomCache(room, tenant.accountId);
-    speculativeCache.delete(`${tenant.accountId}:${room}`);
+    clearRoomSpeculativeCache(tenant.accountId, room);
     return {...await direct(receipt.text, 'memory_action'),committedReplyId:receipt.replyId};
   }
   if (style?.reply) return direct(style.reply, 'style');
@@ -1065,7 +1100,7 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
   const explicitLookup = searchPrefix.test(user) && !noWeb.test(user);
   const used=new Map<string,ReturnType<typeof recall.evidence>[number]>();
   if (asksFirstContact(user, history)) {
-    const text = effectiveStore ? firstContactAnswer(relationStateStore.getState(tenantOwner.accountId)?.first_seen_at)
+    const text = effectiveStore ? firstContactAnswer(relationStateStore.getState(tenantOwner.accountId)?.first_seen_at, currentNow, user)
       : '这次是临时对话，我没有读取你的首次互动日期。';
     return direct(text, 'memory');
   }
@@ -1144,7 +1179,10 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
       }
     }
   }
-  if (/^(?:[啊嗯哦诶那])?(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事|不用了|不用不用)[呀吧呢啊啦]?$/u.test(compact)) {
+  const prevUserInHistory = history.findLast(t => t.role === 'user')?.content ?? '';
+  const prevAssistantInHistory = history.findLast(t => t.role === 'assistant')?.content ?? '';
+  if (!isGenerativeSwapOne(user, prevUserInHistory, prevAssistantInHistory)
+      && /^(?:[啊嗯哦诶那])?(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事|不用了|不用不用)[呀吧呢啊啦]?$/u.test(compact)) {
     return direct(/换/u.test(compact) ? '好，换个话题。' : '好。');
   }
   const marketReply = context?.market && /^(?:那+|看看|就)?(港股|美股)(?:的|呢|吧|呗)*$/u.exec(compact);
@@ -1172,9 +1210,11 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
   const policy = [style?.policyLine, limit && `当前回答最多${limit}个完整句子。直接说重点，每句尽量不超过四十字，先说结论。`].filter(Boolean).join('\n');
   const brief = limit ? new BriefSpeech(limit) : undefined;
   const instructions = base + '当前工具配置：' + capabilities(effectiveTools) + '。';
+  const promptT0 = performance.now();
   const previousUser=history.findLast(turn=>turn.role==='user')?.content??'';
   const selection=effectiveStore ? recall.chatPrompt(instructions,tenantOwner,user,previousUser,false,currentNow,{room,isFirstRoomTurn:history.length===0}) : undefined;
   const prompt=selection?.prompt??instructions;
+  const promptMs = Math.round((performance.now() - promptT0) * 10) / 10;
   if (process.env.BRAIN_VERIFY_PROMPT === '1') {
     report(`prompt_rel=${Number(prompt.includes('【小可当下状态·数据】'))} trait=${Number(prompt.includes('【小可对这个主人的相处倾向·数据】'))} quiet=${Number(prompt.includes('主人设定：安静小可'))}`);
   }
@@ -1200,8 +1240,11 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
   const quickConversation = voice && !/仔细分析|深入|详细推导|分步推理|深度思考|认真分析|详细分析/u.test(user);
   const modelReceipt: PersonalModelReceipt = { locked:process.env.BRAIN_STRICT_LLM_MODEL || null,
     profile:null, requested:null, reported:null };
+  const llmT0 = performance.now();
+  let firstDeltaMs: number | null = null;
   for await (const delta of chatDeltas(policy ? `${prompt}\n\n${policy}` : prompt,
     [...stripClockTurns(styleHistory(history)), { role: 'user', content: user }], signal, allowLookup, quickConversation, modelReceipt)) {
+    if (firstDeltaMs === null) firstDeltaMs = Math.round(performance.now() - llmT0);
     if ('search' in delta) {
       const result = await querySearch(tenant, user, room, signal, undefined, effectiveStore,true,onTask);
       const remaining = limit && brief ? Math.max(1, limit - brief.count) as 1|2 : undefined;
@@ -1217,20 +1260,62 @@ async function answer(tenant: TenantContext, room: string, messages: TextTurn[],
     await forward(brief ? brief.feed(tail) + brief.finish() : tail);
   }
   if (!text.trim()) throw new Error('chat_empty');
+  if (voice) {
+    report(`voice_llm_ms:prompt=${promptMs},ttft=${firstDeltaMs ?? -1},total=${Math.round(performance.now() - llmT0)},spec=0`);
+  }
   style?.consume?.();
   dialogue.recordExternalTurn(room,{userText:user,replyText:text,topic:'chat'});
   return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection, route:'model', style:appliedStyle, delivery, modelReceipt, privacy: buildPrivacy() };
 }
 
-const SPECULATIVE_STATEFUL_RE = /(?:记一下|记下来|记住|忘掉|别记|删掉|删除|撤回|备忘|笔记|清单|待办|购物单|草稿|发消息|发微信|发飞书|例程|日常流程|打开|关闭|调高|调低|开关|灯|空调|窗帘|插座|电视|家庭影院|提醒|日程|日历|闹钟|隐私|临时谈话|临时对话|外部搜索|截图|这张图|屏幕上|文档|PDF|第.{1,4}页|翻译|英文怎么说|中文怎么说|多等我|恢复正常等待|简短点|安静点|健谈|幽默|说话快|说话慢|不对我说的|我刚才说的是|怎么读|笔顺|偏旁|部首|加|减|乘|除以|等于多少|百分之|摄氏度|华氏度|附近.{0,8}(?:咖啡|药店|餐厅|医院|超市|地铁|车站|公园)|上一轮|刚才.{0,8}(?:型号|模型|工具|查过))/u;
+const SPECULATIVE_STATEFUL_RE = /(?:记一下|记下来|记住|忘掉|别记|删掉|删除|撤回|备忘|笔记|清单|待办|购物单|草稿|发消息|发微信|发飞书|例程|日常流程|(?:打开|关闭|关掉|关上|开启|调高|调低|调亮|调暗|看看|查一下).{0,10}(?:灯|灯带|台灯|吊灯|落地灯|空调|窗帘|插座|开关|风扇|电视|家庭影院)|(?:灯|灯带|台灯|空调|窗帘|插座|电视)(?:打开|关闭|关掉|关上|开着吗|关着吗|亮着吗|的状态)|提醒我|设个?(?:提醒|闹钟)|日程|日历|闹钟|隐私|临时谈话|临时对话|外部搜索|截图|这张图|屏幕上|文档|PDF|第.{1,4}页|翻译|英文怎么说|中文怎么说|多等我|恢复正常等待|简短点|安静点|健谈|幽默|说话快|说话慢|不对我说的|我刚才说的是|怎么读|笔顺|偏旁|部首|(?:\d|[零一二两三四五六七八九十百千万])[\s]*(?:加|减|乘(?:以)?|除以)[\s]*(?:\d|[零一二两三四五六七八九十百千万])|等于多少|百分之|摄氏度|华氏度|附近.{0,8}(?:咖啡|药店|餐厅|医院|超市|地铁|车站|公园)|上一轮|刚才.{0,8}(?:型号|模型|工具|查过))/u;
+
+function softSpecTextMatches(spec: string, committed: string): boolean {
+  const canon = (s: string) => {
+    const chars = [...s.normalize('NFKC')];
+    let out = '';
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i]!;
+      if (/[\p{Z}\s]/u.test(ch)) continue;
+      if (ch === '.' && i > 0 && i < chars.length - 1 && /[0-9]/.test(chars[i - 1]!) && /[0-9]/.test(chars[i + 1]!)) {
+        out += ch;
+        continue;
+      }
+      if (/\p{P}/u.test(ch)) continue;
+      out += ch.toLowerCase();
+    }
+    return out;
+  };
+  const a = canon(spec);
+  const b = canon(committed);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const soft = (s: string) => {
+    const chars = [...s];
+    if (chars.length >= 5 && ['啊', '嗯', '哦', '诶', '哎', '那', '噢'].includes(chars[0]!)) {
+      chars.shift();
+    }
+    if (chars.length >= 4) {
+      const last = chars.at(-1);
+      if (last === '呀') chars[chars.length - 1] = '啊';
+      else if (last === '啦') chars[chars.length - 1] = '了';
+      else if (last === '呐') chars[chars.length - 1] = '呢';
+    }
+    return chars.join('');
+  };
+  const na = soft(a);
+  const nb = soft(b);
+  return [...na].length >= 4 && na === nb;
+}
 
 function prepareSpeculativeAnswer(
   tenant: TenantContext,
   room: string,
   messages: TextTurn[],
   store: boolean,
+  specId?: string,
 ): ((signal: AbortSignal, onText: (text: string) => Promise<void>, onDelivery?: (profile: DeliveryProfile) => Promise<void>) => Promise<Reply>) | null {
-  const { owner: tenantOwner, memory, listsStore, notesStore } = tenant;
+  const { owner: tenantOwner, memory, listsStore, notesStore, routines } = tenant;
   const raw = messages.at(-1)?.content?.trim() ?? '';
   if (!raw || raw.length > 300 || active.has(room)) return null;
   const currentNow = nowMs();
@@ -1241,7 +1326,10 @@ function prepareSpeculativeAnswer(
   if (parsePrivacyCommand(raw, tempSessions.hasPendingDelete(room, currentNow))) return null;
   if (replyFeedbackAcknowledgement(raw) || isReplyFeedback(raw)) return null;
   if (SPECULATIVE_STATEFUL_RE.test(raw)) return null;
-  if (!tenant.isPrimary && (isExplicitHomeCommand(raw) || isExplicitMessageDraftCommand(raw) || isExplicitAsrLexiconCommand(raw))) return null;
+  if (isExplicitHomeCommand(raw) || isExplicitMessageDraftCommand(raw) || isExplicitAsrLexiconCommand(raw)) return null;
+  if (matchesAsrLexiconTurn(room, raw, currentNow)) return null;
+  if (routines.matchesCommand(raw)) return null;
+  if (tenant.isPrimary && (home.hasPending(room, currentNow) || messageDrafts.hasActiveDraft(room))) return null;
   const effectiveStore = store && !tempSessions.isTemporary(room);
   const spoken = spokenClock(raw);
   if (spoken.remember || parseQueryAndRemember(raw)) return null;
@@ -1276,7 +1364,7 @@ function prepareSpeculativeAnswer(
       return { text, tool, excluded: true, delivery };
     };
     if (asksFirstContact(raw, history)) {
-      const text = effectiveStore ? firstContactAnswer(relationStateStore.getState(tenantOwner.accountId)?.first_seen_at)
+      const text = effectiveStore ? firstContactAnswer(relationStateStore.getState(tenantOwner.accountId)?.first_seen_at, currentNow, raw)
         : '这次是临时对话，我没有读取你的首次互动日期。';
       return direct(text, 'memory');
     }
@@ -1285,7 +1373,7 @@ function prepareSpeculativeAnswer(
     const recalled = tempInSessionRef ? undefined : recall.answer(tenantOwner.accountId, raw, effectiveStore, used, {room, now: currentNow});
     if (recalled !== undefined) {
       const selection = { memoryIds: [...used.keys()], sourceIds: [...used.values()].map(e => e.sourceMsgId ?? '') };
-      rememberSpeculative(tenant.accountId, room, { user: raw, selection, privacyRevision: memory.revision, at: Date.now() });
+      rememberSpeculative(tenant.accountId, room, { user: raw, selection, privacyRevision: memory.revision, at: Date.now() }, specId);
       return { ...(await direct(recalled, 'memory')), selection };
     }
 
@@ -1303,7 +1391,10 @@ function prepareSpeculativeAnswer(
     if (capability.test(compact) || toolList.test(compact) || /^(?:那+)?你(?:都)?(?:能|会|可以)(?:查询|查|搜)什么(?:呢|啊)?$/u.test(compact)) {
       return direct(capabilities(effectiveTools) + '。', 'capabilities');
     }
-    if (/^(?:[啊嗯哦诶那])?(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事|不用了|不用不用)[呀吧呢啊啦]?$/u.test(compact)) {
+    const specPrevUser = history.findLast(t => t.role === 'user')?.content ?? '';
+    const specPrevAssistant = history.findLast(t => t.role === 'assistant')?.content ?? '';
+    if (!isGenerativeSwapOne(raw, specPrevUser, specPrevAssistant)
+        && /^(?:[啊嗯哦诶那])?(?:还没想到|没想好|没事换一个|换一个|嗯+|哦+|算了|没事|不用了|不用不用)[呀吧呢啊啦]?$/u.test(compact)) {
       return direct(/换/u.test(compact) ? '好，换个话题。' : '好。');
     }
 
@@ -1311,15 +1402,20 @@ function prepareSpeculativeAnswer(
     const brief = limit ? new BriefSpeech(limit) : undefined;
     const instructions = base + '当前工具配置：' + capabilities(effectiveTools) + '。';
     const previousUser = history.findLast(t => t.role === 'user')?.content ?? '';
+    const specPromptT0 = performance.now();
     const selection = effectiveStore ? recall.chatPrompt(instructions, tenantOwner, raw, previousUser, true, currentNow, { room, isFirstRoomTurn: history.length === 0 }) : undefined;
+    const specPromptMs = Math.round(performance.now() - specPromptT0);
     const prompt = selection?.prompt ?? instructions;
     const claimFilter = createSearchClaimFilter(true);
     const parens = createParenFilter();
     const exits = createExitMarkerStripper();
     let text = '';
+    const specLlmT0 = performance.now();
+    let specFirstDeltaMs: number | undefined;
     const forward = async (value: string) => {
       if (!value) return;
       signal.throwIfAborted();
+      if (specFirstDeltaMs === undefined) specFirstDeltaMs = Math.round(performance.now() - specLlmT0);
       text += value;
       if (text.length > 12_000) throw new Error('chat_reply_too_large');
       await onText(value);
@@ -1341,13 +1437,14 @@ function prepareSpeculativeAnswer(
       await forward(brief ? brief.feed(tail) + brief.finish() : tail);
     }
     if (!text.trim()) throw new Error('chat_empty');
+    report(`voice_llm_ms:prompt=${specPromptMs},ttft=${specFirstDeltaMs ?? -1},total=${Math.round(performance.now() - specLlmT0)},spec=1`);
     rememberSpeculative(tenant.accountId, room, {
       user: raw,
       selection,
       privacyRevision: memory.revision,
       modelReceipt,
       at: Date.now(),
-    });
+    }, specId);
     return { text, excluded: false, feedbackEligible: true, selection, route: 'model', delivery, modelReceipt };
   };
 }
@@ -1406,6 +1503,7 @@ app.post('/v1/handoff',bodyLimit({maxSize:512}),async c=>{
     if(!context)return c.json({error:'handoff_unavailable'},409);
     commitRoomOwner(room, tenant.accountId);
     if(context.initial)restoreHandoff(tenant,room,context.context);
+    void prewarmUpstreamPools();
     return c.json({state:'open'});
   }
   if(data?.op!=='retire')return c.json({error:'invalid_request'},400);
@@ -1420,11 +1518,11 @@ app.post('/v1/handoff',bodyLimit({maxSize:512}),async c=>{
     active.get(room)?.abort();
     activeSpeculative.get(room)?.abort();
     activeSpeculative.delete(room);
-    speculativeCache.delete(`${tenant.accountId}:${room}`);
+    clearRoomSpeculativeCache(tenant.accountId, room);
     cancelRoomImages(room);
     recentImageRequests.delete(room);
     background.disconnect(room);
-    if (tenant.isPrimary) messageDrafts.cancel(room);
+    if (tenant.isPrimary) messageDrafts.cancel(room, true);
     tenant.memory.clearRoomPending(room);
     tenant.listsStore.clearRoomState(room);clearPendingStyle(tenant.accountId,room);
     dialogue.clearRoom(room);documents.clear(room);
@@ -1541,6 +1639,7 @@ const speculativeSettleBody = z.object({
   turn: z.number().int().positive().nullable().optional(),
   store: z.boolean().default(true),
   tool: z.string().max(40).optional(),
+  spec_id: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
 });
 
 app.post('/v1/speculative-settle', bodyLimit({ maxSize: 32_768 }), async (c) => {
@@ -1549,11 +1648,9 @@ app.post('/v1/speculative-settle', bodyLimit({ maxSize: 32_768 }), async (c) => 
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(room)) return c.json({ error: 'invalid_session' }, 400);
   const parsed = speculativeSettleBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'invalid_request' }, 400);
-  const { user, assistant, turn, store, tool } = parsed.data;
+  const { user, assistant, turn, store, tool, spec_id: specId } = parsed.data;
   tenant.lastChatActivityAt = Date.now();
-  const specKey = `${tenant.accountId}:${room}`;
-  const cached = speculativeCache.get(specKey);
-  speculativeCache.delete(specKey);
+  const matchedEntry = takeSpeculativeEntry(tenant.accountId, room, user, tenant.memory.revision, specId);
   const effectiveStore = store && !isDiagnosticRoom(room) && !tempSessions.isTemporary(room);
   if (!tool) {
     dialogue.recordExternalTurn(room, { userText: user, replyText: assistant, topic: 'chat' });
@@ -1562,12 +1659,8 @@ app.post('/v1/speculative-settle', bodyLimit({ maxSize: 32_768 }), async (c) => 
     tempSessions.appendTempTurn(room, user, assistant, nowMs());
     return c.json({ ok: true, stored: false });
   }
-  const matched = cached
-    && Date.now() - cached.at <= 120_000
-    && cached.privacyRevision === tenant.memory.revision
-    && cached.user.trim() === user.trim();
-  if (matched && cached.selection?.itemIds?.length) {
-    try { memoryItemStore.markInjected(cached.selection.itemIds, tenant.accountId); }
+  if (matchedEntry?.selection?.itemIds?.length) {
+    try { memoryItemStore.markInjected(matchedEntry.selection.itemIds, tenant.accountId); }
     catch { report('speculative_inject_receipt_failed'); }
   }
   const voiceTurn = typeof turn === 'number' ? turn : null;
@@ -1577,8 +1670,8 @@ app.post('/v1/speculative-settle', bodyLimit({ maxSize: 32_768 }), async (c) => 
     route: tool ?? 'model',
     excluded: Boolean(tool),
     feedbackEligible: !tool,
-    selection: matched ? cached.selection : undefined,
-    modelReceipt: matched ? cached.modelReceipt : undefined,
+    selection: matchedEntry?.selection,
+    modelReceipt: matchedEntry?.modelReceipt,
   };
   const replyId = persist(tenant, room, user, reply, voiceTurn);
   return c.json({ ok: true, stored: true, replyId });
@@ -1607,6 +1700,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const voiceTurn=store && !tempSessions.isTemporary(room) && isVoiceCompletion(tagged,!!c.req.header('x-personal-session')) && turnValue && /^[1-9][0-9]{0,9}$/.test(turnValue) ?
     Number(turnValue) : null;
   if (tagged === undefined && body.stream && body.max_tokens === 8 && messages.length === 1 && user.content === 'hi') {
+    void prewarmUpstreamPools();
     return streamSSE(c, async (stream) => {
       await stream.writeSSE({ data: JSON.stringify({
         id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000),
@@ -1621,7 +1715,9 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     if (!body.stream || tagged === undefined || active.has(room) || active.size >= MAX_ACTIVE_CHATS) {
       return c.body(null, 204);
     }
-    const runner = prepareSpeculativeAnswer(tenant, room, messages, store);
+    const rawSpecId = c.req.header('x-personal-spec-id')?.trim();
+    const specId = rawSpecId && /^[A-Za-z0-9_-]{8,64}$/.test(rawSpecId) ? rawSpecId : undefined;
+    const runner = prepareSpeculativeAnswer(tenant, room, messages, store, specId);
     if (!runner) return c.body(null, 204);
     if (!tenant.handoff.enter(room)) return c.body(null, 204);
     activeSpeculative.get(room)?.abort();
@@ -1662,6 +1758,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
 
   activeSpeculative.get(room)?.abort();
   activeSpeculative.delete(room);
+  // Keep spec_id-scoped entries isolated across turns; only clear legacy unscoped key.
   speculativeCache.delete(`${tenant.accountId}:${room}`);
   tenant.lastChatActivityAt = Date.now();
   if (active.has(room)) {
@@ -1760,7 +1857,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
       const writeCue = c.req.header('x-personal-cue') === '1'
         ? (text: string) => chunk({}, null, {xiaoke_cue:{text}}) : undefined;
       const reply = isVoiceCompletion(tagged, !!c.req.header('x-personal-session'))
-        ? await withVoiceProgress(room, run, write, signal,{text:user.content,writeCue,onCue:cue=>{sentCue=cue;}})
+        ? await withVoiceProgress(room, run, write, signal,{text:user.content,writeCue,useDefaultLibrary:!tenant.isPrimary,onCue:cue=>{sentCue=cue;}})
         : await run(write);
       if (savedReplyId && sentCue) {
         try {tenant.memory.recordCue(room,savedReplyId,sentCue);} catch {report('cue_receipt_failed');}

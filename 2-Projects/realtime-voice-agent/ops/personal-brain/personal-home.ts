@@ -51,6 +51,12 @@ export class PersonalHome {
   }
   private config:()=>Config;
   private transport:typeof fetch;
+  hasPending(room:string, now=Date.now()):boolean {
+    const p=this.pending.get(room);
+    if(!p) return false;
+    if(p.expires<=now){this.pending.delete(room);return false;}
+    return true;
+  }
   bindSwitch(raw:string):BoundSwitch|undefined {
     const req=parse(raw);
     if(!req || req.action==='status') return;

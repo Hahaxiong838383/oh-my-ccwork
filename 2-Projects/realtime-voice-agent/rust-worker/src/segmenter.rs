@@ -39,9 +39,11 @@ impl Segmenter {
             self.buf.push(ch);
             let n = self.buf.chars().count();
             let sentence_end = SENTENCE_ENDINGS.contains(&ch) && n >= self.min_len;
+            let clause_boundary = CLAUSE_ENDINGS.contains(&ch)
+                || (ch == '—' && self.buf.ends_with("——"));
             let clause_end = !self.flushed_any
                 && self.first_clause_min > 0
-                && CLAUSE_ENDINGS.contains(&ch)
+                && clause_boundary
                 && n >= self.first_clause_min;
             if sentence_end || clause_end {
                 let s = std::mem::take(&mut self.buf);
@@ -151,5 +153,11 @@ mod tests {
         assert_eq!(out, vec!["简单来说呢："]);
         assert_eq!(seg2.take_clause_split(), Some(6));
         assert_eq!(seg2.flush(), Some("这件事可以先试第一步".to_string()));
+
+        let mut seg3 = Segmenter::new(6).with_first_clause_min(4);
+        assert!(seg3.feed("讲一个方舟上的小故事—").is_empty());
+        let out3 = seg3.feed("—桂花星球的迷路灯笼。");
+        assert_eq!(out3, vec!["讲一个方舟上的小故事——", "桂花星球的迷路灯笼。"]);
+        assert_eq!(seg3.take_clause_split(), Some(12));
     }
 }

@@ -1,7 +1,7 @@
 import dns from 'node:dns';
-import { isIP } from 'node:net';
+import net, { isIP } from 'node:net';
 import { z } from 'zod';
-import { planChat, planResponses, resolvePersonalLlm, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
+import { DEEPSEEK_CHAT_BASE, planChat, planResponses, resolvePersonalLlm, PersonalModelUnavailable, type PersonalModelReceipt } from './providers.js';
 import type { SearchResult } from './p003/tools/search-tasks.js';
 
 try {
@@ -9,30 +9,42 @@ try {
 } catch {
   // ignore on runtimes without setDefaultResultOrder
 }
+try {
+  net.setDefaultAutoSelectFamily?.(false);
+} catch {
+  // ignore on runtimes without setDefaultAutoSelectFamily
+}
 
 const UNDICI_GLOBAL_DISPATCHER = Symbol.for('undici.globalDispatcher.1');
-void (async () => {
-  try {
-    const g = globalThis as Record<symbol, unknown>;
-    if (!g[UNDICI_GLOBAL_DISPATCHER] && typeof fetch === 'function') {
-      const ac = new AbortController();
-      ac.abort();
-      await fetch('http://127.0.0.1:1/', { signal: ac.signal }).catch(() => {});
+let tunePromise: Promise<boolean> | null = null;
+export function tuneGlobalUndiciPool(): Promise<boolean> {
+  if (tunePromise) return tunePromise;
+  tunePromise = (async () => {
+    try {
+      const g = globalThis as Record<symbol, unknown>;
+      if (!g[UNDICI_GLOBAL_DISPATCHER] && typeof fetch === 'function') {
+        const ac = new AbortController();
+        ac.abort();
+        await fetch('http://127.0.0.1:1/', { signal: ac.signal }).catch(() => {});
+      }
+      const current = g[UNDICI_GLOBAL_DISPATCHER] as
+        | { constructor?: new (o: Record<string, unknown>) => unknown; close?: () => Promise<unknown> }
+        | undefined;
+      if (!current || typeof current.constructor !== 'function' || current.constructor === Object) return false;
+      g[UNDICI_GLOBAL_DISPATCHER] = new current.constructor({
+        keepAliveTimeout: 60_000,
+        keepAliveMaxTimeout: 180_000,
+        connections: 64,
+      });
+      await current.close?.().catch(() => {});
+      return true;
+    } catch {
+      return false;
     }
-    const current = g[UNDICI_GLOBAL_DISPATCHER] as
-      | { constructor?: new (o: Record<string, unknown>) => unknown; close?: () => Promise<unknown> }
-      | undefined;
-    if (!current || typeof current.constructor !== 'function' || current.constructor === Object) return;
-    g[UNDICI_GLOBAL_DISPATCHER] = new current.constructor({
-      keepAliveTimeout: 60_000,
-      keepAliveMaxTimeout: 180_000,
-      connections: 32,
-    });
-    await current.close?.().catch(() => {});
-  } catch {
-    // fallback silently to default fetch pool
-  }
-})();
+  })();
+  return tunePromise;
+}
+void tuneGlobalUndiciPool();
 
 export type TextTurn = { role: 'user' | 'assistant'; content: string };
 const upstream = new URL(process.env.BRAIN_UPSTREAM_BASE_URL ?? '');
@@ -48,6 +60,88 @@ const providerKey = requiredEnv(process.env.BRAIN_UPSTREAM_API_KEY);
 const model = requiredEnv(process.env.BRAIN_UPSTREAM_MODEL);
 const searchKey = process.env.BRAIN_DEEPSEEK_SEARCH_KEY;
 export const cpaWebSearchEnabled = process.env.BRAIN_CPA_WEB_SEARCH !== '0';
+
+const DEFAULT_PREWARM_COOLDOWN_MS = 35_000;
+const DEFAULT_PREWARM_TIMEOUT_MS = 2_000;
+const lastWarmedAtByOrigin = new Map<string, number>();
+const inflightByOrigin = new Map<string, Promise<boolean>>();
+
+export function resetUpstreamPrewarmStateForTest(): void {
+  lastWarmedAtByOrigin.clear();
+  inflightByOrigin.clear();
+}
+
+export async function prewarmUpstreamPools(opts?: {
+  cooldownMs?: number;
+  timeoutMs?: number;
+  force?: boolean;
+  targetUrl?: string;
+  apiKey?: string;
+}): Promise<boolean> {
+  if (!opts?.targetUrl && (typeof globalThis.fetch !== 'function' || globalThis.fetch.name !== 'fetch')) {
+    return false;
+  }
+  await tuneGlobalUndiciPool().catch(() => false);
+  let url = opts?.targetUrl;
+  let key = opts?.apiKey;
+  if (!url) {
+    try {
+      const llm = resolvePersonalLlm();
+      if (llm.provider === 'deepseek') {
+        url = `${DEEPSEEK_CHAT_BASE}/models`;
+        key = llm.apiKey;
+      } else {
+        url = `${upstreamBase}/models`;
+        key = providerKey;
+      }
+    } catch {
+      return false;
+    }
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const allowLocal = Boolean(opts?.force || opts?.targetUrl || process.env.BRAIN_PREWARM_ALLOW_LOCAL === '1');
+  if (!allowLocal && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' ||
+      /(?:^|\.)(?:local|test|invalid|example)$/i.test(parsed.hostname))) {
+    return false;
+  }
+  const originKey = parsed.origin;
+  const cooldownMs = opts?.cooldownMs ?? DEFAULT_PREWARM_COOLDOWN_MS;
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_PREWARM_TIMEOUT_MS;
+  const now = Date.now();
+  if (!opts?.force) {
+    const prev = lastWarmedAtByOrigin.get(originKey);
+    if (prev !== undefined && now - prev < cooldownMs) return false;
+  }
+  const existing = inflightByOrigin.get(originKey);
+  if (existing) return existing;
+  const p = (async () => {
+    try {
+      const headers: Record<string, string> = {};
+      if (key) headers.Authorization = `Bearer ${key}`;
+      const res = await fetch(parsed.href, {
+        method: 'GET',
+        redirect: 'error',
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      await res.arrayBuffer();
+      await new Promise<void>((r) => setImmediate(r));
+      lastWarmedAtByOrigin.set(originKey, Date.now());
+      return true;
+    } catch {
+      return false;
+    } finally {
+      inflightByOrigin.delete(originKey);
+    }
+  })();
+  inflightByOrigin.set(originKey, p);
+  return p;
+}
 
 function postJson(url: string, apiKey: string, body: object, signal: AbortSignal) {
   const target = new URL(url);

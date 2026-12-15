@@ -1,8 +1,9 @@
-import {fromLegacy, defaultVoiceCues, matchScene, type CueReceipt, type SceneLibrary, type VoiceCues} from './cue-scenes.js';
+import {DEFAULT_VOICE_PROGRESS_WINDOWS, fromLegacy, defaultVoiceCues, matchScene, type CueReceipt, type SceneLibrary, type VoiceCues} from './cue-scenes.js';
 export {DEFAULT_VOICE_PROGRESS_WINDOWS, defaultVoiceCues, type VoiceCues} from './cue-scenes.js';
 
 type Write = (text: string) => Promise<void>;
-let library=fromLegacy(defaultVoiceCues);
+const defaultLibrary = fromLegacy(defaultVoiceCues);
+let library=defaultLibrary;
 const next=new Map<string,number>();
 export function applySceneLibrary(settings:SceneLibrary) {
   library=settings;
@@ -32,10 +33,12 @@ function pick(mode: string, room: string, choices: string[]): string | undefined
 }
 
 // Match the personal worker’s first segment: six scalars at a sentence ending,
-// or three at a full-width clause separator (2+ spoken chars + comma/colon, e.g. “好呀，”).
+// or three at a full-width clause separator (2+ spoken chars + comma/colon/double em-dash, e.g. “好呀，”, “故事——”).
 function speakable(text: string): boolean {
   const chars = Array.from(text);
-  return /[。！？；!?;…~～\n]/u.test(chars.slice(5).join('')) || /[，：]/u.test(chars.slice(2).join(''));
+  return /[。！？；!?;…~～\n]/u.test(chars.slice(5).join(''))
+    || /[，：]/u.test(chars.slice(2).join(''))
+    || chars.slice(2).join('').includes('——');
 }
 
 export function isVoiceCompletion(room: string | undefined, fromHeader: boolean): boolean {
@@ -48,10 +51,11 @@ export async function withVoiceProgress<T>(
   run: (body: Write, searchStarted: () => void, suppressCue: () => void) => Promise<T>,
   write: Write,
   signal: AbortSignal,
-  options: {chatWaitMs?:number;searchWaitMs?:number;text?:string;writeCue?:Write;onCue?:(receipt:CueReceipt)=>void} = {},
+  options: {chatWaitMs?:number;searchWaitMs?:number;text?:string;writeCue?:Write;onCue?:(receipt:CueReceipt)=>void;useDefaultLibrary?:boolean} = {},
 ): Promise<T> {
-  const snapshot=library;
+  const snapshot=options.useDefaultLibrary ? defaultLibrary : library;
   let {scene,keyword}=matchScene(snapshot.scenes,options.text??'');
+  const resolvedWait = (s: typeof scene) => s.id === 'chat' && s.waitMs === 950 ? DEFAULT_VOICE_PROGRESS_WINDOWS.chatWaitMs : s.waitMs;
   let first = true;
   let buffer = '';
   let queue = Promise.resolve();
@@ -86,7 +90,7 @@ export async function withVoiceProgress<T>(
     clearTimeout(timer);
     timer = setTimeout(deadline, ms);
   }
-  schedule(options.chatWaitMs??scene.waitMs);
+  schedule(options.chatWaitMs??resolvedWait(scene));
   try {
     const result = await run(async text => {
       signal.throwIfAborted();

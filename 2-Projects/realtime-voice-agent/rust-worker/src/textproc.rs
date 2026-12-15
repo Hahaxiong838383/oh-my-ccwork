@@ -92,7 +92,7 @@ pub fn spec_text_matches(spec: &str, committed: &str) -> bool {
     }
     fn norm_soft(s: &str) -> String {
         let mut chars: Vec<char> = s.chars().collect();
-        if chars.len() >= 5 && matches!(chars.first(), Some('啊' | '嗯' | '哦' | '诶')) {
+        if chars.len() >= 5 && matches!(chars.first(), Some('啊' | '嗯' | '哦' | '诶' | '哎' | '那' | '噢')) {
             chars.remove(0);
         }
         if chars.len() >= 4 {

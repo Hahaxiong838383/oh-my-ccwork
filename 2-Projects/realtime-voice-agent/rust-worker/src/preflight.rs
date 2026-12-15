@@ -68,6 +68,10 @@ impl PreflightGate {
         }
     }
 
+    pub fn is_enabled(&self) -> bool {
+        self.cfg.enabled
+    }
+
     /// interim 更新(canonical 文本)。
     /// 即使标点补齐后 canonical 文本未变,也刷新 `last_packet_ms` 以确认静音期内上游仍在推进。
     pub fn on_interim(&mut self, text: &str, now_ms: f64) {
@@ -136,7 +140,8 @@ impl PreflightGate {
         // 2. 上游新鲜度用 `fresh_anchor_ms = max(last_change_ms, last_packet_ms)`:只要静音期内(或紧邻
         //    静音起点前 ≤35ms)收到过任意一次 ASR 包,即证明火山流未滞后在更早半句。
         let fresh_anchor_ms = self.last_change_ms.max(self.last_packet_ms);
-        let upstream_fresh = fresh_anchor_ms + 35.0 >= since;
+        let fresh_tol_ms = if vad_active.is_some() { 280.0 } else { 35.0 };
+        let upstream_fresh = fresh_anchor_ms + fresh_tol_ms >= since;
         if !self.last_text.is_empty()
             && upstream_fresh
             && (now_ms - since) >= self.cfg.silence_ms
@@ -250,5 +255,20 @@ mod tests {
         let (text, sil, _) = g.on_frame_with_vad(&comfort_noise, 290.0, false).expect("fire over comfort noise");
         assert_eq!(text, "就想一个周末放松的点子吧");
         assert!(sil >= 180.0);
+    }
+
+    #[test]
+    fn bigmodel_async_vowel_tail_interim_before_vad_drop_still_fires() {
+        let mut g = PreflightGate::new(cfg());
+        let speech = vec![2400i16; 160];
+        let comfort_noise = vec![420i16; 160];
+        g.on_frame_with_vad(&speech, 0.0, true);
+        // bigmodel_async emits final syllable interim while trailing vowel is still decaying (t=100ms)
+        g.on_interim("哎我们认识多久了", 100.0);
+        // Vowel tail drops below VAD at t=260ms (+160ms > old 35ms window, within 280ms); no further packets during silence
+        assert!(g.on_frame_with_vad(&comfort_noise, 260.0, false).is_none());
+        let (text, sil, quiet_ms) = g.on_frame_with_vad(&comfort_noise, 445.0, false).expect("must fire on bigmodel_async vowel tail");
+        assert_eq!(text, "哎我们认识多久了");
+        assert!(sil >= 180.0 && quiet_ms >= 340.0);
     }
 }

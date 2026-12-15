@@ -43,12 +43,13 @@ test('整句请求报当前时间；引用、将来动作和事件时间保留�
 });
 
 test('首次互动要有明确关系指代或本轮承接',()=>{
-  for (const q of ['我们是哪天认识的','我们第一次聊天是几号','咱们认识的第一天是哪天']) assert.ok(asksFirstContact(q,[]),q);
+  for (const q of ['我们是哪天认识的','我们第一次聊天是几号','咱们认识的第一天是哪天','哎我们认识多久了','嗯咱们认识多少天了']) assert.ok(asksFirstContact(q,[]),q);
   const q='十来天的第一天是几号';
   assert.ok(asksFirstContact(q,[{role:'assistant',content:'咱们认识十来天啦'}]));
   for (const content of ['这次旅行一共十来天','咱们认识的那个朋友去旅游了']) assert.equal(asksFirstContact(q,[{role:'user',content}]),false);
   assert.equal(asksFirstContact('我们认识的那个朋友开会是几号',[]),false);
   assert.match(firstContactAnswer(Date.parse('2025-02-01T17:00:00Z')),/2025年2月2日/);
+  assert.match(firstContactAnswer(Date.parse('2026-11-26T04:00:00Z'), Date.parse('2026-12-15T07:45:28Z'), '哎我们认识多久了'), /2026年11月26日.*20天/);
   assert.match(firstContactAnswer(undefined),/没有可核实/);
 });
 test('scenario 11: 先查询再记下解析与跨日时区日期抽取',()=>{

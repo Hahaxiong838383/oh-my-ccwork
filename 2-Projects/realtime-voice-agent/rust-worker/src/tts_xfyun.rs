@@ -257,7 +257,9 @@ const PROTOCOL_IDLE_LIMIT: Duration = Duration::from_secs(14);
 
 fn async_dns_enabled(agent: &str, flag: Option<&str>, host: &str) -> bool {
     flag == Some("1")
-        && (agent == "rust-worker" || crate::search_canary::is_candidate(agent))
+        && (agent == "rust-worker"
+            || agent == crate::personal::AGENT
+            || crate::search_canary::is_candidate(agent))
         && host.eq_ignore_ascii_case("cbm01.cn-huabei-1.xf-yun.com")
 }
 
@@ -265,6 +267,7 @@ fn async_dns_enabled(agent: &str, flag: Option<&str>, host: &str) -> bool {
 fn transport_main_can_use_independent_dns_families_for_tts_only() {
     let host = "cbm01.cn-huabei-1.xf-yun.com";
     assert!(async_dns_enabled("rust-worker", Some("1"), host));
+    assert!(async_dns_enabled("personal-xiaoke", Some("1"), host));
     assert!(async_dns_enabled("p003-search-verification-20261026", Some("1"), host));
     for flag in [None, Some("0"), Some("true")] {
         assert!(!async_dns_enabled("rust-worker", flag, host));

@@ -100,7 +100,7 @@ test('interrupting before and after acknowledgement never writes late audio', as
 });
 
 test('default wait windows shorten slow chat and search waits while fast replies still cancel before firing', async () => {
-  assert.deepEqual(DEFAULT_VOICE_PROGRESS_WINDOWS, {chatWaitMs: 950, searchWaitMs: 250});
+  assert.deepEqual(DEFAULT_VOICE_PROGRESS_WINDOWS, {chatWaitMs: 580, searchWaitMs: 250});
   const fastRoom = 'pv-' + 'd'.repeat(32);
   const out: string[] = [];
   const reply = await withVoiceProgress(fastRoom, async say => {
@@ -197,4 +197,32 @@ test('two-syllable conversational openers release at first comma while single-ch
     await say('可以这样安排。');
   }, async s => { singleCharOut.push(s); }, signal(), {chatWaitMs: 80, searchWaitMs: 25});
   assert.deepEqual(singleCharOut, ['嗯，可以这样安排。']);
+
+  const emDashOut: string[] = [];
+  await withVoiceProgress(testRoom, async say => {
+    await say('讲个小故事—');
+    assert.deepEqual(emDashOut, []);
+    await say('—海边杂货铺。');
+    assert.deepEqual(emDashOut, ['讲个小故事——海边杂货铺。']);
+  }, async s => { emDashOut.push(s); }, signal(), {chatWaitMs: 80, searchWaitMs: 25});
+});
+
+test('non-primary tenant useDefaultLibrary isolates custom owner cue scenes and phrases', async () => {
+  const {applySceneLibrary,applyVoiceCues,defaultVoiceCues}=await import('./voice-progress.js');
+  const {fromLegacy}=await import('./cue-scenes.js');
+  const customLib=fromLegacy(defaultVoiceCues);
+  customLib.scenes.push({id:'secret_proj',name:'内部项目',keywords:['保密代号'],phrases:['我查下你的保密代号。'],waitMs:100,enabled:true});
+  applySceneLibrary(customLib);
+  try {
+    const isolatedReceipts:any[]=[];
+    await withVoiceProgress(testRoom+'tenant2', async say => {
+      await delay(30);
+      await say('普通回答。');
+    }, async () => {}, signal(), {chatWaitMs:10, text:'聊聊保密代号', useDefaultLibrary:true, onCue:c=>isolatedReceipts.push(c)});
+    assert.equal(isolatedReceipts.length, 1);
+    assert.equal(isolatedReceipts[0].sceneId, 'chat');
+    assert.notEqual(isolatedReceipts[0].phrase, '我查下你的保密代号。');
+  } finally {
+    applyVoiceCues(defaultVoiceCues);
+  }
 });

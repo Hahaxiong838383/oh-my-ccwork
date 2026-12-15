@@ -53,20 +53,32 @@ export function extractResolvedDate(clockAnswer: string): string | undefined {
 
 const day = '(?:哪天|哪一天|哪一日|几月几[日号]|几号|什么时候)';
 const contact = '(?:认识|相识|第一次(?:认识|见面|聊天)|初次(?:相识|见面|聊天)|开始聊天)';
+const durationContact = '(?:认识|相识|开始聊天)';
 const parties = '(?:我们(?:俩)?|咱们(?:俩)?|咱俩|我和你|你和我)';
-const contactQuestion = new RegExp('^(?:小可)?(?:你(?:还)?记得|请问|你知道|那)?' + parties +
+const modalLead = '(?:[哎诶嗯啊哦噢那好行]+)?';
+const contactQuestion = new RegExp('^' + modalLead + '(?:小可)?(?:你(?:还)?记得|请问|你知道|那)?' + parties +
   '(?:(?:是|在)?' + day + '(?:才|开始)?' + contact + '|(?:是)?' + contact + '(?:的(?:第一天|那天|日期|日子|时间))?(?:是|在)?' + day + ')(?:的|来着|啊|呀|呢|吗|了)*$', 'u');
+const contactDurationQuestion = new RegExp('^' + modalLead + '(?:小可)?(?:你(?:还)?记得|请问|你知道|算算|那)?' + parties +
+  '(?:已经|到现在|到今天|一共|总共)?' + durationContact + '(?:有|了)?(?:多久|多长时间|多少天|几天)(?:了|啦|啊|呀|呢|吗|来着)*$', 'u');
 
 export function asksFirstContact(text:string, prior:readonly {role:string;content:string}[]) {
   const t=text.trim().replace(/[，,。？?！!\s]/gu,'');
-  if (contactQuestion.test(t)) return true;
-  if (!/^(?:那|那么)?(?:[一二三四五六七八九十百两零\d]+(?:来|多)?天的)?(?:第一天|头一天)(?:是)?(?:几号|几月几[号日]|哪天|哪一天|什么时候)(?:来着|呢|啊|呀)?$/u.test(t)) return false;
+  if (contactQuestion.test(t) || contactDurationQuestion.test(t)) return true;
+  if (!/^(?:[哎诶嗯啊哦噢那好行]+)?(?:那|那么)?(?:[一二三四五六七八九十百两零\d]+(?:来|多)?天的)?(?:第一天|头一天)(?:是)?(?:几号|几月几[号日]|哪天|哪一天|什么时候)(?:来着|呢|啊|呀)?$/u.test(t)) return false;
   return prior.slice(-2).some(turn=>/最早记录到我们互动|(?:咱们|我们|咱俩|我和你|你和我)(?:已经|刚|才)?认识(?:了|有|快|大约|大概|[十百一二三四五六七八九两0-9天])|咱们第一次聊天|我们第一次聊天/u.test(turn.content));
 }
 
-export function firstContactAnswer(firstSeen:number|undefined) {
+export function firstContactAnswer(firstSeen:number|undefined, now = Date.now(), questionText = '') {
   if (!firstSeen || !Number.isFinite(firstSeen)) return '我没有可核实的首次互动日期。';
   const date = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric'}).format(firstSeen);
+  if (/(?:多久|多长时间|多少天|几天)/u.test(questionText)) {
+    const startDay = resolveDateInTimeZone('Asia/Shanghai', 0, firstSeen);
+    const curDay = resolveDateInTimeZone('Asia/Shanghai', 0, Number.isFinite(now) ? now : Date.now());
+    const startUtc = Date.UTC(startDay.year, startDay.month - 1, startDay.day);
+    const curUtc = Date.UTC(curDay.year, curDay.month - 1, curDay.day);
+    const days = Math.max(1, Math.round((curUtc - startUtc) / 86_400_000) + 1);
+    return '按北京时间，这个私人版最早记录到我们互动是在' + date + '，到今天已经认识' + days + '天啦。';
+  }
   return '按北京时间，这个私人版最早记录到我们互动是在'+date+'。';
 }
 

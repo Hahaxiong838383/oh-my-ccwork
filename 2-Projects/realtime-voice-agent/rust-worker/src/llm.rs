@@ -368,8 +368,22 @@ pub async fn stream_personal_speculative(
     tx: mpsc::Sender<String>,
     delivery: Option<crate::personal::DeliverySlot>,
     skipped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    spec_id: Option<&str>,
 ) -> Result<ChatOutcome> {
-    stream_chat_inner(client, cfg, messages, tx, None, None, None, None, delivery, None, Some(skipped)).await
+    stream_chat_inner(
+        client,
+        cfg,
+        messages,
+        tx,
+        None,
+        None,
+        None,
+        None,
+        delivery,
+        None,
+        Some((skipped, spec_id.map(str::to_owned))),
+    )
+    .await
 }
 
 /// 个人房投机命中并在正式 commit 后完成播报的异步补落库(不占音频主链路)。
@@ -380,6 +394,7 @@ pub async fn settle_personal_speculative(
     assistant: &str,
     voice_turn: Option<u64>,
     tool: Option<&str>,
+    spec_id: Option<&str>,
 ) {
     if !crate::personal::llm_request_allowed(cfg) || assistant.trim().is_empty() || cfg.room.is_empty() {
         return;
@@ -395,6 +410,9 @@ pub async fn settle_personal_speculative(
     }
     if let Some(tl) = tool {
         body["tool"] = json!(tl);
+    }
+    if let Some(sid) = spec_id {
+        body["spec_id"] = json!(sid);
     }
     let res = crate::personal::with_owner_header(
         client
@@ -429,11 +447,15 @@ async fn stream_chat_inner(
     client: &reqwest::Client, cfg: &LlmConfig, messages: Vec<Value>,
     tx: mpsc::Sender<String>, search_context: Option<Value>, store: Option<bool>, voice_turn: Option<u64>, request_id: Option<&str>, delivery: Option<crate::personal::DeliverySlot>,
     mut cue: Option<oneshot::Sender<String>>,
-    speculative_skip: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    speculative: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, Option<String>)>,
 ) -> Result<ChatOutcome> {
     if !crate::personal::llm_request_allowed(cfg) {
         anyhow::bail!("personal_llm_route_rejected");
     }
+    let (speculative_skip, spec_id) = match speculative {
+        Some((flag, sid)) => (Some(flag), sid),
+        None => (None, None),
+    };
     let personal = store.is_some() || speculative_skip.is_some() || crate::personal::voice_brain(cfg);
     let mut body = json!({
         "model": cfg.model,
@@ -460,6 +482,9 @@ async fn stream_chat_inner(
     }
     if speculative_skip.is_some() {
         request = request.header("x-personal-speculative", "1");
+        if let Some(sid) = spec_id.as_deref() {
+            request = request.header("x-personal-spec-id", sid);
+        }
     }
     if cue.is_some() && voice_turn.is_some() && crate::personal::voice_brain(cfg) {
         request = request.header("x-personal-cue", "1");
@@ -1496,6 +1521,7 @@ mod disaster_tests {
             let n2 = s2.read(&mut buf).await.unwrap();
             let req2 = String::from_utf8_lossy(&buf[..n2]).to_ascii_lowercase();
             assert!(req2.contains("x-personal-speculative: 1"));
+            assert!(req2.contains("x-personal-spec-id: spec-test-0002"));
             let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"好呀，小狐狸来啦。\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"tool\":\"capabilities\"}\n\ndata: [DONE]\n\n";
             s2.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{sse}").as_bytes()).await.unwrap();
         });
@@ -1512,7 +1538,7 @@ mod disaster_tests {
         let client = reqwest::Client::new();
         let skip1 = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (tx1, mut rx1) = mpsc::channel(8);
-        let out1 = stream_personal_speculative(&client, &cfg, vec![], tx1, None, skip1.clone()).await.unwrap();
+        let out1 = stream_personal_speculative(&client, &cfg, vec![], tx1, None, skip1.clone(), Some("spec-test-0001")).await.unwrap();
         assert!(skip1.load(Ordering::Acquire));
         assert!(out1.full.is_empty());
         assert!(!out1.done);
@@ -1520,7 +1546,7 @@ mod disaster_tests {
 
         let skip2 = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (tx2, mut rx2) = mpsc::channel(8);
-        let out2 = stream_personal_speculative(&client, &cfg, vec![], tx2, None, skip2.clone()).await.unwrap();
+        let out2 = stream_personal_speculative(&client, &cfg, vec![], tx2, None, skip2.clone(), Some("spec-test-0002")).await.unwrap();
         assert!(!skip2.load(Ordering::Acquire));
         assert_eq!(rx2.recv().await.as_deref(), Some("好呀，小狐狸来啦。"));
         assert_eq!(out2.full, "好呀，小狐狸来啦。");

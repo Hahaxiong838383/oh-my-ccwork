@@ -92,6 +92,14 @@ impl Pause {
         self
     }
 
+    pub fn is_holding(&self) -> bool {
+        self.holding
+    }
+
+    pub fn is_two_pass_definite(&self) -> bool {
+        self.two_pass_definite
+    }
+
     pub fn on_vad(&mut self, event: VadEvent, now: Instant) {
         match event {
             VadEvent::SpeechEnd => self.last_vad_end = Some(now),

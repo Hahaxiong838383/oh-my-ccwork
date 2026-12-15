@@ -161,6 +161,16 @@ export class PersonalRoutines {
     }finally{this.active.delete(run.id);}
   }
 
+  matchesCommand(raw:string):boolean{
+    const text=normalized(raw);
+    if(/^(?:请|帮我)?(?:绑定|设置)口令[“「]?([\p{L}\p{N}]{2,16})[”」]?[为是：:，,]+(.+)$/u.test(text)) return true;
+    if(/^(?:删除|解绑)口令[“「]?([\p{L}\p{N}]{2,16})[”」]?$/u.test(text)) return true;
+    const retry=/^重试(?:口令)?[“「]?([\p{L}\p{N}]{2,16})[”」]?$/u.exec(text);
+    if(retry) return true;
+    if(text.length>16 || !text) return false;
+    return Boolean(this.definition(text));
+  }
+
   async handle(room:string,raw:string,store:boolean,signal:AbortSignal,requestId?:string):Promise<Reply|undefined>{
     const text=normalized(raw);
     const binding=/^(?:请|帮我)?(?:绑定|设置)口令[“「]?([\p{L}\p{N}]{2,16})[”」]?[为是：:，,]+(.+)$/u.exec(text);

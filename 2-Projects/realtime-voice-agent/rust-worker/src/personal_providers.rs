@@ -327,7 +327,7 @@ fn resolve_asr(profiles: &[Profile], pick: Pick, local_base: Option<&str>) -> Re
         (app_id.unwrap_or_default(), access_token.unwrap_or_default())
     };
     Ok((profile.id.clone(), SttConfig {
-        async_connect: false,
+        async_connect: std::env::var("P003_ASYNC_DNS_V1").as_deref() == Ok("1"),
         app_id,
         access_token,
         api_key,

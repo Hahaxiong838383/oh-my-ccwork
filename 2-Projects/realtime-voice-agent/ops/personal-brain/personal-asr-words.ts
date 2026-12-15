@@ -13,6 +13,27 @@ const correction = new RegExp('^(?:(识别错了|刚才听错了|你听错了)[�
 const removal = new RegExp('^(?:(?:请)?(?:从|在)(?:我的|个人)?(?:识别)?热词(?:表|库)?(?:里|中)?(?:删除|移除|删掉)|(?:删除|移除)(?:识别)?热词)[：: ]*[“「"]?('+term+')[”」"]?$','u');
 const explicit = new RegExp('^(?:请)?(?:把|将)[“「"]?('+term+')[”」"]?(?:加到|加进|加入|添加到)(?:我的|个人)?(?:语音)?识别热词(?:表|库)?$','u');
 
+export function hasWordCandidate(room:string, now=Date.now()):boolean {
+  const prior=pending.get(room);
+  if(!prior) return false;
+  if(now-prior.at>90_000){pending.delete(room);return false;}
+  return true;
+}
+
+export function matchesAsrLexiconTurn(room:string, raw:string, now=Date.now()):boolean {
+  const input=raw.trim().replace(/[。！？!?，,\s]+$/u,'');
+  if(!input) return false;
+  const pieces=input.split(/[，,。；;]\s*/u);
+  const combined=pieces.length>1 && learn.test(pieces.at(-1)!);
+  const head=combined?pieces.slice(0,-1).join('，'):input;
+  const match=correction.exec(head);
+  const corrected=match?.[2]?.trim();
+  const clearWord=Boolean(corrected && (/[A-Za-z]/u.test(corrected) || match?.[1] || match?.[3] || combined));
+  if(clearWord) return true;
+  if(learn.test(input) || removal.test(input) || explicit.test(input)) return true;
+  return hasWordCandidate(room, now);
+}
+
 export function takeWordCandidate(room:string):Candidate|undefined {
   const prior=pending.get(room);
   pending.delete(room);

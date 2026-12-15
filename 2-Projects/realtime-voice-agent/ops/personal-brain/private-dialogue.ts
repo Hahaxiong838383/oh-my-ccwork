@@ -251,8 +251,21 @@ const TOPIC_SWITCH_RE =
 const PICK_TOPIC_RE =
   /^(?:小可[，,\s]*)?(?:那)?你(?:来)?(?:挑个话题|选个话题|找个话题|定个话题)(?:吧|呗|啊|呀)?[。！？!?.\s]*$/u;
 
-export function startsNewTopic(text:string):boolean {
-  return TOPIC_SWITCH_RE.test(text.trim()) || PICK_TOPIC_RE.test(text.trim());
+const BARE_SWAP_ONE_RE =
+  /^(?:小可[，,\s]*)?(?:[啊嗯哦诶哎那])?换一个(?:吧|呗|啊|呀)?[。！？!?.\s]*$/u;
+const GENERATIVE_SERIES_RE =
+  /(?:故事|童话|寓言|笑话|冷笑话|段子|谜语|脑筋急转弯|首诗|古诗|诗歌|儿歌|顺口溜|点子|主意)/u;
+
+export function isGenerativeSwapOne(rawText: string, prevUserText = '', prevAssistantText = ''): boolean {
+  if (!BARE_SWAP_ONE_RE.test(rawText.trim())) return false;
+  return GENERATIVE_SERIES_RE.test(prevUserText)
+    || /(?:从前有|有一天[，,]|镇上有|森林里|给你讲个)/u.test(prevAssistantText);
+}
+
+export function startsNewTopic(text:string, prevUserText = '', prevAssistantText = ''):boolean {
+  const t = text.trim();
+  if (isGenerativeSwapOne(t, prevUserText, prevAssistantText)) return false;
+  return TOPIC_SWITCH_RE.test(t) || PICK_TOPIC_RE.test(t);
 }
 
 const WAIT_MORE_ON_RE =
@@ -421,7 +434,9 @@ export class PrivateDialogue {
       }
     }
     if (classifyPracticeTurn(raw, state?.practice)) return false;
-    if (WAIT_MORE_ON_RE.test(raw) || WAIT_MORE_OFF_RE.test(raw) || startsNewTopic(raw)) return false;
+    const swapGenerative = !state?.pendingConfirmation && !state?.incompleteFragment
+      && isGenerativeSwapOne(raw, state?.lastTurn?.userText, state?.lastTurn?.replyText);
+    if (WAIT_MORE_ON_RE.test(raw) || WAIT_MORE_OFF_RE.test(raw) || (!swapGenerative && startsNewTopic(raw))) return false;
     if (isIncompleteUtterance(raw, state)) return false;
     if (SHORT_CONFIRM_RE.test(raw) || REPLAY_RE.test(raw) || CHALLENGE_RE.test(raw)) return false;
     if (parseHanziQuery(raw, state?.hanziSlot)) return false;
@@ -876,7 +891,11 @@ export class PrivateDialogue {
         metadata: { topic: 'chat', executedPending: false },
       };
     }
-    const topicSwitch = TOPIC_SWITCH_RE.exec(effectiveText);
+    const prevUserForSwap = history.findLast(t => t.role === 'user')?.content ?? state.lastTurn?.userText ?? '';
+    const prevAssistantForSwap = history.findLast(t => t.role === 'assistant')?.content ?? state.lastTurn?.replyText ?? '';
+    const swapGenerative = !state.pendingConfirmation && !state.incompleteFragment
+      && isGenerativeSwapOne(effectiveText, prevUserForSwap, prevAssistantForSwap);
+    const topicSwitch = swapGenerative ? null : TOPIC_SWITCH_RE.exec(effectiveText);
     if (topicSwitch) {
       this.clearTopicState(state);
       const remainder = (topicSwitch[1] ?? '').trim();

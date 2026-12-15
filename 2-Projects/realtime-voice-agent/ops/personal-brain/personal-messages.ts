@@ -61,8 +61,14 @@ export class PersonalMessages {
         fields.choice===undefined?draft.choice:fields.choice,randomUUID(),draft.id,draft.version);
     return this.latest(draft.room)!;
   }
-  cancel(room:string){
+  cancel(room:string, clearTurn=false){
+    if(clearTurn) this.lastDraftTurn.delete(room);
     this.db.prepare("UPDATE personal_message_draft SET status='cancelled' WHERE owner=? AND room=? AND status='draft'").run(this.owner,room);
+  }
+  hasActiveDraft(room:string):boolean{
+    if(this.lastDraftTurn.has(room)) return true;
+    const d=this.latest(room);
+    return Boolean(d && ['draft','authorizing','sending','unknown'].includes(d.status));
   }
 
   private async lookup(d:Draft,signal:AbortSignal):Promise<Reply>{
