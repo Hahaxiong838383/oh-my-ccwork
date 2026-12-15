@@ -53,3 +53,11 @@ dev198 网关与执行器已发布 `78952b78`。10:08 从 Rayman 原飞书私聊
 12 月 12、13 日 18:30 的任务均止于工作日判断。两天均无该任务的写入锁，只读回查各为 0 小时。执行器曾把日历脚本表示休息日的退出码 1 转成“工时 Skill 调用未获成功回执”。旧测试直接模拟 `workday=false`，跳过了出错的子进程调用。
 
 dev198 执行器 `92250c3` 已用真实日历回放这两天，均正常跳过。原私聊另行实发日期题，Bot 完成卡回了“星期六 星期日”。本次业务写入为 0。发布窗口、测试数、实机摘要与回滚入口见[生产验收与回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/c99aa4e58d96443065d3da0c91317b7547eea6f5/docs/rollbacks/2026-12-14-dev198-hours-calendar.json)。
+
+## 2026-12-15 · 单席模式、版本检测与投递故障
+
+- [project/H平台/引擎] 12 月 14 日在原私聊分别核对拒绝与单次允许。12 月 15 日 HK 控制面 `27e1e61`、dev198 执行器 `f6f8a93` 接入 CLI 1.5.31。本人助手的 Accept Edits → Default → Accept Edits 在飞书和 H 的读数一致。Turbo 只在独立测试会话验证。更新服务使用主机已有代理后，缓存到期再次取到官方清单。[审批记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/230abe54474e55a707343ba7b2ebc49085a12ed2/docs/rollbacks/2026-12-14-dev198-dm-bound-round2.json) · [升级记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/2dc6a788612a64c9a1d7f0b93ecd17cd90327b64/docs/rollbacks/2026-12-15-dev198-antigravity-1531.json)
+- [feedback/H平台/投递] 8 条晨报回执累计尝试 8,441 次。时间上跨越 CLI 升级，实际来源是另一助手。飞书明确拒收后，内层停止请求，外层仍持续重试。两条链路要分别定位。经批准只暂停该晨报。写入前重新核对已变化的 Bot 状态，保留原记录和历史。
+- [project/H平台/生产版本] 投递修复后 dev198 网关为 `7c8ef0b`，执行器仍为 `f6f8a93`。网关重载前后在线集合均为 14 个。8 条回执记为未送达，原 332 条 ACK 保留。新旧版只读模拟 30 天后均无重放。以后按当次实机清单核验，不能固定使用 14 或 15 作为发布要求。[投递验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/0dbc635f794989feffb0ad20074047f38571bc04/docs/rollbacks/2026-12-15-dev198-feishu-230013.json)
+
+维护分支继续保留，供后续发布或归档时核对实物与回滚依据。操作步骤见[定时投递排障](../.claude/skills/h-platform-ops/SKILL.md#每日回执反复重试与飞书-230013)。

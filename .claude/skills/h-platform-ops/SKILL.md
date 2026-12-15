@@ -1,6 +1,6 @@
 ---
 name: h-platform-ops
-description: H 平台（BYOS 多用户飞书 agent 网关）运维：开通新用户、真机验收、引擎排障、需求与缺陷闭环、合并部署。适用 dev198 feishu-grok-bridge + aliyun-hk 控制面 ai.kidshub.cn。触发词："H 平台"、"开通 H 用户"、"给用户开通飞书 agent"、"BYOS 开通"、"feishu-grok bridge 多用户"、"需求与缺陷闭环"、"H-P 运维"
+description: H 平台（BYOS 多用户飞书 agent 网关）运维：开通新用户、真机验收、引擎排障、Antigravity 执行模式与更新、投递重试与飞书 230013、需求与缺陷闭环、合并部署。适用 dev198 feishu-grok-bridge + aliyun-hk 控制面 ai.kidshub.cn。触发词："H 平台"、"开通 H 用户"、"给用户开通飞书 agent"、"BYOS 开通"、"feishu-grok bridge 多用户"、"需求与缺陷闭环"、"H-P 运维"
 layer: 项目层
 authorization: B区（生产 bridge + 控制面变更需明确 scope）
 output_levels: L2
@@ -18,6 +18,15 @@ BYOS 多用户飞书 agent 网关。用户扫码得自己的 Bot + 隔离 agent 
 - **能力定位**。任务快照的 Skill 入口为当前目录的 `.agents/skills/<名称>/SKILL.md`。原生席位的日历通过 `find_free_rooms` 与 `book_my_room` 使用本人飞书身份。遇到搜索多个根目录的 Shell 请求，先核对工具是否已注册、提示是否指出正确入口。
 - **结果验收**。个人文档和当前任务生成的附件都要覆盖。目录层检查用非特权 Linux 身份，文件投递后下载核验摘要。会议室验收用单独标题与时段，按顺序回读本人主日历、资源参与者 RSVP、重复请求的日程数量；删除确切的测试日程后，再查原时段会议室恢复空闲。
 - **生产记录**。分别从网关、执行器的主进程入口校验实物摘要。记录发布时默认勾选与随后本人保存的范围。授权卡送达、勾选草稿、写入生效和业务完成分开记录。单席结果只适用于该席位。[dev198 实测及回滚记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/7efe001a4cad4f8f34c86dea18cdf574afc55a5a/docs/rollbacks/2026-12-07-antigravity-seat-scopes.md)
+
+### Antigravity 执行模式与 CLI 更新
+
+- **模式按助手核对。** 2026-12-15 上线时，仅通过验证的本人席位默认 Accept Edits。网页「引擎」与本人原私聊共用设置，下一次交互任务生效。私聊用 `执行模式` 查询，用 `/mode default`、`/mode accept-edits`、`/mode plan` 切换。验收需比对飞书回复、H 端回读和实际任务行为。代发命令须有明确授权，测完恢复约定模式。
+- **区分原生模式和 H 层策略。** 本席位的 1.5.31 经 ACP 回读提供 Default、Accept Edits、Plan。H 的 Turbo 基于 Accept Edits，对允许清单内的原生工具逐次自动批准，可能直接运行命令和修改文件。网页需确认，飞书用 `/mode turbo` 后在原私聊两分钟内按提示确认。高风险业务及附件权限独立。勿在生产席位擅自开启。控制面不可用时不能沿用旧 Turbo。
+- **单次审批按原卡核验。** 本人点拒绝或确认单次允许后，核对卡片、请求、操作者、回调时间及实际文件结果。过期后新建独立样本。聊天中说“已点”、连接在线、文字入站时间都无法单独证明回调成功。[私聊审批双向回执](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/230abe54474e55a707343ba7b2ebc49085a12ed2/docs/rollbacks/2026-12-14-dev198-dm-bound-round2.json)
+- **自动检测和手动安装分别验收。** `h-agy-update.timer` 每轮结束约 45 秒后触发检查，官方清单缓存 240 秒。先核对服务实际触发时间，再等缓存过期，确认 H 端 `checkedAt` 前移且当前版本与官方版本均有值。若仅本机版本可读，比较登录环境和 systemd 服务的 HTTPS 代理、TLS 结果。服务退出码 0 也可能只上报了错误。仅检测到更新版本时允许本人确认安装。无新版时用隔离测试验证升级失败恢复。
+
+[1.5.31 单席发布与模式验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/2dc6a788612a64c9a1d7f0b93ecd17cd90327b64/docs/rollbacks/2026-12-15-dev198-antigravity-1531.json)
 
 ### 从真实飞书入口验收引擎能力
 
@@ -1583,6 +1592,17 @@ jq -r 'select(.type=="task_end") | "ok=\(.ok) \(.durationMs)ms in=\(.usage.input
 - 验收口令：给用户 L2 放探针技能（description 写触发条件+暗号）→ 问引擎
   「执行 XX 探针」→ 回暗号 = 元数据注入+正文阅读全链通。测完删探针。
 
+## 每日回执反复重试与飞书 230013
+
+**先分清任务数、投递数和尝试次数。** 在执行站点读实际网关的 `/healthz`。核对 `deploy.commit` 和 `deliveryOutbox`。其中 `pending` 已包含 `retrying`，`blocked` 单列为未送达。旧版可能没有该字段。只看待投递数无法判定已送达。
+
+1. 按作用域和 `deliveryId` 取最新事件，用 `taskId` 找到原任务与定时定义。以原 App 和 UID 对照作用域哈希，核对接收者类型、身份绑定和时区。停用后若执行面已无该用户，查控制面和变更前快照。
+2. 对齐同一笔投递的尝试时间、原卡、备用文字和队列日志。若只有 `status code 400`，先查 SDK 结构化业务码。并发时不能只靠相邻日志认定原因。明确 `230013` 时停止对同一目标的文字降级和自动重试，查通讯录状态及应用可用范围。限流、网络中断和服务端错误仍走原退避逻辑。
+3. 暂停源任务、停用账号和处置旧消息分别核对授权。旧每日任务可能没有 ID，按同一用户、名称、时刻和任务类型确认唯一记录。写入前重读配置，保留别人刚改过的状态。仅暂停时保留任务定义和历史。
+4. 旧回执只处理有逐条证据、无送达 ACK 的批准清单。备份后先用副本演练，在网关停止写入时经生产队列接口追加阻断原因。回读 SQLite 和 JSONL，确认原事件未改、成功 ACK 数不变、没有新消息。重启后核对不重投、不重算，旧版本回滚也要能识别终态。禁止将旧清单当成下次发布的默认例外。
+
+[12 月 15 日投递回执与回滚依据](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/0dbc635f794989feffb0ad20074047f38571bc04/docs/rollbacks/2026-12-15-dev198-feishu-230013.json)
+
 ## F3 定时任务运维（2026-07-27）
 
 - 定义：控制面 store user.schedules（dashboard 定时任务 pane 编辑）；
@@ -1600,7 +1620,7 @@ jq -r 'select(.type=="task_end") | "ok=\(.ok) \(.durationMs)ms in=\(.usage.input
 
 - 身份边界：`open_id` 按 App 隔离，不能把 A 应用拿到的 `open_id` 交给 B 应用直发；同一开发者体系内跨 App 收件人使用 `union_id`，但**发送 Bot 的应用可用范围必须覆盖目标用户**。
 - 授权边界：跨用户提醒必须有显式收件人授权记录；执行时固定使用创建者 Bot 的应用身份发送，禁止静默改由 owner Bot 或其他 Bot 代发。
-- 飞书错误 `230013`（目标用户不在应用可用范围）属于**永久阻断**，不得重试风暴或假报“提醒已创建/已送达”。用户提示必须明确：先在飞书开发者后台发布应用新版本，并把目标用户加入应用可用范围，随后再重新创建或重试。
+- 飞书 `230013` 表示当前 Bot 对目标用户不可用。先核对原 App、账号状态、可用与禁用范围。仅在收件人仍应接收且获授权时调整应用范围。已离职、冻结或明确禁用的账号不自动扩权，旧回执不得标记已送达。见[每日回执排障](#每日回执反复重试与飞书-230013)。
 - 真机验收必须留下五元证据：来源 Bot、创建者、目标收件人、`receive_id_type=union_id`、飞书 `message_id`。只看到 timer 到点、Runner 完成或本 Bot 自提醒成功，都不能证明跨用户提醒成功。
 - 直发探针必须捕获 SDK/Axios 异常，只打印 HTTP 状态、飞书业务码和脱敏后的短消息；严禁把原始错误对象交给 `console.error`、未捕获异常或 Node 默认打印器，否则 `err.config.data` 可能展开临时 token 或应用凭据。
 
