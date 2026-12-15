@@ -1,6 +1,6 @@
 ---
 name: xray
-description: Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Claude 的 SSH 入口、固定 ISP 出口、回显测速与部署验收，手机节点排障、VPS 迁移与双栈接入，Android 电视盒后台测试、X96 静态 IPv4 冷启动、DIYP 直播与 SmartTube 卡顿、YouTube DNS、启动提速与联网浮窗，网关 TUN 分流、双网关冗余、多出口择优、IPv6 出口与证书续期，以及 X 平台定向路由（ZGO）与 DSH 进程局部代理核验。Netflix 登录、遥控适配和 DRM 不在此技能范围内。
+description: Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Claude 的 SSH 入口、固定 ISP 出口、回显测速与部署验收，Mac mini headless mihomo TUN、pf fail-closed、Proxy302 美国入口与 Stripe 全链路验证，手机节点排障、VPS 迁移与双栈接入，Android 电视盒后台测试、X96 静态 IPv4 冷启动、DIYP 直播与 SmartTube 卡顿、YouTube DNS、启动提速与联网浮窗，网关 TUN 分流、双网关冗余、多出口择优、IPv6 出口与证书续期，以及 X 平台定向路由（ZGO）与 DSH 进程局部代理核验。Netflix 登录、遥控适配和 DRM 不在此技能范围内。
 ---
 
 # xray - Xray 代理管理
@@ -21,6 +21,14 @@ description: Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Cla
 - **凭据与恢复。** EasyTier 可供用户访问 home-studio 的密码库；维护端经 Tailscale SSH 下发指定凭据，并主动拉取备份。GitHub 以认证身份和实际私库操作验收。恢复演练选未提交修改、未跟踪文件和真实会话，核对内容、Git 状态及原会话 ID。未登录阶段可在隔离断网副本用真实 CLI 续接，在线追问单列待验。具体命令见[备份与容量保护手册](../../../2-Projects/vps-proxy/hostinger-protection/README.md)。
 
 比较线路时，用同一台客户端、同一 SSH 程序和同一台目标机交替测试。让远端收到一个按键后返回可区分的字符，分别记握手时间、回显中位数、P90 和超时次数。Tailscale 同时采样实际 peer 路径；到最近 DERP 的 ping 只覆盖第一段。端口分工、换机验收和恢复入口见[项目交接记录](../../../2-Projects/vps-proxy/2026-11-26-Hostinger-Claude-远程开发交接.md)。
+
+## Mac mini 美国环境（headless mihomo TUN + Proxy302 美国入口）
+
+Mac mini 全系统 TUN、pf fail-closed、Proxy302 换入口或 Stripe/Claude 付款链路核验时，读
+[Mac mini 美国环境运维](references/mac-mini-us-tun-proxy302.md)。`e4.proxy302.com`（香港入口）的 ~55 KB/s
+是入口计数瓶颈，不是 DMIT 限速；美国入口 `192.210.144.218:3333` 可恢复 26–31 Mbps 且出口仍为 `128.241.44.8`。
+macOS 时区自动跳回可能来自 Location Services；Squirrel 在 macOS 27 需手写 third-party 输入源列表并重启；
+换 Wi‑Fi/有线前先把静态 IP 改 DHCP 或新网段地址。
 
 ## VLESS / REALITY 端口不可达模式
 
