@@ -2,6 +2,16 @@
 // decimal, version or domain and can arrive alone in its own SSE delta.
 const stop = /[。！？!?；;～~…\.\n]/gu;
 const letterOrNumber = /[a-z\d]/iu;
+const COMMON_ABBREV_RE = /(?:^|[\s("“‘'\[（])(?:(?:No|vs|etc|fig|vol|ch|e\.g|i\.e)|(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St))$/u;
+const LOWER_ABBREV_RE = /(?:^|[\s("“‘'\[（])(?:no|vs|etc|fig|vol|ch|e\.g|i\.e)$/iu;
+const INITIAL_ABBREV_RE = /(?:^|[\s("“‘'\[（.])(?:[A-Z])$/u;
+
+export function isAsciiAbbreviationBeforeDot(prefixBeforeDot: string): boolean {
+  return COMMON_ABBREV_RE.test(prefixBeforeDot)
+    || LOWER_ABBREV_RE.test(prefixBeforeDot)
+    || INITIAL_ABBREV_RE.test(prefixBeforeDot);
+}
+
 function boundary(text: string, final: boolean): number {
   for (const match of text.matchAll(stop)) {
     const i = match.index!;
@@ -12,6 +22,7 @@ function boundary(text: string, final: boolean): number {
     if (match[0] === '.') {
       if (i === text.length - 1 && !final) return 0;
       if (letterOrNumber.test(text[i - 1] ?? '') && letterOrNumber.test(text[i + 1] ?? '')) continue;
+      if (isAsciiAbbreviationBeforeDot(text.slice(0, i))) continue;
     }
     return i + 1;
   }

@@ -266,7 +266,7 @@ async fn run_job_inner(config:Config,job:proto::Job,url:String,token:String,
     let mut pipeline_task: Option<JoinHandle<Result<()>>> = None;
     let (close_tx,close_rx)=tokio::sync::oneshot::channel();
     let mut pipeline_close_tx=Some(close_tx);let mut pipeline_close_rx=Some(close_rx);
-    let graceful_search_close=std::env::var("P003_SEARCH_RESUME_V1").is_ok_and(|v|v=="1");
+    let graceful_search_close=std::env::var("P003_SEARCH_RESUME_V1").is_ok_and(|v|v=="1") || personal_device.is_some();
     // 入站控制通道(S2-B1):设备 → worker 的 cancel/旁路事件。容量给足,
     // 满了宁可丢新包也不能阻塞 room 事件循环(那会连带卡住音频轨事件)。
     let (ctrl_tx, ctrl_rx) =

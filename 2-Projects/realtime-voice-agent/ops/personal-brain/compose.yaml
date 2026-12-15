@@ -17,7 +17,7 @@ services:
       BRAIN_STRICT_LLM_MODEL: ${BRAIN_STRICT_LLM_MODEL:-deepseek-v4-flash}
       BRAIN_VOLC_LLM_BASE_URL: ${BRAIN_VOLC_LLM_BASE_URL:-https://ark.cn-beijing.volces.com/api/coding/v3}
       BRAIN_VOLC_LLM_MODEL: ${BRAIN_VOLC_LLM_MODEL:-doubao-seed-2.0-mini}
-      BRAIN_LLM_RACE_HEDGE_MS: ${BRAIN_LLM_RACE_HEDGE_MS:-260}
+      BRAIN_LLM_RACE_HEDGE_MS: ${BRAIN_LLM_RACE_HEDGE_MS:-0}
       BRAIN_EXTRACT_IDLE_MS: ${BRAIN_EXTRACT_IDLE_MS:-2200}
       BRAIN_BUILD: ${BRAIN_BUILD:?}
       PERSONAL_PROVIDERS_FILE: /run/personal-providers/providers.json

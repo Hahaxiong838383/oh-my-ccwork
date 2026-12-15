@@ -20,7 +20,7 @@ impl Measurements<'_, '_> {
         if matches!(field.name(), "elapsed_ms" | "prewarm_wait_ms" | "provider_ttfb_ms" |
             "first_pcm_ms" | "llm_first_ms" | "turn_id" | "reply_chars" | "played_samples" |
             "failures_before" | "jobs" | "capacity" | "frames" | "samples" |
-            "lead_ms" | "sil_ms" | "quiet_ms" | "mean_amp" |
+            "lead_ms" | "sil_ms" | "quiet_ms" | "mean_amp" | "refresh_count" |
             "eou_ms" | "stt_ms" | "ttft_ms" | "ttfb_ms" | "dns_ms" | "tcp_ms" | "connect_ms" |
             "body_ready_since_turn_ms" | "warmed" | "total" | "cached_hit")
         {
@@ -39,7 +39,7 @@ impl Visit for Measurements<'_, '_> {
     fn record_u64(&mut self, field: &Field, value: u64) { self.number(field, value); }
     fn record_i64(&mut self, field: &Field, value: i64) { self.number(field, value); }
     fn record_bool(&mut self, field: &Field, value: bool) {
-        if matches!(field.name(), "finished" | "registered" | "used_warm" | "skipped" | "replaced_stale") {
+        if matches!(field.name(), "finished" | "registered" | "used_warm" | "skipped" | "replaced_stale" | "refreshed") {
             self.result = self.result.and_then(|()| write!(self.writer, " {}={value}", field.name()));
         }
     }

@@ -483,10 +483,40 @@ async fn play_personal_cue(
     tokio::join!(synth, forward).1
 }
 
+struct SpecSettleJob {
+    llm: Arc<Mutex<Llm>>,
+    turn_id: u64,
+    user_text: String,
+    assistant_text: String,
+    user_pushed: Arc<std::sync::atomic::AtomicBool>,
+    personal: bool,
+    spec_tool: Option<String>,
+    spec_id: Option<String>,
+}
+
+struct SpecTurnTracker {
+    turn_id: u64,
+    user_text: String,
+    user_pushed: Arc<std::sync::atomic::AtomicBool>,
+    spec_id: Option<String>,
+    spec_tool: Option<String>,
+    personal: bool,
+    active: bool,
+    settled: bool,
+}
+
+#[derive(Clone)]
+struct InFlightSentence {
+    text: String,
+    start_samples: u64,
+}
+
 struct AgentTurn {
     personal_cue_started: bool,
     streaming_caption: Option<Arc<StdMutex<Option<StreamingCaption>>>>,
     search_progress: Option<Arc<StdMutex<crate::search_progress::SearchProgress>>>,
+    active_sentence: Arc<StdMutex<Option<InFlightSentence>>>,
+    spec_tracker: Arc<StdMutex<Option<SpecTurnTracker>>>,
     id: u64,
     task: JoinHandle<()>,
     ctl: PlayoutControl,
@@ -633,6 +663,7 @@ struct Orchestrator {
     eot_gap_gen: u64,
     eot_requested: bool,
     pending_amend: Option<String>,
+    spec_settle_tx: Option<mpsc::UnboundedSender<SpecSettleJob>>,
     search_history_handoff: Arc<StdMutex<Option<(u64, String)>>>,
     bank: Option<FillerBank>,
     personal_voice_key: Option<Arc<StdMutex<Option<String>>>>,
@@ -1246,6 +1277,7 @@ pub async fn run_pipeline(
         eot_gap_gen: 0,
         eot_requested: false,
         pending_amend: None,
+        spec_settle_tx: None,
         search_history_handoff: Arc::new(std::sync::Mutex::new(None)),
         bank,
         personal_voice_key,
@@ -1281,6 +1313,37 @@ pub async fn run_pipeline(
         pending_local_receipt_deadline: None,
         local_receipt_release: None,
     };
+    let (spec_settle_tx, mut spec_settle_rx) = mpsc::unbounded_channel::<SpecSettleJob>();
+    let spec_settle_worker = tokio::spawn(async move {
+        while let Some(job) = spec_settle_rx.recv().await {
+            let settle_parts = {
+                let mut g = job.llm.lock().await;
+                g.settle_turn_pair(
+                    &job.user_text,
+                    &job.assistant_text,
+                    job.user_pushed.load(AtomicOrdering::Acquire),
+                );
+                if job.personal && !job.assistant_text.trim().is_empty() {
+                    Some(g.prewarm_parts())
+                } else {
+                    None
+                }
+            };
+            if let Some((client, bcfg)) = settle_parts {
+                llm::settle_personal_speculative(
+                    &client,
+                    &bcfg,
+                    &job.user_text,
+                    &job.assistant_text,
+                    Some(job.turn_id),
+                    job.spec_tool.as_deref(),
+                    job.spec_id.as_deref(),
+                )
+                .await;
+            }
+        }
+    });
+    orch.spec_settle_tx = Some(spec_settle_tx);
     // B34-C:诊断开启才分配取证环(8s@16k ≈ 256KB/job);关 = None = 一个字节不占。
     if orch.isnap.is_some() {
         orch.isnap_ring =
@@ -1540,6 +1603,7 @@ pub async fn run_pipeline(
                     continue;
                 }
                 vad_buf.extend_from_slice(&samples);
+                let mut saw_speech_end = false;
                 while vad_buf.len() >= WINDOW {
                     let chunk: Vec<i16> = vad_buf.drain(..WINDOW).collect();
                     if let Ok(p) = vad.predict(&chunk) {
@@ -1547,10 +1611,20 @@ pub async fn run_pipeline(
                         last_vad_active = active;
                         if active { if let Some(o)=orch.onboarding.as_mut(){o.speech();} if let Some(w) = &ready.business { w.asr_speech(Instant::now()); } }
                         let ev = gate.feed(p);
+                        if matches!(ev, VadEvent::SpeechEnd) {
+                            saw_speech_end = true;
+                        }
                         orch.on_vad_frame(&gate, ev, active, &eot_ring).await;
                     }
                 }
                 orch.on_pf_frame(&samples, last_vad_active).await;
+                if saw_speech_end
+                    && !orch.ordered_first_turn_active()
+                    && orch.latest_interim.is_empty()
+                    && orch.can_commit_now(Instant::now())
+                {
+                    orch.on_tick().await;
+                }
             }
             // One-shot v0.3:有序 PCM 包(现役房通道永远空,分支不触发)
             Some(pkt) = hist_rx.recv() => {
@@ -1592,7 +1666,35 @@ pub async fn run_pipeline(
                     } else {
                         if let Some(w) = &ready.business { w.asr_final(Instant::now()); }
                         orch.on_final(t);
-                        orch.on_rtc_final_held().await;
+                        let mut saw_stream_end = false;
+                        while let Ok(more) = stt_ev_rx.try_recv() {
+                            match more {
+                                SttEvent::Interim(it) => orch.on_interim(it),
+                                SttEvent::Final(ft) => {
+                                    info!(room = %room_name, trace = ready.trace_id.as_deref().unwrap_or("-"),
+                                        chars = ft.chars().count(), phase = ?orch.input_phase, "asr final received");
+                                    if let Some(w) = &ready.business { w.asr_final(Instant::now()); }
+                                    orch.on_final(ft);
+                                }
+                                SttEvent::Interrupted => {
+                                    info!(room = %room_name, "stt 连接中断(同包排空)");
+                                    break;
+                                }
+                                SttEvent::Closed => {
+                                    saw_stream_end = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if saw_stream_end {
+                            warn!(room = %room_name, "stt 事件流结束(重连=W2,job 收尾)");
+                            break;
+                        }
+                        if orch.latest_interim.is_empty() && orch.can_commit_now(Instant::now()) {
+                            orch.on_tick().await;
+                        } else {
+                            orch.on_rtc_final_held().await;
+                        }
                     }
                 }
                 Some(SttEvent::Interrupted) => {
@@ -1712,10 +1814,12 @@ pub async fn run_pipeline(
     }
 
     orch.hard_abort_current();
+    orch.spec_settle_tx.take();
     if let Some(search)=&mut orch.search {search.close();}
     if let Some(sp) = orch.spec.take() {
         sp.task.abort();
     }
+    let _ = tokio::time::timeout(Duration::from_millis(450), spec_settle_worker).await;
     if let Some(o) = orch.ordered.as_mut() {
         // job 收尾时代次若未终态(设备断房/输出门 fail-closed)→ room_closed 终态,证据里不留悬空代次
         let _ = o.fail(crate::ordered_pcm::FailReason::RoomClosed);
@@ -2061,11 +2165,32 @@ impl Orchestrator {
             self.isnap_last_sample_ms = now_ms as i64;
         }
         let fired = if self.personal_device.is_some() {
-            self.pf.on_frame_with_vad(samples, now_ms, vad_active)
+            self.pf.on_frame_with_vad_emit(samples, now_ms, vad_active)
         } else {
-            self.pf.on_frame(samples, now_ms)
+            self.pf
+                .on_frame(samples, now_ms)
+                .map(|(text, silence_ms, quiet_ms)| crate::preflight::PreflightEmit {
+                    text,
+                    silence_ms,
+                    quiet_ms,
+                    refreshed: false,
+                    refresh_count: 0,
+                })
         };
-        if let Some((text, sil, quiet)) = fired {
+        if let Some(emit) = fired {
+            if emit.refreshed
+                && (self.personal_pause.as_ref().is_some_and(|p| p.is_holding())
+                    || !self.turn_gate.pending().is_empty())
+            {
+                return;
+            }
+            let crate::preflight::PreflightEmit {
+                text,
+                silence_ms: sil,
+                quiet_ms: quiet,
+                refreshed,
+                refresh_count,
+            } = emit;
             let tail_snip: String = text
                 .chars()
                 .rev()
@@ -2078,7 +2203,9 @@ impl Orchestrator {
                 room = %self.room_name,
                 sil_ms = sil as u64,
                 quiet_ms = quiet as u64,
-                "S1v3 preflight emitted (silence={sil:.0}ms quiet={quiet:.0}ms tail='{tail_snip}')"
+                refreshed,
+                refresh_count = u64::from(refresh_count),
+                "S1v3 preflight emitted (silence={sil:.0}ms quiet={quiet:.0}ms refreshed={refreshed} tail='{tail_snip}')"
             );
             self.start_speculation(text).await;
         }
@@ -2114,11 +2241,11 @@ impl Orchestrator {
         if crate::textproc::is_turn_stop(&self.cfg.hotwords, &text)
             || crate::textproc::session_exit_speculation_blocked(&self.cfg.exit_hotwords, &text, self.cfg.exit_tail_match)
         {
+            if let Some(old) = self.spec.take() {
+                old.task.abort();
+            }
             info!(room = %self.room_name, "speculation skipped: swallow-word tail");
             return;
-        }
-        if let Some(old) = self.spec.take() {
-            old.task.abort();
         }
         let Ok(llm_guard) = self.llm.try_lock() else {
             info!(room = %self.room_name, "speculation skipped: llm busy(回复流持锁中)");
@@ -2128,6 +2255,9 @@ impl Orchestrator {
         drop(llm_guard);
         if personal_spec && !crate::personal::voice_brain(&cfg) {
             return;
+        }
+        if let Some(old) = self.spec.take() {
+            old.task.abort();
         }
         let (tx, rx) = mpsc::channel::<String>(1024);
         let request_context=search_context.clone();
@@ -2217,6 +2347,13 @@ impl Orchestrator {
         info!(room = %self.room_name, chars = text.chars().count(), "ordered_pcm speculation on held final");
         self.start_speculation(text).await;
         self.ensure_tts_prewarm();
+    }
+
+    fn can_commit_now(&self, now: Instant) -> bool {
+        match &self.personal_pause {
+            Some(pause) => pause.can_commit(&self.turn_gate, now),
+            None => self.turn_gate.can_commit_after(now, Duration::ZERO),
+        }
     }
 
     fn aec_active(&self, now: Instant) -> bool {
@@ -3135,7 +3272,8 @@ impl Orchestrator {
             .map(|s| s.clone())
             .unwrap_or_default();
         let progress = turn.progress.lock().map(|p| p.clone()).unwrap_or_default();
-        let spoken = truncate_spoken(&synth, &progress, played);
+        let active_inflight = turn.active_sentence.lock().ok().and_then(|g| g.clone());
+        let spoken = truncate_spoken_with_inflight(&synth, &progress, active_inflight.as_ref(), played);
         // 字幕:在播句按截断文本收尾 final(Python flush 已推送部分同义)
         self.tr_flush_on_abort(turn.id, &synth, &progress, &spoken, played);
         info!(
@@ -3154,7 +3292,37 @@ impl Orchestrator {
                 else {search.finish_with_progress(true, spoken.chars().count(), played as u64 / 24, sentence_spans(&synth, &progress).iter().any(|s| played >= s.end_samples));}
             }
         } else {
-            self.pending_amend = Some(spoken);
+            let claimed_spec = turn.spec_tracker.lock().ok().and_then(|mut g| {
+                g.as_mut()
+                    .filter(|t| t.active && !t.settled)
+                    .map(|t| {
+                        t.settled = true;
+                        (
+                            t.turn_id,
+                            t.user_text.clone(),
+                            t.user_pushed.clone(),
+                            t.spec_id.clone(),
+                            t.spec_tool.clone(),
+                            t.personal,
+                        )
+                    })
+            });
+            if let Some((tid, ut, upushed, sid, stool, personal)) = claimed_spec {
+                if let Some(tx) = &self.spec_settle_tx {
+                    let _ = tx.send(SpecSettleJob {
+                        llm: self.llm.clone(),
+                        turn_id: tid,
+                        user_text: ut,
+                        assistant_text: spoken,
+                        user_pushed: upushed,
+                        personal,
+                        spec_tool: stool,
+                        spec_id: sid,
+                    });
+                }
+            } else {
+                self.pending_amend = Some(spoken);
+            }
         }
         self.paused = None;
         self.false_deadline = None;
@@ -4248,6 +4416,8 @@ impl Orchestrator {
         let search_progress_task=search_progress.clone();
         let search_context=self.search.as_ref().and_then(|s|s.dialogue_context());
         let synth_text = Arc::new(StdMutex::new(String::new()));
+        let active_sentence: Arc<StdMutex<Option<InFlightSentence>>> = Arc::new(StdMutex::new(None));
+        let spec_tracker: Arc<StdMutex<Option<SpecTurnTracker>>> = Arc::new(StdMutex::new(None));
         let llm_chars = Arc::new(AtomicUsize::new(0));
 
         // 开播观察者:首帧 capture → AudioStarted(agent_state=speaking 的时刻语义)。
@@ -4290,6 +4460,9 @@ impl Orchestrator {
         let first_clause_min = self.turn_first_clause_min;
         let synth2 = synth_text.clone();
         let prog2 = progress.clone();
+        let active_sent2 = active_sentence.clone();
+        let spec_tracker2 = spec_tracker.clone();
+        let spec_settle_tx2 = self.spec_settle_tx.clone();
         let streaming_caption = personal_device.as_ref().map(|_| Arc::new(StdMutex::new(None)));
         let caption_slot = streaming_caption.clone();
         let llm_chars2 = llm_chars.clone();
@@ -4351,12 +4524,31 @@ impl Orchestrator {
             let mut preview_enabled = caption_slot.is_some();
             let mut samples_cum: u64 = 0;
             let mut chars_cum: usize = 0;
+            let set_active_sentence = |text: Option<&str>| {
+                let start_samples = text.map(|_| {
+                    prog2
+                        .lock()
+                        .map(|p| p.iter().rev().find(|&&(_, end)| end != OPEN_CUE_END).map_or(0, |x| x.1))
+                        .unwrap_or(0)
+                });
+                if let Ok(mut g) = active_sent2.lock() {
+                    *g = text.zip(start_samples).map(|(s, start)| InFlightSentence {
+                        text: s.to_owned(),
+                        start_samples: start,
+                    });
+                }
+            };
             let mut track = |sentence: &str, bytes: usize| {
+                set_active_sentence(None);
                 samples_cum += (bytes / 2) as u64;
-                chars_cum += sentence.chars().count();
                 if let Ok(mut s) = synth2.lock() {
+                    if !sentence.is_empty() && needs_ascii_space(&s, sentence) {
+                        s.push(' ');
+                        chars_cum += 1;
+                    }
                     s.push_str(sentence);
                 }
+                chars_cum += sentence.chars().count();
                 if let Ok(mut p) = prog2.lock() {
                     if p.last().is_some_and(|&(_,end)| end == OPEN_CUE_END) {
                         p.pop();
@@ -4505,10 +4697,23 @@ impl Orchestrator {
                     let mut delivery_slot = delivery_slot;
                     let (cue_tx, mut cue_rx) = tokio::sync::oneshot::channel::<String>();
                     let mut await_cue = personal_device.is_some() && spec.is_none();
-                    let (mut delta_rx, mut llm_join, mut spec_mode, mut spec_id) = match spec {
+                    let (mut delta_rx, mut llm_join, mut spec_mode, _spec_id) = match spec {
                         Some(sp) => {
                             if sp.delivery.is_some() {
                                 delivery_slot = sp.delivery;
+                            }
+                            let user_pushed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                            if let Ok(mut st) = spec_tracker2.lock() {
+                                *st = Some(SpecTurnTracker {
+                                    turn_id: id,
+                                    user_text: user_text.clone(),
+                                    user_pushed: user_pushed.clone(),
+                                    spec_id: sp.spec_id.clone(),
+                                    spec_tool: None,
+                                    personal: personal_device.is_some(),
+                                    active: true,
+                                    settled: false,
+                                });
                             }
                             {
                                 let mut g = llm.lock().await;
@@ -4521,6 +4726,7 @@ impl Orchestrator {
                                     g.set_last_assistant(&spoken);
                                 }
                                 g.push_user(&user_text);
+                                user_pushed.store(true, AtomicOrdering::Release);
                             }
                             (sp.rx, sp.task, true, sp.spec_id)
                         }
@@ -4603,6 +4809,12 @@ impl Orchestrator {
                     }
                     if pending_first_delta.is_none() && spec_mode && personal_device.is_some() && !ctl_tts.aborted() {
                         info!(room = %room_name, turn_id = id, "personal speculative returned 0 deltas after commit (204/skip), falling back to committed chat");
+                        if let Ok(mut st) = spec_tracker2.lock() {
+                            if let Some(t) = st.as_mut() {
+                                t.active = false;
+                                t.settled = true;
+                            }
+                        }
                         llm_join.abort();
                         let _ = llm_join.await;
                         let (cue_tx2, cue_rx2) = tokio::sync::oneshot::channel::<String>();
@@ -4623,7 +4835,6 @@ impl Orchestrator {
                         });
                         _personal_cancel = AbortPersonal(Some(llm_join.abort_handle()));
                         spec_mode = false;
-                        spec_id = None;
                         loop {
                             tokio::select! {
                                 biased;
@@ -4710,8 +4921,12 @@ impl Orchestrator {
                             let (stx, srx) = mpsc::channel::<Vec<u8>>(64);
                             let s_clone = sentence.clone();
                             let synth_t0 = Instant::now();
+                            let local_warm = {
+                                let mut guard = warm_slot.lock().unwrap_or_else(|e| e.into_inner());
+                                std::mem::replace(&mut *guard, tts_snapshot.start_prewarm())
+                            };
                             let task = crate::owned_task::OwnedTask::new(tokio::spawn(async move {
-                                tts_snapshot.synthesize_shared_warm(&s_clone, &stx, &ctl, &warm_slot)
+                                tts_snapshot.synthesize_taken_warm(&s_clone, &stx, &ctl, local_warm)
                                     .await
                                     .map(|(ttfb, bytes)| (ttfb, bytes, None))
                             }));
@@ -4733,7 +4948,12 @@ impl Orchestrator {
                                 if latest != applied_delivery {
                                     if let (Some(d), Some(device)) = (&latest, &personal_device) {
                                         tts_cfg = base_tts.private_rate(&d.speech_rate);
-                                        let _ = crate::personal::send(&lp, device, json!({"type":"voice_delivery","turn":id,"profile":d})).await;
+                                        let lp_send = lp.clone();
+                                        let dev_send = device.clone();
+                                        let payload = json!({"type":"voice_delivery","turn":id,"profile":d});
+                                        tokio::spawn(async move {
+                                            let _ = crate::personal::send(&lp_send, &dev_send, payload).await;
+                                        });
                                     }
                                     applied_delivery = latest;
                                 }
@@ -4810,8 +5030,11 @@ impl Orchestrator {
                                     PreparedSentence::Synthesizing {
                                         sentence, synth_t0, filler_miss_voice, mut pcm_rx, mut task, _permit,
                                     } => {
-                                        if filler_miss_voice.is_none() && preview_enabled {
-                                            set_caption(Some(&sentence));
+                                        if filler_miss_voice.is_none() {
+                                            set_active_sentence(Some(&sentence));
+                                            if preview_enabled {
+                                                set_caption(Some(&sentence));
+                                            }
                                         }
                                         let mut forwarded_ok = true;
                                         while let Some(chunk) = pcm_rx.recv().await {
@@ -4843,10 +5066,12 @@ impl Orchestrator {
                                                     track(&sentence, bytes);
                                                 }
                                                 Ok(Err(e)) => {
+                                                    set_active_sentence(None);
                                                     preview_enabled = false;
                                                     warn!(room = %room_name, error = %e, "tts synthesize failed");
                                                 }
                                                 Err(e) => {
+                                                    set_active_sentence(None);
                                                     preview_enabled = false;
                                                     warn!(room = %room_name, error = %e, "tts lookahead task join failed");
                                                 }
@@ -4875,7 +5100,12 @@ impl Orchestrator {
                             if latest!=applied_delivery {
                                 if let (Some(d),Some(device))=(&latest,&personal_device) {
                                     tts_cfg=base_tts.private_rate(&d.speech_rate);
-                                    let _=crate::personal::send(&lp,device,json!({"type":"voice_delivery","turn":id,"profile":d})).await;
+                                    let lp_send = lp.clone();
+                                    let dev_send = device.clone();
+                                    let payload = json!({"type":"voice_delivery","turn":id,"profile":d});
+                                    tokio::spawn(async move {
+                                        let _ = crate::personal::send(&lp_send, &dev_send, payload).await;
+                                    });
                                 }
                                 applied_delivery=latest;
                             }
@@ -4971,6 +5201,7 @@ impl Orchestrator {
                                     continue;
                                 }
                                 let synth_t0 = Instant::now();
+                                set_active_sentence(Some(&sentence));
                                 if preview_enabled { set_caption(Some(&sentence)); }
                                 match tts_cfg
                                     .synthesize(&sentence, &pcm_tx, &ctl_tts, &mut warm)
@@ -4986,6 +5217,7 @@ impl Orchestrator {
                                         track(&sentence, bytes);
                                     }
                                     Err(e) => {
+                                        set_active_sentence(None);
                                         preview_enabled = false;
                                         warn!(room = %room_name, error = %e, "tts synthesize failed");
                                     }
@@ -5000,6 +5232,7 @@ impl Orchestrator {
                                     crate::personal_timing::record(&room_name,id,"speakable",turn_started.elapsed().as_millis() as u64);
                                 }
                                 let synth_t0 = Instant::now();
+                                set_active_sentence(Some(&tail));
                                 if preview_enabled { set_caption(Some(&tail)); }
                                 match tts_cfg
                                     .synthesize(&tail, &pcm_tx, &ctl_tts, &mut warm)
@@ -5015,6 +5248,7 @@ impl Orchestrator {
                                         track(&tail, bytes);
                                     }
                                     Err(e) => {
+                                        set_active_sentence(None);
                                         warn!(room = %room_name, error = %e, "tts synthesize failed (tail)")
                                     }
                                 }
@@ -5030,30 +5264,44 @@ impl Orchestrator {
                                     json!({"type":"voice_result", "id":id.to_string(), "metadata":metadata})).await;
                             }
                             if spec_mode {
-                                let settle_req = {
-                                    let mut g = llm.lock().await;
-                                    g.settle(&outcome);
-                                    if personal_device.is_some() {
-                                        let persisted_text = if outcome.interrupted || ctl_tts.aborted() {
-                                            synth2.lock().ok().map(|s| s.clone()).unwrap_or_default()
-                                        } else {
-                                            outcome.full.clone()
-                                        };
-                                        if !persisted_text.trim().is_empty() {
-                                            Some((g.prewarm_parts(), persisted_text, outcome.spec_tool.clone()))
-                                        } else {
-                                            None
-                                        }
-                                    } else {
-                                        None
+                                let claimed_spec = spec_tracker2.lock().ok().and_then(|mut g| {
+                                    if let Some(t) = g.as_mut() {
+                                        t.spec_tool = outcome.spec_tool.clone();
                                     }
-                                };
-                                if let Some(((client, bcfg), text_to_save, tool)) = settle_req {
-                                    let ut = user_text.clone();
-                                    let sid = spec_id.clone();
-                                    tokio::spawn(async move {
-                                        llm::settle_personal_speculative(&client, &bcfg, &ut, &text_to_save, Some(id), tool.as_deref(), sid.as_deref()).await;
-                                    });
+                                    g.as_mut()
+                                        .filter(|t| t.active && !t.settled && !ctl_tts.aborted())
+                                        .map(|t| {
+                                            t.settled = true;
+                                            (
+                                                t.turn_id,
+                                                t.user_text.clone(),
+                                                t.user_pushed.clone(),
+                                                t.spec_id.clone(),
+                                                t.spec_tool.clone(),
+                                                t.personal,
+                                            )
+                                        })
+                                });
+                                if let Some((tid, ut, upushed, sid, stool, personal)) = claimed_spec {
+                                    let persisted_text = if outcome.interrupted {
+                                        synth2.lock().ok().map(|s| s.clone()).unwrap_or_default()
+                                    } else if !outcome.full.trim().is_empty() {
+                                        outcome.full.clone()
+                                    } else {
+                                        synth2.lock().ok().map(|s| s.clone()).unwrap_or_default()
+                                    };
+                                    if let Some(tx) = &spec_settle_tx2 {
+                                        let _ = tx.send(SpecSettleJob {
+                                            llm: llm.clone(),
+                                            turn_id: tid,
+                                            user_text: ut,
+                                            assistant_text: persisted_text,
+                                            user_pushed: upushed,
+                                            personal,
+                                            spec_tool: stool,
+                                            spec_id: sid,
+                                        });
+                                    }
                                 }
                             }
                             // Phase 2a 观察打点(2026-08-20):LLM 输出的 [[DEV:N]] 已被
@@ -5100,6 +5348,8 @@ impl Orchestrator {
             personal_cue_started: false,
             streaming_caption,
             search_progress,
+            active_sentence,
+            spec_tracker,
             id,
             task,
             ctl,
@@ -5117,6 +5367,51 @@ impl Orchestrator {
 // Forced job abort/panic is the fallback path: never detach a talking turn or
 // lose the final conservative cursor merely because run_pipeline did not return.
 impl Drop for Orchestrator {fn drop(&mut self){if self.search.is_some() || self.personal_device.is_some(){self.hard_abort_current();if let Some(search)=&mut self.search{search.close();}}}}
+
+fn needs_ascii_space(existing: &str, next: &str) -> bool {
+    let prev_ascii_punct = existing
+        .chars()
+        .last()
+        .is_some_and(|c| matches!(c, '.' | ',' | ':' | ';' | '!' | '?'));
+    if !prev_ascii_punct {
+        return false;
+    }
+    next.chars().next().is_some_and(|c| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '"' | '\'' | '(')
+            || (c.is_alphabetic() && (c as u32) < 0x2E80)
+    })
+}
+
+fn truncate_spoken_with_inflight(
+    synth: &str,
+    progress: &[(usize, u64)],
+    inflight: Option<&InFlightSentence>,
+    played_samples: u64,
+) -> String {
+    let mut out = truncate_spoken(synth, progress, played_samples);
+    let completed_samples = progress.last().map_or(0, |p| p.1);
+    if played_samples > completed_samples
+        && let Some(cur) = inflight
+        && cur.start_samples >= completed_samples
+        && played_samples > cur.start_samples
+    {
+        let heard_samples = played_samples - cur.start_samples;
+        // 保守按 ~200ms/字 (24kHz 下 4800 样本/字) 估算尚未完成合成但已播出喇叭的字数,
+        // 绝不把已转发的部分样本冒充整句总样本。
+        let est_chars = ((heard_samples / 4800) as usize)
+            .max(1)
+            .min(cur.text.chars().count());
+        let partial: String = cur.text.chars().take(est_chars).collect();
+        if !partial.trim().is_empty() {
+            if needs_ascii_space(&out, &partial) {
+                out.push(' ');
+            }
+            out.push_str(&partial);
+        }
+    }
+    out
+}
 
 /// 已播样本数 → 真实说出的文本(整句边界 + 句内按样本比例折算字符,截断历史用)。
 fn truncate_spoken(synth: &str, progress: &[(usize, u64)], played_samples: u64) -> String {
@@ -5275,6 +5570,33 @@ mod tests {
     fn truncate_spoken_empty_progress_is_empty() {
         assert_eq!(truncate_spoken("文本", &[], 1000), "");
         assert_eq!(truncate_spoken("", &[(1, 100)], 1000), "");
+    }
+
+    #[test]
+    fn truncate_spoken_with_inflight_recovers_mid_first_sentence_and_ascii_spaces() {
+        // 1) 首句尚未合成完毕(progress 仍空)但喇叭已播放 10000 样本(~416ms) → 保守恢复前 2 字而非空串
+        let inflight1 = InFlightSentence {
+            text: "可以呀，我法语能说一些日常问候。".into(),
+            start_samples: 0,
+        };
+        let s1 = truncate_spoken_with_inflight("", &[], Some(&inflight1), 10_000);
+        assert_eq!(s1, "可以");
+
+        // 2) 首句已完成("D'accord," -> 9 chars, 12000 samples),第二句合成中途播放到 22000 样本
+        let inflight2 = InFlightSentence {
+            text: "Chuan Ge.".into(),
+            start_samples: 12_000,
+        };
+        let s2 = truncate_spoken_with_inflight("D'accord,", &[(9, 12_000)], Some(&inflight2), 22_000);
+        assert_eq!(s2, "D'accord, Ch");
+
+        // 3) 仅播放了 filler(12000 样本)尚未进入正文样本 → 返回空串,不造假问答
+        let inflight3 = InFlightSentence {
+            text: "正文第一句".into(),
+            start_samples: 12_000,
+        };
+        let s3 = truncate_spoken_with_inflight("", &[(0, 12_000)], Some(&inflight3), 12_000);
+        assert_eq!(s3, "");
     }
 }
 

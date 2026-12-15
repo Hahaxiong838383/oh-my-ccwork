@@ -1,6 +1,8 @@
 // Personal voice stream guard: preserves 100% interception of ungrounded search/denial
 // claims while releasing safe conversational clauses (including first-person "我/小可"
-// clauses) immediately at full-width clause separators (，/：) so first-clause TTS can start.
+// clauses) immediately at full-width or space-followed ASCII clause separators.
+import { isAsciiAbbreviationBeforeDot } from './brief-speech.js';
+
 const IGNORABLE = /[\s，,：:—]/;
 const CLAUSE_BREAK = /[，：]/;
 const END = /[。！？!?；;…~～\n]/;
@@ -98,7 +100,11 @@ export function createSearchClaimFilter(enabled: boolean) {
           if (END.test(char)) reset();
           continue;
         }
-        const finish = END.test(char);
+        const prevChar = pending.length >= 2 ? pending[pending.length - 2] : '';
+        const asciiDotFinish = /\s/u.test(char) && prevChar === '.'
+          && !isAsciiAbbreviationBeforeDot(pending.slice(0, -2));
+        const asciiClauseBreak = /\s/u.test(char) && (prevChar === ',' || prevChar === ':');
+        const finish = END.test(char) || asciiDotFinish;
         if (forbidden(text, finish)) {
           out += fallback(); pending = ''; dropping = true;
           if (finish) reset();
@@ -106,7 +112,7 @@ export function createSearchClaimFilter(enabled: boolean) {
           out += pending; reset();
         } else if (pending.length > 512) {
           out += fallback(); pending = ''; dropping = true;
-        } else if (CLAUSE_BREAK.test(char) || pending.endsWith('——')) {
+        } else if (CLAUSE_BREAK.test(char) || pending.endsWith('——') || asciiClauseBreak) {
           // At a full-width clause break (，/：), check whether any suffix can form an active
           // search/denial claim without the blanket 18-char actor hold. If clean, flush the
           // completed clause immediately so TTS can synthesize it, while carrying the remaining

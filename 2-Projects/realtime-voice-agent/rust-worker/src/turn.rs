@@ -122,6 +122,28 @@ impl TurnGate {
         self.poll_commit_inner(now, minimum, true)
     }
 
+    pub(crate) fn can_commit_after(&self, now: Instant, minimum: Duration) -> bool {
+        self.can_commit_inner(now, minimum, false)
+    }
+
+    pub(crate) fn can_commit_definite(&self, now: Instant, minimum: Duration) -> bool {
+        self.can_commit_inner(now, minimum, true)
+    }
+
+    fn can_commit_inner(&self, now: Instant, minimum: Duration, cap_to_min_delay: bool) -> bool {
+        if self.pending.is_empty() || self.user_speaking {
+            return false;
+        }
+        let anchor = match (self.speech_end_at, self.last_final_at) {
+            (Some(e), _) => e,
+            (None, Some(f)) => f,
+            (None, None) => return false,
+        };
+        let base_delay = if cap_to_min_delay { self.min_delay } else { self.chosen_delay() };
+        let delay = if self.input_ended { Duration::ZERO } else { base_delay.max(minimum) };
+        now.duration_since(anchor) >= delay
+    }
+
     fn poll_commit_inner(&mut self, now: Instant, minimum: Duration, cap_to_min_delay: bool) -> Option<CommitInfo> {
         if self.pending.is_empty() || self.user_speaking {
             return None;

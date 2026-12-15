@@ -100,6 +100,23 @@ impl Pause {
         self.two_pass_definite
     }
 
+    pub fn can_commit(&self, gate: &TurnGate, now: Instant) -> bool {
+        let delay = if self.holding {
+            Duration::from_millis(if self.heard_continuation || self.loading.is_some() {
+                EXTENDED_MS
+            } else {
+                self.window_ms
+            })
+        } else {
+            Duration::ZERO
+        };
+        if !self.holding && self.two_pass_definite {
+            gate.can_commit_definite(now, delay)
+        } else {
+            gate.can_commit_after(now, delay)
+        }
+    }
+
     pub fn on_vad(&mut self, event: VadEvent, now: Instant) {
         match event {
             VadEvent::SpeechEnd => self.last_vad_end = Some(now),

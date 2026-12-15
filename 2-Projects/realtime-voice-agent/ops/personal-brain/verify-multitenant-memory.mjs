@@ -442,7 +442,34 @@ try {
   // Speculation alone must not persist conversation turns
   assert.equal(Number(convDb.prepare("SELECT COUNT(*) AS n FROM conversation WHERE session_id=?").get(roomSpec).n), beforeSpecTurns);
 
-  // Settle speculative turn -> must persist conversation + non-empty personal_turn_recall!
+  // Settle speculative turn with spec_id -> must persist conversation + non-empty personal_turn_recall,
+  // and duplicate settle with the same spec_id must be strictly idempotent (zero duplicate rows)!
+  const specId1 = 'specid_test_bargein_idempotent_001';
+  const specRes2 = await fetchLocal(`${base}/v1/chat/completions?room=${roomSpec}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${workerKey}`,
+      'content-type': 'application/json',
+      'x-personal-owner': 'owner',
+      'x-personal-speculative': '1',
+      'x-personal-spec-id': specId1,
+    },
+    body: JSON.stringify({
+      stream: true,
+      store: true,
+      messages: [{ role: 'user', content: '周末早晨喝点什么饮料提神好？' }],
+    }),
+  });
+  assert.equal(specRes2.status, 200);
+  await specRes2.text();
+
+  const settlePayload = {
+    user: '周末早晨喝点什么饮料提神好？',
+    assistant: '可以来一杯你平时喜欢的冰美式',
+    turn: 1,
+    store: true,
+    spec_id: specId1,
+  };
   const settleRes = await fetchLocal(`${base}/v1/speculative-settle?room=${roomSpec}`, {
     method: 'POST',
     headers: {
@@ -450,17 +477,31 @@ try {
       'content-type': 'application/json',
       'x-personal-owner': 'owner',
     },
-    body: JSON.stringify({
-      user: '周末早晨喝点什么饮料提神好？',
-      assistant: '可以来一杯你平时喜欢的冰美式提提神。',
-      turn: 1,
-      store: true,
-    }),
+    body: JSON.stringify(settlePayload),
   });
   assert.equal(settleRes.status, 200);
   const settleBody = await settleRes.json();
   assert.equal(settleBody.stored, true);
   assert.ok(settleBody.replyId);
+
+  const settleDupRes = await fetchLocal(`${base}/v1/speculative-settle?room=${roomSpec}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${workerKey}`,
+      'content-type': 'application/json',
+      'x-personal-owner': 'owner',
+    },
+    body: JSON.stringify(settlePayload),
+  });
+  assert.equal(settleDupRes.status, 200);
+  const settleDupBody = await settleDupRes.json();
+  assert.equal(settleDupBody.idempotent, true, 'duplicate speculative-settle must be idempotent');
+  assert.equal(settleDupBody.replyId, settleBody.replyId);
+  assert.equal(
+    Number(convDb.prepare("SELECT COUNT(*) AS n FROM conversation WHERE session_id=?").get(roomSpec).n),
+    beforeSpecTurns + 2,
+    'idempotent speculative-settle must insert exactly 1 user+assistant pair (2 rows)',
+  );
 
   const specRecall = profileDb.prepare(
     "SELECT mode, memory_ids, source_ids FROM personal_turn_recall WHERE account_id='personal-owner' AND reply_msg_id=?"

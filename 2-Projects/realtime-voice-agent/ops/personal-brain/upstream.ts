@@ -307,6 +307,7 @@ async function* parseChatSseStream(
   let stopped = false;
   let functionName = '', args = '';
   let hasCall = false;
+  let sawVisibleText = false;
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   try {
     for (;;) {
@@ -327,7 +328,12 @@ async function* parseChatSseStream(
           receipt.reported = event.model;
         }
         const choice = event.choices?.[0];
+        if (typeof choice?.delta?.content === 'string') {
+          if (choice.delta.content.trim().length > 0) sawVisibleText = true;
+          yield { text: choice.delta.content };
+        }
         for (const part of choice?.delta?.tool_calls ?? []) {
+          if (sawVisibleText) continue;
           if (!allowLookup || part.index !== 0 || (part.type && part.type !== 'function')) throw new Error('unexpected_chat_tool');
           hasCall = true;
           functionName += part.function?.name ?? '';
@@ -335,16 +341,19 @@ async function* parseChatSseStream(
           if (functionName.length > 64 || args.length > 128) throw new Error('invalid_chat_tool');
         }
         if (choice?.finish_reason === 'tool_calls') {
+          if (sawVisibleText) {
+            stopped = true;
+            return;
+          }
           if (!hasCall || functionName !== lookupTool.function.name || !/^\s*\{\s*\}\s*$/u.test(args)) throw new Error('invalid_chat_tool');
           signal.throwIfAborted();
           yield { search: true };
           return;
         }
         if (choice?.finish_reason === 'stop' || choice?.finish_reason === 'length') {
-          if (hasCall) throw new Error('incomplete_chat_tool');
+          if (hasCall && !sawVisibleText) throw new Error('incomplete_chat_tool');
           stopped = true;
         }
-        if (typeof choice?.delta?.content === 'string') yield { text: choice.delta.content };
       }
     }
   } finally {
@@ -457,7 +466,13 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
       return;
     }
     if (primaryDone && volcDone) {
-      syncReceipt('primary');
+      if (receipt) {
+        receipt.profile = primaryReceipt.profile;
+        receipt.requested = primaryReceipt.requested;
+        receipt.reported = primaryReceipt.reported;
+        receipt.raceWinner = null;
+        receipt.raceHedged = volcHedgedByTimer || volcStarted;
+      }
       if (receipt?.locked) {
         push({ kind: 'error', error: new PersonalModelUnavailable(receipt) });
       } else {
@@ -490,11 +505,16 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
         throw new Error(`chat_upstream_${response.status}`);
       }
       let sawVisible = false;
+      let leadingWhitespace = '';
       for await (const delta of parseChatSseStream(response, laneSignal, allowLookup, laneReceipt)) {
-        if ('text' in delta && delta.text.length === 0) {
+        if ('text' in delta && delta.text.trim().length === 0) {
           if (winner === tag) {
-            syncReceipt(tag);
-            push({ kind: 'delta', delta });
+            if (delta.text.length > 0) {
+              syncReceipt(tag);
+              push({ kind: 'delta', delta });
+            }
+          } else if (winner === null && delta.text.length > 0 && leadingWhitespace.length < 64) {
+            leadingWhitespace += delta.text;
           }
           continue;
         }
@@ -502,7 +522,14 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
         if (winner !== tag) return;
         sawVisible = true;
         syncReceipt(tag);
-        push({ kind: 'delta', delta });
+        if ('text' in delta && leadingWhitespace.length > 0) {
+          const merged = leadingWhitespace + delta.text;
+          leadingWhitespace = '';
+          push({ kind: 'delta', delta: { text: merged } });
+        } else {
+          leadingWhitespace = '';
+          push({ kind: 'delta', delta });
+        }
       }
       if (tag === 'primary') primaryDone = true;
       else volcDone = true;
@@ -539,10 +566,13 @@ export async function* chatDeltas(system: string, messages: TextTurn[], signal: 
   try {
     running.push(runLane('primary'));
     if (quickConversation) {
-      if (volc.hedgeMs === 0) {
+      // Preserve a 260ms head start when lookup tool decisions are allowed so a fast
+      // conversational token from the secondary model does not preempt a legitimate tool_call.
+      const effectiveHedgeMs = allowLookup ? Math.max(volc.hedgeMs, 260) : volc.hedgeMs;
+      if (effectiveHedgeMs === 0) {
         startVolc(true);
       } else {
-        hedgeTimer = setTimeout(() => startVolc(true), volc.hedgeMs);
+        hedgeTimer = setTimeout(() => startVolc(true), effectiveHedgeMs);
         hedgeTimer.unref?.();
       }
     }

@@ -113,6 +113,8 @@ type TenantContext = {
 
 const MAX_TENANTS = 24;
 const MAX_ACTIVE_CHATS = 16;
+const MAX_ACTIVE_SPECULATIVE = 12;
+const MAX_TENANT_SPECULATIVE = 2;
 const MAX_CONCURRENT_EXTRACTIONS = 2;
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const tenantAllowlistRaw = (process.env.BRAIN_TENANT_ALLOWLIST ?? '*').trim();
@@ -442,7 +444,14 @@ const cancelSearch = /^(?:取消搜索|停止搜索|不用查了|别查了|取�
 const resumeSearch = /^(?:继续|接着)(?:播报|说)?(?:刚才的)?(?:搜索|查询)结果[。！？!?.\s]*$/u;
 const privateSearch = /(?:长(?:期|远)记忆|个人记忆|私有记忆|私密|聊天记录|对话记录|通讯录|联系人|收藏夹|备忘录|(?:我|你|咱们)(?:以前|之前|上次|刚才|昨天|曾经)?(?:说过|提过|告诉过|记过|记得|记下|存过|聊过|提到|留下|喜欢|不喜欢|偏好|住在)|(?:刚才|上次|之前)(?:那|的|聊|说)|怎么称呼我)/u;
 const active = new Map<string, AbortController>();
-const activeSpeculative = new Map<string, AbortController>();
+const activeSpeculative = new Map<string, { controller: AbortController; accountId: string; specId?: string }>();
+function countTenantSpeculative(accountId: string): number {
+  let n = 0;
+  for (const item of activeSpeculative.values()) {
+    if (item.accountId === accountId) n++;
+  }
+  return n;
+}
 const extractIdleMs = Math.max(0, Math.min(5_000, Number(process.env.BRAIN_EXTRACT_IDLE_MS ?? 0) || 0));
 const TRIVIAL_NO_FACT_RE = /^(?:[啊嗯哦诶那好行])?(?:随便|都可以|都行|你继续|继续(?:吧|讲|说)?|你可以问|不用(?:不用|了)?|不聊了|算了|好的?|行|对|是的|可以|没问题|换一个|再说一遍|知道了|嗯+|哦+)[呀吧呢啊啦~～]*$/u;
 let activeExtractions = 0;
@@ -527,6 +536,34 @@ function remember(room: string, entry: Omit<NonNullable<ReturnType<typeof follow
   if (followups.size >= 100) followups.delete(followups.keys().next().value!);
   followups.set(room, {...entry, expires: Date.now() + 90000});
 }
+sharedProfileDb.exec(`
+  CREATE TABLE IF NOT EXISTS personal_speculative_settled (
+    account_id TEXT NOT NULL,
+    room TEXT NOT NULL,
+    spec_id TEXT NOT NULL,
+    reply_id TEXT,
+    stored INTEGER NOT NULL,
+    settled_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, room, spec_id)
+  ) WITHOUT ROWID
+`);
+const findSpecSettledStmt = sharedProfileDb.prepare(
+  'SELECT reply_id, stored FROM personal_speculative_settled WHERE account_id = ? AND room = ? AND spec_id = ?',
+);
+const insertSpecSettledStmt = sharedProfileDb.prepare(
+  'INSERT OR IGNORE INTO personal_speculative_settled (account_id, room, spec_id, reply_id, stored, settled_at) VALUES (?, ?, ?, ?, ?, ?)',
+);
+const pruneSpecSettledStmt = sharedProfileDb.prepare(
+  'DELETE FROM personal_speculative_settled WHERE settled_at < ?',
+);
+let specSettledWrites = 0;
+function recordSpecSettled(accountId: string, room: string, specId: string, replyId: string | null, stored: boolean, now = Date.now()) {
+  insertSpecSettledStmt.run(accountId, room, specId, replyId, stored ? 1 : 0, now);
+  if ((++specSettledWrites % 64) === 0) {
+    try { pruneSpecSettledStmt.run(now - 7 * 86_400_000); } catch { /* best-effort cleanup */ }
+  }
+}
+
 type SpeculativeCachedEntry = {
   user: string;
   selection?: { memoryIds: string[]; sourceIds: string[]; itemIds?: string[] };
@@ -544,6 +581,22 @@ function rememberSpeculative(accountId: string, room: string, entry: Speculative
     speculativeCache.delete(speculativeCache.keys().next().value!);
   }
   speculativeCache.set(key, entry);
+}
+function peekSpeculativeRevisionMismatch(
+  accountId: string,
+  room: string,
+  privacyRevision: number,
+  specId?: string,
+): boolean {
+  if (!specId) return false;
+  const key = specCacheKey(accountId, room, specId);
+  const entry = speculativeCache.get(key);
+  if (!entry) return false;
+  if (entry.privacyRevision !== privacyRevision) {
+    speculativeCache.delete(key);
+    return true;
+  }
+  return false;
 }
 function takeSpeculativeEntry(
   accountId: string,
@@ -1406,6 +1459,15 @@ function prepareSpeculativeAnswer(
     const specPromptT0 = performance.now();
     const selection = effectiveStore ? recall.chatPrompt(instructions, tenantOwner, raw, previousUser, true, currentNow, { room, isFirstRoomTurn: history.length === 0 }) : undefined;
     const specPromptMs = Math.round(performance.now() - specPromptT0);
+    const initialSpecPrivacyRev = memory.revision;
+    if (specId) {
+      rememberSpeculative(tenant.accountId, room, {
+        user: raw,
+        selection,
+        privacyRevision: initialSpecPrivacyRev,
+        at: Date.now(),
+      }, specId);
+    }
     const prompt = selection?.prompt ?? instructions;
     const claimFilter = createSearchClaimFilter(true);
     const parens = createParenFilter();
@@ -1443,7 +1505,7 @@ function prepareSpeculativeAnswer(
     rememberSpeculative(tenant.accountId, room, {
       user: raw,
       selection,
-      privacyRevision: memory.revision,
+      privacyRevision: initialSpecPrivacyRev,
       modelReceipt,
       at: Date.now(),
     }, specId);
@@ -1518,7 +1580,7 @@ app.post('/v1/handoff',bodyLimit({maxSize:512}),async c=>{
   tenant.handoff.save(room,handoffContext(tenant,room));
   if(tenant.handoff.startDrain(room)){
     active.get(room)?.abort();
-    activeSpeculative.get(room)?.abort();
+    activeSpeculative.get(room)?.controller.abort();
     activeSpeculative.delete(room);
     clearRoomSpeculativeCache(tenant.accountId, room);
     cancelRoomImages(room);
@@ -1652,6 +1714,21 @@ app.post('/v1/speculative-settle', bodyLimit({ maxSize: 32_768 }), async (c) => 
   if (!parsed.success) return c.json({ error: 'invalid_request' }, 400);
   const { user, assistant, turn, store, tool, spec_id: specId } = parsed.data;
   tenant.lastChatActivityAt = Date.now();
+  if (specId) {
+    const already = findSpecSettledStmt.get(tenant.accountId, room, specId) as { reply_id: string | null; stored: number } | undefined;
+    if (already) {
+      return c.json({
+        ok: true,
+        stored: Boolean(already.stored),
+        ...(already.reply_id ? { replyId: already.reply_id } : {}),
+        idempotent: true,
+      });
+    }
+    if (peekSpeculativeRevisionMismatch(tenant.accountId, room, tenant.memory.revision, specId)) {
+      recordSpecSettled(tenant.accountId, room, specId, null, false);
+      return c.json({ ok: true, stored: false });
+    }
+  }
   const matchedEntry = takeSpeculativeEntry(tenant.accountId, room, user, tenant.memory.revision, specId);
   const effectiveStore = store && !isDiagnosticRoom(room) && !tempSessions.isTemporary(room);
   if (!tool) {
@@ -1659,6 +1736,7 @@ app.post('/v1/speculative-settle', bodyLimit({ maxSize: 32_768 }), async (c) => 
   }
   if (!effectiveStore) {
     tempSessions.appendTempTurn(room, user, assistant, nowMs());
+    if (specId) recordSpecSettled(tenant.accountId, room, specId, null, false);
     return c.json({ ok: true, stored: false });
   }
   if (matchedEntry?.selection?.itemIds?.length) {
@@ -1676,6 +1754,7 @@ app.post('/v1/speculative-settle', bodyLimit({ maxSize: 32_768 }), async (c) => 
     modelReceipt: matchedEntry?.modelReceipt,
   };
   const replyId = persist(tenant, room, user, reply, voiceTurn);
+  if (specId) recordSpecSettled(tenant.accountId, room, specId, replyId ?? null, true);
   return c.json({ ok: true, stored: true, replyId });
 });
 
@@ -1714,7 +1793,18 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   }
   const speculative = c.req.header('x-personal-speculative') === '1';
   if (speculative) {
-    if (!body.stream || tagged === undefined || active.has(room) || active.size >= MAX_ACTIVE_CHATS) {
+    const existingRoomSpec = activeSpeculative.get(room);
+    const tenantSpecCount = countTenantSpeculative(tenant.accountId) - (existingRoomSpec?.accountId === tenant.accountId ? 1 : 0);
+    const globalSpecCount = activeSpeculative.size - (existingRoomSpec ? 1 : 0);
+    if (
+      !body.stream
+      || tagged === undefined
+      || active.has(room)
+      || active.size >= MAX_ACTIVE_CHATS
+      || globalSpecCount >= MAX_ACTIVE_SPECULATIVE
+      || tenantSpecCount >= MAX_TENANT_SPECULATIVE
+      || (active.size + Math.ceil((globalSpecCount + 1) / 2)) > (MAX_ACTIVE_CHATS + 4)
+    ) {
       return c.body(null, 204);
     }
     const rawSpecId = c.req.header('x-personal-spec-id')?.trim();
@@ -1722,9 +1812,9 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     const runner = prepareSpeculativeAnswer(tenant, room, messages, store, specId);
     if (!runner) return c.body(null, 204);
     if (!tenant.handoff.enter(room)) return c.body(null, 204);
-    activeSpeculative.get(room)?.abort();
+    existingRoomSpec?.controller.abort();
     const specController = new AbortController();
-    activeSpeculative.set(room, specController);
+    activeSpeculative.set(room, { controller: specController, accountId: tenant.accountId, specId });
     tenant.lastChatActivityAt = Date.now();
     const specSignal = AbortSignal.any([specController.signal, c.req.raw.signal, AbortSignal.timeout(25_000)]);
     const specResponse = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: 'personal-brain' };
@@ -1748,7 +1838,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
       } catch {
         // Speculative cancellation or skip simply closes the stream quietly.
       } finally {
-        if (activeSpeculative.get(room) === specController) activeSpeculative.delete(room);
+        if (activeSpeculative.get(room)?.controller === specController) activeSpeculative.delete(room);
         tenant.lastChatActivityAt = Date.now();
         tenant.handoff.leave(room);
       }
@@ -1758,7 +1848,7 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
     return c.json({ error: { message: 'busy', type: 'rate_limit_error' } }, 429);
   }
 
-  activeSpeculative.get(room)?.abort();
+  activeSpeculative.get(room)?.controller.abort();
   activeSpeculative.delete(room);
   // Keep spec_id-scoped entries isolated across turns; only clear legacy unscoped key.
   speculativeCache.delete(`${tenant.accountId}:${room}`);

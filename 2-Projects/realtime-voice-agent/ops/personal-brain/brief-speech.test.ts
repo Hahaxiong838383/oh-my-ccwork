@@ -48,3 +48,16 @@ test('brief voice turns suppress slow chat and search cues across the entire utt
   }, async text=>{chunks.push(text);},new AbortController().signal,{chatWaitMs:2,searchWaitMs:2});
   assert.deepEqual(chunks,['北京今天有小雨。','最高12.5摄氏度。']);
 });
+
+test('BriefSpeech and voice-progress handle foreign ASCII clauses while protecting abbreviations', async () => {
+  assert.equal(spoken(['Take bus No.', ' 1 to Paris. Extra sentence.'], 1), 'Take bus No. 1 to Paris.');
+  assert.equal(spoken(['Dr.', ' Smith arrived at 3.', '5 pm. Second sentence.'], 1), 'Dr. Smith arrived at 3.5 pm.');
+
+  const flushed: string[] = [];
+  await withVoiceProgress('french-clause-room', async (say) => {
+    for (const ch of "D'accord, ") await say(ch);
+    assert.deepEqual(flushed, ["D'accord, "], 'ASCII comma + space must release first clause immediately');
+    await say('Chuan Ge.');
+  }, async (text) => { flushed.push(text); }, new AbortController().signal, { chatWaitMs: 500 });
+  assert.equal(flushed.join(''), "D'accord, Chuan Ge.");
+});

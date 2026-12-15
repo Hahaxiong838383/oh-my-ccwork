@@ -189,10 +189,20 @@ impl TtsCfg {
         ctl: &PlayoutControl,
         warm_slot: &std::sync::Mutex<Prewarm>,
     ) -> Result<(u64, usize)> {
-        let mut local_warm = {
+        let local_warm = {
             let mut guard = warm_slot.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::replace(&mut *guard, self.start_prewarm())
         };
+        self.synthesize_taken_warm(text, audio_tx, ctl, local_warm).await
+    }
+
+    pub async fn synthesize_taken_warm(
+        &self,
+        text: &str,
+        audio_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        mut local_warm: Prewarm,
+    ) -> Result<(u64, usize)> {
         match self {
             Self::SnapshotXfyun { config, .. } => {
                 self.synthesize_xfyun_inner(config, text, audio_tx, ctl, &mut local_warm, true, false).await

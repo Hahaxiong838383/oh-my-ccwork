@@ -2,8 +2,42 @@
 //! 句末标点触发 flush,但累计不足 min_len 先攒(防孤立短段打碎 TTS);流结束余量整段 flush。
 
 const SENTENCE_ENDINGS: &[char] = &['。', '！', '？', '；', '!', '?', ';', '…', '~', '～', '\n'];
-/// B17 首句短子句切：认全角逗号与全角冒号（半角逗号会切「1,000」，半角冒号会切「12:30」，顿号会切并列词，都不算）。
+/// B17 首句短子句切：认全角逗号与全角冒号（半角逗号会切「1,000」，半角冒号会切「12:30」，顿号会切并列词，都不算；
+/// 后跟空白字符的外语半角 `, ` / `: ` 与非缩写 `. ` 由单字符前瞻单独识别）。
 const CLAUSE_ENDINGS: &[char] = &['，', '：'];
+
+fn is_ascii_abbrev_before_dot(prefix_before_dot: &str) -> bool {
+    let trimmed = prefix_before_dot.trim_end();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower_tail = trimmed.to_ascii_lowercase();
+    for dotted in ["e.g", "i.e"] {
+        if lower_tail.ends_with(dotted) {
+            let rest = &trimmed[..trimmed.len() - dotted.len()];
+            if rest.is_empty()
+                || rest.ends_with(|c: char| c.is_whitespace() || matches!(c, '(' | '"' | '\'' | '[' | '“' | '‘' | '（'))
+            {
+                return true;
+            }
+        }
+    }
+    let token_start = trimmed
+        .rfind(|c: char| c.is_whitespace() || matches!(c, '(' | '"' | '\'' | '[' | '“' | '‘' | '（' | '.'))
+        .map(|idx| idx + trimmed[idx..].chars().next().map_or(1, char::len_utf8))
+        .unwrap_or(0);
+    let token = &trimmed[token_start..];
+    if token.len() == 1 && token.as_bytes()[0].is_ascii_uppercase() {
+        return true;
+    }
+    if matches!(token, "Mr" | "Mrs" | "Ms" | "Dr" | "Prof" | "Sr" | "Jr" | "St") {
+        return true;
+    }
+    matches!(
+        token.to_ascii_lowercase().as_str(),
+        "no" | "vs" | "etc" | "fig" | "vol" | "ch"
+    )
+}
 
 pub struct Segmenter {
     min_len: usize,
@@ -36,6 +70,31 @@ impl Segmenter {
     pub fn feed(&mut self, delta: &str) -> Vec<String> {
         let mut out = Vec::new();
         for ch in delta.chars() {
+            if ch != '\n' && ch.is_whitespace() {
+                let buf_chars = self.buf.chars().count();
+                let ascii_dot_end = self.buf.ends_with('.')
+                    && buf_chars >= self.min_len
+                    && !is_ascii_abbrev_before_dot(&self.buf[..self.buf.len() - 1]);
+                let ascii_clause_end = !self.flushed_any
+                    && self.first_clause_min > 0
+                    && (self.buf.ends_with(',') || self.buf.ends_with(':'))
+                    && buf_chars >= self.first_clause_min;
+                if ascii_dot_end || ascii_clause_end {
+                    let s = std::mem::take(&mut self.buf);
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        if !self.flushed_any && ascii_clause_end && !ascii_dot_end {
+                            self.clause_split_chars = Some(trimmed.chars().count());
+                        }
+                        self.flushed_any = true;
+                        out.push(trimmed.to_string());
+                    }
+                    continue;
+                }
+                if self.buf.is_empty() {
+                    continue;
+                }
+            }
             self.buf.push(ch);
             let n = self.buf.chars().count();
             let sentence_end = SENTENCE_ENDINGS.contains(&ch) && n >= self.min_len;
@@ -159,5 +218,34 @@ mod tests {
         let out3 = seg3.feed("—桂花星球的迷路灯笼。");
         assert_eq!(out3, vec!["讲一个方舟上的小故事——", "桂花星球的迷路灯笼。"]);
         assert_eq!(seg3.take_clause_split(), Some(12));
+    }
+
+    #[test]
+    fn ascii_foreign_clauses_and_sentences_split_across_chunks_without_breaking_decimals_or_abbrevs() {
+        // 1) 法语整段跨 chunk 流式切句: 首句在 ", " 处即刻早切,后续在 ". " 处按句切分
+        let mut seg = Segmenter::new(6).with_first_clause_min(3);
+        assert!(seg.feed("D'accord,").is_empty(), "must wait 1 lookahead char after ASCII comma");
+        assert_eq!(seg.feed(" Chuan Ge."), vec!["D'accord,"]);
+        assert_eq!(seg.take_clause_split(), Some(9));
+        assert_eq!(
+            seg.feed(" On parle en français, alors. Comment ça va aujourd'hui ?"),
+            vec!["Chuan Ge.", "On parle en français, alors.", "Comment ça va aujourd'hui ?"]
+        );
+        assert_eq!(seg.flush(), None);
+
+        // 2) 小数、千分位、时间、域名、常见缩写跨 chunk 绝不误切
+        for chunks in [
+            vec!["3.", "5 degrees and 1,", "000 items at 12:", "30"],
+            vec!["Take bus No.", " 1 to Paris with Dr.", " Smith"],
+            vec!["Visit example.", "com for e.g.", " details"],
+        ] {
+            let mut s = Segmenter::new(6).with_first_clause_min(3);
+            let mut mid = Vec::new();
+            for c in &chunks {
+                mid.extend(s.feed(c));
+            }
+            assert!(mid.is_empty(), "must not mis-split {chunks:?}, got {mid:?}");
+            assert!(s.flush().is_some());
+        }
     }
 }

@@ -900,6 +900,47 @@ impl Llm {
         }
     }
 
+    /// 原子结算投机轮的 (user, assistant) 历史配对:
+    /// - spoken_or_full 非空:与已占位的 user 配对追加 assistant,若无占位则成对追加;
+    /// - spoken_or_full 为空(正文一字未播即被打断):回滚本轮未配对的 user 占位,不留孤立 user。
+    pub fn settle_turn_pair(&mut self, user_text: &str, spoken_or_full: &str, user_already_pushed: bool) {
+        self.version += 1;
+        if spoken_or_full.trim().is_empty() {
+            if user_already_pushed
+                && self
+                    .history
+                    .last()
+                    .is_some_and(|m| m["role"] == "user" && m["content"].as_str() == Some(user_text))
+            {
+                self.history.pop();
+            }
+            return;
+        }
+        if user_already_pushed {
+            if self
+                .history
+                .last()
+                .is_some_and(|m| m["role"] == "user" && m["content"].as_str() == Some(user_text))
+            {
+                self.history.push(json!({"role": "assistant", "content": spoken_or_full}));
+            } else if self.history.len() >= 2
+                && self.history[self.history.len() - 2]["role"] == "user"
+                && self.history[self.history.len() - 2]["content"].as_str() == Some(user_text)
+                && self.history.last().is_some_and(|m| m["role"] == "assistant")
+            {
+                if let Some(last) = self.history.last_mut() {
+                    last["content"] = json!(spoken_or_full);
+                }
+            } else {
+                self.history.push(json!({"role": "user", "content": user_text}));
+                self.history.push(json!({"role": "assistant", "content": spoken_or_full}));
+            }
+        } else {
+            self.history.push(json!({"role": "user", "content": user_text}));
+            self.history.push(json!({"role": "assistant", "content": spoken_or_full}));
+        }
+    }
+
     /// 被打断:历史修正为真实播出的部分(对齐框架 transcript sync 截断语义,句级近似)。
     /// 末条是 assistant → 替换;不是 → 追加(流被中断未落账);播出为空 → 移除。
     pub fn set_last_assistant(&mut self, actually_spoken: &str) {
@@ -1194,6 +1235,18 @@ mod tests {
         assert_eq!(llm.history.len(), 5);
         llm.rollback_unsettled_user("投机回退");
         assert_eq!(llm.history.len(), 4);
+
+        // 投机命中后中途打断: 已播部分原子配对; 正文 0 字播出时自动回滚本轮孤立 user
+        llm.push_user("打断有声轮");
+        llm.settle_turn_pair("打断有声轮", "只播了前半句", true);
+        assert_eq!(llm.history.len(), 6);
+        assert_eq!(llm.history[4]["content"], "打断有声轮");
+        assert_eq!(llm.history[5]["content"], "只播了前半句");
+
+        llm.push_user("打断无声轮");
+        assert_eq!(llm.history.len(), 7);
+        llm.settle_turn_pair("打断无声轮", "   ", true);
+        assert_eq!(llm.history.len(), 6, "zero-spoken barge-in must rollback unsettled user");
     }
     #[test]
     fn search_handoff_removes_only_the_exact_trailing_question_and_reply() {

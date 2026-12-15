@@ -1,4 +1,5 @@
 import {DEFAULT_VOICE_PROGRESS_WINDOWS, fromLegacy, defaultVoiceCues, matchScene, type CueReceipt, type SceneLibrary, type VoiceCues} from './cue-scenes.js';
+import {isAsciiAbbreviationBeforeDot} from './brief-speech.js';
 export {DEFAULT_VOICE_PROGRESS_WINDOWS, defaultVoiceCues, type VoiceCues} from './cue-scenes.js';
 
 type Write = (text: string) => Promise<void>;
@@ -33,12 +34,32 @@ function pick(mode: string, room: string, choices: string[]): string | undefined
 }
 
 // Match the personal worker’s first segment: six scalars at a sentence ending,
-// or three at a full-width clause separator (2+ spoken chars + comma/colon/double em-dash, e.g. “好呀，”, “故事——”).
+// or three at a full-width / space-followed ASCII clause separator (e.g. “好呀，”, “故事——”, “D'accord, ”).
+function hasAsciiDotSentenceEnd(chars: string[]): boolean {
+  for (let i = 5; i < chars.length - 1; i++) {
+    if (chars[i] === '.' && /\s/u.test(chars[i + 1]!) && !isAsciiAbbreviationBeforeDot(chars.slice(0, i).join(''))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasAsciiClauseEnd(chars: string[]): boolean {
+  for (let i = 2; i < chars.length - 1; i++) {
+    if ((chars[i] === ',' || chars[i] === ':') && /\s/u.test(chars[i + 1]!)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function speakable(text: string): boolean {
   const chars = Array.from(text);
   return /[。！？；!?;…~～\n]/u.test(chars.slice(5).join(''))
     || /[，：]/u.test(chars.slice(2).join(''))
-    || chars.slice(2).join('').includes('——');
+    || chars.slice(2).join('').includes('——')
+    || hasAsciiDotSentenceEnd(chars)
+    || hasAsciiClauseEnd(chars);
 }
 
 export function isVoiceCompletion(room: string | undefined, fromHeader: boolean): boolean {

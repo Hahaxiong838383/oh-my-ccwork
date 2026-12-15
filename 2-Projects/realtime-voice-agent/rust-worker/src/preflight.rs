@@ -47,6 +47,19 @@ pub fn should_fire(
         && last_change_ms >= since
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreflightEmit {
+    pub text: String,
+    pub silence_ms: f64,
+    pub quiet_ms: f64,
+    pub refreshed: bool,
+    pub refresh_count: u8,
+}
+
+const REFRESH_TEXT_QUIET_MS: f64 = 60.0;
+const REFRESH_MIN_INTERVAL_MS: f64 = 90.0;
+const MAX_INTERIM_REFRESHES: u8 = 1;
+
 pub struct PreflightGate {
     cfg: PreflightConfig,
     silence_since_ms: Option<f64>,
@@ -54,6 +67,9 @@ pub struct PreflightGate {
     last_change_ms: f64,
     last_packet_ms: f64,
     sent: bool,
+    emitted_text: String,
+    last_emit_ms: f64,
+    refresh_count: u8,
 }
 
 impl PreflightGate {
@@ -65,6 +81,9 @@ impl PreflightGate {
             last_change_ms: 0.0,
             last_packet_ms: 0.0,
             sent: false,
+            emitted_text: String::new(),
+            last_emit_ms: 0.0,
+            refresh_count: 0,
         }
     }
 
@@ -93,11 +112,15 @@ impl PreflightGate {
         self.last_packet_ms = 0.0;
         self.silence_since_ms = None;
         self.sent = false;
+        self.emitted_text.clear();
+        self.last_emit_ms = 0.0;
+        self.refresh_count = 0;
     }
 
     /// 逐帧喂音频;fire 时返回 (投机文本, 静音时长ms, 文本静止时长ms)。
     pub fn on_frame(&mut self, samples: &[i16], now_ms: f64) -> Option<(String, f64, f64)> {
-        self.on_frame_inner(samples, now_ms, None)
+        self.on_frame_inner(samples, now_ms, None, false)
+            .map(|e| (e.text, e.silence_ms, e.quiet_ms))
     }
 
     /// 私人房间结合 Silero VAD 语音态抑制手机免提底噪/空调底噪(非人声且幅度未达强瞬态时不打断静音累积)。
@@ -107,7 +130,18 @@ impl PreflightGate {
         now_ms: f64,
         vad_active: bool,
     ) -> Option<(String, f64, f64)> {
-        self.on_frame_inner(samples, now_ms, Some(vad_active))
+        self.on_frame_inner(samples, now_ms, Some(vad_active), false)
+            .map(|e| (e.text, e.silence_ms, e.quiet_ms))
+    }
+
+    /// 支持静音期内尾字补齐的受控单次刷新(每句段最多刷新 1 次,需文本稳定 ≥60ms 且距上次发射 ≥90ms)。
+    pub fn on_frame_with_vad_emit(
+        &mut self,
+        samples: &[i16],
+        now_ms: f64,
+        vad_active: bool,
+    ) -> Option<PreflightEmit> {
+        self.on_frame_inner(samples, now_ms, Some(vad_active), true)
     }
 
     fn on_frame_inner(
@@ -115,8 +149,9 @@ impl PreflightGate {
         samples: &[i16],
         now_ms: f64,
         vad_active: Option<bool>,
-    ) -> Option<(String, f64, f64)> {
-        if !self.cfg.enabled || self.sent {
+        allow_refresh: bool,
+    ) -> Option<PreflightEmit> {
+        if !self.cfg.enabled {
             return None;
         }
         let amp = mean_abs_amp(samples);
@@ -126,29 +161,57 @@ impl PreflightGate {
             None => amp >= self.cfg.silence_amp,
         };
         if is_speech {
-            self.silence_since_ms = None; // 出声中,静音计时清零
+            self.silence_since_ms = None; // 出声中,静音计时清零(即使已发射也持续跟踪真实静音态)
             return None;
         }
         let since = *self.silence_since_ms.get_or_insert(now_ms);
         if since == now_ms {
             return None;
         }
-        // 关键解耦(2026-12-11 S24 实测修复):
-        // 1. 文本静止时长必须只锚定 `self.last_change_ms`——40ms 分片下静音期内火山每 40~80ms
-        //    会回推文本未变的尾句 Interim 刷新 `last_packet_ms`,若把 `last_packet_ms` 当成文本变更时间
-        //    会导致 `now_ms - last_change_ms` 恒为 40~80ms < 150ms,把 S1v3 100% 饿死;
-        // 2. 上游新鲜度用 `fresh_anchor_ms = max(last_change_ms, last_packet_ms)`:只要静音期内(或紧邻
-        //    静音起点前 ≤35ms)收到过任意一次 ASR 包,即证明火山流未滞后在更早半句。
-        let fresh_anchor_ms = self.last_change_ms.max(self.last_packet_ms);
-        let fresh_tol_ms = if vad_active.is_some() { 280.0 } else { 35.0 };
-        let upstream_fresh = fresh_anchor_ms + fresh_tol_ms >= since;
-        if !self.last_text.is_empty()
-            && upstream_fresh
-            && (now_ms - since) >= self.cfg.silence_ms
-            && (now_ms - self.last_change_ms) >= self.cfg.text_quiet_ms
+        if !self.sent {
+            // 关键解耦(2026-12-11 S24 实测修复):
+            // 1. 文本静止时长必须只锚定 `self.last_change_ms`;
+            // 2. 上游新鲜度用 `fresh_anchor_ms = max(last_change_ms, last_packet_ms)`。
+            let fresh_anchor_ms = self.last_change_ms.max(self.last_packet_ms);
+            let fresh_tol_ms = if vad_active.is_some() { 280.0 } else { 35.0 };
+            let upstream_fresh = fresh_anchor_ms + fresh_tol_ms >= since;
+            if !self.last_text.is_empty()
+                && upstream_fresh
+                && (now_ms - since) >= self.cfg.silence_ms
+                && (now_ms - self.last_change_ms) >= self.cfg.text_quiet_ms
+            {
+                self.sent = true;
+                self.emitted_text = self.last_text.clone();
+                self.last_emit_ms = now_ms;
+                self.refresh_count = 0;
+                return Some(PreflightEmit {
+                    text: self.last_text.clone(),
+                    silence_ms: now_ms - since,
+                    quiet_ms: now_ms - self.last_change_ms,
+                    refreshed: false,
+                    refresh_count: 0,
+                });
+            }
+            return None;
+        }
+        if allow_refresh
+            && self.refresh_count < MAX_INTERIM_REFRESHES
+            && !self.last_text.is_empty()
+            && self.last_change_ms >= since
+            && (now_ms - self.last_change_ms) >= REFRESH_TEXT_QUIET_MS
+            && (now_ms - self.last_emit_ms) >= REFRESH_MIN_INTERVAL_MS
+            && !crate::textproc::spec_text_matches(&self.emitted_text, &self.last_text)
         {
-            self.sent = true;
-            return Some((self.last_text.clone(), now_ms - since, now_ms - self.last_change_ms));
+            self.refresh_count += 1;
+            self.emitted_text = self.last_text.clone();
+            self.last_emit_ms = now_ms;
+            return Some(PreflightEmit {
+                text: self.last_text.clone(),
+                silence_ms: now_ms - since,
+                quiet_ms: now_ms - self.last_change_ms,
+                refreshed: true,
+                refresh_count: self.refresh_count,
+            });
         }
         None
     }
@@ -270,5 +333,45 @@ mod tests {
         let (text, sil, quiet_ms) = g.on_frame_with_vad(&comfort_noise, 445.0, false).expect("must fire on bigmodel_async vowel tail");
         assert_eq!(text, "哎我们认识多久了");
         assert!(sil >= 180.0 && quiet_ms >= 340.0);
+    }
+
+    #[test]
+    fn late_interim_during_silence_refreshes_once_and_respects_resumed_speech() {
+        let mut g = PreflightGate::new(cfg());
+        let speech = vec![2400i16; 160];
+        let comfort = vec![380i16; 160];
+        g.on_frame_with_vad_emit(&speech, 0.0, true);
+        // 停嘴前尾字尚未出完
+        g.on_interim("你说两句英语", 90.0);
+        assert!(g.on_frame_with_vad_emit(&comfort, 100.0, false).is_none()); // silence starts at 100ms
+        let first = g.on_frame_with_vad_emit(&comfort, 285.0, false).expect("initial fire");
+        assert_eq!(first.text, "你说两句英语");
+        assert!(!first.refreshed);
+        assert_eq!(first.refresh_count, 0);
+
+        // +25ms 后火山流式补齐尾字 "呢" (t=310ms)
+        g.on_interim("你说两句英语呢", 310.0);
+        // 距文本变更仅 40ms (<60ms) 且距首次发射仅 65ms (<90ms) → 先防抖不急发
+        assert!(g.on_frame_with_vad_emit(&comfort, 350.0, false).is_none());
+        // t=380ms: 距变更 70ms (>=60ms) ∧ 距首次发射 95ms (>=90ms) ∧ 仍在静音期 → 触发唯一一次刷新!
+        let second = g.on_frame_with_vad_emit(&comfort, 380.0, false).expect("single tail refresh");
+        assert_eq!(second.text, "你说两句英语呢");
+        assert!(second.refreshed);
+        assert_eq!(second.refresh_count, 1);
+
+        // 同一句段再有微调也不再二次刷新(上限 1 次,防请求风暴)
+        g.on_interim("你说两句英语呢川哥", 400.0);
+        assert!(g.on_frame_with_vad_emit(&comfort, 520.0, false).is_none());
+
+        // 验证重新开口会清零静音时钟,绝不在说话中途误刷新
+        g.reset();
+        g.on_interim("那我们能用法语", 600.0);
+        assert!(g.on_frame_with_vad_emit(&comfort, 610.0, false).is_none());
+        let f2 = g.on_frame_with_vad_emit(&comfort, 795.0, false).expect("initial fire 2");
+        assert!(!f2.refreshed);
+        // 用户在 810ms 重新开口说话
+        assert!(g.on_frame_with_vad_emit(&speech, 810.0, true).is_none());
+        g.on_interim("那我们能用法语交流吗", 820.0);
+        assert!(g.on_frame_with_vad_emit(&speech, 900.0, true).is_none());
     }
 }

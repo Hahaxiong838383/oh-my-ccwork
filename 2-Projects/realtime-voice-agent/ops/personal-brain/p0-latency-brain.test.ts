@@ -263,7 +263,7 @@ test('P1-1: LlmRace dual-lane (fast primary no-hedge, slow primary Volc win + ab
   ];
   for (const k of envKeys) savedEnv[k] = process.env[k];
 
-  let primaryMode: 'fast' | 'slow' | 'http503' = 'fast';
+  let primaryMode: 'fast' | 'slow' | 'http503' | 'whitespace_stall' | 'leading_space_win' | 'text_then_tool' = 'fast';
   let volcMode: 'fast' | 'tool' | 'http502' = 'fast';
   let primaryHits = 0;
   let volcHits = 0;
@@ -287,6 +287,33 @@ test('P1-1: LlmRace dual-lane (fast primary no-hedge, slow primary Volc win + ab
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     // Send empty role chunk immediately — must NOT prematurely claim winner!
     res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}\n\n');
+    if (primaryMode === 'whitespace_stall') {
+      res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"   "},"finish_reason":null}]}\n\n');
+      const stallTimer = setTimeout(() => {
+        res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"迟到主路"},"finish_reason":"stop"}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+      }, 600);
+      res.on('close', () => {
+        if (!res.writableEnded) primaryAbortedCount += 1;
+        clearTimeout(stallTimer);
+      });
+      return;
+    }
+    if (primaryMode === 'leading_space_win') {
+      res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"content":" "},"finish_reason":null}]}\n\n');
+      res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"Bonjour Chuan"},"finish_reason":"stop"}]}\n\n');
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+    if (primaryMode === 'text_then_tool') {
+      res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"我先说半句。"},"finish_reason":null}]}\n\n');
+      res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"lookup_current_public_question","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n');
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
     const delayMs = primaryMode === 'fast' ? 15 : 550;
     const timer = setTimeout(() => {
       res.write('data: {"model":"deepseek-v4-flash","choices":[{"index":0,"delta":{"content":"主路回答川哥"},"finish_reason":"stop"}]}\n\n');
@@ -346,7 +373,7 @@ test('P1-1: LlmRace dual-lane (fast primary no-hedge, slow primary Volc win + ab
   try {
     writeFileSync(join(stage, 'package.json'), '{"type":"module"}');
     execFileSync('ln', ['-sfn', join(here, '.build/deps/node_modules'), join(stage, 'node_modules')]);
-    for (const name of ['upstream', 'providers', 'search-claim-stream']) {
+    for (const name of ['upstream', 'providers', 'search-claim-stream', 'brief-speech']) {
       copyFileSync(join(here, `${name}.ts`), join(stage, `${name}.ts`));
       writeFileSync(join(stage, `${name}.js`), `export * from './${name}.ts';\n`);
     }
@@ -434,20 +461,53 @@ test('P1-1: LlmRace dual-lane (fast primary no-hedge, slow primary Volc win + ab
     }
     assert.equal(sawSearch, true);
 
-    // 5. Dual failure throws PersonalModelUnavailable when receipt.locked is set
+    // 5. Dual failure throws PersonalModelUnavailable when receipt.locked is set, and does NOT falsely mark primary as raceWinner
     primaryMode = 'http503';
     volcMode = 'http502';
-    const rec5 = { locked: 'deepseek-v4-flash', profile: null, requested: null, reported: null };
+    const rec5: Record<string, unknown> = { locked: 'deepseek-v4-flash', profile: null, requested: null, reported: null };
     await assert.rejects(
       async () => {
-        for await (const _ of chatDeltas('sys', [{ role: 'user', content: '测试双败' }], new AbortController().signal, false, true, rec5)) {
+        for await (const _ of chatDeltas('sys', [{ role: 'user', content: '测试双败' }], new AbortController().signal, false, true, rec5 as never)) {
           // expect throw
         }
       },
       (err: unknown) => err instanceof PersonalModelUnavailable,
     );
+    assert.equal(rec5.raceWinner, null, 'dual failure must never record primary as raceWinner');
 
-    // 6. search-claim-stream flushes first-person clause immediately at double em-dash (——) while still catching claims across —
+    // 5b. 0ms race: whitespace-only delta on primary MUST NOT claim winner when primary stalls; Volc wins cleanly!
+    process.env.BRAIN_LLM_RACE_HEDGE_MS = '0';
+    primaryMode = 'whitespace_stall';
+    volcMode = 'fast';
+    const recWs: Record<string, unknown> = { locked: 'deepseek-v4-flash', profile: null, requested: null, reported: null };
+    let outWs = '';
+    for await (const d of chatDeltas('sys', [{ role: 'user', content: '测试空白防夺冠' }], new AbortController().signal, false, true, recWs as never)) {
+      if ('text' in d) outWs += d.text;
+    }
+    assert.equal(outWs, '火山兜底秒回川哥');
+    assert.equal(recWs.raceWinner, 'volc');
+
+    // 5c. Leading space on winning lane is preserved when followed by visible text
+    process.env.BRAIN_LLM_RACE_HEDGE_MS = '260';
+    primaryMode = 'leading_space_win';
+    let outLead = '';
+    for await (const d of chatDeltas('sys', [{ role: 'user', content: '法语问候' }], new AbortController().signal, false, true)) {
+      if ('text' in d) outLead += d.text;
+    }
+    assert.equal(outLead, ' Bonjour Chuan');
+
+    // 5d. Same lane emitting visible text followed by tool_calls must NOT emit a late search event
+    primaryMode = 'text_then_tool';
+    let outMixed = '';
+    let mixedSawSearch = false;
+    for await (const d of chatDeltas('sys', [{ role: 'user', content: '混合事件' }], new AbortController().signal, true, true)) {
+      if ('text' in d) outMixed += d.text;
+      if ('search' in d && d.search) mixedSawSearch = true;
+    }
+    assert.equal(outMixed, '我先说半句。');
+    assert.equal(mixedSawSearch, false, 'late tool_call after visible text must be ignored');
+
+    // 6. search-claim-stream flushes first-person & foreign ASCII clauses immediately while still catching claims across ", " and "—"
     const f1 = createSearchClaimFilter(true);
     let untilDash = '';
     for (const ch of '好，川哥，那我来个长句实测一下——') {
@@ -455,6 +515,22 @@ test('P1-1: LlmRace dual-lane (fast primary no-hedge, slow primary Volc win + ab
     }
     assert.equal(untilDash, '好，川哥，那我来个长句实测一下——', 'must flush immediately at —— without holding for next comma');
     assert.equal(f1.feed('清晨的雾还没散尽。') + f1.flush(), '清晨的雾还没散尽。');
+
+    const fFr = createSearchClaimFilter(true);
+    let frEarly = '';
+    for (const ch of "D'accord, ") {
+      frEarly += fFr.feed(ch);
+    }
+    assert.equal(frEarly, "D'accord, ", 'ASCII comma + space must release foreign first clause immediately');
+    assert.equal(fFr.feed('Chuan Ge. ') + fFr.flush(), 'Chuan Ge. ');
+
+    const fAsciiClaim = createSearchClaimFilter(true);
+    let caughtAscii = '';
+    for (const ch of '我现在, 帮你查一下。') {
+      caughtAscii += fAsciiClaim.feed(ch);
+    }
+    caughtAscii += fAsciiClaim.flush();
+    assert.match(caughtAscii, /要查询资料，请说“帮我查一下”/, 'ASCII comma must never bypass search-claim-stream');
 
     const f2 = createSearchClaimFilter(true);
     let caught = '';
