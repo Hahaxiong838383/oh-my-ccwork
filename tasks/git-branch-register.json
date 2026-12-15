@@ -4,7 +4,7 @@
     "personal/date-recall-20261210": {
       "task": "私人小可 <=20 多租户长期记忆卡、跨房间对话衔接、S1v3 投机归因、称呼防串改锁与 V1.0.36 文字存储修复",
       "state": "keep",
-      "until": "2026-12-15 飞牛2已上线 P1-1 双路竞速与预投机替换镜像 personal-brain:p1race-9a633898bc9b 与 personal-voice-worker:p1race-01b8dbb5aaff（DeepSeek + 火山方舟 doubao-seed-2.0-mini 260ms 对冲竞速与瞬时故障切换、双源连接池预热、破折号首句即时放行、二遍定稿陈旧投机替换），保留私人版维护工作树供川哥真机体验及后续迭代。"
+      "until": "2026-12-15 飞牛2已上线 P1.5 零延迟双路竞速与打断核销镜像 personal-brain:p15lat-6744bf26011c 与 personal-voice-worker:p15lat-9b19898863a2（0ms DeepSeek+火山双路真并行竞速、Preflight 180ms+尾词刷新、事件驱动即刻提交、英法半角标点早切句及串行脱钩打断核销），保留私人版维护工作树供川哥真机体验及后续迭代。"
     },
     "personal/s24-night-apk": {
       "task": "私人暗夜剧场 S24 头像、交互与 APK 发布维护",
@@ -358,12 +358,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "ac5a8c836522adf99765199943af0bcc344c2e4e",
-      "source_ref": "refs/tags/release/personal-voice/p1-volc-race-20261215",
+      "source_commit": "16a9f8e71caf7ad5cf91331895175d43ada263ee",
+      "source_ref": "refs/tags/release/personal-voice/p15-latency-settle-20261215",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "9a633898bc9b74af8202b6fce06d3e851422219cb10f2c5a3611728b51d9cefe",
+      "sha256": "6744bf26011cb3e341f8b6442a4b9103153b85a8559a03c1b87e80a8dd6d24cf",
       "proof": {
-        "object": "8148e3166c74f5677c912f5c0db4e16740eb5b97:2-Projects/realtime-voice-agent/docs/personal-p1-volc-race-release-20261215.json",
+        "object": "3c4096626a425872f37b008ec6e8390981406ed8:2-Projects/realtime-voice-agent/docs/personal-p15-latency-settle-release-20261215.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -373,12 +373,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "ac5a8c836522adf99765199943af0bcc344c2e4e",
-      "source_ref": "refs/tags/release/personal-voice/p1-volc-race-20261215",
+      "source_commit": "16a9f8e71caf7ad5cf91331895175d43ada263ee",
+      "source_ref": "refs/tags/release/personal-voice/p15-latency-settle-20261215",
       "maintainer_branch": "personal/date-recall-20261210",
-      "sha256": "01b8dbb5aaff5f3314572fca5c48657c04190e4fb8e89df9f2f2ccd5b9410592",
+      "sha256": "9b19898863a2820b38420cf0a559c7a8eb13d8f6d3a9bc44817ddbb03581b1ff",
       "proof": {
-        "object": "8148e3166c74f5677c912f5c0db4e16740eb5b97:2-Projects/realtime-voice-agent/docs/personal-p1-volc-race-release-20261215.json",
+        "object": "3c4096626a425872f37b008ec6e8390981406ed8:2-Projects/realtime-voice-agent/docs/personal-p15-latency-settle-release-20261215.json",
         "keys": [
           "deployments",
           "personal-worker"
@@ -388,12 +388,12 @@
     },
     "personal-worker-eot": {
       "scope": "personal-voice",
-      "source_commit": "ac5a8c836522adf99765199943af0bcc344c2e4e",
-      "source_ref": "refs/tags/release/personal-voice/p1-volc-race-20261215",
+      "source_commit": "16a9f8e71caf7ad5cf91331895175d43ada263ee",
+      "source_ref": "refs/tags/release/personal-voice/p15-latency-settle-20261215",
       "maintainer_branch": "personal/date-recall-20261210",
       "sha256": "87e45a47c0088c1125ae5c797e2483c4b6e05abfd8933c999d1eefd811cc6c28",
       "proof": {
-        "object": "8148e3166c74f5677c912f5c0db4e16740eb5b97:2-Projects/realtime-voice-agent/docs/personal-p1-volc-race-release-20261215.json",
+        "object": "3c4096626a425872f37b008ec6e8390981406ed8:2-Projects/realtime-voice-agent/docs/personal-p15-latency-settle-release-20261215.json",
         "keys": [
           "deployments",
           "personal-worker-eot"
