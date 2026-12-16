@@ -368,10 +368,12 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 4. 端侧受控同步由 codex 触发；对撞 `[local-audio] manifest sn=****XXXX revision=N applied=N` + `file … 200` 计数。通过后 `PAUSED=0` + 重启 → 其余账号在沪时 3 点档自动出新套。
 5. **上限 5MiB 是合同不是配置**：Android parser 硬门 + 12MiB 双 revision 预算，server 单边提额=端侧整套拒收静默用旧套；提额必须双端同版本+重做包级 M0。
 
-## 语音调档（孩子说一句切风格档，2026-09-03 Phase A）
-- 键：`.env.local` `STYLE_VOICE_MODE=off|observe|execute`（默认 observe；改后 `pm2 restart`）。词表/处置在 `src/style-intent.ts`；防抖 10min/日 3 次进程内（重启清零只放宽一次）。
+## 语音调档（孩子说一句切风格档，2026-09-03 Phase A → 2026-12-16 直呼模式名/投机闭环/简短反馈升级）
+- 键：`.env.local` `STYLE_VOICE_MODE=off|observe|execute`（生产为 `execute`，默认 `observe`；改后 `pm2 restart`）。词表/处置在 `src/style-intent.ts`；2026-12-16 起默认防抖放宽为 **`VOICE_STYLE_COOLDOWN_MS=0`、`VOICE_STYLE_DAILY_MAX=100`**（同档由 `same_template` 天然幂等，仍支持 `STYLE_VOICE_COOLDOWN_MS` / `STYLE_VOICE_DAILY_MAX` env 收紧；回滚 `/opt/p003/_backup/20261216-0815-style-voice-fix/`）。
+- 词表与双端边界：除口语症状词（`少说一点`/`多说一点`/`搞笑一点`/`恢复默认`）外，已支持直呼模式名（`切换到安静模式/安静小可`、`话痨模式/话痨小可`、`搞笑模式/搞笑小可`、`默认模式/标准模式/正常模式` 及 `退出/关闭XX模式 -> default`），并排除否定与“什么是XX模式”纯询问。⚠️ **注意 Worker 退房词冲突**：单独说 `"安静一点"` / `"安静点"` 在 Worker `stop_variants.rs` 属 `CLOSE` 闭嘴退房词会被直接拦截关房，引导用户切安静档优先用 **「切换到安静模式」** 或 **「你少说一点」**。
+- 简短反馈与 `S1v3` 投机双阶段落库：纯切档口令免调 LLM 直接 SSE 短路返回 **`已切换为XX模式。`**（已在同档返回 **`当前已经是XX模式啦。`**），复合口令先推 `已切换为XX模式。` 再按新风格回答；**严禁带 `【...】` 方括号**（会被 `conversation-store.ts` `stripUnspokenStageDirectionsForHistory` 当旁白剥空）。`X-Xiaoke-Speculative: 1` 投机轮只调只读 `previewVoiceStyle`（防半句误写库），Worker 投机直采时由 `POST /v1/internal/speculative-persist` 幂等补调 `applyVoiceStyle` 落 `profile.db` 与 `growth_ledger`（严禁简单写 `if (!isSpeculative)` 跳过，否则投机直采不落库）。
 - 锚：`pm2 logs p003-voice | grep '\[style-intent\]'`（observed/executed/suppressed，不带原话）；账本 rule `child_voice_style`（admin 成长 tab 时间线 🔵）；GET style-template 的 `source`。
-- 测试：`NODE_OPTIONS=--experimental-sqlite npx tsx scripts/style-intent.test.ts`（语料改了必跑）。词表增删：只收「关于小可说话方式」的显式形态，内容诉求（讲个笑话）不进；含糊句留 S2。
+- 测试：`NODE_OPTIONS=--experimental-sqlite npx tsx scripts/style-intent.test.ts`（121 项）+ `NODE_OPTIONS=--experimental-sqlite npx tsx scripts/style-intent-http.test.ts`（路由含投机预览→直采落库闭环，改词表或路由必跑）。
 - **admin 加子页/枚举值的纪律**（2026-09-03 成长页串台实证）：新子页的加载要同时挂进 `selectBrainDevice`（点选设备）与 `refreshBrainTab`（顶部刷新）两处派发；切换先 `resetGrowthView()` 类清旧视图再拉，宁可短暂空白不要安静错着。
 - **语音调档实测判据**：看状态不看回复——`[style-intent] executed` + `trait_template.source=voice` + 账本 `child_voice_style`；LLM 会替漏召回的意图口头答应（「那就多聊两句」），回复内容不作证据。
 - **admin API 真通道 E2E（不登录浏览器）**：脚本必须放 `/opt/p003/server/scripts/_cc_xxx.mts`（放 /tmp 解析不到 `hono` 等包），内建 `new Hono()` 挂 `authRoute`+`adminDataRoute`，用 `--env-file=.env.local` 的 `STUDIO_USER/PASS` 走 `/api/auth/login` 拿 token（凭据只在进程内，不打印），再 `app.request` 打管理端点；用完 `rm`。mock 单测（`HOTWORD_CHANNEL_MOCK`）管形状，这条管真通道。

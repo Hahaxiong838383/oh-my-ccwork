@@ -25,6 +25,7 @@
   1. Worker 抢跑请求携带 `X-Xiaoke-Speculative: 1`（`llm::stream_chat_speculative`），并容忍句尾弱语气词差异提升命中率；
   2. Brain 识别该头后跳过 `conversationStore` / `persona` / `memory` 落库，且监听 `stream.onAbort` 在 Worker 取消时立即 `abortUpstream()` 掐断上游 token 消耗；
   3. 仅当 Worker 真正采用该抢跑流且自然播报有效时，异步调用 `POST /v1/internal/speculative-persist` 补写本轮对话与成长状态（`0006` 真机日志锚：`[custom-llm][speculative-persist] account=device-BJP003... memory_excluded=false`）。
+  4. **🔴 带状态副作用的语音意图（如语音切换风格模式 `style-intent.ts`，2026-12-16 `0006` 真机实证）**：严禁在投机轮直接写 DB（半句误命中会污染状态），**也严禁简单 `if (!isSpeculative)` 跳过**（Worker 命中 `S1v3` 直采后不再重发 `/chat/completions`，只调 `/v1/internal/speculative-persist`）——标准范式为「投机轮调只读 `previewVoiceStyle` 生成播报短句 + 预览 `styleRule`，正式 `/chat/completions` 或直采回调 `/v1/internal/speculative-persist`（判 `turnSummary.state !== 'completed'` 防重放）调 `applyVoiceStyle` 真实写库记账」；且确认短句（如 `已切换为安静模式。`）**严禁包裹 `【...】`**（会被 `stripUnspokenStageDirectionsForHistory` 当旁白整段剥空），新增 Brain 控制词前必须与 Worker `stop_variants.rs` 退房词表（如 `"安静一点"` 属 Worker 闭嘴退房词）交叉对撞防上游吞句。
 
 ## 4. 判停、Lookahead=1 双缓冲 TTS、DNS Keep-Warm 与 L1g 语法控设（P2 收口真值）
 

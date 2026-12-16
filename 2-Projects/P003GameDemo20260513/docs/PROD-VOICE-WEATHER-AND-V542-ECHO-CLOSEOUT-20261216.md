@@ -27,3 +27,20 @@
 
 3. **防自激时间窗须按完整物理链路算账，不能拍脑袋砍短**
    - 本地独立播放通道的欢迎语不进 RTC AEC 参考流，回声到达判停点的物理上界 = `最长欢迎语(3.0~3.2s) + ASR定稿(0.3~0.5s) + EOU判停(0.6~0.9s) ≈ 4.0~4.8s`。直接砍到 `2.5~3.0s` 会导致开盖长欢迎语穿窗自激；精准按槽位和词条豁免远优于盲缩全局时间窗。
+
+---
+
+## 三、2026-12-16 08:17 追加收口：语音切换四档风格模式（默认/话痨/安静/搞笑）生产热修
+
+### 1. 实测问题与交付结果
+针对 `BJP00326070804800006` 语音切档后台未变化，交叉对账定位并一次性闭环 4 项问题（Brain `8.218.26.17` `p003-voice` `pid=515469`，回滚 `/opt/p003/_backup/20261216-0815-style-voice-fix/`）：
+- **补齐直呼模式名词表**（`src/style-intent.ts`）：新增 `安静/话痨/搞笑/默认/标准/正常 + 模式/风格/小可` 及 `退出/关闭/取消XX模式 -> default`，排除否定与“什么是XX模式”纯询问句（避免撞上 Worker `stop_variants.rs` 中将 `"安静一点"` 当退房吞句的冲突）。
+- **投机隔离 + 直采回调落库**（`src/routes/custom-llm.ts`、`src/prompt-orchestrator.ts`）：`S1v3` 投机轮仅调只读 `previewVoiceStyle` 生成确认短句与预览风格，正式请求或直采回调 `/v1/internal/speculative-persist`（带幂等防重放）才调 `applyVoiceStyle` 写 `profile.db` 与 `growth_ledger`。
+- **放宽防抖阈值**：默认 `VOICE_STYLE_COOLDOWN_MS=0`、`VOICE_STYLE_DAILY_MAX=100`（保留 env 覆盖能力），支持用户随时连续来回切档。
+- **简短明确语音反馈**：纯切档口令免调上游 LLM 直接 SSE 播报 `已切换为XX模式。`（同档播报 `当前已经是XX模式啦。`），复合口令先播报 `已切换为XX模式。` 再按新风格回应后续问题。
+- **验证证据**：`style-intent.test.ts` `121/121` + `style-intent-http.test.ts` 全绿；`0006` 真机实测非投机切 `chatty`（`daily_n=1`）与 `S1v3` 投机直采回调切 `funny`（`daily_n=2, speculative-persist persisted=true`）双路径均已在生产 `profile.db` 落库确认。
+
+### 2. 新增经验沉淀
+1. **双端词表交叉冲突必查**：给 Brain 增加语音控制词时，必须同时覆盖用户在 UI 看到的**直呼功能/模式名**，并与上游 Worker `stop_variants.rs` / `DEFAULT_EXIT_HOTWORDS` 对撞（防止如 `"安静一点"` 在 Worker 被当退房拦截而永远到不了 Brain）。
+2. **`S1v3` 投机链路上带状态意图禁止简单 `if (!isSpeculative)` 一刀切跳过**：Worker 命中投机直采时不再重发 `/chat/completions`，只回调 `/v1/internal/speculative-persist`；带状态意图必须采用「投机轮只读预览出声 + 正式轮/直采回调幂等写库」双阶段范式。
+3. **TTS/字幕确认文案禁用 `【...】` 方括号**：`conversation-store.ts` 的 `stripUnspokenStageDirectionsForHistory` 会将 `【...】` 当未播舞台旁白整段剥空，播报确认一律使用纯自然短句（如 `已切换为安静模式。`）。

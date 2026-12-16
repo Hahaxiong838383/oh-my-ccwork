@@ -7,6 +7,7 @@ import {
 import { traitStore, TRAIT_BASELINE, isLsmQualifyingUtterance } from './trait-store.js';
 import { conversationStore } from './conversation-store.js';
 import { CONTENT_LENGTH_EXEMPTION, getStyleTemplate } from './style-template.js';
+import type { StyleIntentKey } from './style-intent.js';
 import { stylePoolStore } from './style-pool-store.js';
 import { childInsightStore } from './child-insight-store.js';
 import type { AuthContext } from './auth-jwt.js';
@@ -31,12 +32,12 @@ export function assembleSystemPrompt(
   onboardingGuide?: string | null,
   knowledgeRecall?: string | null,
   companionGuardrail?: string | null,
-  opts?: { skipInjectReceipt?: boolean },
+  opts?: { skipInjectReceipt?: boolean; previewStyle?: StyleIntentKey },
 ): string {
   // 记忆注入是「增益」而非「必需」：profile-store 读取 / 解析任何异常都降级回 basePrompt，
   // 绝不阻断实时语音主链路（team 致命 #2）。
   try {
-    const built = buildChildMemoryBlock(meta, auth);
+    const built = buildChildMemoryBlock(meta, auth, opts?.previewStyle);
     let prompt = built ? `${basePrompt}\n\n${built.text}` : basePrompt;
     // 注入回执(评审 X3):last_injected_at 只走 fire-and-forget 异步路径,读路径(本函数同步部分)零写库。
     // skipInjectReceipt：运营台预览（Worker Brain 拼接可视化）复用本函数但不是真实注入，
@@ -101,6 +102,7 @@ export function buildOnboardingGuide(p: FamilyMember | null): string | null {
 function buildChildMemoryBlock(
   meta: ChildMeta | null,
   auth: AuthContext | null,
+  previewStyle?: StyleIntentKey,
 ): { text: string; injectedIds: string[] } | null {
   let nickname = sanitizeField(meta?.nickname);
   let gender = sanitizeField(meta?.gender);
@@ -176,7 +178,9 @@ function buildChildMemoryBlock(
     try {
       // 家长风格模板（2026-09-01 P0）：显式设置=直接生效，独立于 persona 各开关；
       // 规则文本是代码内常量（style-template.ts），进 policy 指令区。fail-open 同外层。
-      styleTemplateRule = getStyleTemplate(traitStore.getTemplate(acct))?.styleRule ?? null;
+      // 投机复合口令在本轮同时替换风格规则和五维值，避免与库中旧档冲突。
+      const template = getStyleTemplate(previewStyle ?? traitStore.getTemplate(acct));
+      styleTemplateRule = template?.styleRule ?? null;
       if (personaInjectEnabled(acct)) {
         const view = relationStateStore.getInjectionView(acct, now);
         if (view) {
@@ -220,7 +224,7 @@ function buildChildMemoryBlock(
       }
       // 特质向量（因果链方案 §3.2）：数值+锚点，LLM 自然解读；偏离基线才有信息量但恒注入保持一致
       if (personaTraitEnabled(acct)) {
-        const tr = traitStore.get(acct);
+        const tr = previewStyle ? template?.dims ?? TRAIT_BASELINE : traitStore.get(acct);
         traitLine =
           `【小可对这个孩子的相处倾向·数据】活泼: ${tr.playfulness.toFixed(2)} (0安静→1蹦跳) ` +
           `话语量: ${tr.talkativeness.toFixed(2)} (0简短→1爱聊) 故事: ${tr.storytelling.toFixed(2)} ` +

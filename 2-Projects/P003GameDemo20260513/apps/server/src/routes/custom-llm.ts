@@ -15,7 +15,7 @@ import { FEEDBACK_PERSONA_SUFFIX } from '../prompts.js';
 import { buildAiLiteracyGuide } from '../ai-literacy.js';
 import { getDevicePromptConfig, buildDeviceBase, deviceAddendum, deviceIntentProtocol, resolveDeviceIdentity } from '../device-brain-prompt.js';
 import { assembleSystemPrompt, buildOnboardingGuide } from '../prompt-orchestrator.js';
-import { detectStyleIntent, applyVoiceStyle } from '../style-intent.js';
+import { detectStyleIntent, applyVoiceStyle, previewVoiceStyle, isPureStyleCommand, type StyleIntentKey } from '../style-intent.js';
 import { personaTraitEnabled } from '../relation-state-store.js';
 import { curriculumKG } from '../curriculum-kg.js';
 import { companionKG } from '../companion-kg.js';
@@ -471,10 +471,28 @@ customLlmRoute.post('/chat/completions', async (c) => {
   }
   const clock = process.env.P003_CLOCK_ENABLED !== '0' && !overridePrompt && !isFeedback && workerAuth?.role === 'device' && authContext?.role === 'device'
     ? resolveClock(userText,rawHistory.filter(t=>t.role==='user').map(t=>t.content)) : null;
-  if(clock){
-    // Capture time when producing the reply, never reuse historical answer digits.
-    const now=Date.now(),answer=answerClock(clock,now),id=`chatcmpl-clock-${now}-${Math.random().toString(36).slice(2,8)}`;
-    console.info('[clock-direct]',JSON.stringify({response_id:id,room:c.req.query('room'),kind:clock.kind,iana:clock.kind==='clock'?clock.iana:undefined,at_ms:now,speculative:isSpeculative}));
+  // 投机只预览，正式轮在组装 prompt 前切档。纯口令与报时共用直接回复。
+  let styleAnswer = '';
+  let stylePrefix = '';
+  let previewStyle: StyleIntentKey | undefined;
+  if (!clock && !overridePrompt && !isFeedback && !specTurnConflictInChat && authContext?.role === 'device' && personaTraitEnabled(authContext.accountId)) {
+    const hit = detectStyleIntent(userText);
+    if (hit) {
+      const result = isSpeculative
+        ? previewVoiceStyle(authContext.accountId, hit)
+        : applyVoiceStyle(authContext.accountId, hit, userText);
+      if (result.reply && isPureStyleCommand(userText, hit)) {
+        styleAnswer = result.reply;
+      } else if (result.reply && (result.outcome === 'executed' || result.outcome === 'wouldExecute')) {
+        stylePrefix = result.reply;
+        if (isSpeculative) previewStyle = hit.key;
+      }
+    }
+  }
+  if (clock || styleAnswer) {
+    const now = Date.now(), answer = clock ? answerClock(clock, now) : styleAnswer;
+    const id = `chatcmpl-${clock ? 'clock' : 'style'}-${now}-${Math.random().toString(36).slice(2,8)}`;
+    if (clock) console.info('[clock-direct]',JSON.stringify({response_id:id,room:c.req.query('room'),kind:clock.kind,iana:clock.kind==='clock'?clock.iana:undefined,at_ms:now,speculative:isSpeculative}));
     return streamSSE(c,async stream=>{
       if(stream.aborted||c.req.raw.signal.aborted)return;
       const chunk=(delta:Record<string,unknown>,finish:string|null)=>JSON.stringify({id,object:'chat.completion.chunk',created:Math.floor(now/1000),model:body.model??'xiaoke-ark',choices:[{index:0,delta,finish_reason:finish}]});
@@ -493,24 +511,16 @@ customLlmRoute.post('/chat/completions', async (c) => {
             assistantText: answer,
             memoryExcluded: true,
           });
-        }catch{/* Audit failure does not interrupt speech. Clock facts never become profile memory. */}
+        }catch{/* Audit failure does not interrupt speech. */}
       }
       await stream.writeSSE({data:'[DONE]'});
     });
   }
   const staticArkAnswer = !overridePrompt && !isFeedback && workerAuth?.role==='device' && authContext?.role==='device' ? answerArkResourceUse(userText,rawHistory) : null;
   const directArkQuestion = Boolean(staticArkAnswer) || arkDirectReplyAllowed(workerAuth,c.req.query('room')??'',Boolean(overridePrompt),isFeedback) && answerArk(userText,undefined,rawHistory)!==null;
-  // 语音调档 S1 快路（Phase A，2026-09-03）：仅设备账号真实轮；命中即处置（observe 只记 / execute 切档）——
-  // 必须在 assembleSystemPrompt 之前，切了本轮 prompt 就读到新档；policy 行让小可先答应一句。
-  let voiceStylePolicy = '';
-  // 范围=人格名单（personaTraitEnabled：PERSONA_TRAIT_ENABLED + PERSONA_STATE_ACCOUNT_ALLOWLIST），与方案 §二 S3 canary 一致
-  if (authContext?.role === 'device' && !overridePrompt && !isFeedback && userText.trim() && personaTraitEnabled(authContext.accountId)) {
-    const styleHit = detectStyleIntent(userText);
-    if (styleHit) {
-      const applied = applyVoiceStyle(authContext.accountId, styleHit, userText);
-      if (applied.policyLine) voiceStylePolicy = applied.policyLine;
-    }
-  }
+  const voiceStylePolicy = stylePrefix
+    ? `【本轮特别说明】系统已在回复开头向用户播报「${stylePrefix}」，请不要重复确认切换，直接按新的说话风格回应用户的后续问题。`
+    : '';
   const searchConfig = searchSettings();
   const searchRoom=c.req.query('room')??'',searchSn=/^sn-(BJP003\d{14})-\d+$/.exec(searchRoom)?.[1];
   const searchPolicy = searchChatPolicy({candidate:Boolean(process.env.SEARCH_CANARY_ROOT),live:!process.env.SEARCH_CANARY_ROOT,enabled:searchConfig.enabled,role:authContext?.role ?? '',room:searchRoom,allowed:searchSn&&searchDeviceAllowed(searchSn)?[searchSn]:[]});
@@ -530,7 +540,8 @@ customLlmRoute.post('/chat/completions', async (c) => {
   // override（工作台调的 prompt）优先：直接用它（自带完整内容）；否则走固定大脑组装。
   let systemPrompt = overridePrompt
     ? overridePrompt
-    : assembleSystemPrompt(searchCapabilityBase(base,Boolean(searchPolicy.instruction)), null, authContext, curriculumGuardrail, aiLiteracyGuide, onboardingGuide, knowledgeRecall, companionGuardrail);
+    : assembleSystemPrompt(searchCapabilityBase(base,Boolean(searchPolicy.instruction)), null, authContext, curriculumGuardrail, aiLiteracyGuide, onboardingGuide, knowledgeRecall, companionGuardrail,
+        previewStyle ? { previewStyle, skipInjectReceipt: true } : undefined);
   // per-device 附加规则（Worker Brain 编辑 tab）：拼在护栏之后（吐槽后缀仍保持绝对最末）。
   const addendumText = overridePrompt ? '' : deviceAddendum(deviceCfg);
   if (addendumText) systemPrompt += `\n\n${addendumText}`;
@@ -586,7 +597,7 @@ customLlmRoute.post('/chat/completions', async (c) => {
 
     // Phase 1(docs/43 §8 F1):RTC 链路补齐对话落库 + 画像/情景记忆抽取——此前只有 WS 链路有,
     // 手机端 /m 的对话既无审计历史也无记忆抽取。累积 assistant 全文,onDone 后 fire-and-forget。
-    let assistantText = '';
+    let assistantText = stylePrefix;
     let rawGeneratedAssistantText = '';
     const abortUpstream = (): void => {
       if ('abort' in llm && typeof (llm as { abort?: () => void }).abort === 'function') {
@@ -717,7 +728,7 @@ customLlmRoute.post('/chat/completions', async (c) => {
     if(directArkQuestion){
       if(stream.aborted || c.req.raw.signal.aborted) return;
       console.info('[ark-direct]',JSON.stringify({room:c.req.query('room'),response_id:id,typed_facts:!!ark.facts_v1}));
-      assistantText=staticArkAnswer??answerArk(userText,ark.facts_v1,rawHistory)??'这部分方舟数据我暂时查不到。';
+      assistantText += staticArkAnswer??answerArk(userText,ark.facts_v1,rawHistory)??'这部分方舟数据我暂时查不到。';
       enqueue(chunk({role:'assistant',content:assistantText},null));enqueue(chunk({},'stop'));
       await chain;
       if(stream.aborted || c.req.raw.signal.aborted) return;
@@ -725,8 +736,8 @@ customLlmRoute.post('/chat/completions', async (c) => {
     }
 
     if(searchClarification){
-      assistantText=searchClarification;
-      enqueue(chunk({role:'assistant',content:searchClarification},null));enqueue(chunk({},'stop'));persistTurn();enqueue('[DONE]');await chain;return;
+      assistantText += searchClarification;
+      enqueue(chunk({role:'assistant',content:assistantText},null));enqueue(chunk({},'stop'));persistTurn();enqueue('[DONE]');await chain;return;
     }
 
     // 括号旁白硬防线(paren-filter,2026-07-03):LLM 输出"（挠了挠头）"类状态机旁白会被火山
@@ -765,6 +776,10 @@ customLlmRoute.post('/chat/completions', async (c) => {
     c.req.raw.signal.addEventListener('abort', abortUpstream, { once: true });
     // OpenAI 规范：首 chunk 带 delta.role=assistant。
     enqueue(chunk({ role: 'assistant', content: '' }, null));
+    if (stylePrefix) {
+      rawGeneratedAssistantText = stylePrefix;
+      enqueue(chunk({ content: stylePrefix }, null));
+    }
     const genInstanceId = randomUUID();
     const syncLiveRawGeneration = (): void => {
       if (!authContext || overridePrompt || isFeedback || specTurnConflictInChat) return;
@@ -1015,7 +1030,7 @@ customLlmRoute.post('/internal/speculative-persist', async (c) => {
     Boolean(staticArkAnswer) ||
     (arkDirectReplyAllowed(workerAuth, c.req.query('room') ?? '', false, false) &&
       answerArk(userText, undefined, rawHistory) !== null);
-  const memoryExcluded = clockHit || dynamicArk || directArkQuestion;
+  let memoryExcluded = clockHit || dynamicArk || directArkQuestion;
 
   let userMsgId: string | undefined;
   let assistantMsgId: string | undefined;
@@ -1034,6 +1049,16 @@ customLlmRoute.post('/internal/speculative-persist', async (c) => {
     turnKey || (specReqId ? { spec_settle: specReqId } : '');
   const hasEffectivePersistKey = Boolean(turnKey || specReqId);
   try {
+    // 吐槽轮已返回。直采只在这里切档，已完成的回调重试不能覆盖后续切换。
+    const styleHit = personaTraitEnabled(authContext.accountId) ? detectStyleIntent(userText) : null;
+    if (styleHit) {
+      const replay = hasEffectivePersistKey &&
+        conversationStore.getTurnSummary(authContext.accountId, effectivePersistTurnKey).state === 'completed';
+      const result = replay
+        ? previewVoiceStyle(authContext.accountId, styleHit)
+        : applyVoiceStyle(authContext.accountId, styleHit, userText);
+      if (result.reply && isPureStyleCommand(userText, styleHit)) memoryExcluded = true;
+    }
     const persisted = conversationStore.persistTurnByKey({
       accountId: authContext.accountId,
       sessionId: 'rtc',
