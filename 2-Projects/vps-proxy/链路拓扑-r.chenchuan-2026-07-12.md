@@ -164,3 +164,19 @@ home-studio 的旧 `lisa-direct-then-dmit` 标签保留，以免改动三条现�
 上节的 Air Xray `admin-dmit-LISA-不限速` 行仅记录 10-03 当时入口；10-08 起，原引用该标签的 4 条业务规则改走新出站 `admin-LISA-DMIT-11443`，入口 `131.143.181.60:11443`，仍由丽萨出网。旧出站保留但路由引用为 0。涉及 Proton、OpenAI/ChatGPT/Anthropic、后序 Google 规则及 TypeSafe；前序 Google 大规则优先于后序丽萨规则。回滚备份为 `~/xray/config.json.bak-admin-lisa-switch-20261008-075307`。
 
 同日当前 Wi-Fi 无全局 IPv6，原 `admin-dmit-ZGO-不限速` 的 DMIT IPv6 入口不可达。只把该出站的入口地址换为 ZGO IPv4 `38.49.38.237:11447`，端口、Reality 参数和路由规则均未改；标签沿用旧名，但物理路径已不经过 DMIT。Google、Accounts、Gemini、Notion 经此入口恢复 200，Google API 无凭据返回预期 403；OpenAI 经新丽萨出站无凭据 401，TypeSafe 200，个人 CPA 仍 Xray `direct`、无凭据 401。回滚备份为 `~/xray/config.json.bak-google-zgo-direct-20261008-080057`。两次修改均已通过 `xray run -test` 并重载 `com.xray.proxy`；原始配置和凭据不入 Git。
+
+## 2026-12-12 · 丽萨 US 退役前无缝接管（DMIT + ZGO 双机解耦）与德国 DE-FRA-01 停用清理
+
+丽萨 US（`154.44.3.170`）即将到期不续；为保证所有客户端已有节点链接**一字不改**，在到期前从丽萨完整提取 `/usr/local/etc/xray/config.json`（含原始 Reality `privateKey`/UUID/shortId，备份保存在 home-studio `~/.local/share/vps-proxy/lisa-us-xray-config.bak-20261212.json`，600 权限，不入 Git），按「轮流切换、始终保留至少一条已验证链路」顺序完成双机解耦接管：
+
+| 机器 | 新建独立服务与配置 | 接管端口（原丽萨源口） | 停用的旧转发 unit | 实际出口 |
+|---|---|---|---|---|
+| **ZGO** (`38.49.38.237`) | `xray-zgo-lisa-takeover.service`<br>`/usr/local/etc/xray-zgo-lisa-takeover/config.json` (600) | `:12443`(←11443)、`:11445`(←11443)、`:12444`(←8444)、`:11444`(←11444) | `zgo-lisa-admin-relay`、`zgo-lisa-legacy-relay`、`gost-admin-lisa-via-zgo`、`gost-alex-lisa` | ZGO IPv4 `38.49.38.237`（`UseIPv4` + 封禁私网） |
+| **DMIT** (`131.143.181.60`) | `xray-dmit-lisa-takeover.service`<br>`/usr/local/etc/xray-dmit-lisa-takeover/config.json` (600) | `:11443`(←11443)、`:7443`(←8444)、`:8446`(←8446)、`:11444`(←11444)、`:5443`(←8445) | `gost-admin-lisa`、`gost-lisa2`、`gost-lisa-r`、`gost-alex-lisa`、`gost-lisa3` | DMIT IPv4 `131.143.181.60`（双栈入站 + `UseIPv4` 出站 + 封禁私网） |
+
+- **命名漂移提示**：各客户端里的 `admin-LISA-DMIT-11443`、`admin-ZGO-LISA-12443`、`cf-lisa`、`lisa-direct-then-dmit` 等历史标签保持不变，但实际出口已分别变为 **DMIT `131.143.181.60`** 与 **ZGO `38.49.38.237`**，不再经过 `154.44.3.170`（实测丽萨 US 活跃代理连接数已清零）。
+- **必须硬锁纯 IPv4 原因（`ForceIPv4` + `sendThrough` + 封 `::/0`）**：当日实测两处坑：①DMIT IPv6 访问 `grok.com` 返回 `403`（IPv4 `200`）；②Xray `freedom` 的 **`UseIPv4` 在遇到纯 AAAA 域名（如 `ipv6.ping0.cc`、`api6.ipify.org`）时会静默回退走系统 IPv6**，且不拦字面 IPv6。现已把 DMIT `xray-dmit-lisa-takeover`（`:11443/:7443/:8446/:11444/:5443`）和 `xray-dmit-direct`（`:11449`）统一加固为 `freedom.domainStrategy=ForceIPv4` + `sendThrough=131.143.181.60` + `routing.rules` 拦截 `::/0`，同时保持双栈入站不受影响（已验 DMIT IPv6 `:7443` 接入仍正常且仅从 IPv4 `131.143.181.60` 出站，`ipv6.ping0.cc` / `api6.ipify.org` / 字面 IPv6 全部拦截）。
+- **home-studio 与德国 `DE-FRA-01`（`82.139.235.204`）退场**：先将 home-studio `/usr/local/etc/xray/config.json` 中第 3 条规则（23 个 Claude/SSO/支付/KYC 域名）从 `DE-FRA-01-Claude` 改为 `balancerTag: admin-lisa-primary-backup` 并移除 `DE-FRA-01-Claude` 出站（回滚备份 `config.json.bak-remove-de-fra-20261212`），验证通过后登录 `82.139.235.204:64380` 停用并清理 `xray.service`、`xray-watchdog.timer/service`、`/usr/local/etc/xray`、`/root/xray-de`、`/usr/local/bin/xray*` 及 UFW 443 放行。
+- **Hostinger + Proxy302 口径更新**：川哥确认 Hostinger 经 Proxy302 访问 Claude 同样触发 KYC，仅租用 1 个月，到期后不再续用（本次未提前关停）。
+- **验收**：ZGO 4 口隔离 E2E 出口全为 `38.49.38.237`（OpenAI/Anthropic 401）；DMIT 5 路 IPv4 + 2 路 IPv6 隔离 E2E 出口全为 `131.143.181.60`（Anthropic 401）；home-studio `127.0.0.1:10808` 出口 `131.143.181.60`（Anthropic/OpenAI 401、ChatGPT/Grok/GitHub/Stripe 200、Google Accounts 302、Baidu `direct` 200）；公司 Mac Studio 与 MacBook Air 的 `company-lisa-failover` 均 `status=OK`、`dmit/zgo/home` 三路探针全绿，Studio 实测出口 `131.143.181.60`。
+- **回滚（丽萨 US 到期前）**：停 `xray-dmit-lisa-takeover.service` / `xray-zgo-lisa-takeover.service` 并重新 `enable --now` 对应旧 `gost`/`socat` 转发 unit 即可。
