@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Hostinger Claude</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/xterm.css" />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <div id="app">
+      <nav aria-label="主导航">
+        <span class="mark" data-i="terminal"></span>
+        <button class="icon navbtn sel" id="sessions"><span data-i="threads"></span>会话</button>
+        <button class="icon navbtn" data-page="搜索会话和操作"><span data-i="search"></span>搜索</button>
+        <button class="icon navbtn" data-page="会话操作"><span data-i="controls"></span>会话操作</button>
+        <button class="icon navbtn" data-page="任务"><span data-i="tasks"></span>任务</button>
+        <span class="divider"></span>
+        <button class="icon navbtn" data-page="记忆与工具"><span data-i="books"></span>记忆与工具</button>
+        <span class="grow"></span>
+        <button class="icon navbtn" data-page="连接信息"><span data-i="network"></span>连接信息</button>
+      </nav>
+      <aside aria-label="会话列表">
+        <div class="sidehead">
+          <span class="brand">Hostinger Claude</span
+          ><button
+            class="icon"
+            data-page="新建会话"
+            data-i="new"
+            title="新建会话"
+            aria-label="新建会话"
+          ></button>
+        </div>
+        <button class="search" data-page="搜索会话和操作">
+          <span data-i="search"></span>搜索会话<kbd id="shortcut"></kbd>
+        </button>
+        <div class="group folder-heading">项目目录<button id="pickFolder" class="action" title="选择或新建 VPS 文件夹">选择文件夹</button></div>
+        <div id="folders"></div>
+      </aside>
+      <main>
+        <header class="bar">
+          <button
+            id="sideToggle"
+            class="icon"
+            data-i="side"
+            title="显示或隐藏会话栏"
+            aria-label="显示或隐藏会话栏"
+          ></button>
+          <div class="crumb">
+            <span data-i="folder"></span><span id="cwd">Hostinger</span>
+          </div>
+          <span class="grow"></span
+          ><button class="action" id="reviewToggle" aria-expanded="false">
+            <span data-i="diff"></span
+            ><span id="reviewLabel">检查改动</span></button>
+        </header>
+        <div class="work">
+          <section class="terminal">
+            <div class="termhead">
+              <h1 id="title">Hostinger Claude</h1>
+              <div class="metas">
+                <span class="dot"></span
+                ><span id="status" role="status">正在连接</span
+                ><button class="action" id="take" hidden>接管输入</button>
+              </div>
+            </div>
+            <div id="screen"></div>
+            <form id="draftBar" hidden>
+              <div id="draftFiles" class="attachment-list"></div>
+              <div class="draft-controls">
+                <input type="file" multiple id="filePicker" hidden />
+                <button class="action" type="button" id="addFiles">添加附件</button>
+                <input id="localDraft" autocomplete="off" maxlength="4000" aria-label="本地单行草稿" placeholder="输入消息或添加附件…" />
+                <button class="action" id="sendDraft" type="submit">发送到终端</button>
+              </div>
+              <div id="draftStatus" class="note" role="status" hidden></div>
+            </form>
+          </section>
+          <section id="review" aria-label="工作区改动">
+            <div class="row">
+              <h2>工作区改动</h2>
+              <span class="grow"></span
+              ><button
+                class="icon"
+                id="close"
+                data-i="x"
+                title="关闭审阅"
+                aria-label="关闭审阅"
+              ></button>
+            </div>
+            <div id="diff"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+    <dialog id="dialog">
+      <div class="row">
+        <h2 id="heading"></h2>
+        <span class="grow"></span
+        ><button
+          class="icon"
+          aria-label="关闭"
+          data-i="x"
+          id="dismiss"
+        ></button>
+      </div>
+      <div class="panelbody" id="body"></div>
+    </dialog>
+    <script defer src="/xterm.js"></script>
+    <script defer src="/fit.js"></script>
+    <script defer src="/app.js"></script>
+  </body>
+</html>

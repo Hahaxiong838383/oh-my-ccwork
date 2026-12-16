@@ -226,6 +226,11 @@
       "task": "维护词途小程序家庭隔离、听写拍照、跨页面回归和版本提审技能，验收规范自 0.4.19 起使用",
       "state": "keep",
       "until": "供多机同步或按权限合入后收口；主分支的既有改动独立保留。"
+    },
+    "feat/hostinger-claude-web": {
+      "task": "Hostinger 官方 Claude Code 私网 Web 工作台与双机接续",
+      "state": "keep",
+      "until": "生产版本合入 main 并复核发布摘要后归档"
     }
   },
   "releases": {
@@ -548,6 +553,16 @@
         "object": "93691634ab8a87936803dd63d88366a85dd6f697:2-Projects/vps-proxy/tv-gateway/smarttube-update/github-download-rule.json"
       },
       "readback": "从现役 /etc/dsh-gateway/config.json 抽取唯一含 github.com 的精确 domain 规则，以 JSON sort_keys=True、indent=2、UTF-8 加换行序列化后取 SHA256。Clash API /rules 同时回读精确来源、两域和 hk-hy2。"
+    },
+    "hostinger-claude-web.service": {
+      "source_commit": "9389a94135e963777f7b971e36ea63aaee849fbb",
+      "source_ref": "refs/heads/feat/hostinger-claude-web",
+      "maintainer_branch": "feat/hostinger-claude-web",
+      "sha256": "c3fa8979c2ba1ff9bd9df33404f520056b24104d55f708c50cdbf51ff754dcdc",
+      "proof": {
+        "object": "9389a94135e963777f7b971e36ea63aaee849fbb:2-Projects/vps-proxy/hostinger-claude-web/release-evidence.json",
+        "digest_key": "sha256"
+      }
     }
   }
 }

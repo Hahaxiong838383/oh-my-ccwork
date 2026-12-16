@@ -1,0 +1,27 @@
+{
+  "service": "hostinger-claude-web.service",
+  "date": "2026-12-02",
+  "cli_version": "2.1.331",
+  "sha256": "c3fa8979c2ba1ff9bd9df33404f520056b24104d55f708c50cdbf51ff754dcdc",
+  "algorithm": "In the application directory: sha256sum <listed relative files in order> | sha256sum. The installed user unit was separately compared with the listed service file.",
+  "files": [
+    "configure-access.py",
+    "history.mjs",
+    "hostinger-claude-web.service",
+    "package-lock.json",
+    "package.json",
+    "public/app.css",
+    "public/app.js",
+    "public/index.html",
+    "server.py",
+    "workspace.py"
+  ],
+  "checks": [
+    "Created a VPS directory with spaces and Chinese characters through the Air browser. Selected it in the new session picker, opened an official CLI there, and accessed the same project and running session from Windows.",
+    "Air Chrome and Windows Brave each attached a different real client-local text file and clicked Send once. After final deployment the same official CLI returned the distinct private test strings from both files. A text-only prompt also received its expected reply.",
+    "An attachment-only submission with two same-name Unicode files on a 60-column terminal yielded the distinct contents of both files. Replaying the same request ID returned success and the official transcript contained exactly one matching user turn.",
+    "A fresh browser showed the local composer by default. The browser rejected a 33 MiB file, the API rejected a submission without the writer lease (409), and folder creation rejected a multi-component name (400).",
+    "Verified source bundle digest independently on the VPS and checkout, matched the installed systemd unit, and confirmed both pre-existing CLI process IDs survived service restarts."
+  ],
+  "previous_release": "1e007991cae9fc9d181b57e8f80d7b675f0a7bc6"
+}
