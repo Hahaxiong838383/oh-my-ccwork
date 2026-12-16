@@ -73,3 +73,25 @@
 - Codeg 设置页的 npm 安装和二进制下载按本任务进度续时；连续 15 分钟无进度才超时。普通请求沿用原有时限。0.45.0 首次修复的备份在 `/data/home-studio/maintenance/codeg-agent-upgrade-20261118/`。
 - 本机 systemd 用户单元 `codeg-upgrade-check.path` 监听服务程序、Web 发布目录及运行端点变更；定时器在登录后及每小时补查。检查器从正在提供服务的 Agents 页定位资源，用独立 Firefox 配置测试两种安装请求的超时、进度隔离及本地补丁的 PWA 缓存刷新，同时核对服务的 Node/npm、zstd 和生效的下载缓存。浏览器测试使用模拟安装响应与虚拟时钟。
 - 发现已识别的回归时，先在隔离环境验候选修复，将本次待替换文件按原相对路径备份到 `/data/home-studio/maintenance/codeg-upgrade-check/<时间戳>/`，再替换和复验。未知构建结构会使检查失败，并尝试本机桌面通知。用 `journalctl --user -u codeg-upgrade-check.service -n 20` 看结果。单元及脚本在 `4-Assets/scripts/codeg-upgrade-check/`。
+
+
+## 2026-12-12 新装 1TB 数据盘（`/data2`）与系统盘 / `/data` 联合瘦身
+
+新装 1TB 东芝 2.5″ SATA 硬盘（`ata-TOSHIBA_MQ01ABD100_Z58PP3WYT`，`/dev/sdb1`，ext4 `LABEL=data2`，`UUID=9f214c3e-7a37-48f9-abe7-e5738fa62051`）已通过 `/etc/fstab`（`defaults,nofail,x-systemd.device-timeout=10`）持久挂载至 `/data2`，目录结构为 `/data2/home-studio/{archives,artifacts,datasets,models,training,work}`（`hahaxiong83` 持有）。规则标识 `home-studio-data2-1tb-20261212`。
+
+- **容量结果**：根盘 `/` 由装盘前 `187 G / 91%（余 21 G）` 降至 **`114 G / 55%（余 94 G）`**；旧 `/data`（250 G）由 `199 G / 92%（余 19 G）` 降至 **`151 G / 70%（余 66 G）`**；新 `/data2`（1 TB）已用 `73 G / 8%`、**可用 `835 G`**。
+- **分工与写入边界**：原 `/data` 继续承载运行中的 Docker（`/data/docker`）、`wxdt-ide`（`/data/home-studio/wxdt-ide`）、`wechat-selkies`（`/data/wechat-selkies`）与既有维护/重启保全入口（最新重启前私密保全入口已更新为 `/data/home-studio/archives/reboot-20261212/README.md`）；新增大体积冷归档、冷工作树、离线模型/数据集及本地 Android AVD 镜像优先落 `/data2/home-studio/`（写入前同样须先 `findmnt /data2` 核挂载）。活跃源码、热编译链（`codeg-android-toolchain`、`rustup`）、依赖环境与运行数据库仍留 NVMe。
+- **备份覆盖**：Backrest `fnos2-full-home` 计划已通过本地 RPC 显式加入 `"/data2/home-studio"`（共 17 个显式源路径，HOME 软链仍不被跟随，迁入 `/data2` 的业务资产必须位于 `/data2/home-studio/` 下方可纳入每日 03:30 飞牛 2 自动备份）。初始化与六道闸迁移脚本固化于 `/data/home-studio/work/hs-disk-ops/{setup-data2-1tb.sh,migrate-to-data2-20261212.sh}`。
+
+| 原路径（现为软链接） | `/data2` 实际路径 | 说明 |
+|---|---|---|
+| `~/.local/share/myjavis-development/single075` | `/data2/home-studio/archives/myjavis-development/single075` | MyJavis 冷工作树（4.1 G） |
+| `~/.local/share/myjavis-development/feedback-phone-20261118` | `/data2/home-studio/archives/myjavis-development/feedback-phone-20261118` | MyJavis 冷工作树（4.1 G，已核 0 进程引用） |
+| `~/.local/share/myjavis-development/045-emulator.avd` | `/data2/home-studio/archives/myjavis-development/045-emulator.avd` | 历史测试模拟器镜像（1.1 G） |
+| `~/.local/share/myjavis-development/emulator047-kvm` | `/data2/home-studio/archives/myjavis-development/emulator047-kvm` | 历史测试模拟器目录（573 M） |
+| `~/.android/avd` | `/data2/home-studio/artifacts/android/avd` | 本机 4 套 Android AVD 镜像（物理 6.6 G / 逻辑 13 G） |
+| `~/dsh-stack/home/dsh-purge-community/restored` | `/data2/home-studio/archives/dsh-stack/restored` | DSH 历史恢复快照（1.1 G，gitignored） |
+| `~/dsh-stack/home/dsh-purge-community/install-recovery` | `/data2/home-studio/archives/dsh-stack/install-recovery` | DSH 安装恢复包（489 M，gitignored） |
+| `~/.gemini/antigravity-acp` | `/data2/home-studio/archives/gemini/antigravity-acp` | 11-29 切 `agy acp` 前的旧独立 ACP 会话归档（883 M） |
+| `/data/home-studio/archives/codeg` | `/data2/home-studio/archives/codeg` | 从旧 `/data` 分流的 Codeg 历史归档（6.4 G） |
+| `/data/home-studio/archive/myjavis-development` | `/data2/home-studio/archives/myjavis-development-tierC` | 从旧 `/data` 分流的 14 个 C 档历史工作树（42 G，原 `~/.local/share/myjavis-development/040..052-*` 软链保持透明可用） |

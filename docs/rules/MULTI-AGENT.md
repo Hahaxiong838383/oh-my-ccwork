@@ -18,6 +18,8 @@
 
 ## 角色分工（v3 双 lane 架构）
 
+**Git 权限统一遵循 [HOME 宪法 §四](../HOME-AGENTS.md#四并发与冲突多-agent-共存铁律)**：所有智能体均可在用户授权的任务范围内自行 commit / push，由当前任务负责智能体完成；下列角色分工不限制 Git 权限。
+
 ### A 档：写码 Lane
 
 | ID | 引擎 | 上下文 | 调用入口 |
@@ -43,7 +45,7 @@
 
 | 角色 | 定位 | 调用入口 |
 |------|------|---------|
-| **cc (Claude)** | 想清楚 / 决策 / 编排 / 终验 / commit/push / 风险预警询问 | — |
+| **cc (Claude)** | 想清楚 / 决策 / 编排 / 终验 / 风险预警询问 | — |
 | **hermes (Nous)** | 长时（>30min）/ 跨平台消息 / 异步推送 | `mcp__hermes__messages_send(...)` |
 
 > 模型 + thinking 档详表见全局参考 [`~/.claude/docs/engine-ops.md`](file:///Users/rayman.chen/.claude/docs/engine-ops.md)（按需读取）。

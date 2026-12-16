@@ -343,6 +343,7 @@ AGENTS.md.bak.*
 
 # ===== 2026-07-04 剥离清单(项目与个人数据不再入 mycc 仓,本地文件保留) =====
 /2-Projects/MyJavis/
+/2-Projects/kidshub-ai---godot/
 /2-Projects/evo-desktop-ai/
 /2-Projects/cc-AirPlayer/
 /.codex/auth.json
@@ -363,3 +364,4 @@ AGENTS.md.bak.*
 # 跨机共享语义未确认——若 openspace 需要同一 ID 跟随仓库,删掉这行即可。
 **/.skill_id
 5-Archive/worktree-snapshots/*.bundle
+/.claude/skills/job-greeting
