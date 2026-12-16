@@ -216,6 +216,11 @@
       "task": "词途听写复标、候选核验与跨页复训流程，home-studio 独立技能工作树",
       "state": "keep",
       "until": "技能变更合入主线后复核归档"
+    },
+    "fix/wechat-mp-keepalive-20261202": {
+      "task": "修复微信公众平台保活心跳的登录态误报（home-studio）",
+      "state": "keep",
+      "until": "按用户要求独立部署，保留维护分支和工作树，另有授权时再合入。"
     }
   },
   "releases": {
