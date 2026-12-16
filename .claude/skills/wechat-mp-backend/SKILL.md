@@ -108,6 +108,96 @@ xdotool key Return; sleep 12
 
 **注意**：SPA 直接导航偶尔白屏（路由没初始化），**优先点菜单**，URL 只做兜底。
 
+## 五·补、★ 首选：CDP + JS 直接操作 DOM（比 xdotool 可靠 10 倍）
+
+**坐标点击在这套环境里极不可靠**（窗口偏移、弹窗遮挡、devicePixelRatio、Vue 组件不吃原生点击）。第一选择是 **CDP 执行 JS**。
+
+### 容器内 CDP 客户端（30 行）
+
+```python
+# /tmp/cdp.py —— 容器内调用，宿主访问不到 9333
+import json, sys, urllib.request
+import websocket   # pip3 install websocket-client
+
+def targets():
+    with urllib.request.urlopen("http://127.0.0.1:9333/json/list", timeout=10) as r:
+        return [t for t in json.load(r) if t.get("type") == "page"]
+
+def js(expr):
+    t = targets()[0]
+    ws = websocket.create_connection(t["webSocketDebuggerUrl"], timeout=20)
+    ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate",
+                        "params": {"expression": expr, "returnByValue": True, "awaitPromise": True}}))
+    while True:
+        m = json.loads(ws.recv())
+        if m.get("id") == 1:
+            ws.close()
+            r = m.get("result", {})
+            if "exceptionDetails" in r:
+                return f"EX: {r['exceptionDetails'].get('text','')}"
+            return r.get("result", {}).get("value")
+
+print(js(sys.argv[1]))
+```
+
+```bash
+docker cp /tmp/cdp.py wxdt-ide:/tmp/cdp.py
+docker exec wxdt-ide sh -c 'pip3 install -q websocket-client'
+docker exec wxdt-ide sh -c 'python3 /tmp/cdp.py "document.title"'
+```
+
+### 点击按钮：按文本精确匹配，不依赖坐标
+
+```js
+Array.from(document.querySelectorAll("a")).filter(e => e.textContent.trim() === "修改")[3].click()
+```
+
+先列一遍带位置和所在行文本，确认索引：
+
+```js
+JSON.stringify(Array.from(document.querySelectorAll("a"))
+  .filter(e => e.textContent.trim() === "修改")
+  .map((e,i) => { const r = e.getBoundingClientRect();
+    const row = e.closest("tr") || e.parentElement;
+    return {i, vis: e.offsetParent !== null, x: r.x|0, y: r.y|0,
+            row: (row?row.textContent:"").replace(/\s+/g," ").slice(0,25)}; }))
+```
+
+### ★ 填 textarea / input：必须走原生 setter + 派发事件
+
+Vue / React 的受控组件，**直接 `el.value = txt` 不会更新数据绑定**，字数计数器不刷新、按钮保持禁用：
+
+```js
+const ta = document.querySelector("textarea");
+const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+setter.call(ta, txt);
+ta.dispatchEvent(new Event("input", {bubbles: true}));
+ta.dispatchEvent(new Event("change", {bubbles: true}));
+```
+
+`input` 元素同理，把 `HTMLTextAreaElement` 换成 `HTMLInputElement`。
+
+### ★ 截元素：CDP rect 要加 viewport 偏移
+
+`getBoundingClientRect()` 返回的是**相对 viewport** 的坐标，而 `bin/wxdt-ide shot` 截的是**整屏**。两者差一个浏览器 chrome 高度：
+
+```js
+// 先查偏移
+JSON.stringify({iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio, sh: screen.height})
+// 实测：innerHeight 1392，screen.height 1536 → 偏移 144
+```
+
+所以截二维码：`截图坐标 = (rect.x, rect.y + 144)`。
+
+### 验证弹窗是否真的打开
+
+```js
+const ta = document.querySelector("textarea");
+JSON.stringify({visible: ta.offsetParent !== null, val: ta.value.slice(0,20)})
+```
+
+**踩过的坑**：`querySelector("textarea")` 能找到元素，但 `offsetParent === null` 表示**弹窗在 DOM 里但被隐藏**（上一次没关干净）。这时点击无效，要先找到页面上真正可见的「修改」链接重新点开。
+
 ## 六、配服务器域名（最常用）
 
 **路径**：开发与服务 → 开发管理 → 开发设置 → 滚动到「服务器域名」→ 点「开始配置」
@@ -133,6 +223,51 @@ xdotool key Return; sleep 12
 填完点「保存并提交」→ **会再弹一次扫码验证**（安全确认）→ 川哥再扫一次 → 保存生效。
 
 保存后**回读验证**：页面「服务器域名」表格里三行都应显示 `https://bridge.hahaxiong.cc`，且「本月还可修改」次数减 1。
+
+## 六·补·零、★ 名称审核期间简称被锁死（重要顺序规则）
+
+后台 `<a class="table_btn_disabled">` 是**禁用态**，点了没任何反应（不是坐标问题、不是选择器问题）。
+
+**实测**：提交名称修改（16:02）后回看列表：
+
+```json
+links[0] 名称  修改  class=table_btn_disabled   ← 审核中，锁
+links[1] 简称  修改  class=table_btn_disabled   ← 同一把锁，也锁
+links[2] 头像  修改  class=""                    ← 可用
+links[3] 介绍  修改  class=""                    ← 可用
+```
+
+**规则**：**名称审核期间，名称和简称两个字段一起锁死**，只锁这两个。
+
+**正确顺序**：
+
+1. 先改**名称**（提交 → 扫码验证 → 审核中）
+2. **等 7 个工作日**审核通过
+3. 再改**简称**
+
+**反了就要等**：先改简称再改名称没问题；但名称一提交，简称就动不了了。
+
+**另一个好消息**：名称「审核中」时后台显示「当前还能修改 1 次」——**审核期间不扣次数，只有审核通过才扣**。所以被拒不亏。
+
+**判断禁用态的方法**（不要靠点不动猜）：
+
+```js
+Array.from(document.querySelectorAll("a"))
+  .filter(e => e.textContent.trim() === "修改")
+  .map((e,i) => ({i, disabled: (e.className||"").includes("disabled"), href: e.getAttribute("href")}))
+```
+
+## 六·补、改「小程序简介」（介绍字段）
+
+路径：设置 → 基本设置 → 「介绍」行 → 修改
+
+**硬限制 120 字**（微信后台计数器实时显示 `N/120`，超了「下一步」按钮变灰 + 红字提示「功能介绍长度不超过120个字」）。
+
+**改一次少一次**：一个月 5 次额度，后台显示「本月还可修改 N 次」。**审核 7 个工作日**。
+
+**流程三步**：①修改介绍（填文案）→ ②确认修改（预览）→ ③**扫码验证**（管理员或运营者微信）→ 保存生效。
+
+**回读验证**：改完看「介绍」行是否显示新文案，且「本月还可修改」次数减 1。别只看 toast。
 
 ## 七、三个白名单是独立的（最重要的认知）
 
