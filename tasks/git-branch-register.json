@@ -215,22 +215,22 @@
     "governance/wordpath-dictation-close-20261214": {
       "task": "词途听写复标、候选核验与跨页复训流程，home-studio 独立技能工作树",
       "state": "keep",
-      "until": "技能变更合入主线后复核归档"
+      "until": "2026-12-16 已合入 main（fdc393b6，分支整理）；本机工作树清理后即可按 GIT-SYNC 打标签归档。"
     },
     "fix/wechat-mp-keepalive-20261202": {
       "task": "修复微信公众平台保活心跳的登录态误报（home-studio）",
       "state": "keep",
-      "until": "按用户要求独立部署，保留维护分支和工作树，另有授权时再合入。"
+      "until": "2026-12-16 已合入 main（fdc393b6，分支整理）；本机工作树清理后即可按 GIT-SYNC 打标签归档。"
     },
     "skills/wordpath-041-release-20261202": {
       "task": "维护词途小程序家庭隔离、听写拍照、跨页面回归和版本提审技能，验收规范自 0.4.19 起使用",
       "state": "keep",
-      "until": "供多机同步或按权限合入后收口；主分支的既有改动独立保留。"
+      "until": "2026-12-16 已合入 main（fdc393b6，分支整理）；本机工作树清理后即可按 GIT-SYNC 打标签归档。"
     },
     "feat/hostinger-claude-web": {
       "task": "Hostinger 官方 Claude Code 私网 Web 工作台与双机接续",
       "state": "keep",
-      "until": "生产版本合入 main 并复核发布摘要后归档"
+      "until": "2026-12-16 已合入 main（fdc393b6）；发布登记仍以本分支为维护分支，且 release-evidence.json 缺 source_commit 字段需补证据后再归档。"
     }
   },
   "releases": {

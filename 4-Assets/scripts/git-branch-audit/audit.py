@@ -63,8 +63,8 @@ def proof_matches(proof, commit, fingerprint):
             node = json.loads(raw)
             for key in proof.get('keys', []):
                 node = node[key]
-            return (node['source_commit'] == commit
-                     and node[proof['digest_key']] == fingerprint)
+            return (node.get('source_commit') == commit
+                     and node.get(proof['digest_key']) == fingerprint)
 
 
 def audit(records, refs, observations, scope=None):
