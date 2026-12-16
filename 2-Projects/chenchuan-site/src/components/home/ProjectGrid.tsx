@@ -1,5 +1,6 @@
 'use client'
 
+import { TaskRouterCard } from '@/components/shared/TaskRouterCard'
 import Link from 'next/link'
 import { SectionWrapper } from '@/components/layout/SectionWrapper'
 import { SectionTitle } from '@/components/shared/SectionTitle'
@@ -18,6 +19,7 @@ export function ProjectGrid({ projects }: Props) {
   return (
     <SectionWrapper id="work">
       <SectionTitle label="精选项目" title="代表作品" />
+      <TaskRouterCard />
       <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
         {featured.map((project, i) => (
           <BlurFade key={project.slug} delay={i * 0.08}>
@@ -26,6 +28,21 @@ export function ProjectGrid({ projects }: Props) {
                 className="group h-full cursor-pointer"
                 gradientColor={`${project.color}20`}
               >
+                {project.slug === 'ai-hardware-voice-prototype' ? (
+                  <div className="p-6">
+                    <img src="/media/kidshub-20261126/home.webp" width={400} height={240} loading="lazy" decoding="async" alt="小可在读写台上的活动主界面" className="mb-4 aspect-[5/3] w-full rounded-lg object-cover" />
+                    <h3 className="mb-2 text-lg font-semibold text-text-primary">{project.title}</h3>
+                    <p className="text-sm leading-relaxed text-text-secondary">孩子在读写台上和小可聊天，也照料自己的成长世界。过几周再开口，小可还记得上次聊过什么吗？</p>
+                    <span className="mt-4 inline-block text-sm font-medium text-accent">看产品界面和内测实录 →</span>
+                  </div>
+                ) : project.slug === 'h-platform-ai-assistant' ? (
+                  <div className="p-6">
+                    <h3 className="mb-2 text-lg font-semibold text-text-primary">{project.title}</h3>
+                    <p className="text-sm leading-relaxed text-text-secondary">{project.description}</p>
+                    <img src="/h-platform-case/card.webp" width={500} height={146} loading="lazy" decoding="async" alt="H 平台技能列表局部，个人和部门的方法并排显示" className="my-4 w-full rounded-md border border-border" />
+                    <span className="text-sm font-medium text-accent">看助手界面与跨部门交接 →</span>
+                  </div>
+                ) : (
                 <div className="p-6">
                   <div className="mb-3 flex items-center gap-2">
                     <div
@@ -74,6 +91,7 @@ export function ProjectGrid({ projects }: Props) {
                     </div>
                   ) : null}
                 </div>
+                )}
               </MagicCard>
             </Link>
           </BlurFade>
