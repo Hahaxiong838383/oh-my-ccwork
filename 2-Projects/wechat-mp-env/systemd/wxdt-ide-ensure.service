@@ -7,4 +7,4 @@ After=docker.service
 Type=oneshot
 Environment=PATH=/home/hahaxiong83/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/hahaxiong83/mycc/2-Projects/wechat-mp-env/bin/wxdt-ide ensure
-TimeoutStartSec=180
+TimeoutStartSec=45
