@@ -211,6 +211,11 @@
       "task": "tasks/h-platform-antigravity-seat.md",
       "state": "keep",
       "until": "保留单席验收与运维技能；合入知识库或后续发布接管后复核。"
+    },
+    "governance/wordpath-dictation-close-20261214": {
+      "task": "词途听写复标、候选核验与跨页复训流程，home-studio 独立技能工作树",
+      "state": "keep",
+      "until": "技能变更合入主线后复核归档"
     }
   },
   "releases": {

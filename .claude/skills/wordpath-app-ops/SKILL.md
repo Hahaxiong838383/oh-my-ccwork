@@ -1,6 +1,6 @@
 ---
 name: wordpath-app-ops
-description: 家庭英语学习 App「词途」(com.hahaxiong.wordpath) 的构建、发布、装机验收与常见坑。覆盖 Gradle 构建、版本号与三通道更新发布、模拟器快速验收、安装权限自动续装、返回手势与 edge-to-edge、多邻国设计 token、练字字体子集与中文 OCR。触发词："词途"、"wordpath"、"背单词 app"、"发布 APK"、"练字模块"。
+description: 家庭英语学习 App「词途」(com.hahaxiong.wordpath) 的构建、发布、装机验收与常见坑。覆盖 Gradle 构建、版本号与三通道更新发布、模拟器快速验收、安装权限自动续装、返回手势与 edge-to-edge、多邻国设计 token、练字字体子集、中文 OCR、英语听写判分、笔迹标注与训练复验。触发词："英语听写"、"笔迹标注"、"字母训练"、"词途"、"wordpath"、"背单词 app"、"发布 APK"、"练字模块"。
 layer: 项目层
 authorization: A区（构建/发布/装机验证自由；改签名、清备份、动生产更新通道先说明）
 output_levels: L1
@@ -92,6 +92,14 @@ adb -s emulator-5554 shell uiautomator dump /sdcard/ui.xml && adb -s emulator-55
 - OCR：`https://ocr.hahaxiong.cc:8666` → home-studio `:8791`（RapidOCR）
 - 真机必须开「开发调试 → 不校验合法域名」（当前用非标端口 8666）
 - 后台配置类操作让川哥自己做（session 碎片化，自动化不可行）
+
+## 微信英语听写、标注与复训
+
+- 入口为 [笔迹标注站](https://strokes.hahaxiong.cc:8666/)。飞牛 2 的 `wordpath-ink-portal.service` 保存快照，home-studio 用户服务 `wordpath-ink-worker.service` 训练候选，`wordpath-family-home-ocr.service` 处理实际听写。先看提交时间和作业状态。区分“标注已保存”“训练已完成”“正式模型已切换”。用户说已点击训练时先查该次任务，避免重复提交。
+- 源码见 MyAgent 的 `2-Projects/P02-英语学习App/tools/ocr-bench/README.md`，按 [本轮收口版本](https://github.com/Hahaxiong838383/MyAgent/commit/2a8fb37573667027d642bbbb2f6e0ba8532ce0b6) 定位。先核对工作树、远端分支和运行版本；分词与标注站可独立更新。原图、裁图、逐词标注、候选及详细报告留在 `~/work-private/`，不得写入 Git、共享记忆或外发。
+- 作业核验时比对快照、去重后的有效词、实际训练与留出清单。读取私有任务目录中的 `training/metrics.json`，分别核对 `validation.letters`、`validation.errors`、`holdoutRows`、`fit.markedTargets` 和候选文件 SHA256。逐行验证轮流留出整行，另存的候选只用固定训练组。改动落在留出行或定位点仍对齐到原帧时，保存权重可能不变。
+- 复标后以同一份最新转写计分。核对裁图摘要和分组，按当时的原标注还原历史中省略的完全正确读数。分开报告字符错误率、整词完全一致数、整页写对且自动通过数、错词误放及待复核。词框数和题数不能互换。整行漏题先看分词、孤立词尾、连写和题号对齐。按纸面实际拼写训练，字母位置优先补疑难处。
+- 2026-12-14 已暂停同页复训，保留正式权重。后续有不同日期的新作业时，先冻结原图和家长逐题判定，确保整页与裁图均未参与训练。固定校准参数和判分版本，分别用现用及候选经过 `dictation_ocr.py` 与 `gradePhoto` 回放。只有 `correct && !needsReview` 才算自动通过。先评估再训练，跨页按原图分组，禁止拿同页回放承诺泛化收益。
 
 ## 文档索引
 
