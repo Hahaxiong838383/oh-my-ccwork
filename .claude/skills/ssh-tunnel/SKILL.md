@@ -1,11 +1,15 @@
 ---
 name: ssh-tunnel
-description: 公网 SSH 与反向转发维护指南，覆盖临时 cloudflared Quick Tunnel、受限反向 SSH、持久 FRP 密钥入口，以及 geo.kidshub.cn 的 GEO 回环隧道与 Nginx 精确 API 白名单。适用于远程连接、固定公网域名、公司虚拟机、GEO Engine、远程开发、FRP、SSH 安全入口。
+description: 公网 SSH 与反向转发维护指南，覆盖临时 cloudflared Quick Tunnel、受限反向 SSH、持久 FRP 密钥入口，以及 geo.kidshub.cn 的 GEO 回环隧道与 Nginx 精确 API 白名单。适用于远程连接、固定公网域名、公司虚拟机、GEO Engine、远程开发、FRP、SSH 安全入口。家宽重拨后恢复 NAS 回源、HY2 白名单自动更新、双 SSH 回退也用此技能。
 ---
 
 # ssh-tunnel
 
 > 一键开启公网 SSH 隧道，让另一台电脑的 Claude Code 远程连接本机调试。
+
+## 家宽重拨与 NAS 回源
+
+涉及 CGNAT、HY2 断线、东京中转或云防火墙白名单时，先读[家宽重拨后的恢复流程](references/nas-hy2-recovery.md)。先确认 SSH 备用通道健康，再直测 HY2 专用回源。公网首页可能由备用通道返回。
 
 ## 触发词
 

@@ -1,6 +1,10 @@
 {
   "default_branch": "main",
   "branches": {
+    "ops/nas-hy2-allowlist-20261216": {
+      "task": "归档 NAS 双栈中转、HY2 重拨白名单和故障回退经验及回归测试",
+      "state": "done"
+    },
     "personal/date-recall-20261210": {
       "task": "私人小可日期问答、记忆证据与相识日期回归",
       "state": "keep",
