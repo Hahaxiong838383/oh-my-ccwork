@@ -1,0 +1,443 @@
+diff --git a/2-Projects/cpa-smart-router/cmd/router/main.go b/2-Projects/cpa-smart-router/cmd/router/main.go
+index d02bce05..e52f45ce 100644
+--- a/2-Projects/cpa-smart-router/cmd/router/main.go
++++ b/2-Projects/cpa-smart-router/cmd/router/main.go
+@@ -409,7 +409,14 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	var payload map[string]any
+-	if err := json.Unmarshal(body, &payload); err != nil {
++	decoder := json.NewDecoder(bytes.NewReader(body))
++	decoder.UseNumber()
++	if err := decoder.Decode(&payload); err != nil {
++		http.Error(w, "invalid json", http.StatusBadRequest)
++		return
++	}
++	// Like json.Unmarshal, reject a second JSON value or trailing garbage.
++	if err := decoder.Decode(new(any)); err != io.EOF {
+ 		http.Error(w, "invalid json", http.StatusBadRequest)
+ 		return
+ 	}
+@@ -422,6 +429,14 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
+ 		http.Error(w, "model blocked by smart-router policy", http.StatusForbidden)
+ 		return
+ 	}
++	if updated, changed := declareHistoricalWebSearchTool(r.URL.Path, payload); changed {
++		payload = updated
++		body, err = json.Marshal(payload)
++		if err != nil {
++			http.Error(w, "invalid json", http.StatusBadRequest)
++			return
++		}
++	}
+ 	stream, _ := payload["stream"].(bool)
+ 
+ 	route, ok := s.cfg.Routes[model]
+@@ -468,6 +483,53 @@ func (s *Server) handleLLM(w http.ResponseWriter, r *http.Request) {
+ 	http.Error(w, "all candidates failed: "+lastErr, http.StatusBadGateway)
+ }
+ 
++// Codex compaction replays web_search_call history with an empty tool list.
++// Its upstream needs the matching declaration even when no new search is used.
++// Preserve explicit choices and every history item; do not repair invalid choices
++// or extend a caller's existing tool list.
++func declareHistoricalWebSearchTool(path string, payload map[string]any) (map[string]any, bool) {
++	model, _ := payload["model"].(string)
++	if path != "/v1/responses" || !strings.HasPrefix(model, "gpt-") {
++		return payload, false
++	}
++	if tools := payload["tools"]; tools != nil {
++		items, ok := tools.([]any)
++		if !ok || len(items) != 0 {
++			return payload, false
++		}
++	}
++	choice := payload["tool_choice"]
++	if choice != nil {
++		value, ok := choice.(string)
++		if !ok || (value != "auto" && value != "none") {
++			return payload, false
++		}
++	}
++	input, ok := payload["input"].([]any)
++	if !ok {
++		return payload, false
++	}
++	hasSearch := false
++	for _, item := range input {
++		if object, ok := item.(map[string]any); ok && object["type"] == "web_search_call" {
++			hasSearch = true
++			break
++		}
++	}
++	if !hasSearch {
++		return payload, false
++	}
++	updated := make(map[string]any, len(payload)+2)
++	for key, value := range payload {
++		updated[key] = value
++	}
++	updated["tools"] = []any{map[string]any{"type": "web_search"}}
++	if choice == nil {
++		updated["tool_choice"] = "none"
++	}
++	return updated, true
++}
++
+ func (s *Server) authorized(r *http.Request) bool {
+ 	if _, password, ok := r.BasicAuth(); ok {
+ 		_, ok := s.clientKeys[password]
+diff --git a/2-Projects/cpa-smart-router/cmd/router/web_search_replay_test.go b/2-Projects/cpa-smart-router/cmd/router/web_search_replay_test.go
+new file mode 100644
+index 00000000..20abc998
+--- /dev/null
++++ b/2-Projects/cpa-smart-router/cmd/router/web_search_replay_test.go
+@@ -0,0 +1,348 @@
++package main
++
++import (
++	"bytes"
++	"encoding/json"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"reflect"
++	"strings"
++	"testing"
++)
++
++func webSearchReplayFixture(t *testing.T) map[string]any {
++	t.Helper()
++	var payload map[string]any
++	err := json.Unmarshal([]byte(`{
++		"model":"gpt-6.1-sol","stream":true,"store":false,
++		"instructions":"Compact this synthetic history.",
++		"previous_response_id":"resp_synthetic","metadata":{"session":"synthetic"},
++		"reasoning":{"effort":"high"},"include":["reasoning.encrypted_content"],
++		"input":[
++			{"type":"message","id":"msg_synthetic","role":"user","content":[{"type":"input_text","text":"synthetic question"}],"internal_chat_message_metadata_passthrough":{"turn_id":"synthetic-turn","create_time":123.5}},
++			{"type":"reasoning","id":"rs_synthetic","encrypted_content":"synthetic-ciphertext","summary":[{"type":"summary_text","text":"synthetic reasoning"}]},
++			{"type":"web_search_call","id":"ws_synthetic","status":"completed","action":{"type":"search","queries":["synthetic query"],"sources":[{"type":"url","url":"https://example.test/source"}]},"internal_chat_message_metadata_passthrough":{"turn_id":"synthetic-turn"}},
++			{"type":"function_call","id":"fc_synthetic","call_id":"call_synthetic","name":"synthetic_tool","arguments":"{}"},
++			{"type":"function_call_output","call_id":"call_synthetic","output":"synthetic result"}
++		]
++	}`), &payload)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return payload
++}
++
++func cloneReplayPayload(t *testing.T, payload map[string]any) map[string]any {
++	t.Helper()
++	data, err := json.Marshal(payload)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var cloned map[string]any
++	if err := json.Unmarshal(data, &cloned); err != nil {
++		t.Fatal(err)
++	}
++	return cloned
++}
++
++func assertOnlyReplayToolFieldsChanged(t *testing.T, before, after map[string]any) {
++	t.Helper()
++	want := cloneReplayPayload(t, before)
++	got := cloneReplayPayload(t, after)
++	delete(want, "tools")
++	delete(want, "tool_choice")
++	delete(got, "tools")
++	delete(got, "tool_choice")
++	if !reflect.DeepEqual(got, want) {
++		t.Fatal("replay repair changed fields outside tools/tool_choice, including history or metadata")
++	}
++}
++
++func TestDeclareHistoricalWebSearchTool(t *testing.T) {
++	tests := []struct {
++		name    string
++		path    string
++		mutate  func(map[string]any)
++		changed bool
++		choice  string
++	}{
++		{name: "missing tools and choice", changed: true, choice: "none"},
++		{name: "null tools and choice", mutate: func(p map[string]any) { p["tools"], p["tool_choice"] = nil, nil }, changed: true, choice: "none"},
++		{name: "empty tools explicit auto", mutate: func(p map[string]any) { p["tools"], p["tool_choice"] = []any{}, "auto" }, changed: true, choice: "auto"},
++		{name: "empty tools explicit none", mutate: func(p map[string]any) { p["tools"], p["tool_choice"] = []any{}, "none" }, changed: true, choice: "none"},
++		{name: "existing web search tool", mutate: func(p map[string]any) { p["tools"] = []any{map[string]any{"type": "web_search"}} }},
++		{name: "existing function tool", mutate: func(p map[string]any) { p["tools"] = []any{map[string]any{"type": "function", "name": "synthetic"}} }},
++		{name: "invalid tools string", mutate: func(p map[string]any) { p["tools"] = "invalid" }},
++		{name: "invalid tools object", mutate: func(p map[string]any) { p["tools"] = map[string]any{} }},
++		{name: "invalid tools scalar", mutate: func(p map[string]any) { p["tools"] = float64(0) }},
++		{name: "required choice", mutate: func(p map[string]any) { p["tool_choice"] = "required" }},
++		{name: "structured choice", mutate: func(p map[string]any) { p["tool_choice"] = map[string]any{"type": "function", "name": "synthetic"} }},
++		{name: "invalid choice", mutate: func(p map[string]any) { p["tool_choice"] = false }},
++		{name: "invalid string choice", mutate: func(p map[string]any) { p["tool_choice"] = "unexpected" }},
++		{name: "other model", mutate: func(p map[string]any) { p["model"] = "grok-4.6" }},
++		{name: "chat path", path: "/v1/chat/completions"},
++		{name: "compact endpoint", path: "/v1/responses/compact"},
++		{name: "path trailing slash", path: "/v1/responses/"},
++		{name: "no search history", mutate: func(p map[string]any) { p["input"] = p["input"].([]any)[:2] }},
++		{name: "string input", mutate: func(p map[string]any) { p["input"] = "web_search_call" }},
++		{name: "null input", mutate: func(p map[string]any) { p["input"] = nil }},
++		{name: "nested search is not an input item", mutate: func(p map[string]any) {
++			p["input"] = []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "web_search_call"}}}}
++		}},
++		{name: "non-object input items", mutate: func(p map[string]any) { p["input"] = []any{nil, "web_search_call", float64(1)} }},
++	}
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			payload := webSearchReplayFixture(t)
++			if test.mutate != nil {
++				test.mutate(payload)
++			}
++			before := cloneReplayPayload(t, payload)
++			path := test.path
++			if path == "" {
++				path = "/v1/responses"
++			}
++			got, changed := declareHistoricalWebSearchTool(path, payload)
++			if changed != test.changed {
++				t.Fatalf("changed = %v, want %v", changed, test.changed)
++			}
++			if !reflect.DeepEqual(payload, before) {
++				t.Fatal("repair mutated the input payload")
++			}
++			if !changed {
++				if !reflect.DeepEqual(got, before) {
++					t.Fatal("non-matching request changed")
++				}
++				return
++			}
++			wantTools := []any{map[string]any{"type": "web_search"}}
++			if !reflect.DeepEqual(got["tools"], wantTools) || got["tool_choice"] != test.choice {
++				t.Fatalf("tools/choice = %#v / %#v, want web_search / %q", got["tools"], got["tool_choice"], test.choice)
++			}
++			assertOnlyReplayToolFieldsChanged(t, before, got)
++			second, changedAgain := declareHistoricalWebSearchTool(path, got)
++			if changedAgain || !reflect.DeepEqual(second, got) {
++				t.Fatal("repair is not idempotent")
++			}
++		})
++	}
++}
++
++func TestHandleLLMForwardsHistoricalWebSearchRepair(t *testing.T) {
++	tests := []struct {
++		name       string
++		path       string
++		routed     bool
++		model      string
++		mutate     func(map[string]any)
++		changed    bool
++		wantChoice string
++	}{
++		{name: "default backend auto", changed: true, wantChoice: "auto"},
++		{name: "route without model rewrite", routed: true, changed: true, wantChoice: "auto"},
++		{name: "route with model rewrite", routed: true, model: "codex/gpt-6.1-sol", changed: true, wantChoice: "auto"},
++		{name: "default backend missing choice", mutate: func(p map[string]any) { delete(p, "tool_choice") }, changed: true, wantChoice: "none"},
++		{name: "default backend null fields", mutate: func(p map[string]any) { p["tools"], p["tool_choice"] = nil, nil }, changed: true, wantChoice: "none"},
++		{name: "default backend explicit none", mutate: func(p map[string]any) { p["tool_choice"] = "none" }, changed: true, wantChoice: "none"},
++		{name: "no search", mutate: func(p map[string]any) { p["input"] = p["input"].([]any)[:2] }},
++		{name: "other model", mutate: func(p map[string]any) { p["model"] = "grok-4.6" }},
++		{name: "other path", path: "/v1/chat/completions"},
++		{name: "existing tools", mutate: func(p map[string]any) { p["tools"] = []any{map[string]any{"type": "function", "name": "synthetic"}} }},
++		{name: "required choice", mutate: func(p map[string]any) { p["tool_choice"] = "required" }},
++		{name: "object choice", mutate: func(p map[string]any) { p["tool_choice"] = map[string]any{"type": "web_search"} }},
++		{name: "invalid tools", mutate: func(p map[string]any) { p["tools"] = map[string]any{} }},
++	}
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			payload := webSearchReplayFixture(t)
++			payload["tools"], payload["tool_choice"] = []any{}, "auto"
++			if test.mutate != nil {
++				test.mutate(payload)
++			}
++			before := cloneReplayPayload(t, payload)
++			body, err := json.Marshal(payload)
++			if err != nil {
++				t.Fatal(err)
++			}
++			requestCh := make(chan map[string]any, 1)
++			response := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_synthetic\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n"
++			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				var forwarded map[string]any
++				if err := json.NewDecoder(r.Body).Decode(&forwarded); err != nil {
++					t.Errorf("invalid forwarded JSON: %v", err)
++					w.WriteHeader(http.StatusBadRequest)
++					return
++				}
++				requestCh <- forwarded
++				if r.Header.Get("X-Codex-Turn-State") != "synthetic-state" || r.URL.RawQuery != "synthetic=true" {
++					t.Error("turn state header or query was not preserved")
++				}
++				w.Header().Set("Content-Type", "text/event-stream")
++				io.WriteString(w, response)
++			}))
++			defer upstream.Close()
++			candidate := Candidate{ID: "synthetic-upstream", BaseURL: upstream.URL + "/v1", APIKey: "synthetic-key", Model: test.model}
++			server := &Server{
++				cfg:        Config{BodyLimitBytes: 1 << 20, DefaultBackend: candidate, Routes: map[string]Route{}},
++				clientKeys: map[string]struct{}{"synthetic-client-key": {}},
++				states:     map[string]*ProviderState{candidate.ID: {}}, bindings: map[string]SessionBinding{},
++				httpClient: upstream.Client(), metricCh: make(chan MetricEvent, 1),
++			}
++			if test.routed {
++				server.cfg.Routes[payload["model"].(string)] = Route{Candidates: []Candidate{candidate}}
++			}
++			path := test.path
++			if path == "" {
++				path = "/v1/responses"
++			}
++			req := httptest.NewRequest(http.MethodPost, path+"?synthetic=true", bytes.NewReader(body))
++			req.Header.Set("Authorization", "Bearer synthetic-client-key")
++			req.Header.Set("X-Codex-Turn-State", "synthetic-state")
++			recorder := httptest.NewRecorder()
++			server.handleLLM(recorder, req)
++			if recorder.Code != http.StatusOK || recorder.Body.String() != response {
++				t.Fatalf("forwarded response status/body = %d / %q", recorder.Code, recorder.Body.String())
++			}
++			got := <-requestCh
++			want := cloneReplayPayload(t, before)
++			if test.model != "" {
++				want["model"] = test.model
++			}
++			if path == "/v1/chat/completions" {
++				want["stream_options"] = map[string]any{"include_usage": true}
++			}
++			if test.changed {
++				want["tools"] = []any{map[string]any{"type": "web_search"}}
++				want["tool_choice"] = test.wantChoice
++				// Model alias and the pre-existing chat stream usage rule are
++				// separate from the replay repair's two-field contract.
++				baseline := cloneReplayPayload(t, before)
++				baseline["model"] = want["model"]
++				assertOnlyReplayToolFieldsChanged(t, baseline, got)
++			}
++			if !reflect.DeepEqual(got, want) {
++				t.Fatal("actual forwarded request differs from the required repair or changes existing fields")
++			}
++			if !strings.Contains(recorder.Header().Get("Content-Type"), "text/event-stream") {
++				t.Fatal("SSE response header was not preserved")
++			}
++		})
++	}
++}
++
++func TestHandleLLMPreservesReplayNumberLiterals(t *testing.T) {
++	const body = `{
++		"model":"gpt-6.1-sol","stream":true,"tools":[],"tool_choice":"auto",
++		"metadata":{"counter":9007199254740993,"exponent":1.2300e+42},
++		"input":[{"type":"web_search_call","id":"ws_synthetic","status":"completed",
++			"action":{"type":"search","queries":["synthetic query"]},
++			"internal_chat_message_metadata_passthrough":{"create_time":1728381600.123456789,"counter":9223372036854775807}}]
++	}`
++	for _, route := range []struct {
++		name   string
++		routed bool
++		model  string
++	}{
++		{name: "default model rewrite"},
++		{name: "route without model rewrite", routed: true},
++		{name: "route with model alias", routed: true, model: "codex/gpt-6.1-sol"},
++	} {
++		t.Run(route.name, func(t *testing.T) {
++			requestCh := make(chan map[string]any, 1)
++			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				var forwarded map[string]any
++				decoder := json.NewDecoder(r.Body)
++				decoder.UseNumber()
++				if err := decoder.Decode(&forwarded); err != nil {
++					t.Errorf("invalid forwarded JSON: %v", err)
++					w.WriteHeader(http.StatusBadRequest)
++					return
++				}
++				requestCh <- forwarded
++				w.Header().Set("Content-Type", "text/event-stream")
++				io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_synthetic\"}}\n\n")
++			}))
++			defer upstream.Close()
++			candidate := Candidate{ID: "synthetic-upstream", BaseURL: upstream.URL + "/v1", APIKey: "synthetic-key", Model: route.model}
++			server := &Server{
++				cfg:        Config{BodyLimitBytes: 1 << 20, DefaultBackend: candidate, Routes: map[string]Route{}},
++				clientKeys: map[string]struct{}{"synthetic-client-key": {}},
++				states:     map[string]*ProviderState{candidate.ID: {}}, bindings: map[string]SessionBinding{},
++				httpClient: upstream.Client(), metricCh: make(chan MetricEvent, 1),
++			}
++			if route.routed {
++				server.cfg.Routes["gpt-6.1-sol"] = Route{Candidates: []Candidate{candidate}}
++			}
++			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
++			req.Header.Set("Authorization", "Bearer synthetic-client-key")
++			recorder := httptest.NewRecorder()
++			server.handleLLM(recorder, req)
++			if recorder.Code != http.StatusOK {
++				t.Fatalf("status = %d, want 200", recorder.Code)
++			}
++			got := <-requestCh
++			metadata := got["metadata"].(map[string]any)
++			history := got["input"].([]any)[0].(map[string]any)["internal_chat_message_metadata_passthrough"].(map[string]any)
++			for _, literal := range []struct {
++				name string
++				got  any
++				want string
++			}{
++				{"metadata counter", metadata["counter"], "9007199254740993"},
++				{"metadata exponent", metadata["exponent"], "1.2300e+42"},
++				{"history create_time", history["create_time"], "1728381600.123456789"},
++				{"history counter", history["counter"], "9223372036854775807"},
++			} {
++				value, ok := literal.got.(json.Number)
++				if !ok || value.String() != literal.want {
++					t.Fatalf("%s = %v (%T), want exact number %q", literal.name, literal.got, literal.got, literal.want)
++				}
++			}
++			if !reflect.DeepEqual(got["tools"], []any{map[string]any{"type": "web_search"}}) || got["tool_choice"] != "auto" {
++				t.Fatal("number-preserving forwarding did not apply the replay repair")
++			}
++		})
++	}
++}
++
++func TestHandleLLMRejectsTrailingJSON(t *testing.T) {
++	for _, test := range []struct {
++		name   string
++		suffix string
++		status int
++	}{
++		{name: "whitespace is valid", suffix: " \t\n\r", status: http.StatusOK},
++		{name: "second object", suffix: " {}", status: http.StatusBadRequest},
++		{name: "second number", suffix: " 42", status: http.StatusBadRequest},
++		{name: "second null", suffix: " null", status: http.StatusBadRequest},
++		{name: "trailing garbage", suffix: " invalid", status: http.StatusBadRequest},
++		{name: "trailing incomplete JSON", suffix: " {", status: http.StatusBadRequest},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			requestCh := make(chan struct{}, 1)
++			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				requestCh <- struct{}{}
++				io.WriteString(w, `{}`)
++			}))
++			defer upstream.Close()
++			candidate := Candidate{ID: "synthetic-upstream", BaseURL: upstream.URL + "/v1", APIKey: "synthetic-key"}
++			server := &Server{
++				cfg:        Config{BodyLimitBytes: 1 << 20, DefaultBackend: candidate},
++				clientKeys: map[string]struct{}{"synthetic-client-key": {}},
++				states:     map[string]*ProviderState{candidate.ID: {}}, bindings: map[string]SessionBinding{},
++				httpClient: upstream.Client(), metricCh: make(chan MetricEvent, 1),
++			}
++			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-6.1-sol","input":"synthetic"}`+test.suffix))
++			req.Header.Set("Authorization", "Bearer synthetic-client-key")
++			recorder := httptest.NewRecorder()
++			server.handleLLM(recorder, req)
++			if recorder.Code != test.status {
++				t.Fatalf("status = %d, want %d", recorder.Code, test.status)
++			}
++			if forwarded := len(requestCh); (test.status == http.StatusOK) != (forwarded == 1) {
++				t.Fatalf("upstream request count = %d does not match status %d", forwarded, test.status)
++			}
++		})
++	}
++}

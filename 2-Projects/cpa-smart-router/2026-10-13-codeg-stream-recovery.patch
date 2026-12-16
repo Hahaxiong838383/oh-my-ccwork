@@ -1,0 +1,722 @@
+--- a/2-Projects/cpa-smart-router/cmd/router/main.go
++++ b/2-Projects/cpa-smart-router/cmd/router/main.go
+@@ -35,6 +35,9 @@
+ 	MaxRetries                  int              `json:"max_retries"`
+ 	AuthUnavailableRetries      int              `json:"auth_unavailable_retries"`
+ 	AuthUnavailableRetryDelayMS int              `json:"auth_unavailable_retry_delay_ms"`
++	ResponsesStreamRetries      int              `json:"responses_stream_retries"`
++	ResponsesStreamRetryDelayMS int              `json:"responses_stream_retry_delay_ms"`
++	ResponsesStreamRefreshCache bool             `json:"responses_stream_refresh_cache_on_retry"`
+ 	MetricsPath                 string           `json:"metrics_path"`
+ 	SQLitePath                  string           `json:"sqlite_path"`
+ 	DashboardEnabled            bool             `json:"dashboard_enabled"`
+@@ -109,15 +112,16 @@
+ }
+ 
+ type Server struct {
+-	cfg        Config
+-	clientKeys map[string]struct{}
+-	states     map[string]*ProviderState
+-	bindings   map[string]SessionBinding
+-	mu         sync.Mutex
+-	httpClient *http.Client
+-	metricCh   chan MetricEvent
+-	db         *sql.DB
+-	wg         sync.WaitGroup
++	cfg            Config
++	clientKeys     map[string]struct{}
++	states         map[string]*ProviderState
++	bindings       map[string]SessionBinding
++	responseCaches map[string]responseCacheBinding
++	mu             sync.Mutex
++	httpClient     *http.Client
++	metricCh       chan MetricEvent
++	db             *sql.DB
++	wg             sync.WaitGroup
+ }
+ 
+ func main() {
+@@ -459,7 +463,7 @@
+ 		status, retryable, metric := s.tryCandidate(w, r, body, payload, model, candidate, stream)
+ 		metric.Path = r.URL.Path
+ 		s.record(metric)
+-		if (status >= 200 && status < 500) || !retryable {
++		if !retryable {
+ 			if route.Sticky && sessionKey != "" && status >= 200 && status < 300 {
+ 				s.setBinding(sessionKey, candidate.ID, time.Hour)
+ 			}
+@@ -601,7 +605,7 @@
+ 		return 0, false, s.metric(routeModel, candidate.ID, 0, start, "rewrite model: "+err.Error(), nil, probe)
+ 	}
+ 	upstream := upstreamURL(candidate.BaseURL, r.URL.Path, r.URL.RawQuery)
+-	req, err := http.NewRequestWithContext(context.Background(), r.Method, upstream, bytes.NewReader(upstreamBody))
++	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstream, bytes.NewReader(upstreamBody))
+ 	if err != nil {
+ 		return 0, false, s.metric(routeModel, candidate.ID, 0, start, err.Error(), nil, probe)
+ 	}
+@@ -615,6 +619,9 @@
+ 
+ 	resp, err := s.httpClient.Do(req)
+ 	if err != nil {
++		if r.Context().Err() != nil {
++			return 499, false, s.metric(routeModel, candidate.ID, 499, start, "client canceled", nil, probe)
++		}
+ 		s.updateState(candidate.ID, 0, time.Since(start), 0, err.Error())
+ 		return 0, true, s.metric(routeModel, candidate.ID, 0, start, err.Error(), nil, probe)
+ 	}
+@@ -626,6 +633,29 @@
+ 		attachResponseErrorProbe(probe, data)
+ 		s.updateState(candidate.ID, resp.StatusCode, time.Since(start), 0, errMsg)
+ 		return resp.StatusCode, true, s.metric(routeModel, candidate.ID, resp.StatusCode, start, errMsg, nil, probe)
++	}
++	if stream && r.URL.Path == "/v1/responses" && resp.StatusCode == http.StatusOK && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
++		usage, upstreamModel, capture, committed, streamErr := forwardResponsesStream(w, r, resp)
++		attachResponseCaptureProbe(probe, capture)
++		status, errMsg := resp.StatusCode, ""
++		retryable := false
++		if streamErr != nil {
++			status, errMsg = http.StatusBadGateway, streamErr.Error()
++			var failure *responsesStreamError
++			if errors.As(streamErr, &failure) {
++				status = failure.status
++				retryable = !committed && failure.retryable
++			}
++		}
++		if status != 499 {
++			s.updateState(candidate.ID, status, time.Since(start), usage.Total, errMsg)
++		}
++		metric := s.metric(routeModel, candidate.ID, status, start, errMsg, &usage, probe)
++		metric.UpstreamModel = upstreamModel
++		if !committed && !retryable && status != 499 {
++			writeResponsesStreamFailure(w, status, errMsg)
++		}
++		return status, retryable, metric
+ 	}
+ 
+ 	copyResponseHeaders(w.Header(), resp.Header)
+@@ -663,22 +693,43 @@
+ }
+ 
+ func (s *Server) forwardWithCandidate(w http.ResponseWriter, r *http.Request, body []byte, payload map[string]any, routeModel string, candidate Candidate, stream bool) {
++	cacheScope := ""
++	if stream && r.URL.Path == "/v1/responses" && s.cfg.ResponsesStreamRefreshCache {
++		cacheScope = responsesCacheScope(r, payload, candidate.ID, routeModel)
++		if key := s.getResponseCache(cacheScope); key != "" {
++			body, payload = withResponsesCacheKey(body, payload, key)
++		}
++	}
+ 	var status int
+ 	var retryable bool
+ 	var metric MetricEvent
+-	retries := max(0, s.cfg.AuthUnavailableRetries)
+-	for attempt := 0; attempt <= retries; attempt++ {
++	authRetries, streamRetries := 0, 0
++	for {
+ 		status, retryable, metric = s.tryCandidate(w, r, body, payload, routeModel, candidate, stream)
+ 		metric.Path = r.URL.Path
+ 		s.record(metric)
+ 		if !retryable {
++			if status == http.StatusOK && metric.Error == "" && streamRetries > 0 && cacheScope != "" {
++				if key, _ := payload["prompt_cache_key"].(string); key != "" {
++					s.setResponseCache(cacheScope, key)
++				}
++			}
+ 			return
+ 		}
+-		if attempt >= retries || !isAuthUnavailableFailure(status, metric.Error) {
++		delay := 0
++		if isAuthUnavailableFailure(status, metric.Error) && authRetries < max(0, s.cfg.AuthUnavailableRetries) {
++			authRetries++
++			delay = s.cfg.AuthUnavailableRetryDelayMS
++		} else if isResponsesBootstrapFailure(metric.Error) && streamRetries < min(2, max(0, s.cfg.ResponsesStreamRetries)) {
++			streamRetries++
++			delay = s.cfg.ResponsesStreamRetryDelayMS
++			if s.cfg.ResponsesStreamRefreshCache {
++				body, payload = refreshResponsesCacheKey(body, payload)
++			}
++		} else {
+ 			break
+ 		}
+-		if !waitForRetry(r.Context(), time.Duration(max(0, s.cfg.AuthUnavailableRetryDelayMS))*time.Millisecond) {
+-			http.Error(w, "request canceled while waiting for CPA authorization recovery", 499)
++		if !waitForRetry(r.Context(), time.Duration(max(0, delay))*time.Millisecond) {
+ 			return
+ 		}
+ 	}
+@@ -689,7 +740,11 @@
+ 	if message == "" {
+ 		message = http.StatusText(status)
+ 	}
+-	http.Error(w, message, status)
++	if isResponsesBootstrapFailure(metric.Error) {
++		writeResponsesStreamFailure(w, status, message)
++	} else {
++		http.Error(w, message, status)
++	}
+ }
+ 
+ func isAuthUnavailableFailure(status int, message string) bool {
+--- /dev/null
++++ b/2-Projects/cpa-smart-router/cmd/router/responses_stream.go
+@@ -0,0 +1,271 @@
++package main
++
++import (
++	"bufio"
++	"bytes"
++	"crypto/rand"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"strings"
++	"time"
++)
++
++// Only handshake frames can be replayed. Unknown events, tool items and output
++// immediately commit the stream. Limits also commit it, never extend retry safety.
++const responsesBootstrapBytes = 1 << 20
++const responsesBootstrapFrames = 128
++
++type responsesStreamError struct {
++	status    int
++	retryable bool
++	reason    string
++}
++
++func (e *responsesStreamError) Error() string { return e.reason }
++
++func isResponsesBootstrapFailure(message string) bool {
++	return strings.HasPrefix(message, "responses bootstrap: ")
++}
++
++// prompt_cache_key is a cache hint, not conversation history. Refresh it only
++// during an uncommitted retry; stateful previous_response_id chains stay intact.
++func refreshResponsesCacheKey(body []byte, payload map[string]any) ([]byte, map[string]any) {
++	key, ok := payload["prompt_cache_key"].(string)
++	if !ok || key == "" {
++		return body, payload
++	}
++	if parent, _ := payload["previous_response_id"].(string); parent != "" {
++		return body, payload
++	}
++	var nonce [8]byte
++	if _, err := rand.Read(nonce[:]); err != nil {
++		return body, payload
++	}
++	digest := sha256.Sum256([]byte(key))
++	return withResponsesCacheKey(body, payload, "cpa-recovery-"+hex.EncodeToString(digest[:8])+"-"+hex.EncodeToString(nonce[:]))
++}
++
++func withResponsesCacheKey(body []byte, payload map[string]any, key string) ([]byte, map[string]any) {
++	copy := make(map[string]any, len(payload))
++	for k, value := range payload {
++		copy[k] = value
++	}
++	copy["prompt_cache_key"] = key
++	data, err := json.Marshal(copy)
++	if err != nil {
++		return body, payload
++	}
++	return data, copy
++}
++
++type responseCacheBinding struct {
++	key     string
++	expires time.Time
++}
++
++func responsesCacheScope(r *http.Request, payload map[string]any, candidate, model string) string {
++	key, _ := payload["prompt_cache_key"].(string)
++	parent, _ := payload["previous_response_id"].(string)
++	if key == "" || parent != "" {
++		return ""
++	}
++	parts, _ := json.Marshal([]string{r.Header.Get("Authorization"), candidate, model, key})
++	digest := sha256.Sum256(parts)
++	return hex.EncodeToString(digest[:])
++}
++
++func (s *Server) getResponseCache(scope string) string {
++	if scope == "" {
++		return ""
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	binding := s.responseCaches[scope]
++	if time.Now().Before(binding.expires) {
++		return binding.key
++	}
++	delete(s.responseCaches, scope)
++	return ""
++}
++
++func (s *Server) setResponseCache(scope, key string) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.responseCaches == nil {
++		s.responseCaches = make(map[string]responseCacheBinding)
++	}
++	now := time.Now()
++	for k, b := range s.responseCaches {
++		if !now.Before(b.expires) {
++			delete(s.responseCaches, k)
++		}
++	}
++	if len(s.responseCaches) >= 4096 {
++		return
++	}
++	s.responseCaches[scope] = responseCacheBinding{key: key, expires: now.Add(time.Hour)}
++}
++
++func writeResponsesStreamFailure(w http.ResponseWriter, status int, message string) {
++	w.Header().Del("Content-Length")
++	w.Header().Set("Content-Type", "application/json")
++	w.WriteHeader(status)
++	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{
++		"type": "server_error", "code": "upstream_stream_failed", "message": message,
++	}})
++}
++
++func forwardResponsesStream(w http.ResponseWriter, r *http.Request, resp *http.Response) (usageInfo, string, responseCapture, bool, error) {
++	reader := bufio.NewReader(resp.Body)
++	var pending, frame bytes.Buffer
++	var usage usageInfo
++	var model string
++	capture := responseCapture{Status: "missing"}
++	committed, terminal := false, false
++	frames := 0
++	started := time.Now()
++	write := func(data []byte) error {
++		if !committed {
++			copyResponseHeaders(w.Header(), resp.Header)
++			w.Header().Del("Content-Length")
++			w.WriteHeader(resp.StatusCode)
++			committed = true
++		}
++		if _, err := w.Write(data); err != nil {
++			return &responsesStreamError{status: 499, reason: "client write failed"}
++		}
++		if f, ok := w.(http.Flusher); ok {
++			f.Flush()
++		}
++		return nil
++	}
++	failure := func(status int, retryable bool, reason string) error {
++		if r.Context().Err() != nil {
++			return &responsesStreamError{status: 499, reason: "client canceled"}
++		}
++		prefix := "responses stream: "
++		if !committed {
++			prefix = "responses bootstrap: "
++		}
++		return &responsesStreamError{status: status, retryable: retryable, reason: prefix + reason}
++	}
++	for {
++		line, readErr := reader.ReadBytes('\n')
++		if len(line) > 0 {
++			frame.Write(line)
++		}
++		if frame.Len() > 0 && (len(bytes.TrimSpace(line)) == 0 || readErr != nil) {
++			raw := frame.Bytes()
++			event, data := responsesFramePayload(raw)
++			var payload map[string]json.RawMessage
++			_ = json.Unmarshal(data, &payload)
++			if t := jsonString(payload["type"]); t != "" {
++				event = t
++			}
++			if u, ok := extractUsageFromJSON(data); ok {
++				usage = u
++			}
++			if m := extractModel(data); m != "" {
++				model = m
++			}
++			if next := captureResponseIDFromBody(data, true); next.ID != "" || next.Status == "parse_error" {
++				if capture.ID == "" {
++					capture = next
++				}
++				capture.Event = event
++			}
++			if status, retryable, reason, bad := responsesEventFailure(event, payload); bad {
++				if committed {
++					if err := write(raw); err != nil {
++						return usage, model, capture, committed, err
++					}
++				}
++				return usage, model, capture, committed, failure(status, retryable, reason)
++			}
++			if event == "response.completed" || event == "response.done" {
++				terminal = json.Valid(data)
++			}
++			frames++
++			handshake := event == "response.created" || event == "response.in_progress" || event == "response.queued" || (len(data) == 0 && event == "")
++			if !committed && handshake && pending.Len()+len(raw) <= responsesBootstrapBytes && frames < responsesBootstrapFrames && time.Since(started) < 2*time.Minute {
++				pending.Write(raw)
++			} else {
++				if pending.Len() > 0 {
++					if err := write(pending.Bytes()); err != nil {
++						return usage, model, capture, committed, err
++					}
++					pending.Reset()
++				}
++				if err := write(raw); err != nil {
++					return usage, model, capture, committed, err
++				}
++			}
++			frame.Reset()
++			if terminal {
++				return usage, model, capture, committed, nil
++			}
++		}
++		if readErr != nil {
++			if r.Context().Err() != nil {
++				return usage, model, capture, committed, failure(499, false, "client canceled")
++			}
++			reason := "upstream closed before response.completed"
++			if !errors.Is(readErr, io.EOF) {
++				reason = "upstream read failed before response.completed"
++			}
++			return usage, model, capture, committed, failure(http.StatusBadGateway, true, reason)
++		}
++	}
++}
++
++func responsesFramePayload(frame []byte) (string, []byte) {
++	var event string
++	var data [][]byte
++	for _, line := range bytes.Split(frame, []byte("\n")) {
++		line = bytes.TrimSuffix(line, []byte("\r"))
++		if bytes.HasPrefix(line, []byte("event:")) {
++			event = strings.TrimSpace(string(line[6:]))
++		}
++		if bytes.HasPrefix(line, []byte("data:")) {
++			data = append(data, bytes.TrimPrefix(line[5:], []byte(" ")))
++		}
++	}
++	return event, bytes.Join(data, []byte("\n"))
++}
++
++func jsonString(data json.RawMessage) string {
++	var s string
++	_ = json.Unmarshal(data, &s)
++	return s
++}
++
++func responsesEventFailure(event string, payload map[string]json.RawMessage) (int, bool, string, bool) {
++	var response map[string]json.RawMessage
++	_ = json.Unmarshal(payload["response"], &response)
++	problem := payload["error"]
++	if len(problem) == 0 || bytes.Equal(problem, []byte("null")) {
++		problem = response["error"]
++	}
++	bad := event == "error" || event == "response.error" || event == "response.failed" || event == "response.incomplete" || (len(problem) > 0 && !bytes.Equal(problem, []byte("null")))
++	if !bad {
++		return 0, false, "", false
++	}
++	var detail map[string]json.RawMessage
++	_ = json.Unmarshal(problem, &detail)
++	code, typ := jsonString(detail["code"]), jsonString(detail["type"])
++	// Error messages can contain upstream request details. Log only known classes.
++	if code == "rate_limit_exceeded" || typ == "rate_limit_error" {
++		return http.StatusTooManyRequests, true, "upstream rate_limit_exceeded", true
++	}
++	if code == "server_error" || typ == "server_error" || typ == "upstream_error" {
++		return http.StatusBadGateway, true, "upstream server_error", true
++	}
++	if event == "response.incomplete" {
++		return http.StatusBadGateway, false, "response.incomplete", true
++	}
++	return http.StatusBadGateway, false, "upstream terminal error", true
++}
+--- /dev/null
++++ b/2-Projects/cpa-smart-router/cmd/router/responses_stream_test.go
+@@ -0,0 +1,287 @@
++package main
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"reflect"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// Shape observed in the failing session's native isolation replay: HTTP 200,
++// created + in_progress + a top-level error, with no output or completed event.
++const handshakeSSE = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-first\",\"status\":\"in_progress\"}}\n\nevent: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"resp-first\"}}\n\n"
++const serverErrorSSE = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"server_error\",\"code\":\"server_error\",\"message\":\"private upstream diagnostic\"},\"sequence_number\":2}\n\n"
++const completedSSE = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-second\",\"status\":\"completed\",\"usage\":{\"input_tokens\":31,\"output_tokens\":13,\"total_tokens\":44}}}\n\n"
++
++func streamTestRouter(t *testing.T, upstream *httptest.Server, retries int) *Server {
++	t.Helper()
++	return &Server{
++		cfg: Config{BodyLimitBytes: 1 << 20, ResponsesStreamRetries: retries,
++			DefaultBackend: Candidate{ID: "cpa-mixed", BaseURL: upstream.URL + "/v1", APIKey: "fixture-upstream"}, Routes: map[string]Route{}},
++		clientKeys: map[string]struct{}{"fixture-client": {}}, states: map[string]*ProviderState{"cpa-mixed": {}},
++		bindings: map[string]SessionBinding{}, httpClient: upstream.Client(), metricCh: make(chan MetricEvent, 16),
++	}
++}
++
++func streamTestRequest(path string) *http.Request {
++	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"gpt-6.1-sol","stream":true,"input":[{"type":"reasoning","encrypted_content":"fixture-encrypted-history"}],"tools":[{"type":"function","name":"probe","parameters":{"type":"object"}}]}`))
++	r.Header.Set("Authorization", "Bearer fixture-client")
++	return r
++}
++
++func TestResponsesRetriesOnlyBeforeOutputAndPreservesRequest(t *testing.T) {
++	for _, first := range []string{handshakeSSE + serverErrorSSE, handshakeSSE} {
++		t.Run(fmt.Sprintf("first-bytes-%d", len(first)), func(t *testing.T) {
++			var calls atomic.Int32
++			var bodies []string
++			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				body, _ := io.ReadAll(r.Body)
++				bodies = append(bodies, string(body))
++				w.Header().Set("Content-Type", "text/event-stream")
++				if calls.Add(1) == 1 {
++					w.Header().Set("X-Trace", "failed-attempt")
++					io.WriteString(w, first)
++				} else {
++					w.Header().Set("X-Trace", "successful-attempt")
++					io.WriteString(w, completedSSE)
++				}
++			}))
++			defer upstream.Close()
++			s := streamTestRouter(t, upstream, 1)
++			out := httptest.NewRecorder()
++			s.handleLLM(out, streamTestRequest("/v1/responses"))
++			if calls.Load() != 2 || out.Code != 200 || out.Body.String() != completedSSE || out.Header().Get("X-Trace") != "successful-attempt" {
++				t.Fatalf("calls=%d status=%d trace=%q body=%q", calls.Load(), out.Code, out.Header().Get("X-Trace"), out.Body.String())
++			}
++			if len(bodies) != 2 || bodies[0] != bodies[1] || !strings.Contains(bodies[0], "fixture-encrypted-history") || !strings.Contains(bodies[0], `"tools"`) {
++				t.Fatal("retry changed history or tool declarations")
++			}
++			m1, m2 := <-s.metricCh, <-s.metricCh
++			if m1.Status != 502 || m1.Error == "" || m2.Status != 200 || m2.TotalTokens != 44 || s.states["cpa-mixed"].Failures != 1 || s.states["cpa-mixed"].Successes != 1 {
++				t.Fatalf("metrics=%+v %+v state=%+v", m1, m2, s.states["cpa-mixed"])
++			}
++		})
++	}
++}
++
++func TestResponsesFailureBudgetAndValidationError(t *testing.T) {
++	for _, tc := range []struct {
++		name, frame    string
++		retries, calls int
++	}{
++		{"server-error-budget", serverErrorSSE, 1, 2},
++		{"disabled-retry", serverErrorSSE, 0, 1},
++		{"validation-error", "data: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"code\":\"invalid_tool_schema\"}}\n\n", 2, 1},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			var calls atomic.Int32
++			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++				calls.Add(1)
++				w.Header().Set("Content-Type", "text/event-stream")
++				io.WriteString(w, handshakeSSE+tc.frame)
++			}))
++			defer upstream.Close()
++			s := streamTestRouter(t, upstream, tc.retries)
++			out := httptest.NewRecorder()
++			s.handleLLM(out, streamTestRequest("/v1/responses"))
++			if calls.Load() != int32(tc.calls) || out.Code != 502 || !strings.HasPrefix(out.Header().Get("Content-Type"), "application/json") || strings.Contains(out.Body.String(), "private upstream") || strings.Contains(out.Body.String(), "resp-first") {
++				t.Fatalf("calls=%d status=%d body=%q", calls.Load(), out.Code, out.Body.String())
++			}
++		})
++	}
++}
++
++func TestResponsesNeverReplaysOutputOrTools(t *testing.T) {
++	for _, event := range []string{
++		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial answer\"}\n\n",
++		"data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"name\":\"write_file\"}}\n\n",
++		"data: {\"type\":\"future.unknown.event\"}\n\n",
++	} {
++		for _, ending := range []string{"", serverErrorSSE} {
++			var calls atomic.Int32
++			body := handshakeSSE + event + ending
++			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++				calls.Add(1)
++				w.Header().Set("Content-Type", "text/event-stream")
++				io.WriteString(w, body)
++			}))
++			s := streamTestRouter(t, upstream, 2)
++			out := httptest.NewRecorder()
++			s.handleLLM(out, streamTestRequest("/v1/responses"))
++			upstream.Close()
++			if calls.Load() != 1 || out.Code != 200 || out.Body.String() != body {
++				t.Fatalf("replayed or changed emitted output: calls=%d status=%d body=%q", calls.Load(), out.Code, out.Body.String())
++			}
++			m := <-s.metricCh
++			if m.Status != 502 || m.Error == "" || s.states["cpa-mixed"].Successes != 0 {
++				t.Fatalf("failed stream counted as success: %+v", m)
++			}
++		}
++	}
++}
++
++func TestResponsesSSEFramingAndUsage(t *testing.T) {
++	for _, body := range []string{
++		handshakeSSE + completedSSE,
++		strings.ReplaceAll(handshakeSSE+completedSSE, "\n", "\r\n"),
++		strings.TrimRight(completedSSE, "\n"),
++		"data: {\"type\":\"response.completed\",\ndata: \"response\":{\"id\":\"resp-multiline\",\"usage\":{\"total_tokens\":44}}}\n\n",
++	} {
++		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++			w.Header().Set("Content-Type", "text/event-stream")
++			io.WriteString(w, body)
++		}))
++		s := streamTestRouter(t, upstream, 1)
++		out := httptest.NewRecorder()
++		s.handleLLM(out, streamTestRequest("/v1/responses"))
++		upstream.Close()
++		m := <-s.metricCh
++		if out.Body.String() != body || m.Status != 200 || m.Error != "" || m.TotalTokens != 44 {
++			t.Fatalf("body=%q metric=%+v", out.Body.String(), m)
++		}
++	}
++}
++
++func TestResponsesCancelStopsUpstreamWithoutCooling(t *testing.T) {
++	started, stopped := make(chan struct{}), make(chan struct{})
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		io.Copy(io.Discard, r.Body)
++		w.Header().Set("Content-Type", "text/event-stream")
++		w.WriteHeader(http.StatusOK)
++		w.(http.Flusher).Flush()
++		close(started)
++		<-r.Context().Done()
++		close(stopped)
++	}))
++	defer upstream.Close()
++	s := streamTestRouter(t, upstream, 2)
++	ctx, cancel := context.WithCancel(context.Background())
++	r := streamTestRequest("/v1/responses").WithContext(ctx)
++	done := make(chan struct{})
++	go func() { s.handleLLM(httptest.NewRecorder(), r); close(done) }()
++	<-started
++	cancel()
++	for _, ch := range []chan struct{}{done, stopped} {
++		select {
++		case <-ch:
++		case <-time.After(time.Second):
++			t.Fatal("canceled request left upstream running")
++		}
++	}
++	m := <-s.metricCh
++	if m.Status != 499 || s.states["cpa-mixed"].Failures != 0 {
++		t.Fatalf("client cancel penalized upstream: %+v", m)
++	}
++}
++
++func TestChatStreamingRemainsTransparent(t *testing.T) {
++	body := "data: {\"model\":\"grok-4.7\",\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: [DONE]\n\n"
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("Content-Type", "text/event-stream")
++		io.WriteString(w, body)
++	}))
++	defer upstream.Close()
++	s := streamTestRouter(t, upstream, 1)
++	out := httptest.NewRecorder()
++	s.handleLLM(out, streamTestRequest("/v1/chat/completions"))
++	m := <-s.metricCh
++	if out.Body.String() != body || m.Status != 200 || m.Error != "" {
++		t.Fatalf("chat changed: %+v", m)
++	}
++}
++
++func TestCacheRecoveryPreservesHistoryAndReusesOnlyVerifiedKey(t *testing.T) {
++	var calls atomic.Int32
++	var cachedKeys []string
++	original := `{"model":"gpt-6.1-sol","stream":true,"prompt_cache_key":"fixture-original-thread","input":[{"type":"reasoning","encrypted_content":"fixture-encrypted-history"}],"tools":[{"type":"function","name":"probe"}],"reasoning":{"effort":"max"},"service_tier":"priority"}`
++	var expected map[string]any
++	json.Unmarshal([]byte(original), &expected)
++	delete(expected, "prompt_cache_key")
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		calls.Add(1)
++		var got map[string]any
++		json.NewDecoder(r.Body).Decode(&got)
++		key, _ := got["prompt_cache_key"].(string)
++		cachedKeys = append(cachedKeys, key)
++		delete(got, "prompt_cache_key")
++		if !reflect.DeepEqual(got, expected) {
++			t.Error("recovery changed a semantic request field")
++		}
++		w.Header().Set("Content-Type", "text/event-stream")
++		if key == "fixture-original-thread" {
++			io.WriteString(w, handshakeSSE+serverErrorSSE)
++		} else {
++			io.WriteString(w, completedSSE)
++		}
++	}))
++	defer upstream.Close()
++	s := streamTestRouter(t, upstream, 1)
++	s.cfg.ResponsesStreamRefreshCache = true
++	for i := 0; i < 2; i++ {
++		r := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(original))
++		r.Header.Set("Authorization", "Bearer fixture-client")
++		out := httptest.NewRecorder()
++		s.handleLLM(out, r)
++		if out.Code != 200 || out.Body.String() != completedSSE {
++			t.Fatalf("recovery failed: %d %q", out.Code, out.Body.String())
++		}
++	}
++	if calls.Load() != 3 || len(cachedKeys) != 3 || !strings.HasPrefix(cachedKeys[1], "cpa-recovery-") || cachedKeys[1] != cachedKeys[2] {
++		t.Fatalf("did not reuse verified key: %v", cachedKeys)
++	}
++	r := streamTestRequest("/v1/responses")
++	payload := map[string]any{"prompt_cache_key": "fixture-original-thread"}
++	scope := responsesCacheScope(r, payload, "cpa-mixed", "gpt-6.1-sol")
++	if s.getResponseCache(scope) == "" {
++		t.Fatal("successful recovery was not remembered")
++	}
++	r.Header.Set("Authorization", "Bearer other-fixture-client")
++	if s.getResponseCache(responsesCacheScope(r, payload, "cpa-mixed", "gpt-6.1-sol")) != "" {
++		t.Fatal("cache alias crossed client scope")
++	}
++	s.responseCaches[scope] = responseCacheBinding{key: "expired", expires: time.Now().Add(-time.Second)}
++	if s.getResponseCache(scope) != "" {
++		t.Fatal("expired cache alias persisted")
++	}
++}
++
++func TestCacheRecoveryLeavesStatefulChainsUnchanged(t *testing.T) {
++	payload := map[string]any{"prompt_cache_key": "fixture-original", "previous_response_id": "resp-parent"}
++	body, _ := json.Marshal(payload)
++	got, next := refreshResponsesCacheKey(body, payload)
++	if string(got) != string(body) || next["prompt_cache_key"] != "fixture-original" {
++		t.Fatal("cache refresh altered previous_response_id chain")
++	}
++}
++
++func TestResponsesBootstrapLimitsDisableReplay(t *testing.T) {
++	for _, first := range []string{
++		strings.Repeat(": keepalive\n\n", responsesBootstrapFrames),
++		"data: {\"type\":\"response.created\",\"padding\":\"" + strings.Repeat("x", responsesBootstrapBytes) + "\"}\n\n",
++	} {
++		var calls atomic.Int32
++		body := first + serverErrorSSE
++		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++			calls.Add(1)
++			w.Header().Set("Content-Type", "text/event-stream")
++			io.WriteString(w, body)
++		}))
++		s := streamTestRouter(t, upstream, 2)
++		out := httptest.NewRecorder()
++		s.handleLLM(out, streamTestRequest("/v1/responses"))
++		upstream.Close()
++		if calls.Load() != 1 || out.Body.String() != body {
++			t.Fatal("bootstrap budget caused unsafe replay")
++		}
++		if (<-s.metricCh).Status != 502 {
++			t.Fatal("over-budget failed stream counted as success")
++		}
++	}
++}
