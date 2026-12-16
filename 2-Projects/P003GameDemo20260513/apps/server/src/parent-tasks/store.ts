@@ -12,7 +12,7 @@ type Definition = { task_id:string; version:number; config:string; received_vers
   created_ms:number;updated_ms:number;deleted_ms:number|null };
 type Occurrence = { scope_key:string; task_id:string; occurrence_id:string; rule_version:number; config:string; start_ms:number;
   end_ms:number; state:State; progress:string; settlement_id:string|null; post_snapshot_id:string|null; applied_ms:number|null };
-type Joined = Occurrence & {version:number; received_version:number|null};
+type Joined = Occurrence & {version:number; received_version:number|null; series_repeat:Rule['repeat']};
 const id = (prefix:string) => prefix+'_'+randomUUID().replaceAll('-','');
 const activeView = (state:State) => state!=='ended_below_target' && state!=='paid';
 const lockError = () => new TaskError(409,'state_conflict','occurrence_locked');
@@ -23,11 +23,13 @@ function canonical(value:unknown):string {
 }
 
 function present(row:Joined):TaskItem {
-  return {...JSON.parse(row.config),task_id:row.task_id,occurrence_id:row.occurrence_id,
+  const rule:Rule=JSON.parse(row.config);
+  const actions=row.state==='active'?['edit','delete']:row.state==='awaiting_confirmation'?['confirm']:[];
+  if (row.series_repeat==='repeat') actions.push('stop_repeat');
+  return {...rule,repeat:row.state==='active'?row.series_repeat:rule.repeat,task_id:row.task_id,occurrence_id:row.occurrence_id,
     definition_version:row.version,rule_version:row.rule_version,state:row.state,
     period_start_ms:row.start_ms,period_end_ms:row.end_ms,progress:JSON.parse(row.progress),
-    device_received_version:row.received_version,settlement_id:row.settlement_id,
-    actions:row.state==='active'?['edit','delete']:row.state==='awaiting_confirmation'?['confirm']:[]};
+    device_received_version:row.received_version,settlement_id:row.settlement_id,series_repeat:row.series_repeat,actions};
 }
 export class TaskStore {
   readonly db:DatabaseSync;
@@ -90,7 +92,9 @@ export class TaskStore {
     }
   }
   private rows(scope:TaskScope, where='', args:string[]=[]) {
-    return this.db.prepare(`SELECT o.*,d.version,d.received_version FROM pt_occurrence o JOIN pt_definition d USING(scope_key,task_id)
+    return this.db.prepare(`SELECT o.*,d.version,d.received_version,
+      CASE WHEN d.deleted_ms IS NULL THEN json_extract(d.config,'$.repeat') ELSE 'once' END AS series_repeat
+      FROM pt_occurrence o JOIN pt_definition d USING(scope_key,task_id)
       WHERE o.scope_key=? ${where} ORDER BY CASE o.state WHEN 'awaiting_confirmation' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,
       CASE WHEN o.state='active' THEN d.updated_ms ELSE -o.start_ms END,o.occurrence_id`).all(scope.key,...args) as Joined[];
   }
@@ -149,10 +153,11 @@ export class TaskStore {
   }
   create(scope:TaskScope,body:unknown,now:number) {
     const rule=ruleFrom(body);
-    const duplicate=this.db.prepare(`SELECT 1 FROM pt_definition d JOIN pt_occurrence o USING(scope_key,task_id)
+    const duplicate=this.db.prepare(`SELECT d.task_id,o.occurrence_id FROM pt_definition d JOIN pt_occurrence o USING(scope_key,task_id)
       WHERE d.scope_key=? AND d.deleted_ms IS NULL AND json_extract(d.config,'$.template')=?
-      AND (json_extract(d.config,'$.repeat')='repeat' OR o.state='active') LIMIT 1`).get(scope.key,rule.template);
-    if (duplicate) throw new TaskError(409,'state_conflict','template_already_active');
+      AND (json_extract(d.config,'$.repeat')='repeat' OR o.state='active')
+      ORDER BY o.start_ms DESC,o.occurrence_id LIMIT 1`).get(scope.key,rule.template) as {task_id:string;occurrence_id:string}|undefined;
+    if (duplicate) throw new TaskError(409,'state_conflict','template_already_active',duplicate);
     const taskId=id('task');
     this.db.prepare('INSERT INTO pt_definition(scope_key,task_id,version,config,created_ms,updated_ms) VALUES(?,?,1,?,?,?)').run(scope.key,taskId,JSON.stringify(rule),now,now);
     this.addPeriod(scope,taskId,1,rule,periodStart(rule.template,now));
@@ -176,19 +181,34 @@ export class TaskStore {
     this.refresh(scope,now);
     return {item:this.item(scope,task,occurrence),wallet:this.wallet(scope)};
   }
+  stopRepeat(scope:TaskScope,task:string,occurrence:string,version:unknown,now:number) {
+    const item=this.item(scope,task,occurrence);
+    if (typeof version!=='number' || !Number.isSafeInteger(version) || version<1) throw invalid('invalid_expected_version');
+    if (version>item.definition_version || (item.series_repeat==='repeat' && version!==item.definition_version))
+      throw new TaskError(409,'version_conflict','definition_version_mismatch');
+    if (item.series_repeat==='repeat') {
+      // Only the schedule changes. Locked periods, payment authorizations and ongoing progress keep their original rules.
+      this.db.prepare(`UPDATE pt_definition SET config=json_set(config,'$.repeat','once'),version=version+1,updated_ms=?
+        WHERE scope_key=? AND task_id=? AND deleted_ms IS NULL`).run(now,scope.key,task);
+    }
+    return {item:this.item(scope,task,occurrence),wallet:this.wallet(scope)};
+  }
   remove(scope:TaskScope,task:string,occurrence:string,version:unknown,now:number) {
     this.editable(scope,task,occurrence,version);
     this.db.prepare('UPDATE pt_definition SET deleted_ms=?,updated_ms=? WHERE task_id=? AND scope_key=?').run(now,now,task,scope.key);
     this.refresh(scope,now);
     return {task_id:task,occurrence_id:occurrence,deleted_at_ms:now};
   }
-  confirm(scope:TaskScope,task:string,occurrence:string) {
+  authorizeReward(scope:TaskScope,task:string,occurrence:string) {
     const item=this.item(scope,task,occurrence);
     if (!item.settlement_id && item.state!=='awaiting_confirmation') throw new TaskError(409,'state_conflict','occurrence_not_eligible');
     const settlement=item.settlement_id ?? id('settle');
     if (!item.settlement_id) this.db.prepare(`UPDATE pt_occurrence SET state='pending_payment',settlement_id=? WHERE scope_key=? AND occurrence_id=?`).run(settlement,scope.key,occurrence);
     return {settlement_id:settlement,task_id:task,occurrence_id:occurrence,state:item.settlement_id?item.state:'pending_payment',
-      currency:'C-FAMILY-001',amount:item.reward_coins,wallet:this.wallet(scope)};
+      currency:'C-FAMILY-001',amount:item.reward_coins};
+  }
+  confirm(scope:TaskScope,task:string,occurrence:string) {
+    return {...this.authorizeReward(scope,task,occurrence),wallet:this.wallet(scope)};
   }
   recordReceived(scope:TaskScope,taskId:string,version:number) {
     if (!Number.isInteger(version)||version<1) return false;

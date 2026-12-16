@@ -10,6 +10,13 @@ description: 飞牛 NAS (Teiron fnOS) 系统知识库，基于实战排障经验
 
 ---
 
+## 飞牛播放器外网登录失败
+
+1. 先核对客户端保存的域名、显式端口和 HTTPS 开关。若 Lucky 监听 8666，播放器应填 `域名:8666` 并开启 HTTPS。浏览器可用 `/v` 验证，勿把页面路径填进主机栏。
+2. 从故障网络分别测默认端口和配置端口，记录实际地址族、对端、证书和页面标题。用官方网页检查登录前的 `sys/config` 与 `server/info` 业务码和数据。裸请求可能返回 HTTP 200 但业务码 5000、`invalid sign`，不能据此判定账号有问题。
+3. 影视页正常而 WebDAV 返回 502，先查 Lucky 上游和 NAS 的 `webdav.service`、实际监听。服务停用时保留原状态，勿套用下文 401 的处理步骤。
+4. 涉及重拨、分域中转或白名单，按[回家链路验收](../ssh-tunnel/references/nas-hy2-recovery.md)逐段核对。
+
 ## 维护原则
 
 1. 需要在飞牛上部署服务时，**优先使用飞牛应用中心的 APP**。先 `trim-cli app store search`，能装就 `trim-cli app install`。应用中心没有，或功能明确不够，才允许手动 fpk 或 Docker，并写明原因。

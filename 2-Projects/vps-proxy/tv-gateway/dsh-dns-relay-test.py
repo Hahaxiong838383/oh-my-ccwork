@@ -56,13 +56,36 @@ async def test():
                 assert await resolver.resolve(q) == expected
                 fallback.assert_not_awaited()
 
-        # Only media A/IN queries can leave the primary. The name match respects DNS label boundaries.
+        # Media suffixes and the two exact update hosts have distinct scopes; neither includes AAAA.
         for packet in (query("myyoutube.com"), query("youtube.com.example"), query("example.org"),
+                       query("sub.github.com"), query("other.githubusercontent.com"),
+                       query("release-assets.githubusercontent.com.invalid"), query("github.com", 28),
                        query("i.ytimg.com", 28), query("i.ytimg.com", 65), query("i.ytimg.com", 1, 3)):
             fallback = AsyncMock()
             with patch.dict(mod, primary=AsyncMock(side_effect=TimeoutError()), dot=fallback):
                 assert await resolver.resolve(packet) is None
                 fallback.assert_not_awaited()
+
+        for host in ("GitHub.COM", "release-assets.githubusercontent.com"):
+            update = query(host)
+            positive = answer(update)
+            empty = answer(update, count=0)
+            cname_only = positive[:-16] + bytes.fromhex("c00c000500010000003c0003016100")
+            for tcp in (False, True):
+                for first in (empty, cname_only, answer(update, 2, 0), TimeoutError()):
+                    primary_mock = (AsyncMock(side_effect=first) if isinstance(first, Exception)
+                                    else AsyncMock(return_value=first))
+                    fallback = AsyncMock(side_effect=[empty, positive])
+                    with patch.dict(mod, primary=primary_mock, dot=fallback):
+                        assert await resolver.resolve(update, tcp=tcp) == positive
+                        assert [call.args[0] for call in fallback.await_args_list] == [19203, 19202]
+                for preserved in (positive, answer(update, 3, 0), empty[:2] + b"\x83" + empty[3:]):
+                    fallback = AsyncMock()
+                    with patch.dict(mod, primary=AsyncMock(return_value=preserved), dot=fallback):
+                        assert await resolver.resolve(update, tcp=tcp) == preserved
+                        fallback.assert_not_awaited()
+            with patch.dict(mod, primary=AsyncMock(return_value=empty), dot=AsyncMock(side_effect=OSError())):
+                assert await resolver.resolve(update) == empty
 
         for bad in (answer(q, 2, 0), b"\x00\x01"+answer(q)[2:], answer(query("different.test")), q,
                     b"\x00\x95\x81\x80\x00\x01"+bytes(6)+b"\xc0\x0c\x00\x01\x00\x01"):

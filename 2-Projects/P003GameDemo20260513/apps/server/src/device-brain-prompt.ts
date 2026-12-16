@@ -39,12 +39,16 @@ export function resolveDeviceIdentity(
   // 收紧后这类会话为匿名纯人设（测试场景本就不该有记忆）。parent/guest 等 role 不受影响
   // （Web 体验台/家长端仍按 token 身份，行为不变）。
   if (!m) return auth.role === 'device' ? null : auth;
+  // 设备房（sn-<SN>-<ts>）仅允许原始 role=device 的 worker/设备通行证进入路由；
+  // parent/guest 等非 device token 严禁通过伪造 ?room=sn-... 借用设备身份读写记忆或对话。
+  if (auth.role !== 'device') return null;
   try {
     const device = deviceRegistryStore.get(m[1]!);
     if (device?.account_id) return { accountId: device.account_id, role: 'device' };
     return null;
   } catch {
-    return auth;
+    // 台账查询异常时宁可降级匿名纯世界观，绝不回退到原 token 兜底账号导致错账落库。
+    return null;
   }
 }
 

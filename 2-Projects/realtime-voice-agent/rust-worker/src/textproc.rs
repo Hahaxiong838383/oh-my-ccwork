@@ -392,6 +392,101 @@ pub fn strip_stage_directions(text: &str) -> String {
     out.trim_start().to_string()
 }
 
+/// P1-03 Round-28: 切句前流式舞台指示剥离器（与 `strip_stage_directions` 100% 同构）：
+/// - 普通正文零扣留直通（0 额外首字延迟）；
+/// - 遇开括号/星号至多缓冲 `MAX_INNER`（16）个内部字符，一旦闭合则整段丢弃并置 `stripped_any=true`，
+///   彻底阻断舞台指示内部含句号（如 `今天先休息吧。【我答应你明天去滑冰。】`）被 `Segmenter` 先切碎再穿透进 TTS！
+pub struct StageDirectionStripper {
+    hold: Vec<char>,
+    stripped_any: bool,
+}
+
+impl Default for StageDirectionStripper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StageDirectionStripper {
+    const MAX_INNER: usize = 16;
+    const PAIRS: &'static [(char, char)] = &[('（', '）'), ('(', ')'), ('【', '】'), ('[', ']'), ('*', '*')];
+
+    pub fn new() -> Self {
+        Self {
+            hold: Vec::new(),
+            stripped_any: false,
+        }
+    }
+
+    pub fn stripped_any(&self) -> bool {
+        self.stripped_any
+    }
+
+    fn close_for(open: char) -> Option<char> {
+        Self::PAIRS.iter().find(|(o, _)| *o == open).map(|(_, c)| *c)
+    }
+
+    fn push_one(&mut self, ch: char, out: &mut String) {
+        if self.hold.is_empty() {
+            if Self::close_for(ch).is_some() {
+                self.hold.push(ch);
+            } else {
+                out.push(ch);
+            }
+            return;
+        }
+        let open = self.hold[0];
+        let close = Self::close_for(open).expect("hold[0] must be open delimiter");
+        let inner_len = self.hold.len() - 1;
+        if ch == close && (open != '*' || inner_len > 0) {
+            self.hold.clear();
+            self.stripped_any = true;
+            return;
+        }
+        if open == '*' && inner_len == 0 && ch == '*' {
+            out.push('*');
+            // 保留第二个 '*' 作为新的开定界符继续尝试匹配 *...*
+            return;
+        }
+        if inner_len < Self::MAX_INNER {
+            self.hold.push(ch);
+            return;
+        }
+        // 已超 16 字仍未闭合：首字符判非舞台指示原样放出，其余已缓存字符与当前 ch 重新逐字扫描（不漏嵌套括号）
+        out.push(open);
+        let mut replay: Vec<char> = self.hold[1..].to_vec();
+        replay.push(ch);
+        self.hold.clear();
+        for rc in replay {
+            self.push_one(rc, out);
+        }
+    }
+
+    pub fn feed(&mut self, delta: &str) -> String {
+        if delta.is_empty() {
+            return String::new();
+        }
+        let mut out = String::with_capacity(delta.len());
+        for ch in delta.chars() {
+            self.push_one(ch, &mut out);
+        }
+        out
+    }
+
+    pub fn flush(&mut self) -> String {
+        let mut out = String::new();
+        while !self.hold.is_empty() {
+            out.push(self.hold[0]);
+            let replay: Vec<char> = self.hold[1..].to_vec();
+            self.hold.clear();
+            for rc in replay {
+                self.push_one(rc, &mut out);
+            }
+        }
+        out
+    }
+}
+
 /// 本地音频回声对撞的模糊命中率(2026-09-01「刚打了个盹儿」幽灵轮实证):
 /// LCS(needle, hay) / len(needle)。回声经声学路径只会**掉字**不会加字,故三次实证形态
 /// 全是「文案的子序列」——掉头(「来啦来啦，」)、掉中间(「这儿」→「这」)都被 LCS 兜住,
@@ -405,14 +500,38 @@ pub fn strip_stage_directions(text: &str) -> String {
 ///   识别掉字在 2-3 字窗里罕见,精确判定够用且零误伤——「你好」不是任何招呼语子串);
 /// - 1 字:不对撞(语气单字太泛,交给急停/打断原有链路)。
 /// 返回命中条目的 slot。
+/// 普通唤醒零样本交接(`ordered_empty_greet_handoff == true`)已完成时，端侧在播本地 `greeting.normal`
+/// 期间已静音捂麦(`capture_silence=true`)，开麦后真人最常说的起手整句问候(`你好`/`你好呀`/`你好啊`)
+/// 不得因与 `greeting.cover_open` 或内置兜底文案(`哎你好呀`/`嗨嗨等你好久啦`)有 2-3 字子串重叠而被误判为回声。
+pub fn is_human_opening_greeting_exempt(commit_norm: &str, empty_greet_handoff: bool) -> bool {
+    empty_greet_handoff && matches!(commit_norm, "你好" | "你好呀" | "你好啊")
+}
+
 pub fn local_audio_echo_hit<'a>(commit_norm: &str, bank: &'a [(String, String)]) -> Option<&'a str> {
+    local_audio_echo_hit_scoped(commit_norm, bank, false)
+}
+
+pub fn is_normal_wake_echo_slot_allowed(slot: &str, empty_greet_handoff: bool) -> bool {
+    !empty_greet_handoff || matches!(slot, "greeting.normal" | "greeting.builtin")
+}
+
+pub fn local_audio_echo_hit_scoped<'a>(
+    commit_norm: &str,
+    bank: &'a [(String, String)],
+    empty_greet_handoff: bool,
+) -> Option<&'a str> {
+    if is_human_opening_greeting_exempt(commit_norm, empty_greet_handoff) {
+        return None;
+    }
     let n = commit_norm.chars().count();
     if n >= 4 {
         bank.iter()
+            .filter(|(slot, _)| is_normal_wake_echo_slot_allowed(slot, empty_greet_handoff))
             .find(|(_, t)| lcs_char_ratio(commit_norm, t) >= 0.8)
             .map(|(slot, _)| slot.as_str())
     } else if n >= 2 {
         bank.iter()
+            .filter(|(slot, _)| is_normal_wake_echo_slot_allowed(slot, empty_greet_handoff))
             .find(|(_, t)| t.contains(commit_norm))
             .map(|(slot, _)| slot.as_str())
     } else {
@@ -448,6 +567,48 @@ pub fn opening_echo_verdict<'a>(
     local_audio_echo_hit(commit_norm, bank)
 }
 
+/// P1-4a (2026-12-11): 投机生成命中容错——允许 ASR interim 与 final 之间存在标点差异，
+/// 或句尾仅多/少 1 个纯语气助词（`啊/呀/吧/哦/啦/嘛/噢`；`呢` 仅在词干本身已含特指疑问词时允许，避免「爸爸」vs「爸爸呢」混淆；
+/// 显式排除是非疑问词 `吗` 与时态词 `了`），且剥离后净词干长度 ≥ 3 字。
+const PURE_WEAK_TRAILING_MODALS: &[char] = &['啊', '呀', '吧', '哦', '啦', '嘛', '噢'];
+const INTERROGATIVE_HINTS: &[&str] = &["怎么", "什么", "为什么", "哪", "谁", "多少", "几"];
+
+fn strip_one_weak_trailing_modal(norm: &str) -> &str {
+    for &m in PURE_WEAK_TRAILING_MODALS {
+        if let Some(stem) = norm.strip_suffix(m)
+            && stem.chars().count() >= 3
+        {
+            return stem;
+        }
+    }
+    if let Some(stem) = norm.strip_suffix('呢')
+        && stem.chars().count() >= 3
+        && INTERROGATIVE_HINTS.iter().any(|h| stem.contains(h))
+    {
+        return stem;
+    }
+    norm
+}
+
+pub fn spec_text_matches(spec_text: &str, commit_text: &str) -> bool {
+    if spec_text == commit_text {
+        return true;
+    }
+    let ns = normalize_utterance(spec_text);
+    let nc = normalize_utterance(commit_text);
+    if ns.is_empty() || nc.is_empty() {
+        return false;
+    }
+    if ns == nc {
+        return true;
+    }
+    strip_one_weak_trailing_modal(&ns) == strip_one_weak_trailing_modal(&nc)
+}
+
+/// P1-5a (2026-12-11): 开场无差别吞非控制单字窗口从 15s 收窄至首轮招呼语窗口（4.5s 且未开启过真实回复轮），
+/// 保留 ≥2 字子串与 ≥4 字 LCS≥0.8 招呼语对撞满 15s 窗口不变。
+pub const OPENING_SINGLE_CHAR_SWALLOW_MAX: std::time::Duration = std::time::Duration::from_millis(4_500);
+
 /// Search result acknowledgments may arrive inside the local greeting window.
 /// The caller supplies the session-scoped decision (result active + first PCM +
 /// exact acknowledgment + input ended), never a word-only exemption.
@@ -457,10 +618,41 @@ pub fn opening_echo_with_search_ack<'a>(
     control_outlet: Option<&'static str>,
     search_ack: bool,
 ) -> Option<&'a str> {
-    if search_ack {
+    opening_echo_with_single_char_gate(commit_norm, bank, control_outlet, search_ack, true)
+}
+
+pub fn opening_echo_with_single_char_gate<'a>(
+    commit_norm: &str,
+    bank: &'a [(String, String)],
+    control_outlet: Option<&'static str>,
+    search_ack: bool,
+    allow_single_char_swallow: bool,
+) -> Option<&'a str> {
+    opening_echo_with_handoff_gate(
+        commit_norm,
+        bank,
+        control_outlet,
+        search_ack,
+        allow_single_char_swallow,
+        false,
+    )
+}
+
+pub fn opening_echo_with_handoff_gate<'a>(
+    commit_norm: &str,
+    bank: &'a [(String, String)],
+    control_outlet: Option<&'static str>,
+    search_ack: bool,
+    allow_single_char_swallow: bool,
+    empty_greet_handoff: bool,
+) -> Option<&'a str> {
+    if search_ack || control_outlet.is_some() {
         return None;
     }
-    opening_echo_verdict(commit_norm, bank, control_outlet)
+    if commit_norm.chars().count() == 1 {
+        return if allow_single_char_swallow { Some("single-char") } else { None };
+    }
+    local_audio_echo_hit_scoped(commit_norm, bank, empty_greet_handoff)
 }
 
 pub fn lcs_char_ratio(needle: &str, hay: &str) -> f32 {
@@ -511,6 +703,24 @@ pub fn opening_overlap_decision<'a>(
     commit_norm: &str,
     bank: &'a [(String, String)],
 ) -> Option<(&'a str, f32)> {
+    opening_overlap_decision_scoped(
+        deadline_ms,
+        speech_end_ms,
+        vad_onset_seen_before_commit,
+        commit_norm,
+        bank,
+        false,
+    )
+}
+
+pub fn opening_overlap_decision_scoped<'a>(
+    deadline_ms: Option<i64>,
+    speech_end_ms: i64,
+    vad_onset_seen_before_commit: bool,
+    commit_norm: &str,
+    bank: &'a [(String, String)],
+    empty_greet_handoff: bool,
+) -> Option<(&'a str, f32)> {
     if !overlap_vadless_qualifies(vad_onset_seen_before_commit) {
         return None;
     }
@@ -518,7 +728,17 @@ pub fn opening_overlap_decision<'a>(
     if speech_end_ms > deadline {
         return None;
     }
-    local_audio_echo_overlap_hit(commit_norm, bank)
+    if is_human_opening_greeting_exempt(commit_norm, empty_greet_handoff) {
+        return None;
+    }
+    if commit_norm.chars().count() < 2 {
+        return None;
+    }
+    bank.iter()
+        .filter(|(slot, _)| is_normal_wake_echo_slot_allowed(slot, empty_greet_handoff))
+        .map(|(slot, t)| (slot.as_str(), lcs_char_ratio(commit_norm, t)))
+        .filter(|(_, r)| *r >= LOCAL_AUDIO_OVERLAP_LCS)
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
 }
 
 /// 开场重叠窗的「无 VAD 起点」判据(2026-09-07 真机实证,普适、不依赖 APK 版本/SN 表):
@@ -983,5 +1203,99 @@ mod opening_echo_verdict_tests {
         assert!(opening_overlap_decision(Some(1_000), 900, false, "退出", &b).is_some());
         assert_eq!(outlet("退出"), Some("exit_exact"));
         assert_eq!(outlet("不用了"), Some("exit_tail"));
+    }
+
+    #[test]
+    fn p1_spec_text_matches_trailing_weak_modals_safely() {
+        // 正向：标点差异与纯句尾弱语气词（词干 ≥3 字）复用投机流
+        assert!(spec_text_matches("今天北京的天气怎么样", "今天北京的天气怎么样啊？"));
+        assert!(spec_text_matches("给我讲个故事", "给我讲个故事吧。"));
+        assert!(spec_text_matches("为什么天是蓝色的", "为什么天是蓝色的呢"));
+        assert!(spec_text_matches("今天天气真不错呀", "今天天气真不错"));
+        // 负向：吗（是非疑问）、了（时态）、名词+呢（省略问句）、超短词干绝不误匹配
+        assert!(!spec_text_matches("今天会下雨", "今天会下雨吗"));
+        assert!(!spec_text_matches("我已经吃完饭", "我已经吃完饭了"));
+        assert!(!spec_text_matches("我的小书包", "我的小书包呢"));
+        assert!(!spec_text_matches("你好", "你好呀"));
+        assert!(!spec_text_matches("好", "好吧"));
+    }
+
+    #[test]
+    fn p1_opening_single_char_gate_releases_after_greeting_window_while_keeping_greeting_bank() {
+        let b = greeting_bank();
+        // 4.5s 内首轮前：非控制单字仍被吞（防「来啦」错转「那」幽灵轮）
+        assert_eq!(opening_echo_with_single_char_gate("那", &b, None, false, true), Some("single-char"));
+        assert_eq!(opening_echo_with_single_char_gate("好", &b, None, false, true), Some("single-char"));
+        // 4.5s 后或首轮开始后：非控制单字回答（「好/对/嗯/要」）正常放行，但 ≥2 字招呼语回声照常拦截
+        assert_eq!(opening_echo_with_single_char_gate("好", &b, None, false, false), None);
+        assert_eq!(opening_echo_with_single_char_gate("要", &b, None, false, false), None);
+        assert_eq!(opening_echo_with_single_char_gate("来啦", &b, None, false, false), Some("greeting.nap"));
+        assert_eq!(opening_echo_with_single_char_gate("刚打了个盹儿", &b, None, false, false), Some("greeting.nap"));
+        // 控制单字（「停」）在任何窗口内永不被吞
+        assert_eq!(opening_echo_with_single_char_gate("停", &b, Some("stop"), false, true), None);
+    }
+
+    #[test]
+    fn empty_greet_handoff_exempts_human_nihao_and_excludes_cover_open_slot() {
+        // 还原 0003 2026-12-15 下午 8 次「你好」误杀现场：库中同时含 greeting.normal / cover_open / presence_return / builtin
+        let bank: Vec<(String, String)> = vec![
+            ("greeting.normal".into(), "哎我在呢".into()),
+            ("greeting.normal".into(), "来啦来啦刚打了个盹儿".into()),
+            ("greeting.cover_open".into(), "灯亮啦你好呀".into()),
+            ("greeting.cover_open".into(), "你来了故事继续".into()),
+            ("greeting.presence_return".into(), "灯还亮着呢".into()),
+            ("greeting.builtin".into(), "哎你好呀".into()),
+            ("greeting.builtin".into(), "嗨嗨等你好久啦".into()),
+        ];
+
+        // 1. 普通唤醒零样本交接完成(empty_greet_handoff = true)：真人说「你好」「你好呀」「你好啊」放行，不再被 cover_open 或 builtin 子串吞掉
+        for greet in ["你好", "你好呀", "你好啊"] {
+            assert_eq!(
+                opening_echo_with_handoff_gate(greet, &bank, None, false, true, true),
+                None,
+                "handoff=true 时 {greet} 必须放行"
+            );
+            assert_eq!(
+                opening_overlap_decision_scoped(Some(5_000), 2_000, false, greet, &bank, true),
+                None,
+                "handoff=true 时重叠门也不得吞 {greet}"
+            );
+        }
+
+        // 2. 普通唤醒(empty_greet_handoff = true)仅保留 greeting.normal / greeting.builtin，排除 cover_open / presence_return
+        for non_normal in ["故事继续", "灯还亮着呢", "还亮着"] {
+            assert_eq!(
+                opening_echo_with_handoff_gate(non_normal, &bank, None, false, true, true),
+                None,
+                "普通唤醒不应被非普通唤醒槽位误杀: {non_normal}"
+            );
+            assert_eq!(
+                opening_overlap_decision_scoped(Some(5_000), 2_000, false, non_normal, &bank, true),
+                None
+            );
+        }
+        assert_eq!(
+            opening_echo_with_handoff_gate("我在呢", &bank, None, false, true, true),
+            Some("greeting.normal"),
+            "普通唤醒真实播出的 greeting.normal 残响仍继续拦截"
+        );
+        assert_eq!(
+            opening_echo_with_handoff_gate("刚打了个盹儿", &bank, None, false, true, true),
+            Some("greeting.normal")
+        );
+        assert_eq!(
+            opening_echo_with_handoff_gate("等你好久啦", &bank, None, false, true, true),
+            Some("greeting.builtin")
+        );
+
+        // 3. 开盖唤醒或旧版未捂麦链路(empty_greet_handoff = false)：原回声防护一字不松
+        assert_eq!(
+            opening_echo_with_handoff_gate("你好", &bank, None, false, true, false),
+            Some("greeting.cover_open")
+        );
+        assert_eq!(
+            opening_echo_with_handoff_gate("故事继续", &bank, None, false, true, false),
+            Some("greeting.cover_open")
+        );
     }
 }

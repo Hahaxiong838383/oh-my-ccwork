@@ -1,4 +1,4 @@
-import { arkCeiling, arkService, arkStore } from './service.js';
+import { isArkCandidate, arkService, arkStore } from './service.js';
 import type { ArkSnapshot } from './contracts.js';
 
 type ReportedState = Pick<ArkSnapshot, 'source_mode' | 'snapshot_id' | 'logical_day' | 'captured_at_ms' | 'wallets' | 'inventory' | 'progress'> & {source:'device.ark.state';received_at_ms:number};
@@ -15,7 +15,7 @@ function unavailable(reason: UnavailableReason) {
 
 /** Synchronous current-only projection. No analytics/history fallback and no network await. */
 export function dashboardArk(sn: string) {
-  if (!arkCeiling().includes(sn)) return unavailable('not_enabled');
+  if (!isArkCandidate(sn)) return unavailable('not_enabled');
   const store = arkStore();
   const settings = store.settings();
   if (!settings.enabled) return unavailable('not_enabled');

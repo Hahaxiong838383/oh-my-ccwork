@@ -161,6 +161,11 @@
       const energy = input.meter ? input.meter.read() : local.audioLevel || 0;
       const listening = track?.enabled && !pub.isMuted;
       input.voiceActive = Boolean(listening && energy > .025);
+      if (input.voiceActive) {
+        const now = performance.now();
+        if (now - s.letterVoiceAt > 380) s.letterOverlap = Boolean(s.audible || s.speaking);
+        s.letterVoiceAt = now;
+      }
       window.NightView?.micLevel?.(listening ? Math.min(1, Math.max(0, (energy - .007) * 10)) : 0);
       input.frame = requestAnimationFrame(measure);
     }
@@ -304,6 +309,24 @@
       s.speaking=f.speaking;s.workerDone=!f.speaking;s.thinking=false;refresh(s);
     }
   }
+  // ASR can deliver its first partial after the worker has already yielded the floor.
+  // Classify on confirmed input, retaining whether this utterance started over playback.
+  function userLetterSegment(s, id) {
+    if (s.letterSegment === id) return;
+    const overlapping = s.letterOverlap && performance.now() - s.letterVoiceAt < 3500;
+    const interrupted = s.letterManual || overlapping || s.audible || s.speaking;
+    if (s.letterHasUser && interrupted) {
+      if (!s.letterManual) window.NightLetters?.interrupt();
+      if (s.turn !== null) s.cancelledTurn = s.turn;
+    } else if (s.letterHasUser && s.letterHasReply) {
+      window.NightLetters?.nextRound();
+    }
+    s.letterHasUser = true;
+    s.letterHasReply = false;
+    s.letterManual = false;
+    s.letterSegment = id;
+    if(model.reply) show({reply:''});
+  }
   function transcript(s, items, p) {
     if(!valid(s)) return;
     const agent=worker(p);
@@ -312,6 +335,7 @@
       if(typeof it.text!=='string' || !it.id) continue;
       if(!agent){
         if(s.segments.has(it.id)) continue;
+        if(it.text.trim())userLetterSegment(s,it.id);
         if(it.text.trim() && (s.audible || s.speaking) && !s.cancel && s.bargeSeg!==it.id){s.bargeCandidate=performance.now();s.bargeSeg=it.id;}
         if(it.text.trim())countOnce(s,'lastUserCaption',it.id,'tx_caption');
         if(it.final && it.text.trim() && s.stoppedWhileTalking && performance.now()-s.stoppedWhileTalking<4500){
@@ -332,6 +356,7 @@
           if(s.turn!==null)clearSpeech(s,true);
           s.turn=turn;s.parts.clear();s.cancelledTurn=null;s.workerDone=false;
         }
+        if(it.text.trim())s.letterHasReply=true;
         const prior=s.parts.get(idx);
         if(prior?.final && !it.final)continue;
         s.parts.set(idx,{text:it.text,final:it.final});
@@ -344,6 +369,7 @@
           segmentCue(s, it.id, it.text);
         }
       } else {
+        if(it.text.trim())s.letterHasReply=true;
         show({reply:it.text});
         segmentCue(s, it.id, it.text);
       }
@@ -353,6 +379,7 @@
   function finish(s,status='通话已结束') {
     if(!valid(s))return;
     window.NightTouchSound?.stop();
+    window.NightLetters?.endCall();
     clearSpeech(s,true);session=null;mark('call_end');
     clearInterval(s.poll);clearTimeout(s.deadline);clearTimeout(s.cancel?.timer);
     for(const [id,req] of pendingNative)if(req.s===s)settleNative(id,{error:'已结束'});
@@ -373,9 +400,11 @@
   async function start() {
     if(session||!model.paired)return;
     const room=new LivekitClient.Room({stopMicTrackOnMute:true,audioCaptureDefaults:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    window.NightLetters?.beginCall();
     mark('call_start');
     const s=session={room,ctx:new AudioContext(),hellos:new Map(),parts:new Map(),segments:new Set(),turn:null,seq:0,trace:uid(),
-      speech:{index:-1,seq:0,pending:null,lastId:null,lastKind:''},workerDone:false,speechActive:false,lastVoiceAt:0};
+      speech:{index:-1,seq:0,pending:null,lastId:null,lastKind:''},workerDone:false,speechActive:false,lastVoiceAt:0,
+      letterVoiceAt:-Infinity,letterOverlap:false,letterHasUser:false,letterHasReply:false,letterSegment:null,letterManual:false};
     room.registerRpcMethod('personal.avatar.v1', async ({callerIdentity,payload}) => {
       const peer = s.peer;
       if (!valid(s) || !s.ready || s.reconnecting || !worker(peer) || callerIdentity !== peer.identity ||
@@ -450,6 +479,7 @@
     const frame={type:'cancel',src:'android',lane:'L2',trace_id:s.trace,seq,ts_ms:Date.now(),payload:{reason:'user_barge'}};
     // The user takes the turn now: stop unspoken captions and the speech
     // expression immediately, before the worker acknowledgement arrives.
+    s.letterManual=true;window.NightLetters?.interrupt();
     s.cancelledTurn=s.turn;endSpeech(s);s.speaking=false;s.workerDone=false;s.speechActive=false;
     s.cancel={seq,timer:setTimeout(()=>{if(valid(s)&&s.cancel?.seq===seq){s.cancel=null;refresh(s);show({status:'打断未获确认，可以继续说话'});}},3500)};
     refresh(s);

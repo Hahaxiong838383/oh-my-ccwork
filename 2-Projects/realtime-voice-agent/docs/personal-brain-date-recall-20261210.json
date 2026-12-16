@@ -1,0 +1,62 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-10T10:48:08+08:00",
+  "deployments": {
+    "personal-brain": {
+      "source_commit": "57c31f7dadc30768a217eb4c7a1eda8550958b52",
+      "runtime_file": "/app/server.mjs",
+      "sha256": "3e0362aba689172f7d11c3d095c9b2fd5942157e0cc6c03a2c7a4bddb68fe69c",
+      "image": "personal-brain:recall-20261210-1",
+      "image_id": "sha256:aaadc94bebd6dd8bba738696140a4821b3c75ca50efbbb75c5c8ec71ef511da7",
+      "health": "healthy",
+      "previous_image": "personal-brain:console-63d1fa541532"
+    }
+  },
+  "acceptance": {
+    "unit": {
+      "passed": 58,
+      "failed": 0,
+      "skipped": [
+        "optional multi-city weather live probe"
+      ]
+    },
+    "isolated_http": [
+      "unverified and third-person interests excluded (unit fixture)",
+      "empty memory",
+      "first interaction in Asia/Shanghai",
+      "original three ASR forms return a date",
+      "explicit label stored as calendar date and recalled in second room",
+      "temporary mode does not write"
+    ],
+    "production_worker_http": {
+      "clock": 4,
+      "memory": 2,
+      "store": false
+    },
+    "production_voice": {
+      "apk": "V1.0.21 bundled web assets",
+      "client": "isolated Chromium, synthetic Mandarin input",
+      "same_room": true,
+      "observations": [
+        {
+          "route": "clock",
+          "asr": "date request with a spoken lookup prefix",
+          "caption_matches_beijing_date": true,
+          "non_silent_remote_pcm": true
+        },
+        {
+          "route": "memory",
+          "asr": "date we first met",
+          "caption_matches_first_interaction_record": true,
+          "non_silent_remote_pcm": true
+        }
+      ]
+    },
+    "other_regressions": [
+      "story-feedback",
+      "memory-workbench",
+      "owner-console",
+      "whitebox"
+    ]
+  }
+}

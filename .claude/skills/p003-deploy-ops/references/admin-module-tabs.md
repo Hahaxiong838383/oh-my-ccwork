@@ -30,7 +30,9 @@
 
 - 另一会话正在改Brain/Worker时，从已发布页面锚开独立UI工作树，只改布局及相关fixture，不携带另一树未提交运行代码。
 - 先读当前线上HTML比较基底；存在差异时按生产/基底/UI提交三方合并，重新验证最终文件；从固定commit导出待发文件。
-- 静态admin HTML可单文件原子替换，无需重启Brain/Worker或全量web build。即时备份旧文件及旧/新SHA；回滚先确认目标仍为本次版本，避免覆盖后续发布。
+- 静态admin HTML可单文件原子替换，无需重启Brain/Worker或全量web build。即时备份旧文件及旧/新SHA；回滚先确认目标仍为本次版本，避免覆盖后续发布。**注意权限坑**：从 macOS `/tmp`（默认 `0600`）`scp` 覆盖 `/opt/p003/web/dist/admin/index.html` 后，必须立即执行 `chmod 644`，否则 `www-data` Nginx 无法读取会导致公网 `/admin/` 返回 `403`。
+- `Worker 管理 → 🎙 语音链路` 内设二级 `.brain-section-tabs`（`voiceSection`：`tuning` = `⚡ 唤醒与延时参数`，对应 `GET/PUT/DELETE /api/admin/worker-voice/tuning`，内置五档延时卡片、7 项滑杆/开关、实时收益风险推演及四视图全链路可视化双轨时序对比图 `#voice-timing-diagram-card`；`providers` = `🔌 供应商与密钥配置`），各自独立管理 `vtDirty()` 与 `voiceDiff()` 草稿保护，切子标签不丢未保存输入。
+- **Vue3 静默吞渲染异常排雷**：在 `v-if` 模块模板中调用的所有方法/变量必须全量出现在 `setup()` 的 `return { ... }` 中；若漏导出（如 `voiceDiff`），登录页挂载不报错，但点进该 Tab 时 Vue3 `handleError` 会将 `TypeError` 吞入 `console.error`（**不会触发 `pageerror`！**）并丢弃整个 `v-if` 节点导致点菜单无反应。Playwright 自动化验收必须真点进目标 Tab，并同时断言 `pageerror == []` 与 `console.error == []`（仅豁免既有 `datav.aliyun.com` 地图 403）。
 - 复核公网字节、实际交互、服务PID/重启数和未涉及源码。回执区分自动化验证、用户视觉确认和完整功能/真机验收。
 - 将UI提交交给运行链路会话，在安全提交点合入。**通知成功不代表合入完成**；以祖先关系/文件内容/双方回执核实，下次整页发布前再检查。
 

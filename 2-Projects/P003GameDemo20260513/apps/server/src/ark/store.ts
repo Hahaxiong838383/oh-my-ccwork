@@ -6,6 +6,7 @@ import {canonicalJson} from '../analytics/contracts.js';
 import {snapshotSchema,type ArkSnapshot,type ArkCurrent} from './contracts.js';
 import type {ArkIdentity} from './identity.js';
 import {installArkArchive,appendArkCheckpoint,type ArkArchivePolicy} from './archive.js';
+import {withZeroBusyTimeout} from './busy-retry.js';
 export type ArkGrant=ArkIdentity&{grant_id:string;not_before_ms:number};
 export class ArkStore{
  readonly db:DatabaseSync;
@@ -31,7 +32,7 @@ export class ArkStore{
    }
    if(enabled)for(const i of identities)this.db.prepare('INSERT OR IGNORE INTO ark_grant VALUES(?,?,?,?,?)').run(i.sn,i.account_id,i.epoch,randomUUID(),now);
    this.db.prepare('UPDATE ark_settings SET enabled=?,revision=revision+1 WHERE id=1').run(enabled?1:0);this.db.exec('COMMIT');
-  }catch(e){this.db.exec('ROLLBACK');throw e;}});
+  }catch(e){if(this.db.isTransaction)this.db.exec('ROLLBACK');throw e;}});
  }
  private mutate<T>(fn:()=>T):T{return this.admission?this.admission.run(fn):fn();}
  /** Atomic one-device grant: never reauthorizes another stale identity from an admin's old list. */
@@ -45,7 +46,7 @@ export class ArkStore{
     this.db.prepare('INSERT INTO ark_grant VALUES(?,?,?,?,?) ON CONFLICT(sn) DO UPDATE SET account_id=excluded.account_id,epoch=excluded.epoch,grant_id=excluded.grant_id,not_before_ms=excluded.not_before_ms').run(i.sn,i.account_id,i.epoch,randomUUID(),now);
    }
    this.db.exec('UPDATE ark_settings SET enabled=1,revision=revision+1 WHERE id=1;COMMIT');
-  }catch(e){this.db.exec('ROLLBACK');throw e;}});
+  }catch(e){if(this.db.isTransaction)this.db.exec('ROLLBACK');throw e;}});
  }
  grant(i:ArkIdentity):ArkGrant|null{
   if(!this.settings().enabled)return null;
@@ -58,10 +59,7 @@ export class ArkStore{
  }
  /** HTTP owns asynchronous retry. Never sleep in SQLite's busy callback on that path. */
  tryAccept(i:ArkIdentity,snapshot:ArkSnapshot,now:number){
-  const previous=Number(this.db.prepare('PRAGMA busy_timeout').get()!.timeout);
-  this.db.exec('PRAGMA busy_timeout=0');
-  try{return this.accept(i,snapshot,now);}
-  finally{this.db.exec(`PRAGMA busy_timeout=${previous}`);}
+  return withZeroBusyTimeout(this.db,()=>this.accept(i,snapshot,now));
  }
  /** Keep just the trusted snapshot ID so a late receipt can reference a superseded balance. */
  hasWalletSnapshot(i:ArkIdentity,snapshotId:string):boolean {

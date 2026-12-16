@@ -13,6 +13,7 @@ import { RoutingStore } from './search-routing-store.js';
 import { MojiWeather,weatherRequestSchema,autoWeatherSchema,MOJI_CITIES } from './moji-weather.js';
 import {placeWeatherSchema,type PlaceWeatherRequest} from './baidu-weather.js';
 import {FixedWeather} from './fixed-weather.js';
+import {describeWeatherPlaceFailure} from './weather-places.js';
 import {getDeviceLocationStore,closeDeviceLocationRuntime} from './device-location-runtime.js';
 import { searchCapabilityBase } from './search-chat-policy.js';
 import { SearchExecutor } from './search-executor.js';
@@ -25,7 +26,7 @@ const expandedWeather=new FixedWeather();
 async function expandedResult(q:PlaceWeatherRequest,signal:AbortSignal,owner:import('./search-tasks.js').SearchTask,context?:{province?:string}){
  try{return await expandedWeather.run(q,signal,owner.createdAt,context);}
  catch(e){signal.throwIfAborted();const code=e instanceof Error&&/^weather_[a-z_0-9]+$/.test(e.message)?e.message:'weather_unavailable';console.info('[search-weather]',JSON.stringify({task_id:owner.id,outcome:'unavailable',reason:code}));
-  return {text:code==='weather_place_ambiguous'?'这个地名对应多个地区，请补充省份并再问一次天气。':code==='weather_metric_unsupported'?'这个地区的空气质量数据还没有完成校验，这次先不报数值。':code==='weather_place_unknown'?'暂时没有找到可确认的天气地点，请补充省市后再试。':'这次天气数据暂时没能通过地点或时效校验，我先不报未经确认的结果。',sources:[]};
+  return {text:describeWeatherPlaceFailure(code,q.place),sources:[]};
  }
 }
 export function getSearchRoutingStore(){

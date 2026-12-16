@@ -7,7 +7,8 @@ description: 陈川个人站内容更新工艺：项目卡/文章的口径铁律
 
 ## 边界
 
-- 项目：`2-Projects/chenchuan-site/`。生产 = 韩国 `aliyun-kr:/var/www/chenchuan-site`（PM2 `chenchuan-site`）；旧香港机 `chenchuan-site` 别名已非生产。**部署前必跑 `dig +short my.chenchuan.cc A` 确认 A 记录**。
+- 项目：`2-Projects/chenchuan-site/`。生产 = 韩国 `aliyun-kr:/var/www/chenchuan-site`（PM2 `chenchuan-site`）；旧香港机 `chenchuan-site` 别名已非 Next.js 主站生产。**部署前必跑 `dig +short my.chenchuan.cc A` 确认 A 记录**。
+- ⚠️ **香港 1 号机（`aliyun-hk` `8.218.26.17`）三条跨机保留红线（维护/清理香港机时严禁误删）**：① 首页绿卡「小可 · 儿童语音 AI」（`/kidshub-ai/`、`/kidshub/`、`wss://my.chenchuan.cc/ws/voice`、`/api/vision/`）由韩国 Nginx 跨国回源至香港 `:3002` PM2 `kidshub-voice`（`/opt/kidshub-personal`）及 Nginx `chenchuan-site`；② 首页紫卡「AI 战略镜像实时语音」本体在香港 2 号机 `47.239.204.68:3003`（`myjavis-ccsite`），但火山 RTC 回调依赖香港 1 号机 Nginx `kidshub-ai` 的 `/myjavis/`（`upstream myjavis_kr`）中转；③ 香港 `/var/www/chenchuan-site/media/` 作为韩国站视频 404 回源兜底保留（同目录旧构建产物已于 2026-12-10 清理）。
 - 内容真源：项目卡 `src/data/projects.ts`、文章 `src/data/articles.ts`、经典回放 `src/data/classic-demos.ts`、AI 镜像 prompt `src/lib/chat/system-prompt.ts`。视频真源是生产 SQLite（`managed_videos`），不是 `videos.ts`。
 - 不全量 `git add`；生产用精确文件 rsync + SHA-256 对账，改前建 `/var/www/chenchuan-site-backups/<批次>-<日期>/` 备份。
 

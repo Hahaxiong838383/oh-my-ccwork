@@ -1,0 +1,86 @@
+{
+  "scope": "personal-voice",
+  "published_at": "2026-12-11T15:36:06+00:00",
+  "sampled_at": "2026-12-11T15:38:56+00:00",
+  "deployments": {
+    "s24-night-apk": {
+      "source_commit": "416a15d0dd6cc648775823268b4383e4e8ca0ab4",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.35",
+      "sha256": "f42835a02c320b7d4662aed3d347046143e6b27c7d3911b10d6775554dfa71e3",
+      "files": {
+        "xiaoke-night-1000035.apk": "f42835a02c320b7d4662aed3d347046143e6b27c7d3911b10d6775554dfa71e3"
+      },
+      "versionCode": 1000035,
+      "versionName": "V1.0.35",
+      "packageName": "cc.hahaxiong.xiaoke.night",
+      "publicDownloadBytes": 1175173,
+      "signerSha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f",
+      "previousPublicVersionCode": 1000034,
+      "previousPublicSha256": "5a3d2beeaf8d0db025240678da6b940d29a4b7c99ef96ef39277e214135fc8af",
+      "studioArchivePath": "/data/home-studio/artifacts/realtime-voice-agent/xiaoke-night-1000035.apk"
+    }
+  },
+  "incident_root_cause": {
+    "reported_calls_cst": [
+      "2026-12-11 22:31:16 (pv-1488fb54fb26118ecc04be69810eee36)",
+      "2026-12-11 22:31:29 (pv-bd77bb93fb22bd2b856316fd82c546cc)"
+    ],
+    "prior_same_incident_cst": "2026-12-10 20:56:11/20:56:40 (V1.0.22)",
+    "falsified_hypotheses": [
+      "Batch 3 服务端/Brain/Worker/讯飞 TTS 无回归：pv-1488fb54 first_audio=294ms、pv-bd77bb93 四轮完整播完，公网同宽带出口实测 V1.0.34 容器混音峰值 peak=19467/22729",
+      "北京边缘 ICE / 家里 NAT 无丢包：SUBSCRIBER 同条 UDP 37564 正常送达全部 18 条 rx_caption 且 readyState>=2",
+      "系统音量与静音排除：STREAM_VOICE_CALL 与 STREAM_MUSIC 均非 0，muted=0"
+    ],
+    "proven_defects": [
+      "AudioGuard.java:198 在开麦前 enterCall() 就将 selectedSpeaker 置 true；1.2s 后 Chromium WebView 启动原生 WebRTC AudioRecord 切回听筒策略时，captureStarted(false) 因 selectedSpeaker 已锁死而直接短路退出，未在原生采集激活后重新 setCommunicationDevice(speaker)",
+      "AudioRecordingCallback 与 OnCommunicationDeviceChangedListener 之前仅观测不自愈，超过 450ms 后系统/Chromium 切回听筒时无法自动夺回扬声器",
+      "session.js 在 setMicrophoneEnabled(true) 触发 Android 音频 HAL 切换半途就挂载 <audio> 并提前调用空操作的 room.startAudio()，导致三星 WebView 输出流偶发卡死且 rx_audio 被 SFU 远端 isSpeaking 元数据误判"
+    ]
+  },
+  "public_ota_readback": {
+    "manifestUrl": "https://pa.hahaxiong.cc:8666/mobile/night/latest.json",
+    "apkUrl": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000035.apk",
+    "rollbackUrl": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000034.apk",
+    "rollbackHttpStatus": 200,
+    "downloadedBytes": 1175173,
+    "downloadedSha256": "f42835a02c320b7d4662aed3d347046143e6b27c7d3911b10d6775554dfa71e3",
+    "verifyPassed": 90,
+    "verifyFailed": 0
+  },
+  "public_voice_qa": {
+    "client": "Chromium 加载正式签名 V1.0.35 APK 解包 assets，独立 PipeWire 输出端混音采样",
+    "greeting": {
+      "msWithVoice": 1680,
+      "peak_s16": 19061,
+      "meanFrameRms": 0.01573
+    },
+    "spoken_reply": {
+      "msWithVoice": 3520,
+      "peak_s16": 22655,
+      "meanFrameRms": 0.03684
+    },
+    "app_mute": {
+      "msWithVoice": 0,
+      "peak_s16": 0
+    },
+    "verified_timeline_order": [
+      "call_start",
+      "captureStarted:false",
+      "mic_on",
+      "connected",
+      "rx_audio",
+      "rx_caption",
+      "observePlayback"
+    ],
+    "qa_credential_revoked": "qa35-check-2bdee76d"
+  },
+  "release_observation": {
+    "observedAt": "2026-12-11T15:38:56+00:00",
+    "componentsSampled": 13,
+    "unchangedComponents": 12,
+    "changedComponents": [
+      "s24-night-apk"
+    ]
+  },
+  "remaining": "待川哥在三星 S24 Ultra 内点「维护 → 检查更新」升级至 V1.0.35，实机外放通话验收。"
+}

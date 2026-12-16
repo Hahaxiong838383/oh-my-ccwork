@@ -16,12 +16,15 @@ pub struct TurnGate {
     pub min_delay: Duration,
     pub max_delay: Duration,
     pub unlikely_threshold: f32,
+    pub interim_hold_max: Duration,
     pending: String,
     last_final_at: Option<Instant>,
     speech_end_at: Option<Instant>, // 已回溯的真实停说时刻
     eot_prob: Option<f32>,          // 本句段 EOT 预测(说话恢复即作废)
     user_speaking: bool,
     input_ended: bool, // ordered_pcm 终局:输入已由设备 end 宣告结束,判停不再等待(提交/说话恢复即复位)
+    has_trailing_interim: bool,
+    interim_hold_deadline: Option<Instant>,
 }
 
 impl TurnGate {
@@ -30,17 +33,43 @@ impl TurnGate {
             min_delay,
             max_delay: max_delay.max(min_delay), // 框架保证 max≥min
             unlikely_threshold,
+            interim_hold_max: Duration::from_millis(400),
             pending: String::new(),
             last_final_at: None,
             speech_end_at: None,
             eot_prob: None,
             user_speaking: false,
             input_ended: false,
+            has_trailing_interim: false,
+            interim_hold_deadline: None,
         }
     }
 
     pub fn pending(&self) -> &str {
         &self.pending
+    }
+
+    pub fn on_interim(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            self.has_trailing_interim = true;
+        }
+    }
+
+    pub fn is_holding_for_interim(&self, now: Instant) -> bool {
+        self.interim_hold_deadline.is_some_and(|dl| now < dl)
+    }
+
+    /// 在 false_deadline 检查前预先锁定在途 interim 定稿等待窗口，防止同一 tick 假打断抢先续播旧话。
+    pub fn arm_interim_hold_if_due(&mut self, now: Instant) {
+        if self.pending.is_empty() || self.user_speaking || self.input_ended || !self.has_trailing_interim || self.interim_hold_max.is_zero() {
+            return;
+        }
+        let Some(anchor) = self.speech_end_at.or(self.last_final_at) else {
+            return;
+        };
+        if now.duration_since(anchor) >= self.chosen_delay() {
+            self.interim_hold_deadline.get_or_insert_with(|| now + self.interim_hold_max);
+        }
     }
 
     pub fn on_final(&mut self, text: &str, now: Instant) {
@@ -52,6 +81,8 @@ impl TurnGate {
         }
         self.pending.push_str(text);
         self.last_final_at = Some(now);
+        self.has_trailing_interim = false;
+        self.interim_hold_deadline = None;
     }
 
     pub fn on_speech_start(&mut self) {
@@ -59,6 +90,7 @@ impl TurnGate {
         self.input_ended = false;
         self.speech_end_at = None;
         self.eot_prob = None; // 说话恢复,上一次预测作废
+        self.interim_hold_deadline = None;
     }
 
     /// VAD END_OF_SPEECH:`silence` 为触发时已累积的静音(min_silence),锚点回溯。
@@ -86,7 +118,17 @@ impl TurnGate {
 
     fn chosen_delay(&self) -> Duration {
         match self.eot_prob {
-            Some(p) if p < self.unlikely_threshold => self.max_delay,
+            Some(p) if p < self.unlikely_threshold => {
+                // P2-1A (2026-12-11): 纯音频 EOT 模型对中文上扬短疑问句（如「现在几点」「嗯今天天气」）
+                // 常给 0.19~0.25 (<0.32) 导致落入 950ms 慢车道白等 300~560ms。
+                // 当火山 ASR 已给出 definite final 且句式已是明确完整的疑问/指令（且非条件从句或犹豫尾词）时，
+                // 豁免慢车道，直接走 min_delay 快车道。
+                if is_syntactically_complete_turn(&self.pending) {
+                    self.min_delay
+                } else {
+                    self.max_delay
+                }
+            }
             _ => self.min_delay,
         }
     }
@@ -107,6 +149,16 @@ impl TurnGate {
         if now.duration_since(anchor) < delay {
             return None;
         }
+        if !self.input_ended && self.has_trailing_interim && !self.interim_hold_max.is_zero() {
+            let hold_until = *self
+                .interim_hold_deadline
+                .get_or_insert_with(|| now + self.interim_hold_max);
+            if now < hold_until {
+                return None;
+            }
+            self.has_trailing_interim = false;
+            self.interim_hold_deadline = None;
+        }
         let text = std::mem::take(&mut self.pending);
         let stt_delay = self
             .last_final_at
@@ -117,6 +169,8 @@ impl TurnGate {
         self.speech_end_at = None;
         self.eot_prob = None;
         self.input_ended = false;
+        self.has_trailing_interim = false;
+        self.interim_hold_deadline = None;
         Some(info)
     }
 }
@@ -128,6 +182,53 @@ pub struct CommitInfo {
     /// 本次提交是否由 ordered 终局释放(B 短垫句选材依据)。标记本身在返回前复位,
     /// 下游只能从这里读,不能再读 gate(codex 2026-09-09 §3 提醒)。
     pub input_ended: bool,
+}
+
+/// P2-1A: 判定累积 final 是否已构成语义完整的短疑问句或明确指令，用于豁免纯音频 EOT 慢车道。
+/// 严格排除条件从句开头（「如果明天天气…」）与犹豫/连词悬停结尾（「我想想啊」「北京和」）。
+fn is_syntactically_complete_turn(raw: &str) -> bool {
+    let s: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && !"，。！？!?.、~～…".contains(*c))
+        .collect();
+    let char_len = s.chars().count();
+    if char_len < 3 {
+        return false;
+    }
+    const INCOMPLETE_PREFIXES: &[&str] = &[
+        "如果", "假如", "要是", "万一", "虽然", "尽管", "因为", "既然", "只要", "除非",
+    ];
+    if INCOMPLETE_PREFIXES.iter().any(|p| s.starts_with(p)) {
+        return false;
+    }
+    const HESITATION_OR_HANGING_SUFFIXES: &[&str] = &[
+        "我想想", "我想想啊", "等一下", "等等", "那个", "这个", "就是", "然后", "但是", "不过",
+        "而且", "或者", "还是", "以及", "还有", "和", "跟", "与", "的", "地", "得",
+    ];
+    if HESITATION_OR_HANGING_SUFFIXES.iter().any(|suf| s.ends_with(suf)) {
+        return false;
+    }
+    const COMPLETE_SHORT_PATTERNS: &[&str] = &[
+        "几点", "几点了", "几点钟", "几号", "几号了", "星期几", "礼拜几", "周几",
+        "天气", "天气预报", "天气怎么样", "天气好吗", "多少度", "气温多少",
+        "会下雨吗", "下雨吗", "下不下雨", "要不要带伞", "需不需要带伞", "带伞吗",
+        "空气质量", "空气质量怎么样",
+        "换一个", "再来一个", "换个故事", "继续讲", "讲个故事", "讲一个故事", "字的故事", "小故事", "睡前故事",
+    ];
+    if COMPLETE_SHORT_PATTERNS.iter().any(|pat| s.ends_with(pat)) {
+        return true;
+    }
+    if char_len >= 4 {
+        const COMPLETE_QUESTION_TAILS: &[&str] = &[
+            "是什么", "是谁", "在哪", "在哪里", "在哪儿", "怎么走", "怎么办", "怎么做", "怎么用",
+            "什么用", "有什么用", "多少钱", "多少个", "有多远", "有多高", "有多大",
+            "好不好", "可以吗", "行不行", "对不对", "是不是", "有没有", "好吗", "行吗", "对吗",
+        ];
+        if COMPLETE_QUESTION_TAILS.iter().any(|pat| s.ends_with(pat)) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -185,6 +286,52 @@ mod tests {
     }
 
     #[test]
+    fn trailing_interim_holds_commit_once_and_merges_late_final() {
+        let mut g = TurnGate::new(Duration::from_millis(400), Duration::from_millis(950), 0.32);
+        let t0 = Instant::now();
+        g.on_speech_start();
+        g.on_final("你是谁", t0);
+        g.on_interim("等一下北京");
+        g.on_eot_prob(0.69);
+        g.on_speech_end(t0 + Duration::from_millis(900), Duration::from_millis(400)); // anchor = t0 + 500ms
+        // Normal deadline reached at t0 + 905ms, but trailing interim is in flight -> hold up to 400ms
+        assert!(g.poll_commit(t0 + Duration::from_millis(905)).is_none());
+        assert!(g.is_holding_for_interim(t0 + Duration::from_millis(950)));
+        // Second final arrives 99ms later at t0 + 1004ms -> clears hold and merges into one turn!
+        g.on_final("看一下北京的天气吧", t0 + Duration::from_millis(1004));
+        let info = g.poll_commit(t0 + Duration::from_millis(1005)).expect("merged commit");
+        assert_eq!(info.text, "你是谁 看一下北京的天气吧");
+    }
+
+    #[test]
+    fn zombie_interim_expires_once_without_refreshing_deadline() {
+        let mut g = TurnGate::new(Duration::from_millis(400), Duration::from_millis(950), 0.32);
+        let t0 = Instant::now();
+        g.on_speech_start();
+        g.on_final("第一句", t0);
+        g.on_interim("僵尸半句1");
+        g.on_eot_prob(0.8);
+        g.on_speech_end(t0 + Duration::from_millis(400), Duration::from_millis(200)); // anchor = t0 + 200ms -> due at t0 + 600ms
+        assert!(g.poll_commit(t0 + Duration::from_millis(600)).is_none()); // locks hold_until = t0 + 1000ms
+        g.on_interim("僵尸半句2"); // repeated interim MUST NOT extend deadline
+        assert!(g.poll_commit(t0 + Duration::from_millis(990)).is_none());
+        let info = g.poll_commit(t0 + Duration::from_millis(1001)).expect("bounded commit");
+        assert_eq!(info.text, "第一句");
+    }
+
+    #[test]
+    fn ordered_input_ended_bypasses_interim_hold() {
+        let mut g = gate();
+        let t0 = Instant::now();
+        g.on_final("小可小可查一下北京的天气", t0);
+        g.on_interim("残留");
+        g.mark_input_ended();
+        let info = g.poll_commit(t0).expect("immediate ordered commit");
+        assert!(info.input_ended);
+        assert_eq!(info.text, "小可小可查一下北京的天气");
+    }
+
+    #[test]
     fn late_final_commits_immediately_after_deadline() {
         let mut g = gate();
         let t0 = Instant::now();
@@ -235,5 +382,29 @@ mod tests {
         g.on_speech_end(t0 + Duration::from_millis(100), Duration::from_millis(0));
         assert!(g.poll_commit(t0 + Duration::from_millis(200)).is_none()); // 标记已清,等 MIN(650)
         assert!(g.poll_commit(t0 + Duration::from_millis(800)).is_some());
+    }
+
+    #[test]
+    fn complete_short_questions_bypass_max_delay_even_when_audio_eot_low() {
+        for q in ["现在几点", "嗯今天天气", "外面天气怎么样", "小可讲个300字的故事", "换一个", "太阳是什么"] {
+            let mut g = gate();
+            let t0 = Instant::now();
+            g.on_speech_start();
+            g.on_final(q, t0);
+            g.on_eot_prob(0.19); // 真机实测「现在几点」prob=0.194 < 0.32
+            g.on_speech_end(t0, Duration::from_millis(300));
+            // 应走 MIN=650ms (t0+350ms 到期)，不等 MAX=1300ms
+            assert!(g.poll_commit(t0 + Duration::from_millis(400)).is_some(), "{q} should use fast lane");
+        }
+        for inc in ["我想想啊", "如果明天天气", "北京和", "那个", "什么"] {
+            let mut g = gate();
+            let t0 = Instant::now();
+            g.on_speech_start();
+            g.on_final(inc, t0);
+            g.on_eot_prob(0.19);
+            g.on_speech_end(t0, Duration::from_millis(300));
+            assert!(g.poll_commit(t0 + Duration::from_millis(700)).is_none(), "{inc} must wait for max_delay");
+            assert!(g.poll_commit(t0 + Duration::from_millis(1050)).is_some(), "{inc} commits after max_delay");
+        }
     }
 }

@@ -82,7 +82,27 @@ impl LlmConfig {
     /// /chat/completions 完整 URL(query = url_query + room 合并;都空则无 ?)。
     /// room 名 sn-<SN>-<unix> 仅含 [A-Za-z0-9-],无需 URL 编码;防御性过滤非常规字符。
     pub fn chat_url(&self) -> String {
-        let base = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+        self.endpoint_url("chat/completions")
+    }
+
+    /// P1-4b: 投机流真正命中并被 worker 采纳后的异步补落库端点（仅当带身份 url_query 时启用；裸模直连不回调）。
+    pub fn speculative_persist_url(&self) -> Option<String> {
+        if self.url_query.trim().is_empty() {
+            return None;
+        }
+        Some(self.endpoint_url("internal/speculative-persist"))
+    }
+
+    /// P2 Item 5: 普通回复轮被打断后向大脑同步实播截断文本端点（仅当带身份 url_query 时启用；裸模直连不回调）。
+    pub fn spoken_truncate_url(&self) -> Option<String> {
+        if self.url_query.trim().is_empty() {
+            return None;
+        }
+        Some(self.endpoint_url("internal/spoken-truncate"))
+    }
+
+    fn endpoint_url(&self, suffix: &str) -> String {
+        let base = format!("{}/{}", self.base_url.trim_end_matches('/'), suffix.trim_start_matches('/'));
         let mut parts: Vec<String> = Vec::new();
         if !self.url_query.trim().is_empty() {
             parts.push(self.url_query.trim().to_string());
@@ -338,7 +358,7 @@ impl ChatOutcome {
 
 /// SSE 流式补全:deltas(剥承接词后)经 `tx` 发出,全文返回。**不碰历史**。
 pub async fn stream_chat(client:&reqwest::Client,cfg:&LlmConfig,messages:Vec<Value>,tx:mpsc::Sender<String>)->Result<ChatOutcome>{
-    stream_chat_with_context(client,cfg,messages,tx,None).await
+    stream_chat_inner(client,cfg,messages,tx,None,None,None,false,None,None,None).await
 }
 pub async fn stream_chat_with_context(
     client: &reqwest::Client,
@@ -347,19 +367,83 @@ pub async fn stream_chat_with_context(
     tx: mpsc::Sender<String>,
     search_context: Option<Value>,
 ) -> Result<ChatOutcome> {
-    stream_chat_inner(client, cfg, messages, tx, search_context, None).await
+    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, false, None, None, None).await
+}
+pub async fn stream_chat_with_context_and_key(
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    messages: Vec<Value>,
+    tx: mpsc::Sender<String>,
+    search_context: Option<Value>,
+    turn_key: Option<&str>,
+) -> Result<ChatOutcome> {
+    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, false, turn_key, None, None).await
 }
 
 pub async fn stream_personal_text(
     client: &reqwest::Client, cfg: &LlmConfig, messages: Vec<Value>,
     tx: mpsc::Sender<String>, store: bool,
 ) -> Result<ChatOutcome> {
-    stream_chat_inner(client, cfg, messages, tx, None, Some(store)).await
+    stream_chat_inner(client, cfg, messages, tx, None, Some(store), None, false, None, None, None).await
 }
 
+pub const FEEDBACK_GEN_UNKNOWN: u64 = u64::MAX;
+
+pub fn decode_feedback_gen(raw: u64) -> Option<u64> {
+    if raw == FEEDBACK_GEN_UNKNOWN {
+        None
+    } else {
+        Some(raw)
+    }
+}
+
+pub async fn stream_chat_speculative(
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    messages: Vec<Value>,
+    tx: mpsc::Sender<String>,
+    search_context: Option<Value>,
+) -> Result<ChatOutcome> {
+    stream_chat_speculative_with_meta(client, cfg, messages, tx, search_context, None, None).await
+}
+
+#[allow(dead_code)]
+pub async fn stream_chat_speculative_with_fb_sink(
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    messages: Vec<Value>,
+    tx: mpsc::Sender<String>,
+    search_context: Option<Value>,
+    fb_gen_sink: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+) -> Result<ChatOutcome> {
+    stream_chat_speculative_with_meta(client, cfg, messages, tx, search_context, None, fb_gen_sink).await
+}
+
+pub async fn stream_chat_speculative_with_meta(
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    messages: Vec<Value>,
+    tx: mpsc::Sender<String>,
+    search_context: Option<Value>,
+    spec_req_id: Option<&str>,
+    fb_gen_sink: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+) -> Result<ChatOutcome> {
+    stream_chat_inner(client, cfg, messages, tx, search_context, None, None, true, None, spec_req_id, fb_gen_sink).await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn stream_chat_inner(
-    client: &reqwest::Client, cfg: &LlmConfig, messages: Vec<Value>,
-    tx: mpsc::Sender<String>, search_context: Option<Value>, store: Option<bool>,
+    client: &reqwest::Client,
+    cfg: &LlmConfig,
+    messages: Vec<Value>,
+    tx: mpsc::Sender<String>,
+    search_context: Option<Value>,
+    store: Option<bool>,
+    voice_turn: Option<u64>,
+    speculative: bool,
+    turn_key: Option<&str>,
+    spec_req_id: Option<&str>,
+    fb_gen_sink: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 ) -> Result<ChatOutcome> {
     if !crate::personal::llm_request_allowed(cfg) {
         anyhow::bail!("personal_llm_route_rejected");
@@ -378,9 +462,23 @@ async fn stream_chat_inner(
     }
     let url = cfg.chat_url();
     let t0 = std::time::Instant::now();
-    let resp = client
-        .post(&url)
-        .bearer_auth(&cfg.api_key)
+    let mut request = client.post(&url).bearer_auth(&cfg.api_key);
+    if let Some(turn) = voice_turn.filter(|_| crate::personal::voice_brain(cfg)) {
+        request = request.header("x-personal-turn", turn.to_string());
+    }
+    if speculative {
+        request = request.header("x-xiaoke-speculative", "1");
+        if !cfg.url_query.trim().is_empty()
+            && let Some(sid) = spec_req_id.map(str::trim).filter(|s| !s.is_empty())
+        {
+            request = request.header("x-xiaoke-spec-id", sid);
+        }
+    } else if !cfg.url_query.trim().is_empty()
+        && let Some(tk) = turn_key.map(str::trim).filter(|s| !s.is_empty())
+    {
+        request = request.header("x-xiaoke-turn-key", tk);
+    }
+    let resp = request
         .json(&body)
         .send()
         .await
@@ -395,6 +493,14 @@ async fn stream_chat_inner(
             status,
             resp.text().await.unwrap_or_default().chars().take(300).collect::<String>()
         );
+    }
+    // P1-07 Round-5: 完整记录 x-xiaoke-feedback-gen（含 0 = 显式无吐槽，>0 = 绑定代次，绝不过滤 0！）
+    if let Some(sink) = &fb_gen_sink
+        && let Some(hv) = resp.headers().get("x-xiaoke-feedback-gen").and_then(|v| v.to_str().ok())
+        && let Ok(gen_val) = hv.trim().parse::<u64>()
+        && gen_val != FEEDBACK_GEN_UNKNOWN
+    {
+        sink.store(gen_val, std::sync::atomic::Ordering::Release);
     }
 
     let mut stripper = cfg.strip_leading_filler.then(LeadingFillerStripper::new);
@@ -537,7 +643,16 @@ pub async fn stream_chat_race(
     fallback: Option<(&reqwest::Client, &LlmConfig)>,
     messages: Vec<Value>, tx: mpsc::Sender<String>, search_context: Option<Value>,
 ) -> Result<ChatOutcome> {
-    stream_chat_bounded(main,fallback,messages,tx,search_context,FallbackPolicy::from_env()).await
+    stream_chat_bounded(main,fallback,messages,tx,search_context,FallbackPolicy::from_env(),None).await
+}
+
+pub async fn stream_chat_race_with_key(
+    main: (&reqwest::Client, &LlmConfig),
+    fallback: Option<(&reqwest::Client, &LlmConfig)>,
+    messages: Vec<Value>, tx: mpsc::Sender<String>, search_context: Option<Value>,
+    turn_key: Option<&str>,
+) -> Result<ChatOutcome> {
+    stream_chat_bounded(main,fallback,messages,tx,search_context,FallbackPolicy::from_env(),turn_key).await
 }
 
 async fn stream_chat_bounded(
@@ -545,12 +660,13 @@ async fn stream_chat_bounded(
     fallback: Option<(&reqwest::Client, &LlmConfig)>,
     messages: Vec<Value>, tx: mpsc::Sender<String>, search_context: Option<Value>,
     policy: FallbackPolicy,
+    turn_key: Option<&str>,
 ) -> Result<ChatOutcome> {
     let Some((fc,fcfg))=fallback else {
         return tokio::select! {
             biased;
             _=tx.closed()=>anyhow::bail!("llm cancelled"),
-            r=stream_chat_with_context(main.0,main.1,messages,tx.clone(),search_context)=>r,
+            r=stream_chat_with_context_and_key(main.0,main.1,messages,tx.clone(),search_context,turn_key)=>r,
         };
     };
     anyhow::ensure!(!tx.is_closed(),"llm cancelled");
@@ -559,7 +675,8 @@ async fn stream_chat_bounded(
     let deadline=start+std::time::Duration::from_millis(policy.deadline_ms);
     let (mt,mut mr)=mpsc::channel(128); let (ft,mut fr)=mpsc::channel(128);
     let (c,cfg,msgs)=(main.0.clone(),main.1.clone(),messages.clone());
-    let mut mt=OwnedChat(tokio::spawn(async move {stream_chat_with_context(&c,&cfg,msgs,mt,search_context).await}));
+    let tk_owned = turn_key.map(str::to_owned);
+    let mut mt=OwnedChat(tokio::spawn(async move {stream_chat_with_context_and_key(&c,&cfg,msgs,mt,search_context,tk_owned.as_deref()).await}));
     let mut mp=String::new();let mut fp=String::new();
     let mut main_open=true;
     let first_main=tokio::select! {
@@ -614,8 +731,9 @@ pub struct Llm {
     /// 赛马兜底路(client+cfg;None=未配,单路零变化)。独立 Client=独立连接池,
     /// 与主路互不抢连接。
     fb: Option<(reqwest::Client, LlmConfig)>,
-    history: Vec<Value>, // {role, content}
-    version: u64,        // 历史变更计数(投机有效性校验)
+    history: Vec<Value>,              // {role, content}
+    history_keys: Vec<Option<String>>, // 与 history 等长的轮次唯一键（P2-08 Round-5: 防连续同文空流回滚误伤 N-1 轮）
+    version: u64,                     // 历史变更计数(投机有效性校验)
     /// 声纹粘滞身份槽(每请求读,注入末尾 system=近因位;None=旁路关闭零变化)。
     speaker_slot: Option<crate::speaker_id::StickySlot>,
 }
@@ -639,7 +757,15 @@ impl Llm {
             info!(model = %f.model, "llm bounded disaster configured");
             (build_client(), f)
         }) };
-        Self { cfg, client: build_client(), fb, history: Vec::new(), version: 0, speaker_slot: None }
+        Self {
+            cfg,
+            client: build_client(),
+            fb,
+            history: Vec::new(),
+            history_keys: Vec::new(),
+            version: 0,
+            speaker_slot: None,
+        }
     }
 
     pub fn set_speaker_slot(&mut self, slot: crate::speaker_id::StickySlot) {
@@ -687,55 +813,174 @@ impl Llm {
     /// 投机 miss 时常规轮的 race 自然兜底,不为预生成双倍烧钱。
     pub async fn chat(&mut self, user_text: &str, tx: mpsc::Sender<String>) -> Result<ChatOutcome> {self.chat_with_context(user_text,tx,None).await}
     pub async fn chat_with_context(&mut self,user_text:&str,tx:mpsc::Sender<String>,search_context:Option<Value>)->Result<ChatOutcome> {
+        self.chat_for_turn(user_text, tx, search_context, None).await
+    }
+    pub async fn chat_for_turn(&mut self, user_text: &str, tx: mpsc::Sender<String>, search_context: Option<Value>, voice_turn: Option<u64>) -> Result<ChatOutcome> {
+        self.chat_for_turn_with_key(user_text, tx, search_context, voice_turn, None).await
+    }
+    pub async fn chat_for_turn_with_key(
+        &mut self,
+        user_text: &str,
+        tx: mpsc::Sender<String>,
+        search_context: Option<Value>,
+        voice_turn: Option<u64>,
+        turn_key: Option<&str>,
+    ) -> Result<ChatOutcome> {
         let messages = self.build_messages(user_text);
-        self.push_user(user_text);
-        let outcome = stream_chat_race(
-            (&self.client, &self.cfg),
-            self.fb.as_ref().map(|(c, f)| (c, f)),
-            messages,
-            tx,
-            search_context,
-        )
-        .await?;
+        self.push_user_with_key(user_text, turn_key);
+        let outcome = if voice_turn.is_some() && self.fb.is_none() && crate::personal::voice_brain(&self.cfg) {
+            tokio::select! {
+                biased;
+                _ = tx.closed() => anyhow::bail!("llm cancelled"),
+                result = stream_chat_inner(&self.client, &self.cfg, messages, tx.clone(), search_context, None, voice_turn, false, turn_key, None, None) => result,
+            }
+        } else {
+            stream_chat_race_with_key(
+                (&self.client, &self.cfg),
+                self.fb.as_ref().map(|(c, f)| (c, f)),
+                messages,
+                tx,
+                search_context,
+                turn_key,
+            ).await
+        }?;
         self.settle(&outcome);
         Ok(outcome)
     }
 
     pub fn push_user(&mut self, text: &str) {
+        self.push_user_with_key(text, None);
+    }
+
+    pub fn push_user_with_key(&mut self, text: &str, turn_key: Option<&str>) {
         self.history.push(json!({"role": "user", "content": text}));
+        self.history_keys
+            .push(turn_key.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned));
         self.version += 1;
     }
 
+    /// P1-4b: 投机轮真正命中并在 settle 前提取异步补落库快照（调用时 push_user 已执行，末条为当前 user）。
+    pub fn speculative_persist_snapshot(
+        &self,
+        outcome: &ChatOutcome,
+    ) -> Option<(reqwest::Client, LlmConfig, Vec<Value>, String)> {
+        if outcome.interrupted || !outcome.done || outcome.full.trim().is_empty() {
+            return None;
+        }
+        self.cfg.speculative_persist_url()?;
+        let prior_len = self.history.len().saturating_sub(1);
+        let prior_history = self.history[..prior_len].to_vec();
+        Some((
+            self.client.clone(),
+            self.cfg.clone(),
+            prior_history,
+            outcome.full.clone(),
+        ))
+    }
+
+    /// P2 Item 5: 提取本轮 user 之前的历史快照，供 /internal/spoken-truncate 判定记忆排除口径。
+    pub fn prior_history_snapshot(&self, current_user_text: &str) -> Vec<Value> {
+        self.prior_history_snapshot_for_turn(None, current_user_text)
+    }
+
+    /// P2-08 Round-5: 优先按 turn_key 精确切割本轮之前历史；若本轮已被空回复 settle() 回滚，则完整保留 N-1 轮同文历史。
+    pub fn prior_history_snapshot_for_turn(&self, turn_key: Option<&str>, current_user_text: &str) -> Vec<Value> {
+        if let Some(tk) = turn_key.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(idx) = (0..self.history.len()).rev().find(|&i| {
+                self.history_keys.get(i).and_then(Option::as_deref) == Some(tk)
+                    && self.history[i]["role"] == "user"
+            }) {
+                return self.history[..idx].to_vec();
+            }
+            return self.history.clone();
+        }
+        if let Some(idx) = self
+            .history
+            .iter()
+            .rposition(|m| m["role"] == "user" && m["content"].as_str() == Some(current_user_text))
+        {
+            return self.history[..idx].to_vec();
+        }
+        self.history.clone()
+    }
+
     /// 流结束后的历史落账:完整→push assistant;空回复→回滚 user;打断→不动
-    /// (真实播出部分由 set_last_assistant 修正)。
+    /// (真实播出部分由 set_last_assistant / reconcile_turn_assistant 修正)。
     pub fn settle(&mut self, outcome: &ChatOutcome) {
         self.version += 1;
         if outcome.interrupted {
             return;
         }
         if !outcome.full.is_empty() {
+            let cur_key = self.history_keys.last().cloned().flatten();
             self.history.push(json!({"role": "assistant", "content": outcome.full}));
+            self.history_keys.push(cur_key);
         } else {
             self.history.pop(); // 空回复:回滚本轮 user,防污染历史
+            self.history_keys.pop();
         }
     }
 
     /// A split ASR suffix explicitly transferred the immediately preceding public question.
     /// Remove only that trailing pair; web evidence and task outcomes stay outside chat memory.
     pub fn transfer_last_question_to_search(&mut self, question: &str) -> bool {
-        let normalize = |s: &str| s.trim().trim_end_matches(|c: char| "。！!？?，,.；; ".contains(c)).to_owned();
-        let question=normalize(question);
-        if question.is_empty() { return false; }
-        let Some(index)=self.history.iter().rposition(|m|m["role"]=="user") else { return false; };
-        if normalize(self.history[index]["content"].as_str().unwrap_or(""))!=question
-            || self.history[index+1..].iter().any(|m|m["role"]!="assistant") { return false; }
-        self.history.truncate(index); self.version+=1; true
+        self.transfer_turn_question_to_search(None, question)
+    }
+
+    /// P2-08 Round-6: 按原始回复轮唯一 turn_key 精确移除被 split-ASR 搜索接管的本轮问答；
+    /// 若本轮已因空流被 settle() 回滚（键不存在），直接返回 false 跳过，绝不按同文误删第 N-1 轮问答对！
+    pub fn transfer_turn_question_to_search(&mut self, turn_key: Option<&str>, question: &str) -> bool {
+        let normalize = |s: &str| {
+            s.trim()
+                .trim_end_matches(|c: char| "。！!？?，,.；; ".contains(c))
+                .to_owned()
+        };
+        let question = normalize(question);
+        if question.is_empty() {
+            return false;
+        }
+        if let Some(tk) = turn_key.map(str::trim).filter(|s| !s.is_empty()) {
+            let Some(user_idx) = (0..self.history.len()).rev().find(|&i| {
+                self.history_keys.get(i).and_then(Option::as_deref) == Some(tk)
+                    && self.history[i]["role"] == "user"
+            }) else {
+                return false;
+            };
+            if normalize(self.history[user_idx]["content"].as_str().unwrap_or("")) != question {
+                return false;
+            }
+            let mut turn_end = user_idx + 1;
+            while turn_end < self.history.len()
+                && self.history[turn_end]["role"] == "assistant"
+                && self.history_keys.get(turn_end).and_then(Option::as_deref) == Some(tk)
+            {
+                turn_end += 1;
+            }
+            self.history.drain(user_idx..turn_end);
+            self.history_keys.drain(user_idx..turn_end);
+            self.version += 1;
+            return true;
+        }
+        let Some(index) = self.history.iter().rposition(|m| m["role"] == "user") else {
+            return false;
+        };
+        if self.history_keys.get(index).and_then(Option::as_deref).is_some()
+            || normalize(self.history[index]["content"].as_str().unwrap_or("")) != question
+            || self.history[index + 1..].iter().any(|m| m["role"] != "assistant")
+        {
+            return false;
+        }
+        self.history.truncate(index);
+        self.history_keys.truncate(index);
+        self.version += 1;
+        true
     }
 
     /// 固定句(greeting/say)入历史(对齐 session.say add_to_chat_ctx=True)。
     pub fn push_assistant(&mut self, text: &str) {
         if !text.is_empty() {
             self.history.push(json!({"role": "assistant", "content": text}));
+            self.history_keys.push(None);
             self.version += 1;
         }
     }
@@ -749,6 +994,7 @@ impl Llm {
         if actually_spoken.is_empty() {
             if last_is_assistant {
                 self.history.pop();
+                self.history_keys.pop();
             }
             return;
         }
@@ -757,7 +1003,91 @@ impl Llm {
                 last["content"] = json!(actually_spoken);
             }
         } else {
+            let cur_key = self.history_keys.last().cloned().flatten();
             self.history.push(json!({"role": "assistant", "content": actually_spoken}));
+            self.history_keys.push(cur_key);
+        }
+    }
+
+    /// P2-08 Round-6: 按本轮唯一 turn_key 原位（in-place）精确修正本轮 assistant：
+    /// 1) 连续两轮同文且第 N 轮空 SSE 已被 settle() 回滚时，严格 no-op，绝不触碰第 N-1 轮；
+    /// 2) 即使第 N+1 轮已先行入列，也只原位替换/移除第 N 轮自身的 assistant 段，绝不在末尾重复追加旧轮问答对！
+    pub fn reconcile_turn_assistant(
+        &mut self,
+        turn_key: Option<&str>,
+        current_user_text: &str,
+        actually_spoken: &str,
+    ) {
+        if let Some(tk) = turn_key.map(str::trim).filter(|s| !s.is_empty()) {
+            self.version += 1;
+            let matching_keyed_user = (0..self.history.len()).rev().find(|&idx| {
+                self.history_keys.get(idx).and_then(Option::as_deref) == Some(tk)
+                    && self.history[idx]["role"] == "user"
+            });
+            match matching_keyed_user {
+                Some(user_idx) => {
+                    let mut turn_end = user_idx + 1;
+                    while turn_end < self.history.len()
+                        && self.history[turn_end]["role"] == "assistant"
+                        && self.history_keys.get(turn_end).and_then(Option::as_deref) == Some(tk)
+                    {
+                        turn_end += 1;
+                    }
+                    if actually_spoken.is_empty() {
+                        self.history.drain(user_idx + 1..turn_end);
+                        self.history_keys.drain(user_idx + 1..turn_end);
+                    } else {
+                        self.history.splice(
+                            user_idx + 1..turn_end,
+                            [json!({"role": "assistant", "content": actually_spoken})],
+                        );
+                        self.history_keys
+                            .splice(user_idx + 1..turn_end, [Some(tk.to_owned())]);
+                    }
+                }
+                None => {
+                    // 本轮 user 已因空流被 settle() 回滚（或尚未入列）：无实播时严格 no-op，绝不触碰 N-1 轮同文历史！
+                    if !actually_spoken.is_empty() {
+                        self.history.push(json!({"role": "user", "content": current_user_text}));
+                        self.history_keys.push(Some(tk.to_owned()));
+                        self.history.push(json!({"role": "assistant", "content": actually_spoken}));
+                        self.history_keys.push(Some(tk.to_owned()));
+                    }
+                }
+            }
+            return;
+        }
+        self.reconcile_current_turn_assistant(current_user_text, actually_spoken);
+    }
+
+    pub fn reconcile_current_turn_assistant(&mut self, current_user_text: &str, actually_spoken: &str) {
+        self.version += 1;
+        let matching_tail_user = self
+            .history
+            .iter()
+            .rposition(|m| m["role"] == "user")
+            .filter(|&idx| {
+                self.history_keys.get(idx).and_then(Option::as_deref).is_none()
+                    && self.history[idx]["content"].as_str() == Some(current_user_text)
+                    && self.history[idx + 1..].iter().all(|m| m["role"] == "assistant")
+            });
+        match matching_tail_user {
+            Some(user_idx) => {
+                self.history.truncate(user_idx + 1);
+                self.history_keys.truncate(user_idx + 1);
+                if !actually_spoken.is_empty() {
+                    self.history.push(json!({"role": "assistant", "content": actually_spoken}));
+                    self.history_keys.push(None);
+                }
+            }
+            None => {
+                if !actually_spoken.is_empty() {
+                    self.history.push(json!({"role": "user", "content": current_user_text}));
+                    self.history_keys.push(None);
+                    self.history.push(json!({"role": "assistant", "content": actually_spoken}));
+                    self.history_keys.push(None);
+                }
+            }
         }
     }
 }
@@ -776,13 +1106,164 @@ pub async fn prewarm(cfg: LlmConfig, client: reqwest::Client) {
         body["thinking"] = json!({"type": cfg.thinking});
     }
     let t0 = std::time::Instant::now();
-    match client.post(&url).bearer_auth(&cfg.api_key).json(&body).send().await {
+    match client
+        .post(&url)
+        .bearer_auth(&cfg.api_key)
+        .header("x-xiaoke-speculative", "1")
+        .json(&body)
+        .send()
+        .await
+    {
         Ok(resp) => {
             let mut stream = resp.bytes_stream();
             let _ = stream.next().await; // 首 chunk=连接已建,够了
             info!(ms = t0.elapsed().as_millis() as u64, "llm prewarm done");
         }
         Err(e) => info!(error = %e, "llm prewarm failed(首句现场建连,不影响可用)"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn persist_speculative_turn(
+    client: reqwest::Client,
+    cfg: LlmConfig,
+    turn_key: Option<String>,
+    spec_req_id: Option<String>,
+    user_text: String,
+    assistant_text: String,
+    generated_text: Option<String>,
+    feedback_gen: Option<u64>,
+    history: Vec<Value>,
+) {
+    let Some(url) = cfg.speculative_persist_url() else {
+        return;
+    };
+    let mut body = json!({
+        "user_text": user_text,
+        "assistant_text": assistant_text,
+        "history": history,
+    });
+    if let Some(gt) = generated_text.filter(|s| !s.trim().is_empty()) {
+        body["generated_text"] = json!(gt);
+    }
+    if let Some(tk) = turn_key.filter(|s| !s.trim().is_empty()) {
+        body["turn_key"] = json!(tk);
+    }
+    if let Some(sid) = spec_req_id.filter(|s| !s.trim().is_empty()) {
+        body["spec_req_id"] = json!(sid);
+    }
+    // P1-07 Round-5: 显式透传 Some(0)（无吐槽状态）与 Some(g>0)，禁止过滤 0
+    if let Some(fg) = feedback_gen {
+        body["feedback_gen"] = json!(fg);
+    }
+    const BACKOFF_MS: [u64; 2] = [150, 400];
+    for attempt in 0..=BACKOFF_MS.len() {
+        match client
+            .post(&url)
+            .bearer_auth(&cfg.api_key)
+            .timeout(std::time::Duration::from_secs(3))
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => {
+                info!(attempt = attempt + 1, "speculative turn persisted to brain");
+                return;
+            }
+            Ok(r) if (r.status().is_server_error() || r.status().as_u16() == 429) && attempt < BACKOFF_MS.len() => {
+                warn!(status = %r.status(), attempt = attempt + 1, "speculative persist transient server error, retrying");
+            }
+            Ok(r) => {
+                warn!(status = %r.status(), attempt = attempt + 1, "speculative persist returned non-2xx");
+                return;
+            }
+            Err(e) if attempt < BACKOFF_MS.len() => {
+                warn!(error = %e, attempt = attempt + 1, "speculative persist request failed, retrying");
+            }
+            Err(e) => {
+                warn!(error = %e, attempt = attempt + 1, "speculative persist request failed");
+                return;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(BACKOFF_MS[attempt])).await;
+    }
+}
+
+/// P2 Item 5: 普通对话轮被打断时异步通知大脑按 turn_key 把 conversation.db 中的长回复截断为真实播出的 spoken_text
+/// （0 字未播删除未听见的 assistant 行；投机轮或流未完已播半截补齐截断对；搜索接管则回撤问答对）。
+#[allow(clippy::too_many_arguments)]
+pub async fn report_spoken_truncate(
+    client: reqwest::Client,
+    cfg: LlmConfig,
+    turn_key: String,
+    spec_req_id: Option<String>,
+    user_text: String,
+    spoken_text: String,
+    generated_text: Option<String>,
+    turn_ts_ms: i64,
+    allow_insert_if_missing: bool,
+    retract_turn: bool,
+    feedback_gen: Option<u64>,
+    history: Vec<Value>,
+) {
+    let Some(url) = cfg.spoken_truncate_url() else {
+        return;
+    };
+    let mut body = json!({
+        "turn_key": turn_key,
+        "user_text": user_text,
+        "spoken_text": spoken_text,
+        "generated_text": generated_text,
+        "turn_ts_ms": turn_ts_ms,
+        "allow_insert_if_missing": allow_insert_if_missing,
+        "retract_turn": retract_turn,
+        "history": history,
+    });
+    if let Some(sid) = spec_req_id.filter(|s| !s.trim().is_empty()) {
+        body["spec_req_id"] = json!(sid);
+    }
+    if let Some(fg) = feedback_gen {
+        body["feedback_gen"] = json!(fg);
+    }
+    const BACKOFF_MS: [u64; 2] = [150, 400];
+    for attempt in 0..=BACKOFF_MS.len() {
+        match client
+            .post(&url)
+            .bearer_auth(&cfg.api_key)
+            .timeout(std::time::Duration::from_secs(3))
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => {
+                info!(
+                    spoken_chars = spoken_text.chars().count(),
+                    retract_turn,
+                    attempt = attempt + 1,
+                    "spoken truncation synced to brain"
+                );
+                return;
+            }
+            Ok(r) if (r.status().is_server_error() || r.status().as_u16() == 429) && attempt < BACKOFF_MS.len() => {
+                warn!(
+                    status = %r.status(),
+                    attempt = attempt + 1,
+                    "spoken truncate transient server error, retrying"
+                );
+            }
+            Ok(r) => {
+                warn!(status = %r.status(), attempt = attempt + 1, "spoken truncate returned non-2xx");
+                return;
+            }
+            Err(e) if attempt < BACKOFF_MS.len() => {
+                warn!(error = %e, attempt = attempt + 1, "spoken truncate request failed, retrying");
+            }
+            Err(e) => {
+                warn!(error = %e, attempt = attempt + 1, "spoken truncate request failed");
+                return;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(BACKOFF_MS[attempt])).await;
     }
 }
 
@@ -1150,7 +1631,7 @@ mod disaster_tests {
     async fn run_case(m:&Endpoint,f:&Endpoint,trigger:u64,deadline:u64)->Result<ChatOutcome> {
         let _=rustls::crypto::ring::default_provider().install_default();
         let c=reqwest::Client::new();let (tx,_rx)=mpsc::channel(16);
-        stream_chat_bounded((&c,&config(m)),Some((&c,&config(f))),vec![],tx,None,FallbackPolicy{trigger_ms:trigger,deadline_ms:deadline}).await
+        stream_chat_bounded((&c,&config(m)),Some((&c,&config(f))),vec![],tx,None,FallbackPolicy{trigger_ms:trigger,deadline_ms:deadline},None).await
     }
     #[tokio::test]
     async fn disaster_failure_and_empty_start_once_without_wait() {
@@ -1208,7 +1689,7 @@ mod disaster_tests {
         for cancel_after in [20,100] {
             let (m,mc)=hanging("").await;let (f,fc)=hanging("").await;
             let c=reqwest::Client::new();let mcfg=config(&m);let fcfg=config(&f);let (tx,_rx)=mpsc::channel(16);
-            let task=tokio::spawn(async move{stream_chat_bounded((&c,&mcfg),Some((&c,&fcfg)),vec![],tx,None,FallbackPolicy{trigger_ms:50,deadline_ms:900}).await});
+            let task=tokio::spawn(async move{stream_chat_bounded((&c,&mcfg),Some((&c,&fcfg)),vec![],tx,None,FallbackPolicy{trigger_ms:50,deadline_ms:900},None).await});
             sleep(Duration::from_millis(cancel_after)).await;task.abort();let _=task.await;wait_closed(&mc).await;
             if cancel_after>50 {wait_closed(&fc).await;assert_eq!(f.calls.load(Ordering::SeqCst),1);}else{sleep(Duration::from_millis(80)).await;assert_eq!(f.calls.load(Ordering::SeqCst),0);}
         }
@@ -1218,7 +1699,7 @@ mod disaster_tests {
         let _=rustls::crypto::ring::default_provider().install_default();
         let (m,mc)=hanging("data: {\"choices\":[{\"delta\":{\"content\":\"主路开头。\"}}]}\n\n").await;
         let f=endpoint(0,200,ANSWER).await;let c=reqwest::Client::new();let mcfg=config(&m);let fcfg=config(&f);let (tx,mut rx)=mpsc::channel(16);
-        let task=tokio::spawn(async move {stream_chat_bounded((&c,&mcfg),Some((&c,&fcfg)),vec![],tx,None,FallbackPolicy{trigger_ms:30,deadline_ms:100}).await});
+        let task=tokio::spawn(async move {stream_chat_bounded((&c,&mcfg),Some((&c,&fcfg)),vec![],tx,None,FallbackPolicy{trigger_ms:30,deadline_ms:100},None).await});
         assert_eq!(rx.recv().await.unwrap(),"主路开头。");sleep(Duration::from_millis(150)).await;
         assert_eq!(f.calls.load(Ordering::SeqCst),0);drop(rx);assert!(task.await.unwrap().is_err());wait_closed(&mc).await;
     }
@@ -1240,6 +1721,428 @@ mod disaster_tests {
         let c=reqwest::Client::new();let(tx,rx)=mpsc::channel(16);drop(rx);
         assert!(stream_chat_race((&c,&cfg),Some((&c,&config(&f))),vec![],tx,None).await.is_err());
         assert_eq!(f.calls.load(Ordering::SeqCst),0);
+    }
+
+    #[tokio::test]
+    async fn p1_speculative_header_and_persist_endpoint_roundtrip() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let mut seen_spec_header = false;
+            let mut seen_persist_path = String::new();
+            let mut seen_persist_body = String::new();
+            for step in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let lower = req.to_ascii_lowercase();
+                if step == 0 {
+                    seen_spec_header = lower.contains("x-xiaoke-speculative: 1");
+                    let resp = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"好呀，指挥官！\"}}]}\n\ndata: [DONE]\n\n";
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                } else {
+                    seen_persist_path = req.lines().next().unwrap_or("").to_string();
+                    if let Some((_, body)) = req.split_once("\r\n\r\n") {
+                        seen_persist_body = body.to_string();
+                    }
+                    let resp = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"ok\":true,\"persisted\":true}";
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                }
+            }
+            (seen_spec_header, seen_persist_path, seen_persist_body)
+        });
+
+        let mut cfg = LlmConfig {
+            base_url: format!("http://{addr}/v1"),
+            api_key: "sk-test".into(),
+            model: "xiaoke-ark".into(),
+            instructions: "sys".into(),
+            thinking: "disabled".into(),
+            strip_leading_filler: false,
+            url_query: "token=jwt123".into(),
+            room: "sn-BJP00326060100200003-1796970000".into(),
+        };
+        assert_eq!(
+            cfg.speculative_persist_url().as_deref(),
+            Some(format!("http://{addr}/v1/internal/speculative-persist?token=jwt123&room=sn-BJP00326060100200003-1796970000").as_str())
+        );
+
+        let client = reqwest::Client::new();
+        let (tx, mut rx) = mpsc::channel(16);
+        let outcome = stream_chat_speculative(
+            &client,
+            &cfg,
+            vec![json!({"role": "user", "content": "讲个故事"})],
+            tx,
+            None,
+        )
+        .await
+        .unwrap();
+        let mut collected = String::new();
+        while let Some(d) = rx.recv().await {
+            collected.push_str(&d);
+        }
+        assert_eq!(collected, "好呀，指挥官！");
+
+        let mut llm = Llm::new(cfg.clone());
+        llm.push_user("讲个故事吧");
+        let (p_client, p_cfg, p_hist, p_assistant) = llm.speculative_persist_snapshot(&outcome).unwrap();
+        persist_speculative_turn(
+            p_client,
+            p_cfg,
+            Some("sn-BJP00326060100200003-1796970000:1".into()),
+            Some("spec-BJP00326060100200003-1".into()),
+            "讲个故事吧".into(),
+            p_assistant,
+            Some("好呀，指挥官！【笑】".into()),
+            Some(7),
+            p_hist,
+        )
+        .await;
+
+        let (seen_spec_header, seen_persist_path, seen_persist_body) = server.await.unwrap();
+        assert!(seen_spec_header, "speculative request must carry X-Xiaoke-Speculative: 1");
+        assert!(seen_persist_path.contains("/v1/internal/speculative-persist?token=jwt123&room=sn-BJP00326060100200003-1796970000"));
+        assert!(
+            seen_persist_body.contains("讲个故事吧")
+                && seen_persist_body.contains("好呀，指挥官！")
+                && seen_persist_body.contains("好呀，指挥官！【笑】")
+        );
+
+        // 裸模兜底（url_query 为空）不生成 persist URL
+        cfg.url_query.clear();
+        assert!(cfg.speculative_persist_url().is_none());
+        assert!(cfg.spoken_truncate_url().is_none());
+    }
+
+    #[tokio::test]
+    async fn p2_spoken_truncate_sends_payload_and_prior_history_only_when_authenticated() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&raw[..end]);
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if raw.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let req = String::from_utf8_lossy(&raw).to_string();
+            let body = "{\"ok\":true,\"action\":\"truncated\"}";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+            req
+        });
+
+        let cfg = LlmConfig {
+            base_url: format!("http://{}/v1", addr),
+            api_key: "sk-trunc".into(),
+            model: "m".into(),
+            instructions: "i".into(),
+            thinking: "disabled".into(),
+            strip_leading_filler: true,
+            url_query: "token=jwt_abc".into(),
+            room: "sn-BJP00326070804800006-1797300000".into(),
+        };
+        let mut llm = Llm::new(cfg.clone());
+        llm.push_user("上一问");
+        llm.push_assistant("上一答");
+        llm.push_user("讲个长故事");
+        llm.push_assistant("长故事全文");
+        let prior = llm.prior_history_snapshot("讲个长故事");
+        assert_eq!(prior.len(), 2);
+
+        report_spoken_truncate(
+            reqwest::Client::new(),
+            cfg,
+            "sn-BJP00326070804800006-1797300000:1".into(),
+            Some("spec-test-0".into()),
+            "讲个长故事".into(),
+            "长故事前两句。".into(),
+            Some("长故事全文".into()),
+            1797300000123,
+            true,
+            false,
+            Some(0),
+            prior,
+        )
+        .await;
+
+        let req = server.await.unwrap();
+        assert!(req.contains("POST /v1/internal/spoken-truncate?token=jwt_abc&room=sn-BJP00326070804800006-1797300000"));
+        assert!(req.to_ascii_lowercase().contains("authorization: bearer sk-trunc"));
+        assert!(req.contains("\"turn_key\":\"sn-BJP00326070804800006-1797300000:1\""));
+        assert!(req.contains("\"spec_req_id\":\"spec-test-0\""));
+        assert!(req.contains("\"feedback_gen\":0"), "explicit unarmed feedback_gen=0 must be serialized");
+        assert!(req.contains("\"spoken_text\":\"长故事前两句。\""));
+        assert!(req.contains("\"generated_text\":\"长故事全文\""));
+    }
+
+    #[tokio::test]
+    async fn p2_turn_key_header_sent_only_to_authenticated_brain_never_fallback() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let brain_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let brain_addr = brain_listener.local_addr().unwrap();
+        let fb_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fb_addr = fb_listener.local_addr().unwrap();
+
+        let brain_srv = tokio::spawn(async move {
+            let (mut sock, _) = brain_listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            let _ = sock.write_all(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n").await;
+            req
+        });
+        let fb_srv = tokio::spawn(async move {
+            let (mut sock, _) = fb_listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{ANSWER}");
+            let _ = sock.write_all(resp.as_bytes()).await;
+            req
+        });
+
+        let mut brain_cfg = config(&Endpoint {
+            url: format!("http://{brain_addr}"),
+            calls: Arc::new(AtomicUsize::new(0)),
+            task: tokio::spawn(async {}),
+        });
+        brain_cfg.url_query = "token=jwt123".into();
+        let fb_cfg = config(&Endpoint {
+            url: format!("http://{fb_addr}"),
+            calls: Arc::new(AtomicUsize::new(0)),
+            task: tokio::spawn(async {}),
+        });
+        let client = reqwest::Client::new();
+        let (tx, _rx) = mpsc::channel(16);
+        let outcome = stream_chat_race_with_key(
+            (&client, &brain_cfg),
+            Some((&client, &fb_cfg)),
+            vec![],
+            tx,
+            None,
+            Some("sn-BJP00326070804800006-1797300000:1797300005000:1"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.full, "正文。");
+        let brain_req = brain_srv.await.unwrap();
+        let fb_req = fb_srv.await.unwrap();
+        assert!(
+            brain_req.contains("x-xiaoke-turn-key: sn-bjp00326070804800006-1797300000:1797300005000:1"),
+            "authenticated Brain request must carry X-Xiaoke-Turn-Key"
+        );
+        assert!(
+            !fb_req.contains("x-xiaoke-turn-key"),
+            "bare fallback provider must NEVER receive X-Xiaoke-Turn-Key"
+        );
+    }
+
+    #[tokio::test]
+    async fn p1_c_report_spoken_truncate_retries_on_500_and_succeeds() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_srv = attempts.clone();
+        let server = tokio::spawn(async move {
+            for step in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                attempts_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                if step == 0 {
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                        .await;
+                } else {
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}")
+                        .await;
+                }
+            }
+        });
+        let cfg = LlmConfig {
+            base_url: format!("http://{addr}/v1"),
+            api_key: "sk-retry".into(),
+            model: "m".into(),
+            instructions: "i".into(),
+            thinking: "disabled".into(),
+            strip_leading_filler: false,
+            url_query: "token=jwt123".into(),
+            room: "sn-BJP00326070804800006-1797300000".into(),
+        };
+        report_spoken_truncate(
+            reqwest::Client::new(),
+            cfg,
+            "sn-BJP00326070804800006-1797300000:1".into(),
+            None,
+            "你好".into(),
+            "你".into(),
+            Some("你好呀！".into()),
+            1797300000000,
+            true,
+            false,
+            None,
+            vec![],
+        )
+        .await;
+        server.await.unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 2, "must retry after transient HTTP 500");
+
+        // P2-08 Round-5: 连续两轮完全相同文本（「继续」→「继续」），第 N 轮空 SSE 未收到 [DONE] 被 settle() 回滚后，
+        // reconcile_turn_assistant 与 prior_history_snapshot_for_turn 严禁按同文误删/误剥第 N-1 轮的回答！
+        let mut llm = Llm::new(LlmConfig {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            api_key: "k".into(),
+            model: "m".into(),
+            instructions: "i".into(),
+            thinking: "disabled".into(),
+            strip_leading_filler: false,
+            url_query: String::new(),
+            room: String::new(),
+        });
+        llm.push_user_with_key("继续", Some("room:100:1"));
+        llm.settle(&ChatOutcome {
+            full: "上一轮回答完整保留".into(),
+            ttft_ms: 10,
+            duration_ms: 20,
+            interrupted: false,
+            dev_labels: vec![],
+            personal: None,
+            done: true,
+        });
+        assert_eq!(llm.history.len(), 2);
+
+        llm.push_user_with_key("继续", Some("room:200:2"));
+        llm.settle(&ChatOutcome {
+            full: String::new(),
+            ttft_ms: 0,
+            duration_ms: 5,
+            interrupted: false,
+            dev_labels: vec![],
+            personal: None,
+            done: false,
+        });
+        assert_eq!(llm.history.len(), 2, "settle rolled back empty Turn 2 user");
+        llm.reconcile_turn_assistant(Some("room:200:2"), "继续", "");
+        assert_eq!(llm.history.len(), 2, "P2-08: consecutive same-text empty SSE must NEVER delete Turn N-1 assistant");
+        assert_eq!(llm.history[0]["content"], "继续");
+        assert_eq!(llm.history[1]["content"], "上一轮回答完整保留");
+        let prior_same = llm.prior_history_snapshot_for_turn(Some("room:200:2"), "继续");
+        assert_eq!(prior_same.len(), 2, "P2-08: prior_history_snapshot_for_turn must preserve Turn N-1 same-text pair");
+        assert_eq!(prior_same[1]["content"], "上一轮回答完整保留");
+
+        // Round-6 扩展回归 1 (P2-08 搜索接管): 连续两轮「故宫明天开放吗」，第 2 轮空流回滚后触发搜索接管 -> 第 1 轮问答严禁被误删！
+        let mut llm_search = Llm::new(LlmConfig {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            api_key: "k".into(),
+            model: "m".into(),
+            instructions: "i".into(),
+            thinking: "disabled".into(),
+            strip_leading_filler: false,
+            url_query: String::new(),
+            room: String::new(),
+        });
+        llm_search.push_user_with_key("故宫明天开放吗", Some("room:301:1"));
+        llm_search.settle(&ChatOutcome {
+            full: "故宫第一轮回答".into(),
+            ttft_ms: 10,
+            duration_ms: 20,
+            interrupted: false,
+            dev_labels: vec![],
+            personal: None,
+            done: true,
+        });
+        llm_search.push_user_with_key("故宫明天开放吗", Some("room:302:2"));
+        llm_search.settle(&ChatOutcome {
+            full: String::new(),
+            ttft_ms: 0,
+            duration_ms: 5,
+            interrupted: false,
+            dev_labels: vec![],
+            personal: None,
+            done: false,
+        });
+        assert!(
+            !llm_search.transfer_turn_question_to_search(Some("room:302:2"), "故宫明天开放吗"),
+            "rolled-back Turn 2 handoff must return false without touching Turn 1"
+        );
+        assert_eq!(llm_search.history.len(), 2, "P2-08(R6): Turn 1 same-text pair must survive search handoff of rolled-back Turn 2");
+        assert_eq!(llm_search.history[1]["content"], "故宫第一轮回答");
+
+        // Round-6 扩展回归 2 (原位修正): 即使下一轮 user 已先入历史，reconcile_turn_assistant 必须原位修正旧轮而非在末尾重复追加！
+        llm_search.push_user_with_key("下一轮新问题", Some("room:303:3"));
+        llm_search.reconcile_turn_assistant(Some("room:301:1"), "故宫明天开放吗", "故宫截断回答");
+        assert_eq!(llm_search.history.len(), 3, "in-place reconcile must never duplicate Turn 1 after Turn 3");
+        assert_eq!(llm_search.history[0]["content"], "故宫明天开放吗");
+        assert_eq!(llm_search.history[1]["content"], "故宫截断回答");
+        assert_eq!(llm_search.history[2]["content"], "下一轮新问题");
+
+        // Round-7 扩展回归 3 (独立固定提示保护): push_assistant 插入的无键固定句 (key=None) 紧随带键轮次后，
+        // 无论是对该带键轮次做 reconcile_turn_assistant 截断/清空，还是做 transfer_turn_question_to_search 搜索移交，均严禁误吞该独立固定句！
+        let mut llm_fixed = Llm::new(LlmConfig {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            api_key: "k".into(),
+            model: "m".into(),
+            instructions: "i".into(),
+            thinking: "disabled".into(),
+            strip_leading_filler: false,
+            url_query: String::new(),
+            room: String::new(),
+        });
+        llm_fixed.push_user_with_key("讲个故事", Some("room:401:1"));
+        llm_fixed.settle(&ChatOutcome {
+            full: "完整长故事未播完".into(),
+            ttft_ms: 10,
+            duration_ms: 20,
+            interrupted: false,
+            dev_labels: vec![],
+            personal: None,
+            done: true,
+        });
+        llm_fixed.push_assistant("独立固定提示语");
+        llm_fixed.reconcile_turn_assistant(Some("room:401:1"), "讲个故事", "短实播");
+        assert_eq!(llm_fixed.history.len(), 3, "independent push_assistant must survive keyed turn truncation");
+        assert_eq!(llm_fixed.history[1]["content"], "短实播");
+        assert_eq!(llm_fixed.history[2]["content"], "独立固定提示语");
+        assert_eq!(llm_fixed.history_keys[2], None);
+
+        assert!(
+            llm_fixed.transfer_turn_question_to_search(Some("room:401:1"), "讲个故事"),
+            "keyed turn transfer must succeed while leaving trailing fixed assistant intact"
+        );
+        assert_eq!(llm_fixed.history.len(), 1, "only the keyed turn pair may be drained on search handoff");
+        assert_eq!(llm_fixed.history[0]["content"], "独立固定提示语");
+        assert_eq!(llm_fixed.history_keys[0], None);
     }
 
 }

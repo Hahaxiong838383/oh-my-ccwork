@@ -6,7 +6,9 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
+import { spokenClock, asksFirstContact, firstContactAnswer } from './personal-clock.js';
 import { BriefSpeech, briefToolSpeech } from './brief-speech.js';
+import type {CueReceipt} from './cue-scenes.js';
 import { isVoiceCompletion, withVoiceProgress } from './voice-progress.js';
 import {domesticMarketNews, marketNewsIntent, publicMarketNewsQuery} from './market-news.js';
 import {forecastFallback} from './weather-fallback.js';
@@ -37,12 +39,13 @@ Object.assign(process.env, {
 });
 const { conversationStore } = await import('./p003/conversation-store.js');
 const { PersonalStoryFeedback, explicitReplyApproval, isReplyFeedback } = await import('./story-feedback.js');
+const { relationStateStore } = await import('./p003/relation-state-store.js');
 const { profileStore } = await import('./p003/profile-store.js');
 const { extractAndPersist } = await import('./p003/memory-extractor.js');
 const scheduler = await import('./p003/extract-scheduler.js');
 const { isDiagnosticRoom, resolvePersonalStyle, styleHistory, briefReplyLimit } = await import('./personal-style.js');
 const { PersonalMemoryActions, parseMemoryCommand } = await import('./memory-actions.js');
-const { PersonalRecall } = await import('./memory-recall.js');
+const { PersonalRecall,evidenceId } = await import('./memory-recall.js');
 const { answerClock, resolveClock, stripClockTurns } = await import('./p003/tools/clock-query.js');
 const { SearchExecutor } = await import('./p003/tools/search-executor.js');
 const { SearchTasks, validateQuery } = await import('./p003/tools/search-tasks.js');
@@ -57,8 +60,10 @@ import type { SearchOwner, SearchResult } from './p003/tools/search-tasks.js';
 const owner = { accountId: ownerId, role: 'device' };
 if (!profileStore.getProfile(ownerId)) profileStore.upsertProfile(ownerId, { nickname: '', birthday: '', gender: '' });
 
-const memory = new PersonalMemoryActions(dataDir, ownerId);
 const recall = new PersonalRecall(dataDir);
+const memory = new PersonalMemoryActions(dataDir, ownerId, ()=>recall.evidence(ownerId).map(e=>({
+  version:evidenceId(e),rawId:e.id,sourceId:e.sourceMsgId,kind:e.kind,topic:e.topic,
+})));
 const storyFeedback = new PersonalStoryFeedback(dataDir);
 const {OwnerConsole} = await import('./owner-console.js');
 const admin = new OwnerConsole(dataDir,ownerId,memory,recall);
@@ -201,23 +206,29 @@ function remember(room: string, entry: Omit<NonNullable<ReturnType<typeof follow
 let extraction = Promise.resolve();
 let extractionPending = 0;
 
-function persist(session: string, user: string, reply: Reply) {
+function persist(session: string, user: string, reply: Reply, voiceTurn:number|null) {
   const {text: answer, excluded} = reply;
   const replyFeedback = isReplyFeedback(user);
-  const [feedback] = conversationStore.addTurn({
+  const [feedback,assistant] = conversationStore.addTurn({
     account_id: owner.accountId, session_id: session, memory_excluded: excluded || replyFeedback,
   }, user, answer, !!reply.feedbackEligible && !replyFeedback);
-  if (excluded) return;
-  const recent = memory.filterSnapshot(conversationStore.list({ accountId: owner.accountId, sessionId: session, limit: 12 }));
+  try { memory.recordTrace(session,feedback.id,assistant.id,reply.route??reply.tool??'direct',voiceTurn,reply.style??null); }
+  catch { report('turn_trace_failed'); }
+  try { memory.recordRecall(assistant.id,reply.selection,reply.tool==='memory'); }
+  catch { report('recall_receipt_failed'); }
+  if (excluded) return assistant.id;
+  const recentTurns=conversationStore.list({ accountId: owner.accountId, sessionId: session, limit: 12 });
+  const recent = memory.filterSnapshot(recentTurns);
   // Inspect adjacency before removing excluded turns: a tool response breaks the pair.
   const [, actualFeedback, priorReply, priorRequest] = recent;
-  const paired = actualFeedback?.id === feedback.id && priorReply?.role === 'assistant' && priorRequest?.role === 'user';
+  const paired = actualFeedback?.id === feedback.id && priorReply?.role === 'assistant' && priorRequest?.role === 'user'
+    && recentTurns[2]?.id===priorReply.id && recentTurns[3]?.id===priorRequest.id;
   if (replyFeedback) {
     if (paired) {
       try { storyFeedback.record(owner.accountId,priorRequest,priorReply,feedback); }
       catch { report('story_feedback_failed'); }
     }
-    return;
+    return assistant.id;
   }
   const adjacent = paired && !priorReply.memory_excluded && !priorRequest.memory_excluded;
   // Older binaries persisted pure feedback without an exclusion flag. Keep those
@@ -228,12 +239,13 @@ function persist(session: string, user: string, reply: Reply) {
   }).reverse()
     .map((row) => ({ role: row.role, content: row.text, id: row.id }));
   const decision = scheduler.onTurn(owner.accountId, owner.role, user, snapshot.filter((t) => t.role === 'user').length);
-  if (!decision.run) return;
+  if (!decision.run) return assistant.id;
   const snapshotRevision = memory.revision;
   extractionPending++;
   extraction = extraction.then(() => snapshotRevision === memory.revision ? extractAndPersist(
     owner.accountId, snapshot.slice(-decision.windowMessages), session, { reason: decision.reason, previousReplyId: adjacent ? priorReply.id : undefined },
   ) : undefined).catch(() => report('extract_failed')).finally(() => { extractionPending--; });
+  return assistant.id;
 }
 
 function report(event: string) {
@@ -292,58 +304,72 @@ async function querySearch(query: string, room: string, signal: AbortSignal, onS
   }
 }
 
-type Reply = { text: string; sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean };
+type Reply = { text: string; route?:string; style?:string; committedReplyId?:string|null; sources?: SearchResult['sources']; tool?: string; excluded: boolean; feedbackEligible?: boolean; selection?:{memoryIds:string[];sourceIds:string[]} };
 
 async function answer(room: string, messages: TextTurn[], store: boolean, signal: AbortSignal,
-  onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void): Promise<Reply> {
+  onText: (text: string) => Promise<void>, onSearch?: () => void, voice = false, suppressCue?: () => void, voiceTurn:number|null=null): Promise<Reply> {
   const raw = messages.at(-1)!.content;
   if (explicitReplyApproval(raw)) {
     signal.throwIfAborted();
     const text = '谢谢，我很高兴你喜欢。';
     await onText(text);
-    return {text, excluded:false};
+    return {text, excluded:false,route:'feedback'};
   }
   const history = store ? memory.replyHistory(room, messages.slice(0, -1)) : messages.slice(0, -1);
   const prior = followups.get(room);
   followups.delete(room);
   const context = prior && prior.expires >= Date.now() ? prior : undefined;
-  const command = parseMemoryCommand(raw);
+  const spoken = spokenClock(raw);
+  const command = spoken.remember ? undefined : (parseMemoryCommand(raw) ?? (store ? memory.dateLabelCommand(room,raw) : undefined));
   const style = !command || command.op === 'clarify' ? resolvePersonalStyle(owner.accountId, raw, store, history, room) : undefined;
   const user = style?.request || raw;
   const limit = briefReplyLimit(owner.accountId, user, store, style);
   if (limit) suppressCue?.();
+  const styleNames={default:'默认',quiet:'简短',chatty:'健谈',funny:'幽默'};
+  const appliedStyle=style?.key && (style.policyLine || style.reply) ?
+    (style.temporary?'仅本轮':'长期')+' · '+styleNames[style.key] : undefined;
   const direct = async (text: string, tool?: string, sources?: SearchResult['sources']): Promise<Reply> => {
     signal.throwIfAborted();
     if (limit) text = briefToolSpeech(text, tool, limit);
     await onText(text);
-    return { text, sources, tool, excluded: true };
+    return { text, sources, tool, excluded: true,style:appliedStyle };
   };
   if (command && !(command.op === 'clarify' && style && !style.consume)) {
     if (!store) return direct('这次是临时对话，不能修改长期记忆。','memory_action');
     if (command.op === 'clarify') return direct(command.text, 'memory');
     const completed = extraction.then(() => {
       signal.throwIfAborted();
-      return memory.apply(command,room,raw);
+      return memory.applyWithReceipt(command,room,raw,undefined,voiceTurn);
     });
     extraction = completed.then(() => {}, () => {});
-    let receipt: string;
+    let receipt: ReturnType<typeof memory.applyWithReceipt>;
     try { receipt = await completed; }
     catch { signal.throwIfAborted(); report('memory_action_failed'); return direct('这次没有成功修改记忆。','memory'); }
-    return direct(receipt, 'memory_action');
+    return {...await direct(receipt.text, 'memory_action'),committedReplyId:receipt.replyId};
   }
   if (style?.reply) return direct(style.reply, 'style');
   // Answer questions about personal facts from the owner's evidence, before chat or any public lookup.
   const explicitLookup = searchPrefix.test(user) && !noWeb.test(user);
-  const recalled = explicitLookup ? undefined : recall.answer(owner.accountId, user, store);
-  if (recalled !== undefined) return direct(recalled, 'memory');
+  const used=new Map<string,ReturnType<typeof recall.evidence>[number]>();
+  if (asksFirstContact(user, history)) {
+    const text = store ? firstContactAnswer(relationStateStore.getState(owner.accountId)?.first_seen_at)
+      : '这次是临时对话，我没有读取你的首次互动日期。';
+    return direct(text, 'memory');
+  }
+  const recalled = explicitLookup ? undefined : recall.answer(owner.accountId, user, store,used);
+  if (recalled !== undefined) return {...await direct(recalled,'memory'),selection:{
+    memoryIds:[...used.keys()],sourceIds:[...used.values()].map(e=>e.sourceMsgId??'')}};
 
-  // ASR often joins a spoken interruption and its follow-up without punctuation.
-  const clockQuestion = (text: string) => text.replace(
-    /^\s*(?:小可[\s，,、]*)?(?:先停一下|停一下|先等一下|等一下|打断一下)[\s，,、。！!]*/u, '') || text;
-  const clock = resolveClock(clockQuestion(user), history.filter((turn) => turn.role === 'user')
-    .map((turn) => clockQuestion(turn.content)));
+  const question = user === raw ? spoken : spokenClock(user);
+  const clock = resolveClock(question.text, history.filter(turn => turn.role === 'user')
+    .map(turn => spokenClock(turn.content).text));
   const tools = admin.tools();
-  if (clock) return tools.clock ? direct(answerClock(clock), 'clock') : direct('私人后台已关闭时间查询。');
+  if (clock) {
+    if (!tools.clock) return direct('私人后台已关闭时间查询。');
+    const note = question.remember && clock.kind === 'clock' && clock.requested === 'date'
+      ? (store ? '你想把这一天记作什么日子？' : '临时对话不保存日期。') : '';
+    return direct(answerClock(clock) + note, 'clock');
+  }
   if (cancelSearch.test(user)) return direct('好，这轮不继续查询。', 'search_cancel');
   if (resumeSearch.test(user)) {
     const last = latestSearch.get(room);
@@ -403,7 +429,9 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   const policy = [style?.policyLine, limit && `当前回答最多${limit}个完整句子。直接说重点，每句尽量不超过四十字，先说结论。`].filter(Boolean).join('\n');
   const brief = limit ? new BriefSpeech(limit) : undefined;
   const instructions = base + '当前工具配置：' + capabilities(tools) + '。';
-  const prompt = store ? recall.chatPrompt(instructions, owner, user) : instructions;
+  const previousUser=history.findLast(turn=>turn.role==='user')?.content??'';
+  const selection=store ? recall.chatPrompt(instructions,owner,user,previousUser) : undefined;
+  const prompt=selection?.prompt??instructions;
   if (process.env.BRAIN_VERIFY_PROMPT === '1') {
     report(`prompt_rel=${Number(prompt.includes('【小可当下状态·数据】'))} trait=${Number(prompt.includes('【小可对这个主人的相处倾向·数据】'))} quiet=${Number(prompt.includes('主人设定：安静小可'))}`);
   }
@@ -433,7 +461,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
       const result = await querySearch(user, room, signal);
       const remaining = limit && brief ? Math.max(1, limit - brief.count) as 1|2 : undefined;
       await forward(remaining ? briefToolSpeech(result.text, 'search', remaining) : result.text);
-      return { text, sources: result.sources, tool: 'search', excluded: true };
+      return { text, sources: result.sources, tool: 'search', excluded: true, selection,style:appliedStyle };
     }
     const cleaned = claimFilter.feed(parens.feed(exits.feed(delta.text).text));
     await forward(brief ? brief.feed(cleaned) : cleaned);
@@ -445,7 +473,7 @@ async function answer(room: string, messages: TextTurn[], store: boolean, signal
   }
   if (!text.trim()) throw new Error('chat_empty');
   style?.consume?.();
-  return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true };
+  return { text, excluded: Boolean(style && !style.consume), feedbackEligible:true, selection,route:'model',style:appliedStyle };
 }
 
 const app = new Hono();
@@ -453,7 +481,7 @@ app.route('/internal/console', admin.routes(op=>{
   const completed=extraction.then(op);
   extraction=completed.then(()=>{},()=>{});
   return completed;
-}));
+},()=>extractionPending));
 app.get('/health', (c) => c.json({
   ok: true, service: 'personal-brain', build: process.env.BRAIN_BUILD ?? null, providers: publicProviderStatus(),
 }));
@@ -463,6 +491,8 @@ app.use('/v1/*', async (c, next) => {
   }
   await next();
 });
+app.get('/v1/cue-phrases', c=>c.json(admin.cuePhrases()));
+
 app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const parsed = requestBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: { message: 'invalid request', type: 'invalid_request_error' } }, 400);
@@ -480,6 +510,9 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   // The Rust worker clears the room for its transport prewarm.
   const room = tagged ?? randomUUID();
   const store = body.store && tagged !== undefined && !isDiagnosticRoom(tagged);
+  const turnValue=c.req.header('x-personal-turn');
+  const voiceTurn=store && isVoiceCompletion(tagged,!!c.req.header('x-personal-session')) && turnValue && /^[1-9][0-9]{0,9}$/.test(turnValue) ?
+    Number(turnValue) : null;
   if (tagged === undefined && body.stream && body.max_tokens === 8 && messages.length === 1 && user.content === 'hi') {
     return streamSSE(c, async (stream) => {
       await stream.writeSSE({ data: JSON.stringify({
@@ -500,16 +533,19 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
   const signal = AbortSignal.any([controller.signal, c.req.raw.signal, AbortSignal.timeout(60_000)]);
   const response = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: 'personal-brain' };
   const finish = () => { if (active.get(room) === controller) active.delete(room); };
+  let savedReplyId:string|undefined, sentCue:CueReceipt|undefined;
   const run = async (onText: (text: string) => Promise<void>, onSearch?: () => void, suppressCue?: () => void) => {
     const started=performance.now();
     const revision = memory.revision;
-    const reply = await answer(room, messages, store, signal, onText, onSearch, isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue);
+    const reply = await answer(room, messages, store, signal, onText, onSearch, isVoiceCompletion(tagged, !!c.req.header('x-personal-session')), suppressCue,voiceTurn);
     signal.throwIfAborted();
+    const replyId=store && reply.tool!=='memory_action' && memory.revision===revision ?
+      persist(room,user.content,reply,voiceTurn) : reply.committedReplyId;
+    savedReplyId=replyId??undefined;
     if (store && reply.tool) {
-      try {admin.recordTool(reply.tool,reply.sources?.length,performance.now()-started);}
+      try {admin.recordTool(reply.tool,reply.sources,performance.now()-started,room,replyId??null);}
       catch {report('tool_result_record_failed');}
     }
-    if (store && reply.tool !== 'memory_action' && memory.revision === revision) persist(room, user.content, reply);
     return reply;
   };
   const details = (reply: Reply) => ({
@@ -539,8 +575,11 @@ app.post('/v1/chat/completions', bodyLimit({ maxSize: 65_536 }), async (c) => {
       await chunk({ role: 'assistant', content: '' }, null);
       const write = (text: string) => chunk({ content: text }, null);
       const reply = isVoiceCompletion(tagged, !!c.req.header('x-personal-session'))
-        ? await withVoiceProgress(room, run, write, signal)
+        ? await withVoiceProgress(room, run, write, signal,{text:user.content,onCue:cue=>{sentCue=cue;}})
         : await run(write);
+      if (savedReplyId && sentCue) {
+        try {memory.recordCue(room,savedReplyId,sentCue);} catch {report('cue_receipt_failed');}
+      }
       await chunk({}, 'stop', details(reply));
       await stream.writeSSE({ data: '[DONE]' });
     } catch {

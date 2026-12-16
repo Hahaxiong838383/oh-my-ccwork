@@ -4,11 +4,12 @@ import { ArkHttpError, readBoundedJson } from '../ark/http.js';
 import { objectBody } from '../parent-tasks/rules.js';
 import { TaskError, invalid, missing, taskScopeForParent, type TaskScope } from '../parent-tasks/scope.js';
 import { taskStore, type TaskStore } from '../parent-tasks/store.js';
+import { confirmAllRewards, previewAllRewards } from '../parent-tasks/batch-confirm.js';
 
 export const parentTasksRoute = new Hono();
 const base='/:publicId/tasks';
 type Input = {store:TaskStore; scope:TaskScope; now:number; body:Record<string,unknown>};
-async function handle(c:Context, action:(input:Input)=>object) {
+async function handle(c:Context, action:(input:Input)=>object, readOnly=c.req.method==='GET') {
   c.header('Cache-Control','no-store');
   try {
     const token=/^Bearer\s+(.+)$/i.exec(c.req.header('authorization')?.trim()??'')?.[1];
@@ -28,13 +29,14 @@ async function handle(c:Context, action:(input:Input)=>object) {
         store.refresh(scope,now);
         return action({store,scope,now,body});
       };
-      const result=method==='GET'?run():store.write(scope,method+' '+c.req.path,c.req.header('Idempotency-Key'),{query,body},run);
+      const result=readOnly?run():store.write(scope,method+' '+c.req.path,c.req.header('Idempotency-Key'),{query,body},run);
       if (taskScopeForParent(publicId,auth.accountId,auth.role).key!==scope.key) throw missing();
       return result;
     });
     return c.json({ok:true,data});
   } catch(error) {
-    if (error instanceof TaskError) return c.json({ok:false,error:error.code,reason:error.reason},error.status);
+    if (error instanceof TaskError) return c.json({ok:false,error:error.code,reason:error.reason,
+      ...(error.conflictingTask?{conflicting_task:error.conflictingTask}:{})},error.status);
     if (error instanceof ArkHttpError) return c.json({ok:false,error:'bad_request',reason:'invalid_body'},error.status);
     c.header('Retry-After','2');
     return c.json({ok:false,error:'temporarily_unavailable',reason:'retry_later'},503);
@@ -50,12 +52,17 @@ parentTasksRoute.get(base,c=>handle(c,({store,scope})=>{
   return store.list(scope,view,Number(c.req.query('limit')??'20'),c.req.query('cursor'));
 }));
 parentTasksRoute.post(base,c=>handle(c,({store,scope,body,now})=>store.create(scope,body,now)));
+parentTasksRoute.post(base+'/confirm-all/preview',c=>handle(c,({store,scope,body})=>previewAllRewards(store,scope,body),true));
+parentTasksRoute.post(base+'/confirm-all',c=>handle(c,({store,scope,body})=>confirmAllRewards(store,scope,body)));
 parentTasksRoute.get(base+'/:taskId',c=>handle(c,({store,scope})=>({
   item:store.item(scope,c.req.param('taskId')!,occurrence(c.req.query('occurrence_id'))),wallet:store.wallet(scope)
 })));
 parentTasksRoute.patch(base+'/:taskId',c=>handle(c,({store,scope,body,now})=>{
-  const {occurrence_id,expected_definition_version,...patch}=body;
-  return store.edit(scope,c.req.param('taskId')!,occurrence(occurrence_id),expected_definition_version,patch,now);
+  const {occurrence_id,expected_definition_version,action,...patch}=body;
+  const task=c.req.param('taskId')!,period=occurrence(occurrence_id);
+  if (action===undefined) return store.edit(scope,task,period,expected_definition_version,patch,now);
+  if (action!=='stop_repeat' || Object.keys(patch).length) throw invalid('invalid_fields');
+  return store.stopRepeat(scope,task,period,expected_definition_version,now);
 }));
 parentTasksRoute.delete(base+'/:taskId',c=>handle(c,({store,scope,now})=>{
   const version=c.req.query('expected_definition_version');

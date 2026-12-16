@@ -231,7 +231,12 @@ impl FillerBank {
         info!(room = room, style = ?policy.style, probability = policy.probability, version = policy.version, "filler_policy_applied");
     }
     fn effective_probability(&self, bucket: &str, boost: bool) -> f64 {
-        self.style_probability.unwrap_or_else(|| if boost { 1.0 } else { self.bucket_prob(bucket) })
+        match self.style_probability {
+            Some(p) if p <= 0.0 => 0.0,
+            Some(_) if boost || bucket == "device" => 1.0,
+            Some(p) => p,
+            None => if boost { 1.0 } else { self.bucket_prob(bucket) },
+        }
     }
 
     /// 桶级概率覆盖(greet/thanks 0.5,结构性重复场景降频;device 1.0=设备句必出承接音(D1);其余全局)。
@@ -243,7 +248,7 @@ impl FillerBank {
         }
     }
 
-    /// 语义桶(空桶回退 gen)+ 概率门控 + 滑窗防重复;boost=打断轮优先短资产，新风格策略不强制播。
+    /// 语义桶(空桶回退 gen)+ 概率门控 + 滑窗防重复;boost=打断轮优先短资产，非零风格策略下打断与 device 桶必播(p=0 全禁除外)。
     /// 返回 (文案, pcm 24k bytes)。room 只用于日志——picked/skip 行历史上不带 room,
     /// 按房 grep 数它们必得 0,两次误判(2026-08-16/17)后补上;skip 结构化日志为
     /// codex trace 对撞要求(无它则"没看到 picked"区分不了概率跳过/资产缺/功能关)。
@@ -328,6 +333,45 @@ impl FillerBank {
         );
         Some((clip.text.clone(), clip.pcm.clone()))
     }
+
+    /// P1-4c (2026-12-11): 慢轮自适应兜底垫音（Latency-Hedged Filler）。
+    /// 仅在普通轮 t=0ms 未掷中即时垫音时备用；若该桶有效概率 ≤ 0.0（如静音档 p=0），严禁备选（返回 None）。
+    /// 优先选 ≤1150ms 的最短非重复条，只在首句超过阈值（如 580ms）仍未切出时才真正送入音轨。
+    pub fn pick_hedge(&mut self, user_text: &str, room: &str, turn_id: u64) -> Option<(String, Vec<u8>)> {
+        let bucket = pick_bucket_with(user_text, crate::device_intent::device_filler_enabled_for(room));
+        let prob = self.effective_probability(bucket, false);
+        if prob <= 0.0 {
+            return None;
+        }
+        let (pool_name, pool) = match self.clips.get(bucket).filter(|p| !p.is_empty()) {
+            Some(p) => (bucket, p),
+            None => match self.clips.get("gen").filter(|p| !p.is_empty()) {
+                Some(p) => ("gen", p),
+                None => return None,
+            },
+        };
+        let short_pool: Vec<&FillerClip> = pool.iter().filter(|c| c.duration_ms <= 1_150).collect();
+        let cands: Vec<&FillerClip> = if short_pool.is_empty() {
+            pool.iter().collect()
+        } else {
+            short_pool
+        };
+        let clip = cands
+            .iter()
+            .copied()
+            .filter(|c| !self.recent.contains(&c.text))
+            .min_by_key(|c| c.duration_ms)
+            .or_else(|| cands.iter().copied().min_by_key(|c| c.duration_ms))?;
+        if self.recent.len() == 3 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(clip.text.clone());
+        info!(
+            "filler hedge_armed room={room} turn_id={turn_id} bucket={pool_name} dur_ms={} text='{}'",
+            clip.duration_ms, clip.text
+        );
+        Some((clip.text.clone(), clip.pcm.clone()))
+    }
 }
 
 /// 个人模式按当前音色缓存的衔接短语(复用既有 TtsCfg 生产合成路径,零额外配置)。
@@ -360,11 +404,18 @@ pub mod personal_cache {
     const MAX_CLIP_BYTES: usize = 512_000;
     const PREWARM_PHRASE_TIMEOUT: Duration = Duration::from_secs(15);
 
+    #[derive(serde::Deserialize)]
+    struct Catalog {
+        revision: u64,
+        phrases: Vec<String>,
+    }
+
     #[derive(Default)]
     pub(crate) struct Store {
         entries: HashMap<(String, String), Arc<Vec<u8>>>,
         order: VecDeque<(String, String)>,
         in_flight: HashSet<String>,
+        catalog: Option<Catalog>,
     }
 
     impl Store {
@@ -392,16 +443,20 @@ pub mod personal_cache {
             true
         }
 
-        pub(crate) fn missing_phrases(&self, voice_key: &str) -> Vec<&'static str> {
-            PHRASES
-                .iter()
-                .copied()
-                .filter(|phrase| !self.entries.contains_key(&(voice_key.to_string(), (*phrase).to_string())))
-                .collect()
+        fn configure(&mut self, catalog: Catalog) {
+            if self.catalog.as_ref().is_none_or(|c| c.revision <= catalog.revision) {
+                self.catalog = Some(catalog);
+            }
         }
 
-        fn try_start_prewarm(&mut self, voice_key: &str) -> Option<Vec<&'static str>> {
-            let missing = self.missing_phrases(voice_key);
+        fn try_start_prewarm(&mut self, voice_key: &str) -> Option<Vec<String>> {
+            // Bound startup synthesis costs even if the owner creates many scenes.
+            let choices: Vec<_> = match &self.catalog {
+                Some(c) => c.phrases.iter().take(12).map(String::as_str).collect(),
+                None => PHRASES.to_vec(),
+            };
+            let missing: Vec<_> = choices.into_iter()
+                .filter(|p| self.get(voice_key, p).is_none()).map(str::to_owned).collect();
             if missing.is_empty() || !self.in_flight.insert(voice_key.to_string()) {
                 return None;
             }
@@ -436,6 +491,11 @@ pub mod personal_cache {
 
     pub fn is_phrase(text: &str) -> bool {
         let t = text.trim();
+        if let Ok(state) = store().lock() {
+            if let Some(catalog) = &state.catalog {
+                return catalog.phrases.iter().any(|p| p == t);
+            }
+        }
         PHRASES.contains(&t)
     }
 
@@ -502,6 +562,29 @@ pub mod personal_cache {
         ctl: &PlayoutControl,
         warm: &mut Prewarm,
     ) -> Result<(u64, usize, bool)> {
+        synthesize_and_cache_inner(tts_cfg, voice_key, phrase, pcm_tx, ctl, warm, true).await
+    }
+
+    pub async fn synthesize_and_cache_owned(
+        tts_cfg: &TtsCfg,
+        voice_key: &str,
+        phrase: &str,
+        pcm_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        mut warm: Prewarm,
+    ) -> Result<(u64, usize, bool)> {
+        synthesize_and_cache_inner(tts_cfg, voice_key, phrase, pcm_tx, ctl, &mut warm, false).await
+    }
+
+    async fn synthesize_and_cache_inner(
+        tts_cfg: &TtsCfg,
+        voice_key: &str,
+        phrase: &str,
+        pcm_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        warm: &mut Prewarm,
+        rearm: bool,
+    ) -> Result<(u64, usize, bool)> {
         let (tee_tx, mut tee_rx) = mpsc::channel::<Vec<u8>>(32);
         let out_tx = pcm_tx.clone();
         let tee_ctl = ctl.clone();
@@ -530,7 +613,12 @@ pub mod personal_cache {
                 (t, b, actual_key)
             }
             _ => {
-                let (t, b) = tts_cfg.synthesize(phrase, &tee_tx, ctl, warm).await?;
+                let (t, b) = if rearm {
+                    tts_cfg.synthesize(phrase, &tee_tx, ctl, warm).await?
+                } else {
+                    let owned = std::mem::replace(warm, Prewarm::off());
+                    tts_cfg.synthesize_with_owned_warm(phrase, &tee_tx, ctl, owned).await?
+                };
                 (t, b, Some(voice_key.to_string()))
             }
         };
@@ -585,8 +673,23 @@ pub mod personal_cache {
         room: String,
         tts_cfg: TtsCfg,
         voice_slot: Arc<Mutex<Option<String>>>,
+        client: reqwest::Client,
+        brain: crate::llm::LlmConfig,
     ) {
         tokio::spawn(async move {
+            if crate::personal::voice_brain(&brain) {
+                let url = format!("{}/cue-phrases", brain.base_url.trim_end_matches('/'));
+                let catalog = async {
+                    client.get(url).bearer_auth(&brain.api_key).timeout(Duration::from_secs(2))
+                        .send().await?.error_for_status()?.json::<Catalog>().await
+                }.await;
+                match catalog {
+                    Ok(c) if c.phrases.len() <= 384 => {
+                        if let Ok(mut state) = store().lock() { state.configure(c); }
+                    }
+                    _ => warn!(room = %room, "personal cue catalog unavailable"),
+                }
+            }
             let vk = match &tts_cfg {
                 TtsCfg::PersonalLocal(base) => {
                     let reported = personal_local_speech::prewarm_and_voice(base).await;
@@ -610,7 +713,8 @@ pub mod personal_cache {
             };
             let _guard = InFlightGuard(vk.clone());
             let mut warmed = 0usize;
-            for phrase in missing {
+            let total = missing.len();
+            for phrase in &missing {
                 match tokio::time::timeout(
                     PREWARM_PHRASE_TIMEOUT,
                     synth_one_detached(&tts_cfg, &vk, phrase),
@@ -634,7 +738,7 @@ pub mod personal_cache {
                 room = %room,
                 voice = %vk,
                 warmed,
-                total = PHRASES.len(),
+                total,
                 "personal filler cache prewarmed"
             );
         });
@@ -818,7 +922,10 @@ mod tests {
         for i in 0..20 {
             assert!(b.pick("你好",true,DEVICE_ROOM,i).is_none());
             assert!(b.pick_shortest("谢谢",DEVICE_ROOM,i).is_none());
+            assert!(b.pick_hedge("随便聊聊",DEVICE_ROOM,i).is_none());
         }
+        b.apply_policy(FillerPolicy { version:1, style:FillerStyle::Quiet, probability:0.10 }, DEVICE_ROOM);
+        assert!(b.pick_hedge("随便聊聊",DEVICE_ROOM,25).is_some());
         b.apply_policy(FillerPolicy { version:1, style:FillerStyle::Chatty, probability:1.0 }, DEVICE_ROOM);
         assert!(b.pick("你好",false,DEVICE_ROOM,30).is_some());
         assert!(b.pick_shortest("谢谢",DEVICE_ROOM,31).is_some());
@@ -827,13 +934,16 @@ mod tests {
     fn style_ark_legacy_and_probabilities_are_preserved() {
         let mut b = bank_with(vec![clip("好呀",200)]);
         assert_eq!(b.effective_probability("greet",false),0.5);
+        assert_eq!(b.effective_probability("device",false),1.0);
         assert_eq!(b.effective_probability("gen",true),1.0);
         for p in [0.1,0.25,0.35,0.45] {
             b.apply_policy(FillerPolicy {version:1,style:FillerStyle::Default,probability:p}, DEVICE_ROOM);
-            for bucket in ["greet","thanks","device","gen"] {
+            for bucket in ["greet","thanks","ask","gen"] {
                 assert_eq!(b.effective_probability(bucket,false),p);
-                assert_eq!(b.effective_probability(bucket,true),p);
+                assert_eq!(b.effective_probability(bucket,true),1.0);
             }
+            assert_eq!(b.effective_probability("device",false),1.0);
+            assert_eq!(b.effective_probability("device",true),1.0);
         }
     }
 

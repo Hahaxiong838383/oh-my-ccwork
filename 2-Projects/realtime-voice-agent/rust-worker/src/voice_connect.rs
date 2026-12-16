@@ -70,29 +70,576 @@ impl Drop for Diagnostic {
 
 pub struct Connected { pub socket: TcpStream, pub dns_ms: u64, pub tcp_ms: u64, pub dns_path: &'static str }
 
-pub async fn connect(host: &str, port: u16) -> Result<Connected> {
+const KEEPWARM_HOSTS: [&str; 2] = [
+    "openspeech.bytedance.com",
+    "cbm01.cn-huabei-1.xf-yun.com",
+];
+const KEEPWARM_MIN_REFRESH_MS: u64 = 1_000;
+const KEEPWARM_MAX_REFRESH_MS: u64 = 45_000;
+const KEEPWARM_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+const KEEPWARM_MAX_TTL_SECS: u64 = 300;
+
+fn keepwarm_refresh_delay(capped_ttl_secs: u64) -> Duration {
+    let refresh_ms = (capped_ttl_secs.saturating_mul(1_000).saturating_mul(4) / 5)
+        .clamp(KEEPWARM_MIN_REFRESH_MS, KEEPWARM_MAX_REFRESH_MS);
+    Duration::from_millis(refresh_ms)
+}
+
+/// P2-F + P2-07 Round-5: 基于真实剩余有效期计算预刷新延迟：
+/// 1) sub-1s 场景采用纳秒级 80% 计算，即使 remaining <= 1ms 也严格保证 refresh_after < remaining（零越界、极短 TTL 立即刷新）；
+/// 2) >=1s 场景：若距线上整数 TTL 仅差 <=50ms（同次两包递归 CNAME 传输抖动），按整数秒 80% 对齐；
+///    否则按真实剩余时长纳秒级精确计算 80%（例如剩余 1501ms 精确返回 1200.8ms），并夹紧 [1s, 45s] 且 <= 90% remaining。
+fn keepwarm_refresh_delay_from_remaining(remaining: Duration, capped_ttl_secs: u64) -> Duration {
+    let rem_ns = remaining.as_nanos();
+    if rem_ns == 0 {
+        return Duration::ZERO;
+    }
+    if remaining < Duration::from_millis(KEEPWARM_MIN_REFRESH_MS) {
+        let eighty_ns = (rem_ns.saturating_mul(4) / 5) as u64;
+        let max_strict_ns = (rem_ns.saturating_sub(1)) as u64;
+        return Duration::from_nanos(eighty_ns.min(max_strict_ns));
+    }
+    let capped_dur = Duration::from_secs(capped_ttl_secs.max(1));
+    let nominal = if capped_dur >= remaining && capped_dur.saturating_sub(remaining) <= Duration::from_millis(50) {
+        keepwarm_refresh_delay(capped_ttl_secs.max(1))
+    } else {
+        let eff_ns = remaining.min(capped_dur).as_nanos();
+        let eighty_ns = (eff_ns.saturating_mul(4) / 5) as u64;
+        Duration::from_nanos(eighty_ns).clamp(
+            Duration::from_millis(KEEPWARM_MIN_REFRESH_MS),
+            Duration::from_millis(KEEPWARM_MAX_REFRESH_MS),
+        )
+    };
+    let max_safe = Duration::from_nanos(((rem_ns.saturating_mul(9) / 10).max(1)) as u64);
+    nominal.min(max_safe)
+}
+
+#[derive(Clone, Debug)]
+struct KeepwarmEntry {
+    v4_ips: Vec<IpAddr>,
+    chain_names: Vec<Name>,
+    expires_at: Instant,
+    refresh_at: Instant,
+    generation: u64,
+}
+
+#[derive(Clone, Debug)]
+struct KeepwarmHostSlot {
+    latest_observed: Instant,
+    entry: Option<KeepwarmEntry>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum KeepwarmLookup {
+    Fresh { addrs: Vec<SocketAddr>, generation: u64 },
+    Cold,
+    Expired { expired_ago_ms: u64 },
+    Untracked,
+}
+
+#[derive(Default)]
+struct KeepwarmCache {
+    entries: std::sync::RwLock<std::collections::HashMap<&'static str, KeepwarmHostSlot>>,
+    next_gen: std::sync::atomic::AtomicU64,
+    notify: tokio::sync::Notify,
+}
+
+impl KeepwarmCache {
+    fn canonical_host(host: &str) -> Option<&'static str> {
+        let trimmed = host.trim_end_matches('.');
+        KEEPWARM_HOSTS
+            .iter()
+            .copied()
+            .find(|h| trimmed.eq_ignore_ascii_case(h))
+    }
+
+    #[cfg(test)]
+    fn store_lookup_schedule(&self, host: &str, lookup: &Lookup, now: Instant) -> Option<Duration> {
+        self.store_lookup_schedule_observed(host, lookup, now, now)
+    }
+
+    fn store_lookup_schedule_observed(
+        &self,
+        host: &str,
+        lookup: &Lookup,
+        lookup_started: Instant,
+        now: Instant,
+    ) -> Option<Duration> {
+        let key = Self::canonical_host(host)?;
+        let Ok((addrs, min_ttl)) = lookup_addresses_with_ttl_for_host(lookup, Some(key), 443, false) else {
+            return None;
+        };
+        let Some(ttl_secs) = min_ttl.filter(|t| *t > 0) else {
+            self.invalidate_if_not_newer(key, lookup_started, now);
+            return None;
+        };
+        let v4_ips: Vec<IpAddr> = addrs.into_iter().map(|a| a.ip()).collect();
+        if v4_ips.is_empty() {
+            return None;
+        }
+        let capped = (ttl_secs as u64).min(KEEPWARM_MAX_TTL_SECS);
+        let wire_expires_at = now + Duration::from_secs(capped);
+        let expires_at = wire_expires_at.min(lookup.valid_until());
+        if expires_at <= now {
+            self.invalidate_if_not_newer(key, lookup_started, now);
+            return None;
+        }
+        let remaining = expires_at.duration_since(now);
+        let refresh_after = keepwarm_refresh_delay_from_remaining(remaining, capped);
+        let refresh_at = (now + refresh_after).min(expires_at);
+
+        let mut chain_names = vec![lookup.query().name().clone()];
+        if let Ok(req_name) = format!("{key}.").parse::<Name>()
+            && !chain_names.contains(&req_name)
+        {
+            chain_names.push(req_name);
+        }
+        for r in lookup.answers() {
+            if !chain_names.contains(&r.name) {
+                chain_names.push(r.name.clone());
+            }
+            if let RData::CNAME(cname) = &r.data
+                && !chain_names.contains(&cname.0)
+            {
+                chain_names.push(cname.0.clone());
+            }
+        }
+        if let Ok(mut guard) = self.entries.write() {
+            // P2-F Round-6: 凡启动时刻早于本 host 已记录水位（slot.latest_observed > lookup_started）的慢查询一律无条件拒写：
+            // 若当前条目尚未过期则返回现役剩余刷新周期，若当前条目已过期或已被 0-TTL / TCP 失败淘汰（None）则直接返回 None，
+            // 彻底阻断「慢查询 A -> 0-TTL B -> 1s 短 TTL C -> C 过期 -> 慢查询 A 完成回填旧 IP」路径！
+            if let Some(slot) = guard.get(key)
+                && slot.latest_observed > lookup_started
+            {
+                return slot
+                    .entry
+                    .as_ref()
+                    .filter(|cur| cur.expires_at > now)
+                    .map(|cur| cur.refresh_at.saturating_duration_since(now));
+            }
+            let generation = self.next_gen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let latest_observed = guard
+                .get(key)
+                .map_or(lookup_started, |s| s.latest_observed.max(lookup_started));
+            let entry = KeepwarmEntry {
+                v4_ips,
+                chain_names,
+                expires_at,
+                refresh_at,
+                generation,
+            };
+            guard.insert(
+                key,
+                KeepwarmHostSlot {
+                    latest_observed,
+                    entry: Some(entry),
+                },
+            );
+            drop(guard);
+            self.notify.notify_waiters();
+            return Some(refresh_after);
+        }
+        None
+    }
+
+    fn store_lookup_observed(&self, host: &str, lookup: &Lookup, lookup_started: Instant, now: Instant) -> bool {
+        self.store_lookup_schedule_observed(host, lookup, lookup_started, now).is_some()
+    }
+
+    #[cfg(test)]
+    fn store_lookup(&self, host: &str, lookup: &Lookup, now: Instant) -> bool {
+        self.store_lookup_schedule(host, lookup, now).is_some()
+    }
+
+    fn next_refresh_at(&self, host: &str) -> Option<Instant> {
+        let key = Self::canonical_host(host)?;
+        self.entries
+            .read()
+            .ok()
+            .and_then(|g| g.get(key).and_then(|s| s.entry.as_ref()).map(|e| e.refresh_at))
+    }
+
+    fn current_generation(&self, host: &str) -> u64 {
+        let Some(key) = Self::canonical_host(host) else { return 0 };
+        self.entries
+            .read()
+            .ok()
+            .and_then(|g| g.get(key).and_then(|s| s.entry.as_ref()).map(|e| e.generation))
+            .unwrap_or(0)
+    }
+
+    /// P2-06: 仅当前台在后台刷新失败期间写入了【更新代次】且尚未过期的有效缓存时，才允许抢占 5s 失败退避；
+    /// 绝不用旧代次已过期的 refresh_at 去 min 抢占，防止旧缓存刷新失败后退避归零产生紧循环 DNS 风暴。
+    fn next_refresh_if_newer_than(&self, host: &str, baseline_gen: u64, now: Instant) -> Option<Instant> {
+        let key = Self::canonical_host(host)?;
+        self.entries.read().ok().and_then(|g| {
+            g.get(key)
+                .and_then(|s| s.entry.as_ref())
+                .filter(|e| e.generation > baseline_gen && e.expires_at > now)
+                .map(|e| e.refresh_at)
+        })
+    }
+
+    fn cached_chain_names(&self, host: &str) -> Vec<Name> {
+        let Some(key) = Self::canonical_host(host) else { return Vec::new() };
+        self.entries
+            .read()
+            .ok()
+            .and_then(|g| g.get(key).and_then(|s| s.entry.as_ref()).map(|e| e.chain_names.clone()))
+            .unwrap_or_default()
+    }
+
+    fn lookup_status(&self, host: &str, port: u16, now: Instant) -> KeepwarmLookup {
+        let Some(key) = Self::canonical_host(host) else {
+            return KeepwarmLookup::Untracked;
+        };
+        let Ok(guard) = self.entries.read() else {
+            return KeepwarmLookup::Cold;
+        };
+        let Some(entry) = guard.get(key).and_then(|s| s.entry.as_ref()) else {
+            return KeepwarmLookup::Cold;
+        };
+        if entry.v4_ips.is_empty() {
+            return KeepwarmLookup::Cold;
+        }
+        if now >= entry.expires_at {
+            return KeepwarmLookup::Expired {
+                expired_ago_ms: now.duration_since(entry.expires_at).as_millis() as u64,
+            };
+        }
+        KeepwarmLookup::Fresh {
+            addrs: entry
+                .v4_ips
+                .iter()
+                .copied()
+                .map(|ip| SocketAddr::new(ip, port))
+                .collect(),
+            generation: entry.generation,
+        }
+    }
+
+    #[cfg(test)]
+    fn get_fresh(&self, host: &str, port: u16, now: Instant) -> Option<Vec<SocketAddr>> {
+        match self.lookup_status(host, port, now) {
+            KeepwarmLookup::Fresh { addrs, .. } => Some(addrs),
+            _ => None,
+        }
+    }
+
+    #[allow(dead_code)]
+    fn invalidate(&self, host: &str) {
+        let Some(key) = Self::canonical_host(host) else { return };
+        if let Ok(mut guard) = self.entries.write()
+            && let Some(slot) = guard.get_mut(key)
+        {
+            slot.entry = None;
+        }
+    }
+
+    fn invalidate_if_not_newer(&self, host: &str, lookup_started: Instant, now: Instant) {
+        let Some(key) = Self::canonical_host(host) else { return };
+        if let Ok(mut guard) = self.entries.write() {
+            if let Some(slot) = guard.get_mut(key) {
+                if slot.latest_observed > lookup_started
+                    && slot.entry.as_ref().is_some_and(|cur| cur.expires_at > now)
+                {
+                    return;
+                }
+                slot.latest_observed = slot.latest_observed.max(lookup_started);
+                slot.entry = None;
+            } else {
+                guard.insert(
+                    key,
+                    KeepwarmHostSlot {
+                        latest_observed: lookup_started,
+                        entry: None,
+                    },
+                );
+            }
+        }
+    }
+
+    /// P2-5 Round-6: 仅当缓存代次仍等于本次失败拨号所读取的 expected_gen 时才淘汰，并同步推进 latest_observed 水位防在途旧慢查询回填。
+    fn invalidate_if_generation(&self, host: &str, expected_gen: u64) -> Option<Vec<Name>> {
+        self.invalidate_if_generation_at(host, expected_gen, Instant::now())
+    }
+
+    fn invalidate_if_generation_at(&self, host: &str, expected_gen: u64, now: Instant) -> Option<Vec<Name>> {
+        let key = Self::canonical_host(host)?;
+        let mut guard = self.entries.write().ok()?;
+        let slot = guard.get_mut(key)?;
+        if slot.entry.as_ref().is_some_and(|e| e.generation == expected_gen) {
+            slot.latest_observed = slot.latest_observed.max(now);
+            return slot.entry.take().map(|e| e.chain_names);
+        }
+        None
+    }
+}
+
+fn clear_resolver_host_chain(
+    resolver: &TokioResolver,
+    fallback: Option<&TokioResolver>,
+    host: &str,
+    chain_names: &[Name],
+) {
+    let trimmed = host.trim_end_matches('.');
+    let absolute = format!("{trimmed}.");
+    for r in std::iter::once(resolver).chain(fallback) {
+        for kind in [RecordType::A, RecordType::CNAME] {
+            r.clear_lookup_cache(trimmed, kind);
+            r.clear_lookup_cache(absolute.as_str(), kind);
+            for name in chain_names {
+                r.clear_lookup_cache(name.clone(), kind);
+            }
+        }
+    }
+}
+
+async fn refresh_keepwarm_host_once(
+    cache: &KeepwarmCache,
+    resolver: &TokioResolver,
+    fallback: Option<&TokioResolver>,
+    host: &'static str,
+    limit: &tokio::sync::Semaphore,
+) -> Option<Duration> {
+    // 提前在 80% TTL 刷新时，先清掉 Hickory 内部尚未过期的旧缓存（同时保留 KeepwarmCache 现役条目在线服务），
+    // 确保本次预刷新真正发出线上 DNS 查询拿到最新 GSLB 地址与真实剩余 TTL，绝不把旧 Record.ttl 当新周期续命。
+    let lookup_started = Instant::now();
+    let prior_chain = cache.cached_chain_names(host);
+    clear_resolver_host_chain(resolver, fallback, host, &prior_chain);
+    let lookup_res = match fallback {
+        Some(up) => lookup_with_fallback(
+            resolver,
+            up,
+            host,
+            RecordType::A,
+            Duration::from_millis(200),
+            limit,
+        )
+        .await
+        .map(|(l, _)| l),
+        None => observed_lookup(resolver, host, RecordType::A, "system_resolver").await,
+    };
+    match lookup_res {
+        Ok(lookup) => cache.store_lookup_schedule_observed(host, &lookup, lookup_started, Instant::now()),
+        Err(_) => None,
+    }
+}
+
+fn global_keepwarm_cache() -> &'static KeepwarmCache {
+    static CACHE: std::sync::OnceLock<KeepwarmCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(KeepwarmCache::default)
+}
+
+fn shared_system_resolver() -> Result<&'static TokioResolver> {
     static RESOLVER: std::sync::OnceLock<std::result::Result<TokioResolver, String>> = std::sync::OnceLock::new();
-    let resolver = RESOLVER.get_or_init(|| {
+    RESOLVER.get_or_init(|| {
         let mut builder = TokioResolver::builder_tokio().map_err(|_| "resolver_config".to_owned())?;
         builder.options_mut().timeout = Duration::from_secs(1);
         builder.options_mut().attempts = 2;
         builder.build().map_err(|_| "resolver_init".to_owned())
-    }).as_ref().map_err(|_| anyhow::anyhow!("resolver_init"))?;
-    let fallback=if hedge_enabled(host,std::env::var("P003_TTS_DNS_HEDGE_V1").ok().as_deref()) {
-        static UPSTREAM: std::sync::OnceLock<Option<TokioResolver>> = std::sync::OnceLock::new();
-        UPSTREAM.get_or_init(||{
-            let resolver=configured_upstream();
-            tracing::info!(available=resolver.is_some(),"tts DNS independent fallback initialized");
-            resolver
-        }).as_ref()
-    } else {None};
-    dial_resolvers(resolver,fallback,host,port).await
+    }).as_ref().map_err(|_| anyhow::anyhow!("resolver_init"))
+}
+
+fn shared_upstream_resolver() -> Option<&'static TokioResolver> {
+    static UPSTREAM: std::sync::OnceLock<Option<TokioResolver>> = std::sync::OnceLock::new();
+    UPSTREAM.get_or_init(|| {
+        let resolver = configured_upstream();
+        tracing::info!(available = resolver.is_some(), "voice DNS independent fallback initialized");
+        resolver
+    }).as_ref()
+}
+
+fn keepwarm_enabled_from(flag: Option<&str>) -> bool {
+    flag == Some("1")
+}
+
+fn keepwarm_failure_wake_deadline_capped(
+    cache: &KeepwarmCache,
+    host: &str,
+    baseline_gen: u64,
+    backoff_at: Instant,
+    now: Instant,
+) -> Instant {
+    match cache.next_refresh_if_newer_than(host, baseline_gen, now) {
+        Some(refresh_at) if refresh_at < backoff_at => refresh_at,
+        _ => backoff_at,
+    }
+}
+
+#[cfg(test)]
+fn keepwarm_failure_wake_deadline(
+    cache: &KeepwarmCache,
+    host: &str,
+    baseline_gen: u64,
+    now: Instant,
+) -> Instant {
+    keepwarm_failure_wake_deadline_capped(cache, host, baseline_gen, now + KEEPWARM_RETRY_BACKOFF, now)
+}
+
+async fn wait_keepwarm_failure_backoff(
+    cache: &KeepwarmCache,
+    host: &str,
+    baseline_gen: u64,
+    backoff_at: Instant,
+    mut initial_notified: Option<std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>>,
+) {
+    // P2-06 Round-5: 固定本次失败的绝对退避截止时刻 backoff_at；
+    // 共享 Notify 被其他 host 触发时仅唤醒重查本 host 的 generation，若本 host 未出现更新代次则继续睡满剩余 5s 退避！
+    loop {
+        let now = Instant::now();
+        let wake_at = keepwarm_failure_wake_deadline_capped(cache, host, baseline_gen, backoff_at, now);
+        if now >= wake_at {
+            break;
+        }
+        if let Some(notified) = initial_notified.take() {
+            tokio::select! {
+                _ = tokio::time::sleep_until(tokio::time::Instant::from_std(wake_at)) => break,
+                _ = notified => continue,
+            }
+        } else {
+            let next_notified = cache.notify.notified();
+            tokio::pin!(next_notified);
+            next_notified.as_mut().enable();
+            let now2 = Instant::now();
+            let wake_at2 = keepwarm_failure_wake_deadline_capped(cache, host, baseline_gen, backoff_at, now2);
+            if now2 >= wake_at2 {
+                break;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep_until(tokio::time::Instant::from_std(wake_at2)) => break,
+                _ = &mut next_notified => continue,
+            }
+        }
+    }
+}
+
+pub fn spawn_dns_keepwarm_if_enabled() {
+    if !keepwarm_enabled_from(std::env::var("P003_DNS_KEEPWARM_V1").ok().as_deref()) {
+        return;
+    }
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    static BG_HEDGES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    tracing::info!(
+        min_refresh_ms = KEEPWARM_MIN_REFRESH_MS,
+        max_refresh_ms = KEEPWARM_MAX_REFRESH_MS,
+        "voice DNS dynamic 80%-TTL keepwarm loops started"
+    );
+    for host in KEEPWARM_HOSTS {
+        tokio::spawn(async move {
+            let cache = global_keepwarm_cache();
+            loop {
+                // P2-F + P2-06: 记录刷新前代次并预先 enable 通知订阅
+                let gen_before = cache.current_generation(host);
+                let notified = cache.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+
+                let refreshed = if let Ok(resolver) = shared_system_resolver() {
+                    let tts_hedge = std::env::var("P003_TTS_DNS_HEDGE_V1").ok();
+                    let asr_hedge = std::env::var("P003_ASR_DNS_HEDGE_V1").ok();
+                    let use_fb = hedge_enabled(host, tts_hedge.as_deref())
+                        || asr_hedge_enabled(host, asr_hedge.as_deref());
+                    let fallback = if use_fb { shared_upstream_resolver() } else { None };
+                    refresh_keepwarm_host_once(
+                        cache,
+                        resolver,
+                        fallback,
+                        host,
+                        &BG_HEDGES,
+                    )
+                    .await
+                    .is_some()
+                } else {
+                    false
+                };
+                if !refreshed {
+                    let backoff_at = Instant::now() + KEEPWARM_RETRY_BACKOFF;
+                    wait_keepwarm_failure_backoff(cache, host, gen_before, backoff_at, Some(notified.as_mut())).await;
+                    continue;
+                }
+                // P2-6 + P2-F: 睡到当前缓存条目的 refresh_at；每次先 enable 通知再读 next_refresh_at，零窗口竞争
+                loop {
+                    let inner_notified = cache.notify.notified();
+                    tokio::pin!(inner_notified);
+                    inner_notified.as_mut().enable();
+                    let Some(deadline) = cache.next_refresh_at(host) else {
+                        break;
+                    };
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => break,
+                        _ = &mut inner_notified => {}
+                    }
+                }
+            }
+        });
+    }
+}
+
+pub async fn connect(host: &str, port: u16) -> Result<Connected> {
+    let keepwarm_on = keepwarm_enabled_from(std::env::var("P003_DNS_KEEPWARM_V1").ok().as_deref());
+    if keepwarm_on {
+        spawn_dns_keepwarm_if_enabled();
+        match global_keepwarm_cache().lookup_status(host, port, Instant::now()) {
+            KeepwarmLookup::Fresh { addrs: cached_addrs, generation } => {
+                let tcp_t0 = Instant::now();
+                match addresses_connect(cached_addrs.clone()).await {
+                    Ok(socket) => {
+                        tracing::info!(
+                            resolver_path = "keepwarm_cache",
+                            family = "A",
+                            outcome = "resolved",
+                            reason = "none",
+                            dns_ms = 0u64,
+                            address_count = cached_addrs.len(),
+                            "voice dns family timing"
+                        );
+                        return Ok(Connected {
+                            socket,
+                            dns_ms: 0,
+                            tcp_ms: tcp_t0.elapsed().as_millis() as u64,
+                            dns_path: "keepwarm_cache",
+                        });
+                    }
+                    Err(_) => {
+                        if let Some(prior_chain) = global_keepwarm_cache().invalidate_if_generation(host, generation)
+                            && let Ok(resolver) = shared_system_resolver()
+                        {
+                            clear_resolver_host_chain(resolver, shared_upstream_resolver(), host, &prior_chain);
+                        }
+                    }
+                }
+            }
+            KeepwarmLookup::Cold => {
+                tracing::info!(host, miss_reason = "cold", "voice dns keepwarm cache miss");
+            }
+            KeepwarmLookup::Expired { expired_ago_ms } => {
+                tracing::info!(host, miss_reason = "expired", expired_ago_ms, "voice dns keepwarm cache miss");
+            }
+            KeepwarmLookup::Untracked => {}
+        }
+    }
+    let resolver = shared_system_resolver()?;
+    let use_hedge = hedge_enabled(host, std::env::var("P003_TTS_DNS_HEDGE_V1").ok().as_deref())
+        || asr_hedge_enabled(host, std::env::var("P003_ASR_DNS_HEDGE_V1").ok().as_deref());
+    let fallback = if use_hedge { shared_upstream_resolver() } else { None };
+    dial_resolvers_with_keepwarm(resolver, fallback, host, port, keepwarm_on).await
 }
 
 fn hedge_enabled(host: &str, flag: Option<&str>) -> bool {
     // This connector is called only by the candidate async-DNS path. Never
     // bypass local/split-horizon policies for arbitrary names or new callers.
     flag==Some("1") && host.eq_ignore_ascii_case("cbm01.cn-huabei-1.xf-yun.com")
+}
+
+fn asr_hedge_enabled(host: &str, flag: Option<&str>) -> bool {
+    flag == Some("1") && host.eq_ignore_ascii_case("openspeech.bytedance.com")
 }
 
 fn upstream_servers(managed_stub: bool, config: &str) -> Vec<IpAddr> {
@@ -146,7 +693,14 @@ async fn addresses_connect(addresses: Vec<SocketAddr>) -> Result<TcpStream> {
     bail!("connect_failed")
 }
 
-async fn family(resolver: &TokioResolver, fallback: Option<&TokioResolver>, host: &str, port: u16, v6: bool) -> Result<Connected> {
+async fn family_with_keepwarm(
+    resolver: &TokioResolver,
+    fallback: Option<&TokioResolver>,
+    host: &str,
+    port: u16,
+    v6: bool,
+    populate_keepwarm: bool,
+) -> Result<Connected> {
     let start=Instant::now();
     let kind=if v6 {RecordType::AAAA} else {RecordType::A};
     static HEDGES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -154,10 +708,18 @@ async fn family(resolver: &TokioResolver, fallback: Option<&TokioResolver>, host
         Some(upstream)=>lookup_with_fallback(resolver,upstream,host,kind,Duration::from_millis(200),&HEDGES).await?,
         None=>(observed_lookup(resolver,host,kind,"system_resolver").await?,"system_resolver"),
     };
+    if populate_keepwarm && !v6 {
+        global_keepwarm_cache().store_lookup_observed(host, &lookup, start, Instant::now());
+    }
     let (addresses,_)=lookup_addresses(&lookup,port,v6)?;
     let dns_ms=start.elapsed().as_millis() as u64;let tcp=Instant::now();
     let socket=addresses_connect(addresses).await?;
     Ok(Connected{socket,dns_ms,tcp_ms:tcp.elapsed().as_millis() as u64,dns_path})
+}
+
+#[cfg(test)]
+async fn family(resolver: &TokioResolver, fallback: Option<&TokioResolver>, host: &str, port: u16, v6: bool) -> Result<Connected> {
+    family_with_keepwarm(resolver, fallback, host, port, v6, false).await
 }
 
 // Hedge only a pending DNS lookup, never a healthy lookup or a slow TCP/TLS
@@ -191,12 +753,27 @@ async fn observed_lookup(resolver:&TokioResolver, host:&str, kind:RecordType, pa
         trace.outcome="failed";(trace.reason,trace.rcode,trace.io_kind)=dns_failure(&error);
         anyhow::anyhow!("resolve_failed")
     })?;
-    let (addresses,uncache_names)=lookup_addresses(&lookup,0,kind==RecordType::AAAA).map_err(|error| {
+    let (addresses,uncache_names,min_ttl)=lookup_addresses_inner(&lookup,Some(host),0,kind==RecordType::AAAA).map_err(|error| {
         trace.outcome="failed";trace.reason=safe_failure_reason(&error);error
     })?;
-    if !uncache_names.is_empty() {
+    let zero_ttl = min_ttl == Some(0) || lookup.valid_until() <= Instant::now();
+    if !uncache_names.is_empty() || zero_ttl {
         resolver.clear_lookup_cache(host,kind);
-        for name in uncache_names {resolver.clear_lookup_cache(name,kind);}
+        resolver.clear_lookup_cache(host,RecordType::CNAME);
+        for name in uncache_names {
+            resolver.clear_lookup_cache(name.clone(),kind);
+            resolver.clear_lookup_cache(name,RecordType::CNAME);
+        }
+        if zero_ttl {
+            for r in lookup.answers() {
+                resolver.clear_lookup_cache(r.name.clone(), kind);
+                resolver.clear_lookup_cache(r.name.clone(), RecordType::CNAME);
+                if let RData::CNAME(cname) = &r.data {
+                    resolver.clear_lookup_cache(cname.0.clone(), kind);
+                    resolver.clear_lookup_cache(cname.0.clone(), RecordType::CNAME);
+                }
+            }
+        }
     }
     trace.count=Some(addresses.len());trace.outcome=if addresses.is_empty(){"empty"}else{"resolved"};
     trace.reason=if addresses.is_empty(){"no_addresses"}else{"none"};
@@ -204,14 +781,49 @@ async fn observed_lookup(resolver:&TokioResolver, host:&str, kind:RecordType, pa
 }
 
 fn lookup_addresses(lookup: &Lookup, port: u16, v6: bool) -> Result<(Vec<SocketAddr>,Vec<Name>)> {
-    // Hickory preserves DNS sections. A successful CNAME lookup can have its
-    // target address in ADDITIONAL, not ANSWER. Follow only the answer's CNAME
-    // chain and select that owner; unrelated additional/glue is not a target.
-    let mut owner=lookup.query().name().clone();
+    let (addresses, uncache, _) = lookup_addresses_inner(lookup, None, port, v6)?;
+    Ok((addresses, uncache))
+}
+
+fn lookup_addresses_with_ttl_for_host(
+    lookup: &Lookup,
+    requested_host: Option<&str>,
+    port: u16,
+    v6: bool,
+) -> Result<(Vec<SocketAddr>, Option<u32>)> {
+    let (addresses, _, min_ttl) = lookup_addresses_inner(lookup, requested_host, port, v6)?;
+    Ok((addresses, min_ttl))
+}
+
+fn lookup_addresses_inner(
+    lookup: &Lookup,
+    requested_host: Option<&str>,
+    port: u16,
+    v6: bool,
+) -> Result<(Vec<SocketAddr>,Vec<Name>,Option<u32>)> {
+    // Hickory preserves DNS sections; in split-packet recursive CNAME mode,
+    // lookup.query().name() is the final hop while lookup.answers() still holds
+    // the leading CNAME records from the requested domain. Start from the
+    // requested domain whenever it appears in answers so leading hop TTLs
+    // (including 0-TTL or 2s short CNAMEs) are never skipped.
+    let requested_owner = requested_host
+        .and_then(|h| format!("{}.", h.trim_end_matches('.')).parse::<Name>().ok())
+        .filter(|req_name| lookup.answers().iter().any(|r| &r.name == req_name));
+    let mut owner = requested_owner.unwrap_or_else(|| lookup.query().name().clone());
     let mut seen=std::collections::HashSet::new();seen.insert(owner.clone());
+    let mut min_ttl: Option<u32> = None;
+    let mut observe_ttl = |ttl: u32| {
+        min_ttl = Some(min_ttl.map_or(ttl, |cur| cur.min(ttl)));
+    };
     while let Some(next)=lookup.answers().iter().find_map(|r| {
         if r.name!=owner || r.dns_class!=DNSClass::IN{return None;}
-        match &r.data {RData::CNAME(name)=>Some(name.0.clone()),_=>None}
+        match &r.data {
+            RData::CNAME(name) => {
+                observe_ttl(r.ttl);
+                Some(name.0.clone())
+            }
+            _ => None,
+        }
     }) {
         if !seen.insert(next.clone()){bail!("resolve_cname_cycle");}
         owner=next;
@@ -223,10 +835,11 @@ fn lookup_addresses(lookup: &Lookup, port: u16, v6: bool) -> Result<(Vec<SocketA
             RData::A(a) if !v6=>SocketAddr::new(IpAddr::V4(a.0),port),
             RData::AAAA(a) if v6=>SocketAddr::new(IpAddr::V6(a.0),port),_=>continue,
         };
+        observe_ttl(r.ttl);
         uses_additional|=additional;
         if !addresses.contains(&address){addresses.push(address);}
     }
-    Ok((addresses,if uses_additional {seen.into_iter().collect()} else {Vec::new()}))
+    Ok((addresses,if uses_additional {seen.into_iter().collect()} else {Vec::new()},min_ttl))
 }
 
 #[cfg(test)]
@@ -234,7 +847,18 @@ async fn dial(resolver: &TokioResolver, host: &str, port: u16) -> Result<Connect
     dial_resolvers(resolver,None,host,port).await
 }
 
+#[cfg(test)]
 async fn dial_resolvers(resolver: &TokioResolver, fallback: Option<&TokioResolver>, host: &str, port: u16) -> Result<Connected> {
+    dial_resolvers_with_keepwarm(resolver, fallback, host, port, false).await
+}
+
+async fn dial_resolvers_with_keepwarm(
+    resolver: &TokioResolver,
+    fallback: Option<&TokioResolver>,
+    host: &str,
+    port: u16,
+    populate_keepwarm: bool,
+) -> Result<Connected> {
     if let Ok(ip)=host.parse::<IpAddr>() {
         let start=Instant::now();let socket=TcpStream::connect(SocketAddr::new(ip,port)).await?;
         return Ok(Connected{socket,dns_ms:0,tcp_ms:start.elapsed().as_millis() as u64,dns_path:"literal_ip"});
@@ -242,8 +866,8 @@ async fn dial_resolvers(resolver: &TokioResolver, fallback: Option<&TokioResolve
     // Independent families: a missing AAAA response cannot delay working A,
     // and a stalled IPv4 TCP connect cannot prevent IPv6 success. This applies
     // the racing principle of RFC8305; it does not claim full RFC conformance.
-    let v4=family(resolver,fallback,host,port,false);
-    let v6=async {tokio::time::sleep(Duration::from_millis(50)).await;family(resolver,fallback,host,port,true).await};
+    let v4=family_with_keepwarm(resolver,fallback,host,port,false,populate_keepwarm);
+    let v6=async {tokio::time::sleep(Duration::from_millis(50)).await;family_with_keepwarm(resolver,fallback,host,port,true,false).await};
     tokio::pin!(v4,v6);
     tokio::select! {
         result=&mut v4 => match result {Ok(c)=>Ok(c),Err(_)=>v6.await},
@@ -633,5 +1257,413 @@ mod tests {
             &primary,&fallback.resolver,"voice.test.",RecordType::A,Duration::from_millis(200),&limit)).await;
         assert!(result.is_ok_and(|r|r.is_err()),"fast refusal remains an explicit error; this feature hedges pending lookups");
         assert_eq!(fallback.a.load(Ordering::SeqCst),0);assert_eq!(limit.available_permits(),2);
+    }
+
+    #[test]
+    fn p2_asr_dns_hedge_only_matches_known_volc_host() {
+        assert!(asr_hedge_enabled("openspeech.bytedance.com", Some("1")));
+        assert!(asr_hedge_enabled("OPENSPEECH.BYTEDANCE.COM", Some("1")));
+        for raw in [None, Some("0"), Some("true")] {
+            assert!(!asr_hedge_enabled("openspeech.bytedance.com", raw));
+        }
+        for host in ["localhost", "internal.local", "cbm01.cn-huabei-1.xf-yun.com", "openspeech.bytedance.com.evil"] {
+            assert!(!asr_hedge_enabled(host, Some("1")));
+        }
+    }
+
+    #[tokio::test]
+    async fn p2_keepwarm_serves_fresh_v4_respects_shortest_ttl_and_rejects_zero_ttl() {
+        let cache = KeepwarmCache::default();
+        let dns_normal = dns_server("cname_answer").await; // CNAME ttl=60, A ttl=1 -> shortest ttl=1s
+        let lookup = observed_lookup(&dns_normal.resolver, "openspeech.bytedance.com.", RecordType::A, "system_resolver").await.unwrap();
+        let t0 = Instant::now();
+        assert!(cache.store_lookup("openspeech.bytedance.com", &lookup, t0));
+        let fresh = cache.get_fresh("openspeech.bytedance.com", 443, t0 + Duration::from_millis(500));
+        assert_eq!(fresh, Some(vec![SocketAddr::from(([127, 0, 0, 1], 443))]));
+        // Expired after shortest TTL (1s) -> must NOT serve stale IP
+        assert_eq!(cache.get_fresh("openspeech.bytedance.com", 443, t0 + Duration::from_millis(1001)), None);
+        // Arbitrary unapproved domain must NEVER be cached
+        assert!(!cache.store_lookup("evil.example.com", &lookup, t0));
+
+        // Zero-TTL record (cname_zero: CNAME ttl=60, ADDITIONAL A ttl=0) must NEVER enter keepwarm cache
+        let dns_zero = dns_server("cname_zero").await;
+        let zero_lookup = observed_lookup(&dns_zero.resolver, "cbm01.cn-huabei-1.xf-yun.com.", RecordType::A, "system_resolver").await.unwrap();
+        assert!(!cache.store_lookup("cbm01.cn-huabei-1.xf-yun.com", &zero_lookup, t0));
+        assert_eq!(cache.get_fresh("cbm01.cn-huabei-1.xf-yun.com", 443, t0), None);
+    }
+
+    #[test]
+    fn p2_keepwarm_refresh_delay_uses_80_percent_ttl_with_1s_to_45s_bounds() {
+        assert_eq!(keepwarm_refresh_delay(1), Duration::from_millis(1_000));
+        assert_eq!(keepwarm_refresh_delay(2), Duration::from_millis(1_600));
+        assert_eq!(keepwarm_refresh_delay(5), Duration::from_millis(4_000));
+        assert_eq!(keepwarm_refresh_delay(10), Duration::from_millis(8_000));
+        assert_eq!(keepwarm_refresh_delay(30), Duration::from_millis(24_000));
+        assert_eq!(keepwarm_refresh_delay(60), Duration::from_millis(45_000));
+        assert_eq!(keepwarm_refresh_delay(300), Duration::from_millis(45_000));
+    }
+
+    #[tokio::test]
+    async fn p2_dynamic_keepwarm_pre_refreshes_short_ttl_over_wire_without_expiry_gap() {
+        // 自定义本地 UDP DNS：每次 A 查询返回 TTL=2s 且末字节递增(127.0.0.1 -> 127.0.0.2)，并支持模拟瞬时静音故障。
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let mut server = NameServerConfig::udp(addr.ip());
+        server.connections[0].port = addr.port();
+        let mut builder = TokioResolver::builder_with_config(
+            ResolverConfig::from_name_servers(vec![server]),
+            TokioRuntimeProvider::default(),
+        );
+        builder.options_mut().attempts = 0;
+        builder.options_mut().timeout = Duration::from_millis(150);
+        let resolver = builder.build().unwrap();
+        let fail_next = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fail_srv = fail_next.clone();
+        let queries = std::sync::Arc::new(AtomicUsize::new(0));
+        let queries_srv = queries.clone();
+        let dns_task = tokio::spawn(async move {
+            let mut buf = [0u8; 512];
+            while let Ok((len, peer)) = socket.recv_from(&mut buf).await {
+                let n = queries_srv.fetch_add(1, Ordering::SeqCst) + 1;
+                if fail_srv.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let req = Message::from_vec(&buf[..len]).unwrap();
+                let q = req.queries[0].clone();
+                let mut resp = Message::response(req.metadata.id, OpCode::Query);
+                resp.add_query(q.clone());
+                let target: Name = "gslb.voice.test.".parse().unwrap();
+                resp.add_answers(vec![
+                    Record::from_rdata(q.name().clone(), 30, RData::CNAME(CNAME(target.clone()))),
+                    Record::from_rdata(target, 2, RData::A(A::new(127, 0, 0, n as u8))),
+                ]);
+                let _ = socket.send_to(&resp.to_vec().unwrap(), peer).await;
+            }
+        });
+
+        let cache = KeepwarmCache::default();
+        let limit = tokio::sync::Semaphore::new(2);
+        assert_eq!(cache.lookup_status("openspeech.bytedance.com", 443, Instant::now()), KeepwarmLookup::Cold);
+
+        // 第 1 次预热：观测最短 TTL=2s -> 动态刷新间隔应为 80% = 1600ms
+        let d1 = refresh_keepwarm_host_once(&cache, &resolver, None, "openspeech.bytedance.com", &limit).await;
+        assert_eq!(d1, Some(Duration::from_millis(1_600)));
+        assert_eq!(queries.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            cache.get_fresh("openspeech.bytedance.com", 443, Instant::now()),
+            Some(vec![SocketAddr::from(([127, 0, 0, 1], 443))])
+        );
+
+        // 推进 800ms（仍在 2s TTL 内，Hickory 自身缓存尚未过期）：再次触发预刷新必须清掉 Hickory 缓存真正打到线上拿到 127.0.0.2
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let d2 = refresh_keepwarm_host_once(&cache, &resolver, None, "openspeech.bytedance.com", &limit).await;
+        assert_eq!(d2, Some(Duration::from_millis(1_600)));
+        assert_eq!(queries.load(Ordering::SeqCst), 2, "proactive 80%-TTL refresh must query wire DNS, not Hickory stale cache");
+        assert_eq!(
+            cache.get_fresh("openspeech.bytedance.com", 443, Instant::now()),
+            Some(vec![SocketAddr::from(([127, 0, 0, 2], 443))])
+        );
+
+        // 若下一次刷新遇到瞬时 DNS 超时，返回 None（回退 5s 重试）但绝不抹掉仍在 TTL 有效期内的 127.0.0.2
+        fail_next.store(true, Ordering::SeqCst);
+        let d_err = refresh_keepwarm_host_once(&cache, &resolver, None, "openspeech.bytedance.com", &limit).await;
+        assert_eq!(d_err, None);
+        assert_eq!(
+            cache.get_fresh("openspeech.bytedance.com", 443, Instant::now()),
+            Some(vec![SocketAddr::from(([127, 0, 0, 2], 443))]),
+            "transient refresh failure must preserve unexpired keepwarm entry"
+        );
+        dns_task.abort();
+    }
+
+    #[tokio::test]
+    async fn p2_split_packet_cname_respects_leading_short_ttl_rejects_zero_ttl_and_guards_generation() {
+        // P1-6 + P2-5 + P2-6 实测回归：
+        // 分包递归 CNAME：第 1 包仅回 CNAME(ttl=cname_ttl)，第 2 包回目标 A(ttl=60s)。
+        for (cname_ttl, expect_delay) in [(2u32, Some(Duration::from_millis(1_600))), (0u32, None)] {
+            let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let addr = socket.local_addr().unwrap();
+            let mut server = NameServerConfig::udp(addr.ip());
+            server.connections[0].port = addr.port();
+            let mut builder = TokioResolver::builder_with_config(
+                ResolverConfig::from_name_servers(vec![server]),
+                TokioRuntimeProvider::default(),
+            );
+            builder.options_mut().attempts = 0;
+            builder.options_mut().timeout = Duration::from_millis(200);
+            let resolver = builder.build().unwrap();
+            let dns_task = tokio::spawn(async move {
+                let mut buf = [0u8; 512];
+                while let Ok((len, peer)) = socket.recv_from(&mut buf).await {
+                    let req = Message::from_vec(&buf[..len]).unwrap();
+                    let q = req.queries[0].clone();
+                    let mut resp = Message::response(req.metadata.id, OpCode::Query);
+                    resp.add_query(q.clone());
+                    let target: Name = "gslb.split.voice.test.".parse().unwrap();
+                    if q.name().to_string() == "openspeech.bytedance.com." {
+                        resp.add_answers(vec![Record::from_rdata(
+                            q.name().clone(),
+                            cname_ttl,
+                            RData::CNAME(CNAME(target)),
+                        )]);
+                    } else {
+                        resp.add_answers(vec![Record::from_rdata(
+                            q.name().clone(),
+                            60,
+                            RData::A(A::new(127, 0, 0, 9)),
+                        )]);
+                    }
+                    let _ = socket.send_to(&resp.to_vec().unwrap(), peer).await;
+                }
+            });
+
+            let cache = KeepwarmCache::default();
+            let limit = tokio::sync::Semaphore::new(2);
+            let t0 = Instant::now();
+            let delay = refresh_keepwarm_host_once(&cache, &resolver, None, "openspeech.bytedance.com", &limit).await;
+            assert_eq!(delay, expect_delay, "split CNAME ttl={cname_ttl}");
+            if cname_ttl == 0 {
+                assert_eq!(cache.get_fresh("openspeech.bytedance.com", 443, Instant::now()), None, "0-TTL split CNAME must never enter cache");
+            } else {
+                // 1s 内有效，超过前置 CNAME 的 2s TTL(第 2.2s)必须立即过期，绝不按末跳 A 的 60s 续航！
+                let gen1 = match cache.lookup_status("openspeech.bytedance.com", 443, t0 + Duration::from_millis(500)) {
+                    KeepwarmLookup::Fresh { addrs, generation } => {
+                        assert_eq!(addrs, vec![SocketAddr::from(([127, 0, 0, 9], 443))]);
+                        generation
+                    }
+                    other => panic!("expected Fresh, got {other:?}"),
+                };
+                assert_eq!(
+                    cache.get_fresh("openspeech.bytedance.com", 443, t0 + Duration::from_millis(2_200)),
+                    None,
+                    "split CNAME ttl=2s + A ttl=60s must expire at 2s, not 60s"
+                );
+
+                // P2-5 + P2-6: 再次刷新升级到 gen2 并验证 notify 唤醒 + 旧 gen1 失效请求绝不误删新 gen2
+                let notified = cache.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let _ = refresh_keepwarm_host_once(&cache, &resolver, None, "openspeech.bytedance.com", &limit).await;
+                assert!(tokio::time::timeout(Duration::from_millis(50), &mut notified).await.is_ok(), "store_lookup_schedule must notify scheduler");
+                assert!(cache.invalidate_if_generation("openspeech.bytedance.com", gen1).is_none(), "stale generation must not evict newer cache");
+                assert!(cache.get_fresh("openspeech.bytedance.com", 443, Instant::now()).is_some());
+            }
+            dns_task.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn p2_f_keepwarm_subsecond_expiry_and_inflight_failure_never_miss_short_ttl_or_overwrite_newer() {
+        let cache = KeepwarmCache::default();
+        let now = Instant::now();
+        // 1) Sub-1s (600ms) and 1.5s remaining TTL on Lookup.valid_until(): refresh_after must NEVER exceed remaining!
+        let sub_delay = keepwarm_refresh_delay_from_remaining(Duration::from_millis(600), 1);
+        assert_eq!(sub_delay, Duration::from_millis(480));
+        assert!(sub_delay < Duration::from_millis(600));
+        let mid_delay = keepwarm_refresh_delay_from_remaining(Duration::from_millis(1_501), 2);
+        assert_eq!(
+            mid_delay,
+            Duration::from_micros(1_200_800),
+            "1501ms remaining must compute exact 80% = 1200.8ms without coarse integer-second truncation"
+        );
+        // P2-07: <= 1ms 极短剩余寿命也严格满足 refresh_after < remaining，绝不相等越界
+        let tiny_1ms = keepwarm_refresh_delay_from_remaining(Duration::from_millis(1), 1);
+        assert_eq!(tiny_1ms, Duration::from_micros(800));
+        assert!(tiny_1ms < Duration::from_millis(1));
+        let tiny_1us = keepwarm_refresh_delay_from_remaining(Duration::from_micros(1), 1);
+        assert!(tiny_1us < Duration::from_micros(1));
+
+        // 2) Pre-enabled notify captures foreground update occurring WHILE background refresh is mid-flight failing,
+        //    AND keepwarm_failure_wake_deadline caps wake time ONLY when a newer generation (> gen_before) arrived!
+        let gen_before = cache.current_generation("openspeech.bytedance.com");
+        let notified = cache.notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+
+        let q = hickory_resolver::proto::op::Query::query("openspeech.bytedance.com.".parse().unwrap(), RecordType::A);
+        let fresh_started = now + Duration::from_millis(50);
+        let fresh_lookup = Lookup::new_with_deadline(
+            q.clone(),
+            vec![Record::from_rdata(
+                "openspeech.bytedance.com.".parse().unwrap(),
+                2,
+                RData::A(A::new(127, 0, 0, 22)),
+            )],
+            fresh_started + Duration::from_secs(2),
+        );
+        assert_eq!(
+            cache.store_lookup_schedule_observed("openspeech.bytedance.com", &fresh_lookup, fresh_started, fresh_started),
+            Some(Duration::from_millis(1_600))
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), &mut notified).await.is_ok(),
+            "pre-enabled notify must resolve immediately when foreground populates short TTL during inflight failure"
+        );
+        let wake_at = keepwarm_failure_wake_deadline(
+            &cache,
+            "openspeech.bytedance.com",
+            gen_before,
+            fresh_started + Duration::from_millis(100),
+        );
+        assert_eq!(wake_at, fresh_started + Duration::from_millis(1_600));
+
+        // P2-06: 若当前缓存代次等于刷新前代次且已过 refresh_at，刷新失败必须严格走 5s 退避，绝不选中过去时间导致紧循环风暴！
+        let cur_gen = cache.current_generation("openspeech.bytedance.com");
+        let after_refresh_due = fresh_started + Duration::from_millis(1_700);
+        let backoff_wake = keepwarm_failure_wake_deadline(&cache, "openspeech.bytedance.com", cur_gen, after_refresh_due);
+        assert_eq!(
+            backoff_wake,
+            after_refresh_due + KEEPWARM_RETRY_BACKOFF,
+            "same generation past refresh_at must honor full 5s retry backoff without tight loop"
+        );
+
+        // 3) Stale lookup that started BEFORE fresh_started (at `now`) finishing AFTER `fresh_started` must NOT overwrite newer entry!
+        let stale_lookup = Lookup::new_with_deadline(
+            q,
+            vec![Record::from_rdata(
+                "openspeech.bytedance.com.".parse().unwrap(),
+                60,
+                RData::A(A::new(127, 0, 0, 99)),
+            )],
+            now + Duration::from_secs(60),
+        );
+        cache.store_lookup_observed(
+            "openspeech.bytedance.com",
+            &stale_lookup,
+            now,
+            fresh_started + Duration::from_millis(200),
+        );
+        assert_eq!(
+            cache.get_fresh("openspeech.bytedance.com", 443, fresh_started + Duration::from_millis(300)),
+            Some(vec![SocketAddr::from(([127, 0, 0, 22], 443))]),
+            "slower lookup started earlier must never overwrite newer cached entry"
+        );
+
+        // 4) Round-5 回归 A: 新查询返回 0-TTL 淘汰条目后，较早发起的慢查询随后完成严禁重新写入旧 IP！
+        let xfyun_q = hickory_resolver::proto::op::Query::query(
+            "cbm01.cn-huabei-1.xf-yun.com.".parse().unwrap(),
+            RecordType::A,
+        );
+        let t_slow_start = now + Duration::from_millis(400);
+        let t_zero_start = now + Duration::from_millis(450);
+        let zero_ttl_lookup = Lookup::new_with_deadline(
+            xfyun_q.clone(),
+            vec![Record::from_rdata(
+                "cbm01.cn-huabei-1.xf-yun.com.".parse().unwrap(),
+                0,
+                RData::A(A::new(127, 0, 0, 77)),
+            )],
+            t_zero_start,
+        );
+        assert!(
+            !cache.store_lookup_observed(
+                "cbm01.cn-huabei-1.xf-yun.com",
+                &zero_ttl_lookup,
+                t_zero_start,
+                t_zero_start + Duration::from_millis(5),
+            ),
+            "0-TTL lookup must reject caching"
+        );
+        let slow_old_lookup = Lookup::new_with_deadline(
+            xfyun_q.clone(),
+            vec![Record::from_rdata(
+                "cbm01.cn-huabei-1.xf-yun.com.".parse().unwrap(),
+                60,
+                RData::A(A::new(127, 0, 0, 88)),
+            )],
+            t_slow_start + Duration::from_secs(60),
+        );
+        assert!(
+            !cache.store_lookup_observed(
+                "cbm01.cn-huabei-1.xf-yun.com",
+                &slow_old_lookup,
+                t_slow_start,
+                t_zero_start + Duration::from_millis(20),
+            ),
+            "older slow query finishing after newer 0-TTL invalidation must NEVER repopulate stale IP"
+        );
+        assert_eq!(
+            cache.get_fresh("cbm01.cn-huabei-1.xf-yun.com", 443, t_zero_start + Duration::from_millis(25)),
+            None
+        );
+
+        // Round-6 扩展回归: 慢查询 A(T=400ms) -> 0-TTL(T=450ms) -> 1s 短 TTL C(T=460ms) -> C 在 T=1500ms 过期后 A 完成 -> 仍严禁回填旧 IP！
+        let t_short_c = now + Duration::from_millis(460);
+        let short_c_lookup = Lookup::new_with_deadline(
+            xfyun_q.clone(),
+            vec![Record::from_rdata(
+                "cbm01.cn-huabei-1.xf-yun.com.".parse().unwrap(),
+                1,
+                RData::A(A::new(127, 0, 0, 66)),
+            )],
+            t_short_c + Duration::from_secs(1),
+        );
+        assert!(cache.store_lookup_observed(
+            "cbm01.cn-huabei-1.xf-yun.com",
+            &short_c_lookup,
+            t_short_c,
+            t_short_c,
+        ));
+        let t_after_c_expired = t_short_c + Duration::from_millis(1_100);
+        assert_eq!(
+            cache.get_fresh("cbm01.cn-huabei-1.xf-yun.com", 443, t_after_c_expired),
+            None,
+            "1s short TTL C should now be expired"
+        );
+        assert!(
+            !cache.store_lookup_observed(
+                "cbm01.cn-huabei-1.xf-yun.com",
+                &slow_old_lookup,
+                t_slow_start,
+                t_after_c_expired + Duration::from_millis(10),
+            ),
+            "Round-6 DNS: slow query started before C must NEVER repopulate stale IP even after C expired"
+        );
+        assert_eq!(
+            cache.get_fresh(
+                "cbm01.cn-huabei-1.xf-yun.com",
+                443,
+                t_after_c_expired + Duration::from_millis(15),
+            ),
+            None
+        );
+
+        // 5) Round-5 回归 B (P2-06): 另一 host 刷新触发共享 Notify 严禁提前打断本 host 的失败退避等待！
+        let cache_arc = std::sync::Arc::new(KeepwarmCache::default());
+        let host_a_gen = cache_arc.current_generation("openspeech.bytedance.com");
+        let backoff_target = Instant::now() + Duration::from_millis(120);
+        let cache_waiter = cache_arc.clone();
+        let waiter = tokio::spawn(async move {
+            let init_notified = cache_waiter.notify.notified();
+            tokio::pin!(init_notified);
+            init_notified.as_mut().enable();
+            wait_keepwarm_failure_backoff(
+                &cache_waiter,
+                "openspeech.bytedance.com",
+                host_a_gen,
+                backoff_target,
+                Some(init_notified.as_mut()),
+            )
+            .await;
+            Instant::now()
+        });
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        // 另一 host (xf-yun) 更新缓存并触发共享 notify_waiters()
+        let t_other = Instant::now();
+        let other_lookup = Lookup::new_with_deadline(
+            xfyun_q,
+            vec![Record::from_rdata(
+                "cbm01.cn-huabei-1.xf-yun.com.".parse().unwrap(),
+                30,
+                RData::A(A::new(127, 0, 0, 33)),
+            )],
+            t_other + Duration::from_secs(30),
+        );
+        assert!(cache_arc.store_lookup_observed("cbm01.cn-huabei-1.xf-yun.com", &other_lookup, t_other, t_other));
+        let finished_at = waiter.await.unwrap();
+        assert!(
+            finished_at >= backoff_target - Duration::from_millis(5),
+            "P2-06: notification from sibling host must NEVER bypass host A failure backoff"
+        );
     }
 }

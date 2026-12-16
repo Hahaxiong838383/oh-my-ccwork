@@ -1,0 +1,120 @@
+{
+  "status": "SCOPED_ACCEPTANCE_CLOSED_WITH_OBSERVATIONS",
+  "review_commits": {
+    "38": "da895a0b1276938d2bcb98314f85f90a17274f88",
+    "39": "849d9bae723c3366c5a66839b8e96a9f49752d80",
+    "45": "1e3d7aa88eecc96b7827fcd29779a94ac2a17718"
+  },
+  "production_mutations": false,
+  "worker_journal_runtime_independently_verified_this_round": true,
+  "h1_new_field_trace_available": false,
+  "private_evidence_root": "/Users/fu-121/.local/state/p003-v386-closeout-20261105",
+  "files": {
+    "MAIN-BRAIN-ASSERTIONS.json": {
+      "sha256": "81ea8e0c1342d917aacdb754cb6c5e239a641b48f631ae210449e140ae662be9",
+      "bytes": 1125
+    },
+    "MAIN-FINAL-ASSERTIONS.json": {
+      "sha256": "3f8e55370b413e903959b179f44fd6e06b49e568372ba7d9f56d9d45e056e47e",
+      "bytes": 181
+    },
+    "MAIN-WORKER-TRANSPORT.json": {
+      "sha256": "59f4bdd7361ea0da2bc167a24bb4924969617f3e845838be35701215d5491185",
+      "bytes": 441
+    },
+    "P003_G2_V386_LISTENING_PREPARING_IDLE_RACE_FIX_AND_DEVICE_ACCEPTANCE_20261105.md": {
+      "sha256": "44fc7582348fe2b534970cccc29d5c3fb984a4631b00c4d32fbdbecf05533342",
+      "bytes": 3461
+    },
+    "P003_V386_LISTENING_ARK_CLOSEOUT_RECEIPT_20261105.md": {
+      "sha256": "146159b767ebba144cd27ea66ec3589d3e15cc0d855cad25940ab5cf0982c557",
+      "bytes": 7821
+    },
+    "README.md": {
+      "sha256": "539a88c5390cd54592efd6a94e2203173b2d061fdbb46c20371b902df8e70eb2",
+      "bytes": 2585
+    },
+    "TRACE-MAP-38.json": {
+      "sha256": "12fae86d1dda2e85c37908c45411b7057b45d5ba27ebafba55338302f3adc4cd",
+      "bytes": 1248
+    },
+    "history/P003_V386_LISTENING_ARK_CLOSEOUT_RECEIPT_20261105_v1.md": {
+      "sha256": "ff92a5bbe39dd88b812a2af47d2b3db5a064a93b77b9dfdf4da8800a25846c45",
+      "bytes": 6185
+    },
+    "reviews/CLIENT_SOURCE_CHECK.json": {
+      "sha256": "01af4e9c90ff8431af6737f13aed9d2b7fe5218871ea8382ed06091bb0e1b7e6",
+      "bytes": 1869
+    },
+    "reviews/CLOSEOUT-38.md": {
+      "sha256": "46a0681cf27686e3082a699bae52aaa6ac3fd9e2fc235459fd4a56ca284e1cd2",
+      "bytes": 6207
+    },
+    "reviews/CLOSEOUT-39.md": {
+      "sha256": "7862994ea9d9ca8b22a7007543ef90372e54c03b4de54df01d000c6e1f97dbe9",
+      "bytes": 5957
+    },
+    "reviews/CLOSEOUT-45.md": {
+      "sha256": "50ac161f57f0d023a172f5710d20c511042001e42e4abe1c1b11e38f40b6ffc5",
+      "bytes": 5181
+    },
+    "reviews/EVIDENCE-38.json": {
+      "sha256": "76117b16041fcda1903e0af2a5ab4999b4469be85ce542bd61c89449c13f008d",
+      "bytes": 11886
+    },
+    "reviews/EVIDENCE-39.json": {
+      "sha256": "4e19012bb8110a4c13ba5ba0d143d3db621415e261060e2ec85a39a9fa14a7e0",
+      "bytes": 6086
+    },
+    "reviews/EVIDENCE-45.json": {
+      "sha256": "2cde5b2d803c75ca307b2f68923598549987b26e40d7a5ae25880689e413a44b",
+      "bytes": 5661
+    },
+    "reviews/SERVER_SNAPSHOT_SAFE.json": {
+      "sha256": "e7e0c3051035bd2c1ca47b2ddaa73b40c3656778f84e1e4a65974cade6125ddd",
+      "bytes": 2893
+    },
+    "supplement/EVIDENCE-93.json": {
+      "sha256": "e7987d1347c7c643fb212f2d1e58d4162e128871b27d42b8d754064e188b64ca",
+      "bytes": 1715
+    },
+    "supplement/MAIN-WORKER-ASSERTIONS.json": {
+      "sha256": "5187778d3c78165e674795dc02ca5935e9735209250966beb5ed328156a11847",
+      "bytes": 6102
+    },
+    "supplement/MONITOR-93-VERIFIED.json": {
+      "sha256": "8a4254e7d4182491a1f606b2ea77e770d5d2796f664e33a35a6b91632e5940da",
+      "bytes": 1493
+    },
+    "supplement/README.md": {
+      "sha256": "d129a211d6a529109ffc5075165b22a84d4d24396a64b108c18682d0f0f51199",
+      "bytes": 1019
+    },
+    "supplement/ROUTE-93.md": {
+      "sha256": "a1dd6b8882a1c7c604298c90a3687ed00c992c63bc8695e7b0769a12313840fd",
+      "bytes": 4025
+    },
+    "supplement/TRANSPORT-93.json": {
+      "sha256": "eedbe50f5c4ee8b806d4755561c7c84114757f7bfc039b59de9211380f21388d",
+      "bytes": 724
+    },
+    "supplement/TRANSPORT-MAIN-VERIFIED.json": {
+      "sha256": "0981a417ea99ddeab9ccd59e7b9e5ddad3fe04b68c1f5808f67e3c44663c4968",
+      "bytes": 328
+    },
+    "supplement/WORKER-SUPPLEMENT-39.json": {
+      "sha256": "04cb701be520a60163227da3026ed4816ce8e49aa959ef22f18c23d0c478915c",
+      "bytes": 18912
+    },
+    "supplement/WORKER-SUPPLEMENT-39.md": {
+      "sha256": "88c8966b488a94f29697e0827f1acac8e960ed3415b5a94fff5d9d1023504e64",
+      "bytes": 7019
+    }
+  },
+  "version": 2,
+  "worker_transport_observation_closed": true,
+  "monitor_repair_session": 93,
+  "runtime_sha256": "7d39184c200053db5adbc59580517110762b0c3ac31928cc246d5f9162817de0",
+  "supplement_review_commit_39": "18048235faf2dd1efe4b2a59a7ef78a67a415f56",
+  "historical_source_note": "93 original read-worker.py bytes are retained privately as read-worker-v1.py after reader compatibility update; v1 MAIN and reviews files are historical snapshots."
+}

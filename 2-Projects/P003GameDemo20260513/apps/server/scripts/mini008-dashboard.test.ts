@@ -242,6 +242,22 @@ test('telemetry light modes survive HTTP ACK, SQLite and parent projection; unkn
  for (const key of ['color_mode', 'led_enabled', 'brightness_level', 'captured_at_ms', 'focus_active', 'presence_state', 'presence_source']) assert.equal(empty[key], null);
 });
 
+test('telemetry volume and Wi-Fi strength preserve zero, values and missing data through parent dashboard', async () => {
+ for (const [i, values] of [{ volume_percent: 0, signal_strength: 0 }, { volume_percent: 100, signal_strength: 3 }, { volume_percent: null, signal_strength: null }, {}].entries()) {
+  const f = await fixture(), now = Date.now();
+  const state = { snapshot_id: `volume-wifi-${i}`, captured_at_ms: now, ...values };
+  const result = await batch(f, [], state);
+  assert.equal(result.status, 200); assert.equal(result.body.data.snapshot.accepted, true);
+  const stored = JSON.parse(String(tel.prepare('SELECT payload_json FROM device_telemetry_snapshot WHERE sn=?').get(f.sn)!.payload_json));
+  const device = (await dash(f)).body.data.device;
+  for (const key of ['volume_percent', 'signal_strength']) {
+   assert.equal(device[key], stored[key] ?? null, `${key} must preserve zero and distinguish missing data`);
+  }
+ }
+ const empty = (await dash(await fixture())).body.data.device;
+ assert.equal(empty.volume_percent, null); assert.equal(empty.signal_strength, null);
+});
+
 const reminder=(id:string,at:number,outcome:unknown='played')=>({event_id:id,type:'posture_reminder',occurred_at_ms:at,data:{focus_id:null,kind:'generic_deviation',outcome}});
 test('posture reminders count exact played once by event ID, not rounds or mixed batch size',async()=>{
  const f=await fixture(),now=Date.now(),played=reminder('played',now);

@@ -19,6 +19,65 @@ use tokio::sync::mpsc;
 use crate::playout::PlayoutControl;
 use crate::{tts_volc, tts_xfyun};
 
+/// 儿童中文故事防英文裸词漏出兜底：无 ASCII 字母时零分配直返；含中文且非英语教学语境/无引号包裹时，
+/// 将常见太空/故事漏翻小写名词（如 `asteroid` → `小行星`）转为自然中文，避免中文 TTS 突兀念英文。
+pub(crate) fn localize_leaked_story_nouns(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.bytes().any(|b| b.is_ascii_alphabetic()) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let cjk_count = text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count();
+    if cjk_count < 4
+        || ["英文", "英语", "单词", "怎么拼", "拼写", "字母"].iter().any(|k| text.contains(k))
+    {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    const MAP: &[(&str, &str)] = &[
+        ("asteroids", "小行星"),
+        ("asteroid", "小行星"),
+        ("spaceship", "飞船"),
+        ("nebula", "星云"),
+        ("galaxy", "星系"),
+        ("meteor", "流星"),
+        ("planet", "行星"),
+        ("comet", "彗星"),
+    ];
+    let mut out: Option<String> = None;
+    for &(en, zh) in MAP {
+        let src = out.as_deref().unwrap_or(text);
+        if !src.contains(en) {
+            continue;
+        }
+        let mut rebuilt = String::with_capacity(src.len());
+        let mut rest = src;
+        let mut changed = false;
+        while let Some(idx) = rest.find(en) {
+            let before = &rest[..idx];
+            let after = &rest[idx + en.len()..];
+            let prev_ch = before.chars().next_back();
+            let next_ch = after.chars().next();
+            let boundary_ok = !prev_ch.is_some_and(|c| c.is_ascii_alphanumeric() || "\"'“”‘’".contains(c))
+                && !next_ch.is_some_and(|c| c.is_ascii_alphanumeric() || "\"'“”‘’".contains(c));
+            if boundary_ok {
+                rebuilt.push_str(before.trim_end_matches(' '));
+                rebuilt.push_str(zh);
+                rest = after.trim_start_matches(' ');
+                changed = true;
+            } else {
+                rebuilt.push_str(&rest[..idx + en.len()]);
+                rest = after;
+            }
+        }
+        if changed {
+            rebuilt.push_str(rest);
+            out = Some(rebuilt);
+        }
+    }
+    match out {
+        Some(s) => std::borrow::Cow::Owned(s),
+        None => std::borrow::Cow::Borrowed(text),
+    }
+}
+
 /// ⚠️ **刻意不 derive `Debug`**:内含 `api_secret`/`access_token`,
 /// 一旦有 Debug 实现,任何 `{:?}`(含 `unwrap_err`、panic 消息、tracing 字段)
 /// 都可能把凭据打进日志。需要可读标识用 `provider_name()` / `voice()`。
@@ -135,6 +194,32 @@ impl TtsCfg {
         ctl: &PlayoutControl,
         warm: &mut Prewarm,
     ) -> Result<(u64, usize)> {
+        self.synthesize_with_rearm(text, audio_tx, ctl, warm, true).await
+    }
+
+    /// P2-1 (2026-12-11): Lookahead=1 句间双缓冲并行预合成入口。
+    /// 调用方在投递本句时已在主协程取走 `warm` 并立即 arm 下一句的 `Prewarm`，
+    /// 本方法只消费传入的 `warm` 而不二次重复 arm 冗余连接。
+    pub async fn synthesize_with_owned_warm(
+        &self,
+        text: &str,
+        audio_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        mut warm: Prewarm,
+    ) -> Result<(u64, usize)> {
+        self.synthesize_with_rearm(text, audio_tx, ctl, &mut warm, false).await
+    }
+
+    async fn synthesize_with_rearm(
+        &self,
+        text: &str,
+        audio_tx: &mpsc::Sender<Vec<u8>>,
+        ctl: &PlayoutControl,
+        warm: &mut Prewarm,
+        rearm: bool,
+    ) -> Result<(u64, usize)> {
+        let localized = localize_leaked_story_nouns(text);
+        let text: &str = localized.as_ref();
         match self {
             Self::PersonalLocal(base) => {
                 let delivered = crate::stt_volc::personal_local_speech::synthesize(base, text, audio_tx).await?;
@@ -146,13 +231,13 @@ impl TtsCfg {
                 log_audio_delivered(self.provider_name(), delivered.1);
                 Ok(delivered)
             }
-            Self::SnapshotXfyun { config, .. } => self.synthesize_xfyun(config, text, audio_tx, ctl, warm, true).await,
+            Self::SnapshotXfyun { config, .. } => self.synthesize_xfyun(config, text, audio_tx, ctl, warm, true, rearm).await,
             Self::Volc(_) | Self::Xfyun(_) if crate::stt_volc::personal_local_speech::endpoint().is_some() => {
                 let url = crate::stt_volc::personal_local_speech::endpoint().expect("checked");
                 crate::stt_volc::personal_local_speech::synthesize(&url, text, audio_tx).await
             }
             Self::Volc(config) => tts_volc::synthesize(config, text, audio_tx).await,
-            Self::Xfyun(config) => self.synthesize_xfyun(config, text, audio_tx, ctl, warm, false).await,
+            Self::Xfyun(config) => self.synthesize_xfyun(config, text, audio_tx, ctl, warm, false, rearm).await,
         }
     }
 
@@ -164,6 +249,7 @@ impl TtsCfg {
         ctl: &PlayoutControl,
         warm: &mut Prewarm,
         personal_snapshot: bool,
+        rearm: bool,
     ) -> Result<(u64, usize)> {
         let waiting = std::time::Instant::now();
         let (room, turn) = ctl.trace_identity();
@@ -171,14 +257,14 @@ impl TtsCfg {
         let recovery = connection_recovery_mode();
         let conn = if recovery {
             let acquired = warm.take_for_sentence(config).await;
-            *warm = self.start_prewarm();
+            if rearm { *warm = self.start_prewarm(); }
             Some(acquired?)
         } else {
             warm.take().await
         };
         let wait_ms = waiting.elapsed().as_millis() as u64;
         timing.prewarm_ms = Some(wait_ms);
-        if !recovery { *warm = self.start_prewarm(); }
+        if !recovery && rearm { *warm = self.start_prewarm(); }
         let (provider_ms, bytes) = if recovery {
             tts_xfyun::synthesize_connected(config, text, audio_tx, ctl, conn.expect("acquired connection")).await?
         } else {
@@ -646,5 +732,25 @@ mod tests {
         });
         assert_eq!(x.provider_name(), "xfyun");
         assert_eq!(x.voice(), "x6_lingxiaoxuan_pro");
+    }
+
+    #[test]
+    fn leaked_story_english_nouns_are_localized_only_in_unquoted_chinese_context() {
+        assert_eq!(
+            localize_leaked_story_nouns("滚到了黑洞边缘的 asteroid里").as_ref(),
+            "滚到了黑洞边缘的小行星里"
+        );
+        assert_eq!(
+            localize_leaked_story_nouns("穿过发光的 nebula 和 comet").as_ref(),
+            "穿过发光的星云和彗星"
+        );
+        assert_eq!(
+            localize_leaked_story_nouns("小行星的英文单词是 asteroid").as_ref(),
+            "小行星的英文单词是 asteroid"
+        );
+        assert_eq!(
+            localize_leaked_story_nouns("一点飞上天，这个字念 biáng").as_ref(),
+            "一点飞上天，这个字念 biáng"
+        );
     }
 }

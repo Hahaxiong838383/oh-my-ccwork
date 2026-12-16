@@ -4,6 +4,7 @@ import {timingSafeEqual} from 'node:crypto';
 import {ZodError,z} from 'zod';
 import type {ArkStore} from './store.js';
 import {arkArchiveCommand} from './archive-commands.js';
+import {withZeroBusyTimeout} from './busy-retry.js';
 import {readBoundedJson,ArkHttpError} from './http.js';
 /** Local administrative commands only. Mounted on the existing Brain HTTP server. */
 export function createArkArchiveControl(o:{store:()=>ArkStore;secret:()=>string;enabled:()=>boolean}){
@@ -20,7 +21,7 @@ export function createArkArchiveControl(o:{store:()=>ArkStore;secret:()=>string;
    const store=o.store(),file=String(store.db.prepare('PRAGMA database_list').all().find(r=>r.name==='main')?.file??'');
    if(envelope.database!==file)return c.json({ok:false,error:'archive_database_mismatch'},409);
    // No transaction is retained over an await. File work stays in the exporter.
-   return c.json({ok:true,result:arkArchiveCommand(store.db,envelope.command)});
+   return c.json({ok:true,result:withZeroBusyTimeout(store.db,()=>arkArchiveCommand(store.db,envelope.command))});
   }catch(e){
    if(e instanceof ArkHttpError)return c.json({ok:false,error:e.message},e.status);
    if(e instanceof ZodError)return c.json({ok:false,error:'invalid_archive_command'},400);

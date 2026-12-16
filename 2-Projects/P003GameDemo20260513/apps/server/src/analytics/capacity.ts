@@ -1,4 +1,5 @@
 import {readStoragePolicy,readVerifiedProfile,type StoragePolicyV1,type VerifiedProfile} from '../storage/policy.js';
+import {PRUNE_CYCLE} from './rollup.js';
 import {statfsSync,statSync} from 'node:fs';
 import type {AnalyticsStore} from './store.js';
 import {cstDay,DAY_MS} from './store.js';
@@ -26,7 +27,7 @@ export function capacityForecast(s:CapacitySample,controls={policy:readStoragePo
   const budget=Math.max(0,s.free_bytes-reserve-walReserve-arkSpoolReserve);
   const storageLimit=Math.floor(budget/perDevice);
   // Scheduled budget is not load verification. Separate profile still caps admissions.
-  const maintenanceLimit=Math.floor(144000*.7/daily);
+  const maintenanceLimit=Math.floor(PRUNE_CYCLE.maxChunks*PRUNE_CYCLE.chunk*288/2*.7/daily);
   const safeLimit=s.maintenance_ok?Math.max(0,Math.min(storageLimit,maintenanceLimit,Math.max(profile.analytics_devices,policy.beta_admission_limit??0),policy.target_devices)):0;
   return {ok:true,...s,projections:projections.map(p=>({...p,target_devices_bytes:p.bytes_per_device*policy.target_devices})),ark_spool_reserve_bytes:arkSpoolReserve,horizon_days:horizon,raw_growth_days:rawDays,fact_growth_days:factDays,seen_growth_days:horizon,daily_events_per_device:daily,raw_retention_days:14,fact_retention_days:90,seen_retention:'persistent',backup_peak_copies:copies,legacy_backup_peak_copies:4,seen_daily_growth_bytes_per_device:Math.ceil(daily*400*1.1)*copies,reserve_bytes:reserve,wal_reserve_bytes:walReserve,budget_bytes:budget,bytes_per_device:perDevice,storage_limit:storageLimit,maintenance_limit:maintenanceLimit,storage_policy_revision:policy.revision,target_devices:policy.target_devices,target_devices_bytes:policy.target_devices*perDevice,target_devices_fit:safeLimit>=policy.target_devices,validated_device_limit:profile.analytics_devices,validation_evidence:profile.evidence,limiting_factors:[...(!s.maintenance_ok?['maintenance_unhealthy']:[]),...(storageLimit<policy.target_devices?['cloud_disk']:[]),...(maintenanceLimit<policy.target_devices?['maintenance_throughput']:[]),...(Math.max(profile.analytics_devices,policy.beta_admission_limit??0)<policy.target_devices?['not_validated']:[])],max_enabled_devices:safeLimit,twenty_devices_bytes:20*perDevice,twenty_devices_fit:safeLimit>=20,model:'20261116-v3-180d-migration-peak' ,sample_warning:s.sample_devices<3?'单设备样本，按峰值及最低6000条/日保守估算':null};
 }

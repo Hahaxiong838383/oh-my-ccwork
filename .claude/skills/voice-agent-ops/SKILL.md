@@ -53,7 +53,7 @@ S24 出现「有双向字幕、手机外放没声音」时，先排服务端 PCM
 - [后台搜索与指定 SN 灰度：实施和验收约束](references/background-search-canary.md)
 - [限时语音灰度：延窗、产物与验收交接](references/bounded-canary-handoff.md)
 - [小可报时、开放时间与上线验收](references/clock-routing-and-release.md)
-- [P003 实时语音提速、投机隔离与双路赛马真值](references/p003-latency-speculative-race-20261211.md)
+- [P003 实时语音提速、投机隔离、v532退房收口、早开麦零吞字、开场回声收敛与双路赛马、反过度工程化真值](references/p003-latency-speculative-race-20261211.md)
 - [后台搜索与语音延迟验收](references/search-latency-acceptance.md)
 - [P003 衔接概率、知识召回与多版本发布](references/style-filler-and-local-knowledge.md)
 - [TTS 建连长等待与流中停顿](references/tts-transport-recovery.md)

@@ -414,7 +414,7 @@ pub async fn connect_warm(cfg: &XfyunTtsConfig) -> Result<Warm> {
 /// 这里用 `send_timeout` 的超时值**只作轮询间隔,不作判定阈值**——超时了就回去
 /// 重查一次 `ctl.aborted()`,没打断就继续等。正常长句本来就会短暂阻塞(生产端
 /// 1.9 倍实时快于消费端),那种情况下循环几圈自然通过,不会误判成打断。
-async fn send_or_abort(
+pub(crate) async fn send_or_abort(
     audio_tx: &mpsc::Sender<Vec<u8>>,
     mut pcm: Vec<u8>,
     ctl: &PlayoutControl,

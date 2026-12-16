@@ -139,6 +139,7 @@
     document.documentElement.style.setProperty('--accent', hex);
     document.documentElement.style.setProperty('--accent-rgb', rgb.r + ', ' + rgb.g + ', ' + rgb.b);
 
+    global.NightStardust?.setColor(hex);
     if (colorHexEl) {
       colorHexEl.textContent = hex;
     }
@@ -186,6 +187,11 @@
     subtitlesEl.scrollTop = subtitlesEl.scrollHeight;
   }
 
+  function setCaption(el, text) {
+    if (window.NightLetters) window.NightLetters.caption(el, text);
+    else el.textContent = text;
+  }
+
   function applyStateToDom(prevState) {
     var s = currentState;
 
@@ -225,12 +231,12 @@
     if (mineWrapEl && mineTextEl) {
       if (s.mine) {
         if (mineTextEl.textContent !== s.mine) {
-          mineTextEl.textContent = s.mine;
+          setCaption(mineTextEl, s.mine);
           subtitleChanged = true;
         }
         mineWrapEl.hidden = false;
       } else {
-        mineTextEl.textContent = '';
+        if (mineTextEl.textContent) setCaption(mineTextEl, '');
         mineWrapEl.hidden = true;
       }
     }
@@ -238,12 +244,12 @@
     if (replyWrapEl && replyTextEl) {
       if (s.reply) {
         if (replyTextEl.textContent !== s.reply) {
-          replyTextEl.textContent = s.reply;
+          setCaption(replyTextEl, s.reply);
           subtitleChanged = true;
         }
         replyWrapEl.hidden = false;
       } else {
-        replyTextEl.textContent = '';
+        if (replyTextEl.textContent) setCaption(replyTextEl, '');
         replyWrapEl.hidden = true;
       }
     }
@@ -443,7 +449,19 @@
   global.NightView = {
     render: render,
     level: level,
+    stardustLevel: function () {
+      if (!orb || !orb.active) return 0;
+      if (orb.phase === 'speaking' || orb.phase === 'streaming') return currentState.muted ? 0 : orb.playback;
+      return orb.phase === 'listening' ? orb.micTarget * .2 : 0;
+    },
     avatarRequest: request => appearance?.voiceRequest(request),
+    // Normalized silhouette of the currently drawn sphere, including breathing and head tilt.
+    sphereBounds: function () {
+      if (!orb || orb.skin || !orb.geometry || !orb.width || !orb.height) return null;
+      const {cx, cy, rx, ry, cos, sin} = orb.geometry;
+      return {x: cx/orb.width, y: cy/orb.height,
+        rx: Math.hypot(rx*cos, ry*sin)/orb.width, ry: Math.hypot(rx*sin, ry*cos)/orb.height};
+    },
     accent: function () {
       return committedColor;
     },

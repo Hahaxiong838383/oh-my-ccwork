@@ -58,14 +58,12 @@ function envDefaults(provider: ExtractProvider | string): Omit<ResolvedExtractLl
   };
 }
 
-/** 当前生效的抽取 LLM 配置（admin 配置优先 → env 回落）。导出供 admin 展示/测试端点复用。 */
-export function resolveExtractLlm(): ResolvedExtractLlm {
-  let admin = null;
-  try {
-    admin = extractLlmStore.get();
-  } catch {
-    /* 配置层异常不影响抽取（回落 env） */
-  }
+/**
+ * P1-08 Round-8: 严格预加载抽取 LLM 配置（不吞 extractLlmStore.get() 的 SQLITE_BUSY 等底层读库异常）：
+ * 供路由在 claimTurnSideEffects 之前调用；若无配置行则正常回落 env（不抛错），若冷缓存读 devices.db 遇锁则原样抛出以阻断提前消耗执行权。
+ */
+export function resolveExtractLlmStrict(): ResolvedExtractLlm {
+  const admin = extractLlmStore.get();
   if (admin && admin.provider !== 'inherit') {
     const base = envDefaults(admin.provider);
     return {
@@ -77,10 +75,20 @@ export function resolveExtractLlm(): ResolvedExtractLlm {
       source: 'admin',
     };
   }
-  // inherit / 无配置：按主对话 LLM_PROVIDER 映射（race 归 deepseek——主路同源）
   const p = (process.env.LLM_PROVIDER || '').toLowerCase();
   const mapped = p === 'race' ? 'deepseek' : p === 'minimax' || p === 'deepseek' ? p : 'gemini-proxy';
   return { provider: mapped, ...envDefaults(mapped), source: 'env' };
+}
+
+/** 当前生效的抽取 LLM 配置（admin 配置优先 → env 回落）。导出供 admin 展示/测试端点复用。 */
+export function resolveExtractLlm(): ResolvedExtractLlm {
+  try {
+    return resolveExtractLlmStrict();
+  } catch {
+    const p = (process.env.LLM_PROVIDER || '').toLowerCase();
+    const mapped = p === 'race' ? 'deepseek' : p === 'minimax' || p === 'deepseek' ? p : 'gemini-proxy';
+    return { provider: mapped, ...envDefaults(mapped), source: 'env' };
+  }
 }
 
 export async function callExtractionLlm(

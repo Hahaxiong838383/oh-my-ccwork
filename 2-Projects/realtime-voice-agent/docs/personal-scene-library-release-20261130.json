@@ -1,0 +1,157 @@
+{
+  "scope": "personal-voice",
+  "verifiedAt": "2026-11-30T03:23:12.117053+00:00",
+  "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+  "deployments": {
+    "personal-admin": {
+      "image": "personal-voice-admin:console-674842d038ec",
+      "image_id": "sha256:c80277225e54140d376a6d7deeeae00fc1bdd8f4dbd7454c9dcb2ee871bffff1",
+      "sha256": "674842d038ec4240d151bb71f9a66111dc25c9920ff117d1ef6624fcd1dde851",
+      "files": {
+        "/app/server.mjs": "69bf13bd8d007bbef1f0286ea4ab6f87fb9ed7392ab79ed68c91e42608433a7b",
+        "/app/index.html": "451f62fbcbf3e9e8869a9b11eee3b8cbdc5ad0f538dc8a23c570e5087f044859",
+        "/app/design.html": "5c02ba1508ce9da058687da650e718ab2d283aea18baa9083ae825387dfe35b9",
+        "/app/event-property-schema-v1.json": "7050d0be830669b63d444245f26fff2407fc3daf4d4b0866e4b2b309be06b1bc",
+        "/app/whitebox.html": "8a0e105fc5e91c2466b5503bb8002d451195cd8496633945940edde6f06c4ac5",
+        "/app/whitebox.js": "4561677b87e094b70fb2932564b6f506db932287fa7cc94792fdec81d2261290",
+        "/app/whitebox.css": "bb75d53fb7effb2ff1e124456762f17ce99f2fa3410696f542380174d4046fb6"
+      },
+      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+      "previous_image": "personal-voice-admin:console-530891b50482"
+    },
+    "personal-brain": {
+      "image": "personal-brain:console-63d1fa541532",
+      "image_id": "sha256:d661308c5a139cfc8f2b1d044e428ff5de6d783a14c4554e8fbcaf4b299f4d88",
+      "sha256": "63d1fa54153283563cedc3fa02bf4e09751f878f5f8a91f32826f352bce3a193",
+      "files": {
+        "/app/server.mjs": "63d1fa54153283563cedc3fa02bf4e09751f878f5f8a91f32826f352bce3a193"
+      },
+      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+      "previous_image": "personal-brain:console-427e413a1c2e"
+    },
+    "personal-worker": {
+      "image": "personal-voice-worker:f01aaa41546f",
+      "image_id": "sha256:4cd2fc31bf05e4cde36fefe23541bff202d370febefe2fb2c90dbdcc914e649c",
+      "sha256": "f01aaa41546f4e37962c7cf66a7e57b96b55a044a93fb336d1e0b986a32b49d2",
+      "files": {
+        "/usr/local/bin/voice-rust-worker": "f01aaa41546f4e37962c7cf66a7e57b96b55a044a93fb336d1e0b986a32b49d2"
+      },
+      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+      "previous_image": "personal-voice-worker:5d72a19726c4"
+    }
+  },
+  "tests": {
+    "worker": {
+      "passed": 666,
+      "failed": 0,
+      "ignored": 2
+    },
+    "sceneAndVoiceTestsPassed": 13,
+    "adminBrowserWidths": [
+      360,
+      390,
+      768,
+      1280
+    ]
+  },
+  "backup": {
+    "multipleDatabaseRestoreVerified": true,
+    "count": 6
+  },
+  "scenesRestored": 11,
+  "acceptance": {
+    "custom": {
+      "roomFingerprint": "842bbb565181",
+      "user": "我们路过海边邮局给旅途中的朋友写一段问候吧",
+      "replyId": "dffba9d3-0e0d-4e65-96c4-f304048caf68",
+      "userId": "9d11cc79-f74c-4ac6-b60f-a6e8dde0544d",
+      "asrNormalizedMatchesWhitebox": true,
+      "route": "model",
+      "voiceTurn": 2,
+      "nonSilentDownlinkWindows": 908,
+      "hangup": true,
+      "issuedCue": {
+        "sceneId": "scene-08f2f397-4fc8-4744-8474-59ad4ec9f7ea",
+        "sceneName": "海边邮局 · 验收",
+        "keyword": "海边邮局",
+        "trigger": "keyword",
+        "phrase": "让我打开蓝色信封。",
+        "revision": 2,
+        "at": 1796008829879
+      },
+      "audioOpeningMatch": 1.0,
+      "retranscribedOpening": "让我打开蓝色信封好啊这个主意真浪漫来我念叨一",
+      "isModel": true
+    },
+    "query": {
+      "roomFingerprint": "10a56e7757a9",
+      "user": "北京今天会下雨吗",
+      "replyId": "7d18ca68-52f7-4897-9321-5ffefa50376b",
+      "userId": "2917c841-db9b-458b-b024-71d380290860",
+      "asrNormalizedMatchesWhitebox": true,
+      "route": "weather",
+      "voiceTurn": 2,
+      "nonSilentDownlinkWindows": 347,
+      "hangup": true,
+      "toolSources": 1,
+      "toolReceiptId": 6,
+      "actualCue": {
+        "sceneId": "search",
+        "sceneName": "联网查询",
+        "keyword": null,
+        "trigger": "lookup",
+        "phrase": "我来查一下。",
+        "revision": 2,
+        "at": 1796008868897
+      }
+    },
+    "checkedAt": "2026-11-30T03:21:50.011725+00:00",
+    "callMethod": "Production tickets and real LiveKit remote audio in Chromium using released APK assets and synthesized Mandarin microphone; no hardware playback probe."
+  },
+  "cleanup": {
+    "removedOnlyScene": "scene-08f2f397-4fc8-4744-8474-59ad4ec9f7ea",
+    "allOtherScenesPreserved": true,
+    "baselineRestored": true,
+    "revision": 3
+  },
+  "hotwordReceipt": {
+    "readRevision": 0,
+    "cloudAsr": true,
+    "counts": {
+      "recognition": 0,
+      "interrupt": 16,
+      "exit": 16,
+      "backchannel": 3
+    },
+    "baseStop": 16,
+    "baseBackchannel": 3
+  },
+  "preview": {
+    "wavClips": [
+      {
+        "pcmFrames": 39566,
+        "sha256": "6c046530812a97b0bc1a9a0e9b5d2dbab7917bc11491343641f6a7b088991090"
+      },
+      {
+        "pcmFrames": 38452,
+        "sha256": "9c927f6c1bbc05da1f271c847e30d99f812bd3991cdbdb2587a5f4e9d205a247"
+      }
+    ],
+    "anonymousStatus": 401,
+    "invalidTextStatus": 400
+  },
+  "liveBrowserPreview": {
+    "selectedLine": 2,
+    "decodedAudio": true,
+    "durationMs": 1091,
+    "rms": 0.09587043637368858,
+    "peak": 0.6172124147415161
+  },
+  "screenshots": {
+    "scene-library-desktop.png": "078f95e4f3651c07f12eebd53bf1266b475ba232b39858ce2e086173aaa672bb",
+    "scene-library-mobile.png": "202d15541943d15695773dcb49963da042a33b6d5ff4dcd862d43b2f60c8eb49",
+    "scene-live-receipt.png": "0fda37eab560dc0a76ad16b91e11f15d7079d7493de1dd173cb01a15d513fac2",
+    "edited.png": "97b9393ce4cb26f649d9535c8541518f4c6b26edcd49491b97319d71e997c20c",
+    "edited-mobile.png": "d26a0e69ed48e09f2f75aeebe45663e9ddd8adc5d80fb3ce256c4089e5946ae8"
+  }
+}

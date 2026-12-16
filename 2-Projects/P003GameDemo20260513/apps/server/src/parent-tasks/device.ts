@@ -7,7 +7,7 @@ import type { TaskScope } from './scope.js';
 import { taskStore } from './store.js';
 
 type Store = ReturnType<typeof taskStore>;
-type Item = ReturnType<Store['allItems']>[number];
+type Item = Omit<ReturnType<Store['allItems']>[number],'series_repeat'>;
 const key = z.string().min(1).max(96).regex(/^[A-Za-z0-9_.:-]+$/);
 const natural = z.number().int().nonnegative().safe();
 const common = { receipt_id:key, task_id:key, occurrence_id:key, binding_version:natural, save_id:key };
@@ -61,7 +61,7 @@ function snapshot(db:DatabaseSync,scope:TaskScope,save:string,mode:string,token:
 function buildImage(store:Store,scope:TaskScope,save:string,normalSave:boolean,now:number):Image {
   const db=store.db, deleted_task_ids=store.deletedTaskIds(scope);
   const items=store.allItems(scope).filter(i=>!(deleted_task_ids.includes(i.task_id)&&i.state==='ended_below_target'))
-    .map(i=>({...i,description:null}));
+    .map(({series_repeat,...i})=>({...i,repeat:series_repeat,actions:i.actions.filter(action=>action!=='stop_repeat'),description:null}));
   const authorizations:Authorization[]=[];
   for(const i of items){
     if(!normalSave||i.state!=='pending_payment'||!i.settlement_id)continue;

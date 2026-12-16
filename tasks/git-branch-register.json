@@ -1,6 +1,15 @@
 {
   "default_branch": "main",
   "branches": {
+    "ops/nas-hy2-allowlist-20261216": {
+      "task": "归档 NAS 双栈中转、HY2 重拨白名单和故障回退经验及回归测试",
+      "state": "done"
+    },
+    "personal/date-recall-20261210": {
+      "task": "私人小可日期问答、记忆证据与相识日期回归",
+      "state": "keep",
+      "until": "下次私人脑发布核对后复查归档"
+    },
     "personal/s24-night-apk": {
       "task": "私人暗夜剧场 S24 头像、交互与 APK 发布维护",
       "state": "keep",
@@ -156,10 +165,52 @@
       "state": "keep",
       "until": "自然冷启动已通过。此分支仍是盒端和 Armbian 两个在用组件的源码引用，待两项发布登记迁移后再评估归档。"
     },
-    "personal/admin-console-20261128": {
-      "task": "私人小可维护后台与语音大脑联动，已完成本次上线和浏览器验收",
+    "personal/whitebox-v3-20261128": {
+      "task": "私人小可 V3 图形化工作台，按真实通话联查回复、记忆、成长、工具与语音阶段回执",
       "state": "keep",
-      "until": "主人体验本版后台后复核；发布物由不可变标签保全。"
+      "until": "V3 首次上线后的用户体验反馈完成后，核对截图、发布标签及工作树再归档。"
+    },
+    "personal/admin-console-20261128": {
+      "task": "维护私人小可的记忆工作室、语音配置与运行回执",
+      "state": "keep",
+      "until": "主人体验新工作室后复核维护分支；三项服务的实机源码由发布标签保全。"
+    },
+    "tv/smarttube-boot-update": {
+      "task": "X96 自然开机检查 SmartTube Beta 更新并在空闲桌面提示",
+      "state": "keep",
+      "until": "该分支用于追溯盒端现役更新提示组件；组件退役或发布来源迁移后复核归档。"
+    },
+    "tv/smarttube-release-dns": {
+      "task": "SmartTube 官方更新发布主机的 IPv4 DNS 回退",
+      "state": "keep",
+      "until": "分支保留用于追溯 Armbian 现役 DNS 中继；组件退役或登记迁移后复核归档。"
+    },
+    "personal/scene-library-20261130": {
+      "task": "私人场景衔接语、触发热词和正式通话配置管理",
+      "state": "keep",
+      "until": "本轮用户体验与发布回执核对完成后复查工作树、归档。"
+    },
+    "codex/p003-v465-data-20261203": {
+      "task": "P003 v465 遥测与 R1 数据上传联调开放；独立服务端发布，旧 mini008 家长任务脏树继续保全",
+      "state": "keep",
+      "worktree": "Mac Studio:/Users/fu-121/.codex/worktrees/p003-v465-data-20261203",
+      "handoff": "会话433 codex，复用本分支继续v465数据通信",
+      "until": "端侧旧凭据兼容及微信真机联调回执完成后收口"
+    },
+    "tv/smarttube-github-route-20261205": {
+      "task": "X96 原生更新器的 GitHub HTTPS 发布下载选路",
+      "state": "keep",
+      "until": "保留作为主网关现役发布规则的可追溯引用，组件退役或维护迁移后再归档。"
+    },
+    "personal/letter-shuffle-20261207": {
+      "task": "私人小可字幕飞字、四系外观、呼吸星尘与 OTA",
+      "state": "keep",
+      "until": "保留为私人手机端维护分支；V1.0.21 由发布标签固定，下次更换维护分支时复核。"
+    },
+    "codex/h-antigravity-seat-ops": {
+      "task": "tasks/h-platform-antigravity-seat.md",
+      "state": "keep",
+      "until": "保留单席验收与运维技能；合入知识库或后续发布接管后复核。"
     }
   },
   "releases": {
@@ -202,10 +253,10 @@
       }
     },
     "p003-voice": {
-      "source_commit": "ad462f203664467eca1097e6fe7323599cb3ceb5",
-      "source_ref": "refs/tags/archive/2026-11/integrate/p003-server-live-20261119",
-      "maintainer_branch": "main",
-      "sha256": "090624b4df44be59b6ad8e2461e3828bc4170a9cd46c895965c4d7c998722303",
+      "source_commit": "ec4956ee23d67141dbed6dd2157cc90ca7f8819a",
+      "source_ref": "refs/heads/codex/p003-v465-data-20261203",
+      "maintainer_branch": "codex/p003-v465-data-20261203",
+      "sha256": "60cc4a66363df69c99917d0cf3a441cfb06732e847b7b5b1f27cb52787780859",
       "proof": {
         "kind": "p003-server-manifest"
       }
@@ -297,12 +348,12 @@
     },
     "personal-admin": {
       "scope": "personal-voice",
-      "source_commit": "1994565053a639025cd3cfaf722fedecaa18eb01",
-      "source_ref": "refs/tags/release/personal-voice/admin-console-20261128",
+      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+      "source_ref": "refs/tags/release/personal-voice/scene-library-20261130",
       "maintainer_branch": "main",
-      "sha256": "743886f85221b871099396ab8f01a94780ec1fb0dd614ddbb7c1343e4ef5faf3",
+      "sha256": "674842d038ec4240d151bb71f9a66111dc25c9920ff117d1ef6624fcd1dde851",
       "proof": {
-        "object": "b7e3a35829694356d822dc8ede3f79c7aefe9535:2-Projects/realtime-voice-agent/docs/personal-admin-console-release-20261128.json",
+        "object": "b50f93d90ddcbb780cd903473cff427d68483963:2-Projects/realtime-voice-agent/docs/personal-scene-library-release-20261130.json",
         "keys": [
           "deployments",
           "personal-admin"
@@ -312,12 +363,12 @@
     },
     "personal-brain": {
       "scope": "personal-voice",
-      "source_commit": "1994565053a639025cd3cfaf722fedecaa18eb01",
-      "source_ref": "refs/tags/release/personal-voice/admin-console-20261128",
+      "source_commit": "57c31f7dadc30768a217eb4c7a1eda8550958b52",
+      "source_ref": "refs/tags/release/personal-voice/date-recall-20261210",
       "maintainer_branch": "main",
-      "sha256": "d1fbf3da8bab4c6bd048d31f8437a8773f8d7d5e3c7a91fe02f5073010936484",
+      "sha256": "3e0362aba689172f7d11c3d095c9b2fd5942157e0cc6c03a2c7a4bddb68fe69c",
       "proof": {
-        "object": "b7e3a35829694356d822dc8ede3f79c7aefe9535:2-Projects/realtime-voice-agent/docs/personal-admin-console-release-20261128.json",
+        "object": "88e0ade1436055d0d7043d732a6abe35a09ccde5:2-Projects/realtime-voice-agent/docs/personal-brain-date-recall-20261210.json",
         "keys": [
           "deployments",
           "personal-brain"
@@ -327,12 +378,12 @@
     },
     "personal-worker": {
       "scope": "personal-voice",
-      "source_commit": "c1cfeffce283b37c14b8856924e1b1eb65a1249a",
-      "source_ref": "refs/tags/release/personal-voice/v1.0.14",
+      "source_commit": "bd03843e628ef3020890eb065e5834a4b5d3e6e7",
+      "source_ref": "refs/tags/release/personal-voice/scene-library-20261130",
       "maintainer_branch": "main",
-      "sha256": "38e119f0f9d1c754f9b1fb91d68840d6b83f0911b4d1e564883eda16d4b88a68",
+      "sha256": "f01aaa41546f4e37962c7cf66a7e57b96b55a044a93fb336d1e0b986a32b49d2",
       "proof": {
-        "object": "29db7ddffc4c4a5aeb63bf6f605d59170b96cdf2:2-Projects/realtime-voice-agent/docs/personal-s24-expression-v114-release-20261127.json",
+        "object": "b50f93d90ddcbb780cd903473cff427d68483963:2-Projects/realtime-voice-agent/docs/personal-scene-library-release-20261130.json",
         "keys": [
           "deployments",
           "personal-worker"
@@ -387,12 +438,12 @@
     },
     "s24-night-apk": {
       "scope": "personal-voice",
-      "source_commit": "f8ec2480cf93386ea23d0214f24bdbdb0bc5e0ea",
-      "source_ref": "refs/tags/release/personal-voice/v1.0.17",
-      "maintainer_branch": "personal/s24-night-apk",
-      "sha256": "6429aba7e42eb8a6ef72206035114a19a6e4f26042a56885f2a6099dba619614",
+      "source_commit": "891af6c6f259c91c5e6836944e2c328f01ed15f7",
+      "source_ref": "refs/tags/release/personal-voice/v1.0.21",
+      "maintainer_branch": "personal/letter-shuffle-20261207",
+      "sha256": "7d5baa3572f914bd8e82fbe069a7259960107e1cdbf7e4d23a72e1ab42aee2e1",
       "proof": {
-        "object": "96ee4f2baa6e6e5b5d57f98638ff7bf804e28f3d:2-Projects/realtime-voice-agent/docs/personal-s24-ota-feedback-v117-release-20261128.json",
+        "object": "2534fb14a62e3531e43a81a81a7a09001bd9dfa2:2-Projects/realtime-voice-agent/docs/personal-s24-stardust-v121-release-20261207.json",
         "keys": [
           "deployments",
           "s24-night-apk"
@@ -444,6 +495,44 @@
         ],
         "digest_key": "sha256"
       }
+    },
+    "x96-smarttube-update-prompt": {
+      "scope": "tv-gateway",
+      "source_commit": "c8e757112b4504659503e5c6876a7f04f5788589",
+      "source_ref": "refs/heads/tv/smarttube-boot-update",
+      "maintainer_branch": "tv/smarttube-boot-update",
+      "sha256": "4ec1b261db09863eed1ee2d3e92827d583f1d40bbc65528851e0537fec702882",
+      "proof": {
+        "object": "10667c2db702f9d05c6e7a8f2d89db51ef4727de:2-Projects/vps-proxy/tv-gateway/smarttube-update/release-20261129.json",
+        "keys": [
+          "components",
+          "x96-smarttube-update-prompt"
+        ],
+        "digest_key": "sha256"
+      }
+    },
+    "armbian-tv-dns-relay": {
+      "scope": "tv-gateway-dns",
+      "source_commit": "616f31b25adec42436b340608dcb80eeaf6c5047",
+      "source_ref": "refs/heads/tv/smarttube-release-dns",
+      "maintainer_branch": "tv/smarttube-release-dns",
+      "sha256": "bddafa03fb928c2ba585c582bc538caec783593842b391f13cd0bc5ac9deb9f0",
+      "proof": {
+        "kind": "file",
+        "object": "616f31b25adec42436b340608dcb80eeaf6c5047:2-Projects/vps-proxy/tv-gateway/dsh-dns-relay.py"
+      }
+    },
+    "armbian-x96-github-release-route": {
+      "scope": "tv-gateway-route",
+      "source_commit": "93691634ab8a87936803dd63d88366a85dd6f697",
+      "source_ref": "refs/heads/tv/smarttube-github-route-20261205",
+      "maintainer_branch": "tv/smarttube-github-route-20261205",
+      "sha256": "1d1f11f6b6fa58249cf754e4672e4311aa00cd8b2b2a8eb622f245c609392393",
+      "proof": {
+        "kind": "file",
+        "object": "93691634ab8a87936803dd63d88366a85dd6f697:2-Projects/vps-proxy/tv-gateway/smarttube-update/github-download-rule.json"
+      },
+      "readback": "从现役 /etc/dsh-gateway/config.json 抽取唯一含 github.com 的精确 domain 规则，以 JSON sort_keys=True、indent=2、UTF-8 加换行序列化后取 SHA256。Clash API /rules 同时回读精确来源、两域和 hk-hy2。"
     }
   }
 }

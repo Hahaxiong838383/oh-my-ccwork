@@ -10,6 +10,7 @@
 </head>
 <body>
   <main id="app" class="night-app" data-phase="idle" data-paired="false" data-active="false" data-muted="false">
+    <canvas id="letter-field" aria-hidden="true"></canvas>
     <header class="topbar">
       <div class="top-left">
         <span id="live-dot" class="live-dot" aria-hidden="true"></span>
@@ -119,6 +120,8 @@
     <section class="stage" aria-live="polite">
       <div class="gaze-surface" aria-hidden="true"></div>
       <div id="avatar-wrap" class="avatar-wrap">
+        <canvas id="stardust-back" aria-hidden="true"></canvas>
+        <canvas id="stardust-front" aria-hidden="true"></canvas>
         <div id="avatar-engine" aria-hidden="true"></div>
         <canvas id="orb-canvas" role="img" aria-label="小可的语音表情"></canvas>
         <div id="avatar-tears" aria-hidden="true" hidden></div>
@@ -188,6 +191,8 @@
   <script src="orb-input.js"></script>
   <script src="appearance.js"></script>
   <script src="color-wheel.js"></script>
+  <script src="stardust.js"></script>
+  <script src="letter-field.js"></script>
   <script src="night.js"></script>
   <script src="session.js"></script>
 </body>

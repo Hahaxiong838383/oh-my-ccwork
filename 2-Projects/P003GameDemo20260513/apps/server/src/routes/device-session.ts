@@ -1,5 +1,11 @@
 import { issueVoiceOnboarding } from '../voice-onboarding-runtime.js';
 import { buildFillerPolicy } from '../filler-policy.js';
+import {
+  buildDeviceVoiceTuning,
+  buildWorkerVoiceTuning,
+  resolveVoiceChainTuning,
+  type DeviceVoiceTuningPayload,
+} from '../voice-tuning.js';
 import { Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
 import { SignJWT, decodeJwt } from 'jose';
@@ -13,6 +19,7 @@ import { searchCanarySelection } from '../search-canary-runtime.js';
 import { searchDeviceAllowed } from '../tools/search-runtime.js';
 import { captureDeviceLocation } from '../tools/device-location-runtime.js';
 import { issueSessionListening } from '../listening-runtime.js';
+import { prewarmUpstreamPools } from '../net-tuning.js';
 
 /**
  * P003 S2-B1 设备 Session API（codex 联调合同：CC_S2B1_MCU_SN_TOKEN_SESSION_API_PROMPT_20260815）。
@@ -35,7 +42,124 @@ function fillerPolicyFor(sn: string) {
   catch { console.warn('[device-session] filler policy unavailable; legacy worker fallback'); return undefined; }
 }
 
+function voiceTuningForSession() {
+  try {
+    const { tuning } = resolveVoiceChainTuning();
+    return {
+      device: buildDeviceVoiceTuning(tuning),
+      worker: buildWorkerVoiceTuning(tuning),
+    };
+  } catch {
+    console.warn('[device-session] voice tuning unavailable; default fallback');
+    return undefined;
+  }
+}
+
 const AGENT_NAME = 'rust-worker';
+const PREDISPATCH_EMPTY_TIMEOUT_S = 20;
+const PREDISPATCH_TIMEOUT_MS = 800;
+// 默认 0 = 对已通过设备 JWT 鉴权与准入校验的合法真机彻底放开签票与预热限频（防联调/高频对话撞 429）；
+// 仅当显式配置正整数 (>0) 时启用滑窗限流。
+export const DEFAULT_DEVICE_SESSION_RPM = 0;
+export const DEFAULT_DEVICE_PREFETCH_RPM = 0;
+export const EMPTY_GREET_EARLY_MIC_CAPABILITY = 'empty_greet_early_mic_v1';
+
+export function parseRpmEnv(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function workerCapabilitiesForFirstTurn(): string[] {
+  const base: string[] = [...FIRST_TURN_CONTRACT.worker_capabilities];
+  if (process.env.P003_EMPTY_GREET_EARLY_MIC_ENABLED?.trim() !== '0') {
+    base.push(EMPTY_GREET_EARLY_MIC_CAPABILITY);
+  }
+  return base;
+}
+
+export function shouldPredispatchSession(): boolean {
+  const raw = process.env.P003_SESSION_PREDISPATCH?.trim();
+  if (raw === '0') return false;
+  if (raw === '1') return true;
+  // 默认：显式配置了 LIVEKIT_URL（生产/预发）时自动启用建房预派单；
+  // 离线单测未设 LIVEKIT_URL 时不向公网发合成房间请求。
+  return Boolean(process.env.LIVEKIT_URL?.trim());
+}
+
+export function shouldPrewarmUpstreamSession(): boolean {
+  const raw = process.env.P003_SESSION_UPSTREAM_PREWARM?.trim();
+  if (raw === '0') return false;
+  if (raw === '1') return true;
+  return Boolean(process.env.LIVEKIT_URL?.trim());
+}
+
+export function toLivekitHttpBase(lkUrl: string): string | null {
+  const trimmed = lkUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  if (trimmed.startsWith('wss://')) return 'https://' + trimmed.slice('wss://'.length);
+  if (trimmed.startsWith('ws://')) return 'http://' + trimmed.slice('ws://'.length);
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
+  return null;
+}
+
+/**
+ * P1-2 (2026-12-11): 签票同刻调用 LiveKit RoomService/CreateRoom 预建房并显式派单。
+ * 让 worker 在设备跨海建立 WebRTC 连接的 ~450-800ms 窗口内提前进房并建好火山 ASR 连接。
+ * LiveKit 1.13 实测：CreateRoom(agents) 与客户端 JWT roomConfig.agents 幂等（Dispatches count=1，零双派）。
+ * 异常/超时静默降级：客户端连接时仍由 JWT roomConfig.agents 兜底建房派单，零可用性风险。
+ */
+async function precreateRoomAndDispatch(opts: {
+  lkUrl: string;
+  lkKey: string;
+  lkSecret: string;
+  roomName: string;
+  agentName: string;
+  metadata: string;
+}): Promise<void> {
+  const httpBase = toLivekitHttpBase(opts.lkUrl);
+  if (!httpBase) return;
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const adminToken = await new SignJWT({
+      video: {
+        roomCreate: true,
+        roomAdmin: true,
+        room: opts.roomName,
+      },
+    })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuer(opts.lkKey)
+      .setNotBefore(nowSec - 10)
+      .setExpirationTime(nowSec + 30)
+      .sign(new TextEncoder().encode(opts.lkSecret));
+
+    const res = await fetch(`${httpBase}/twirp/livekit.RoomService/CreateRoom`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: opts.roomName,
+        empty_timeout: PREDISPATCH_EMPTY_TIMEOUT_S,
+        agents: [
+          {
+            agent_name: opts.agentName,
+            metadata: opts.metadata,
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(PREDISPATCH_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      console.warn(`[device-session] predispatch non-200 room=${opts.roomName} status=${res.status}`);
+    }
+  } catch (e) {
+    const safeMsg = String((e as Error)?.message ?? e).replace(/eyJ[A-Za-z0-9_-]+/g, '[REDACTED]');
+    console.warn(`[device-session] predispatch skipped room=${opts.roomName}: ${safeMsg}`);
+  }
+}
 
 // ── env 全部请求时读取（不在模块顶层快照）：测试注入与生产热调参都靠这个 ──
 const cfg = () => ({
@@ -52,7 +176,11 @@ const cfg = () => ({
     .map((s) => s.trim())
     .filter(Boolean),
   ttlS: Number(process.env.DEVICE_SESSION_TTL_S || 3600),
-  rpm: Number(process.env.DEVICE_SESSION_RPM || 10),
+  rpm: parseRpmEnv(process.env.DEVICE_SESSION_RPM, DEFAULT_DEVICE_SESSION_RPM),
+  prefetchRpm: parseRpmEnv(
+    process.env.DEVICE_SESSION_PREFETCH_RPM,
+    parseRpmEnv(process.env.DEVICE_SESSION_RPM, DEFAULT_DEVICE_PREFETCH_RPM),
+  ),
   // B23 产品首句 v1（2026-09-11）：签发名单 fail-closed（空 = 全关），且客户端必须在请求 supports 里声明
   // oneshot_first_turn_v1 才签；任一不成立 = 旧 RTC 路径（metadata/响应与今天完全相同）。只看 env 名单，
   // 不走 registry（isSnAllowed 会把所有 active 设备放行，那是准入名单不是灰度名单）。
@@ -157,18 +285,34 @@ function supportsForLog(supports: readonly string[]): string {
   return supports.map((s) => (/^[a-z0-9_]{1,64}$/.test(s) ? s : '?')).join('|');
 }
 
-// ── 限频：内存滑窗，每 SN 每 60s 最多 rpm 次（session 与 prefetch 共享额度）──
-const hits = new Map<string, number[]>();
-function rateLimited(sn: string, rpm: number): boolean {
+// ── 限频：内存滑窗，每 SN 每 60s 独立计量，严禁退房预热(prefetch)挤占正式唤醒(session)额度 ──
+const sessionHits = new Map<string, number[]>();
+const prefetchHits = new Map<string, number[]>();
+
+type RateLimitDecision =
+  | { limited: false }
+  | { limited: true; retryAfterMs: number; used: number };
+
+function checkRateLimit(
+  bucket: Map<string, number[]>,
+  sn: string,
+  rpm: number,
+): RateLimitDecision {
+  // rpm <= 0 表示直接放开（不限频），绝不向合法准入设备返回 429
+  if (!Number.isFinite(rpm) || rpm <= 0) {
+    return { limited: false };
+  }
   const now = Date.now();
-  const arr = (hits.get(sn) || []).filter((t) => now - t < 60_000);
+  const arr = (bucket.get(sn) || []).filter((t) => now - t < 60_000);
   if (arr.length >= rpm) {
-    hits.set(sn, arr);
-    return true;
+    bucket.set(sn, arr);
+    const oldest = arr[0] ?? now;
+    const retryAfterMs = Math.max(1, 60_000 - (now - oldest));
+    return { limited: true, retryAfterMs, used: arr.length };
   }
   arr.push(now);
-  hits.set(sn, arr);
-  return false;
+  bucket.set(sn, arr);
+  return { limited: false };
 }
 
 // ── room 唯一性：合同定死格式 sn-<SN>-<unix_seconds>，同秒并发用逻辑秒递增保证不撞 ──
@@ -180,8 +324,24 @@ function nextRoomSecond(): number {
   return s;
 }
 
-// ── prefetch 占位：10 分钟过期，session 带回时仅做日志关联，不承载任何凭据 ──
+// ── prefetch 占位：10 分钟过期，有界容量 + 节流清理防放开限频后全表扫描放大 ──
 const prefetches = new Map<string, { sn: string; exp: number }>();
+const MAX_PREFETCH_ENTRIES = 4096;
+let lastPrefetchPruneAt = 0;
+function recordPrefetchEntry(prefetchId: string, sn: string, exp: number, now: number): void {
+  if (now - lastPrefetchPruneAt >= 10_000) {
+    lastPrefetchPruneAt = now;
+    for (const [k, v] of prefetches) {
+      if (v.exp < now) prefetches.delete(k);
+    }
+  }
+  while (prefetches.size >= MAX_PREFETCH_ENTRIES) {
+    const oldestKey = prefetches.keys().next().value;
+    if (oldestKey === undefined) break;
+    prefetches.delete(oldestKey);
+  }
+  prefetches.set(prefetchId, { sn, exp });
+}
 
 /**
  * 白名单判定（运营台设备接入 tab 的接线点）：
@@ -247,6 +407,7 @@ export function assertTokenMatchesResponse(
     trace_id?: string;
     expected_agent_name?: string;
     voice_idle?: { timeout_ms: number; revision: string } | null;
+    voice_tuning?: DeviceVoiceTuningPayload;
     contract?: { input_mode: string; oneshot_first_turn: string; local_receipt: string } | null;
   },
 ): void {
@@ -298,6 +459,15 @@ export function assertTokenMatchesResponse(
   } else if (idleMeta !== undefined) {
     throw new Error('自检失败: 未配置的响应不得携带 voice_idle');
   }
+  if (resp.voice_tuning) {
+    const vtMeta = JSON.parse(agent.metadata ?? '{}').voice_tuning as Record<string, unknown> | undefined;
+    if (
+      !vtMeta ||
+      vtMeta.empty_greet_shortcut_enabled !== resp.voice_tuning.empty_greet_handoff_enabled
+    ) {
+      throw new Error('自检失败: voice_tuning 与签名 metadata 不一致');
+    }
+  }
   if (c.exp * 1000 !== resp.expires_at_ms) throw new Error('自检失败: exp 与 expires_at_ms 不一致');
   if (c.exp * 1000 - Date.now() < 5_000) throw new Error('自检失败: 剩余 TTL 不足 5 秒');
 }
@@ -337,9 +507,17 @@ deviceSessionRoute.post('/session', async (c) => {
     return c.json({ status: 'error', code: 403, message: '设备未授权' }, 403);
   }
 
-  if (rateLimited(sn as string, conf.rpm)) {
+  const sessionRl = checkRateLimit(sessionHits, sn as string, conf.rpm);
+  if (sessionRl.limited) {
+    c.header('Retry-After', String(Math.ceil(sessionRl.retryAfterMs / 1000)));
+    console.warn(
+      `[device-session] rejected_429 kind=session sn=${sn} trace=${traceId} used=${sessionRl.used} rpm=${conf.rpm} retry_after_ms=${sessionRl.retryAfterMs}`,
+    );
     logQuiet({ sn: sn as string, room: '', session_id: '', trace_id: traceId, status: 'rejected_429', ttl_s: 0, ms: Date.now() - t0 });
-    return c.json({ status: 'error', code: 429, message: '请求过频' }, 429);
+    return c.json(
+      { status: 'error', code: 429, message: '请求过频', retry_after_ms: sessionRl.retryAfterMs },
+      429,
+    );
   }
 
   if (!conf.lkKey || !conf.lkSecret)
@@ -354,7 +532,7 @@ deviceSessionRoute.post('/session', async (c) => {
   // 本次派单目标：签了新合同 → 专用 agent；否则旧 agent。**JWT / 响应 / 自检三处同用这一个值。**
   const canary = searchCanarySelection(sn as string, firstTurn ? conf.firstTurnAgent : AGENT_NAME, firstTurn);
   const agentName = canary.agent;
-  const contract = firstTurn ? { ...FIRST_TURN_CONTRACT, worker_capabilities: [...FIRST_TURN_CONTRACT.worker_capabilities] } : null;
+  const contract = firstTurn ? { ...FIRST_TURN_CONTRACT, worker_capabilities: workerCapabilitiesForFirstTurn() } : null;
 
   const roomSec = nextRoomSecond();
   const roomName = `sn-${sn}-${roomSec}`;
@@ -377,6 +555,23 @@ deviceSessionRoute.post('/session', async (c) => {
   const idleMs = (runtimeConfig.voice as { session_idle_timeout_ms?: unknown } | undefined)?.session_idle_timeout_ms;
   const voiceIdle = typeof idleMs === 'number' && Number.isInteger(idleMs) && idleMs >= 5000 && idleMs <= 300000
     ? { timeout_ms: idleMs, revision: String(runtimeConfig.revision) } : null;
+  const voiceTuning = voiceTuningForSession();
+
+  const agentMetadata = JSON.stringify({
+    trace_id: traceId,
+    session_id: sessionId,
+    issue_ts_ms: Date.now(),
+    filler_policy: fillerPolicyFor(sn),
+    ...(voiceTuning ? { voice_tuning: voiceTuning.worker } : {}),
+    ...(voiceIdle ? { voice_idle: voiceIdle } : {}),
+    ...(listening ? { listening } : {}),
+    ...(voiceOnboarding ? { voice_onboarding: voiceOnboarding } : {}),
+    ...(canary.canary ? { search_canary: { sn, expires_at_ms: canary.expiresAtMs, generation: canary.generation } } : {}),
+    // B23：产品首句合同三字段只在签了 contract 时出现（worker 只认这里，不认设备自述）
+    ...(contract
+      ? { input_mode: contract.input_mode, oneshot_first_turn: contract.oneshot_first_turn, local_receipt: contract.local_receipt }
+      : {}),
+  });
 
   const token = await new SignJWT({
     video: {
@@ -395,20 +590,7 @@ deviceSessionRoute.post('/session', async (c) => {
           agentName,
           // issue_ts_ms：签发时刻毫秒级（READY_LATENCY 合同 2026-08-18）——旧口径用
           // room 名尾秒(秒级)算 issue_to_assignment，自带 ±1s 量化噪声；worker 优先取此值。
-          metadata: JSON.stringify({
-            trace_id: traceId,
-            session_id: sessionId,
-            issue_ts_ms: Date.now(),
-            filler_policy: fillerPolicyFor(sn),
-            ...(voiceIdle ? { voice_idle: voiceIdle } : {}),
-            ...(listening ? { listening } : {}),
-            ...(voiceOnboarding ? { voice_onboarding: voiceOnboarding } : {}),
-            ...(canary.canary ? { search_canary: { sn, expires_at_ms: canary.expiresAtMs, generation: canary.generation } } : {}),
-            // B23：产品首句合同三字段只在签了 contract 时出现（worker 只认这里，不认设备自述）
-            ...(contract
-              ? { input_mode: contract.input_mode, oneshot_first_turn: contract.oneshot_first_turn, local_receipt: contract.local_receipt }
-              : {}),
-          }),
+          metadata: agentMetadata,
         },
       ],
     },
@@ -430,6 +612,7 @@ deviceSessionRoute.post('/session', async (c) => {
     session_id: sessionId,
     expires_at_ms: expSec * 1000,
     expected_agent_name: agentName,
+    ...(voiceTuning ? { voice_tuning: voiceTuning.device } : {}),
     ...(voiceOnboarding ? {voice_onboarding_contract:{version:voiceOnboarding.version,capability:`voice_onboarding_v${voiceOnboarding.version}`}} : {}),
     ...(voiceIdle ? { voice_idle: voiceIdle } : {}),
     // B23：null = 旧 RTC 路径；对象 = 产品首句合同（与 metadata 同源，自检对撞）
@@ -446,6 +629,20 @@ deviceSessionRoute.post('/session', async (c) => {
       `[device-session] 自检拒绝交付 sn=${sn} room=${roomName} session=${sessionId}: ${(e as Error).message}`,
     );
     return c.json({ status: 'error', code: 500, message: '签发自检失败，拒绝交付' }, 500);
+  }
+
+  if (shouldPredispatchSession()) {
+    void precreateRoomAndDispatch({
+      lkUrl: conf.lkUrl,
+      lkKey: conf.lkKey,
+      lkSecret: conf.lkSecret,
+      roomName,
+      agentName,
+      metadata: agentMetadata,
+    });
+  }
+  if (shouldPrewarmUpstreamSession()) {
+    void prewarmUpstreamPools();
   }
 
   if(canary.canary) captureDeviceLocation(c,sn as string,roomName,expSec*1000);
@@ -474,22 +671,40 @@ deviceSessionRoute.post('/session/prefetch', async (c) => {
     logQuiet({ sn: cred.sn, room: '', session_id: '', trace_id: '', status: 'rejected_403', ttl_s: 0, ms: 0 });
     return c.json({ status: 'error', code: 403, message: '设备未授权' }, 403);
   }
-  if (rateLimited(cred.sn, conf.rpm)) {
+  const prefetchRl = checkRateLimit(prefetchHits, cred.sn, conf.prefetchRpm);
+  if (prefetchRl.limited) {
+    c.header('Retry-After', String(Math.ceil(prefetchRl.retryAfterMs / 1000)));
+    console.warn(
+      `[device-session] rejected_429 kind=prefetch sn=${cred.sn} used=${prefetchRl.used} rpm=${conf.prefetchRpm} retry_after_ms=${prefetchRl.retryAfterMs}`,
+    );
     logQuiet({ sn: cred.sn, room: '', session_id: '', trace_id: '', status: 'rejected_429', ttl_s: 0, ms: 0 });
-    return c.json({ status: 'error', code: 429, message: '请求过频' }, 429);
+    return c.json(
+      { status: 'error', code: 429, message: '请求过频', retry_after_ms: prefetchRl.retryAfterMs },
+      429,
+    );
   }
 
   // 只做占位与（将来的）资源预热；绝不提前签 token——token 永远绑当轮 trace_id
+  const now = Date.now();
   const prefetchId = randomUUID();
-  const exp = Date.now() + 10 * 60_000;
-  prefetches.set(prefetchId, { sn: cred.sn, exp });
-  for (const [k, v] of prefetches) if (v.exp < Date.now()) prefetches.delete(k);
+  const exp = now + 10 * 60_000;
+  recordPrefetchEntry(prefetchId, cred.sn, exp, now);
 
+  if (shouldPrewarmUpstreamSession()) {
+    void prewarmUpstreamPools();
+  }
+
+  const voiceTuning = voiceTuningForSession();
   console.log(`[device-session] prefetch sn=${cred.sn} prefetch=${prefetchId}`);
   logQuiet({ sn: cred.sn, room: '', session_id: prefetchId, trace_id: '', status: 'prefetch', ttl_s: 0, ms: 0 });
   noteBleActivation(cred.sn, cred.bindingVersion, cred.bleBindingId);
   notePairingActivation(cred);
-  return c.json({ status: 'warming', prefetch_id: prefetchId, expires_at_ms: exp });
+  return c.json({
+    status: 'warming',
+    prefetch_id: prefetchId,
+    expires_at_ms: exp,
+    ...(voiceTuning ? { voice_tuning: voiceTuning.device } : {}),
+  });
 });
 
 export { deviceSessionRoute };

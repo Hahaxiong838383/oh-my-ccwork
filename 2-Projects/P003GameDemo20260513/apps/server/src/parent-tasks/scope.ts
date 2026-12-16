@@ -5,7 +5,8 @@ import { configuredHistoryScope, assertHistoryScope } from '../history-scope.js'
 import { ObservationError } from '../history-observations.js';
 
 export class TaskError extends Error {
-  constructor(readonly status: 400|401|403|404|409|503, readonly code: string, readonly reason: string) {
+  constructor(readonly status: 400|401|403|404|409|503, readonly code: string, readonly reason: string,
+    readonly conflictingTask?: {task_id:string; occurrence_id:string}) {
     super(reason);
   }
 }

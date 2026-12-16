@@ -10,6 +10,22 @@ Android 的有线设置始终显示 `.19`。盒端用表 189 选择 IPv4 外网�
 
 2026-11-27 中午在 DIYP 直播期间演练。仅阻断主网关的健康探针，电视于 12:44:02 自动转到 `.254`。12:44:11 恢复探测，12:44:36 自动回到 `.19`。在切换前、备用期间和回切后，普通 UDP/TCP DNS 得到有效回答，HTTPS 下载的 JPEG 均为 4523 字节，抓包确认三种流量的下一跳依次为主、备、主。31 次采样中直播维持同一条 TCP 连接，硬解增加 3368 帧，掉帧、帧错误和硬件错误均为零，默认 netId 一直是 101。已启用开机入口，本次演练在同一次开机内完成。
 
+## SmartTube Beta 开机更新提示
+
+盒端的 Magisk 入口 `/data/adb/service.d/96-smarttube-update.sh` 在 Android 启动完成后读取已装 Beta 的版本码，并以独立提示应用的 UID，通过系统 HTTPS 查询 SmartTube 内置更新器使用的官方 ARMv7 Beta 清单。每次启动成功检查一次，离线时逐步延长重试间隔至 15 分钟。版本相同则安静退出。上游有新版时，等待屏幕亮起、当贝等默认桌面在前台、硬解与媒体会话空闲且无媒体音轨播放，再用遥控器显示对话框。选择“稍后”结束本次提醒；选择“打开 SmartTube”进入官方应用，可在“设置 → 关于 → 检查更新”确认安装。盒子既可使用主网关，也可使用备用网关。
+
+`/data/misc/x96-boot-status/smarttube-update` 依次记录启动编号、状态、已装版本码与名称、官方版本码与名称、成功查询时间戳。状态包括 `retry`、`current`、`installed_ahead`、`available`、`prompted`。在当前启动手动运行一次晚期入口可核对实际请求；同一次启动的已完成记录会去重。现场回滚时移出本入口，按完整参数停止本入口的后台脚本，再移除独立提示包 `cn.hahaxiong.tvupdate`。SmartTube Beta 由其官方更新器管理。
+
+提示包使用本机专属签名。构建入口为 `smarttube-update/build.sh BUILD_DIR OUTPUT.apk KEYSTORE ALIAS`，环境变量 `KS_PASS` 提供密码。离线回归使用 `python3 -B smarttube-update/test-watch.py`。[官方 Beta 更新源配置](https://github.com/yuliskov/SmartTube/blob/32.85/common/src/stbeta/res/values/update_urls.xml)
+
+### SmartTube 原生更新下载的香港出口（2026-12-05）
+
+Armbian 主网关把电视 TUN 来源 `192.168.1.144/32`、TCP 443、目的域名为 `github.com` 或 `release-assets.githubusercontent.com` 的新连接送到 `hk-hy2`。规则在 TLS 嗅探之后、一般路由之前生效。运行中可从回环 Clash API 的 `/rules` 核对匹配条件，从 `/connections` 核对上述两个域的实际 `chains`。
+
+09:12 原生下载器经 `direct` 超时。09:18 网关观测到两个发布域名均命中香港规则，SmartTube 自带检查器用 2.137 秒识别最新版 32.87（2477），原生下载器用 3.855 秒读完 25,625,420 字节，SHA-256 为 `cb034f249107805336982e2bb0a71c3a693ff453370c3bc5d9802047d9efd920`。期间 DIYP 沿同一局域网 TCP 连接继续播放，硬解帧增至 16320，掉帧和错误均为零。
+
+重建私有网关配置时，在网关上运行 `python3 github-download-route.py /etc/dsh-gateway/config.json <新文件路径>`，把规则合入候选，再用 `sing-box check -c <新文件路径>` 校验。[配置生成脚本](smarttube-update/github-download-route.py) 与 [规则](smarttube-update/github-download-rule.json) 应放在同一目录。替换配置前将现役文件保存为仅 root 可读的备份。sing-box 1.14.4 的 SIGHUP 会重建内部实例并断开其承载的现有连接。此次在确认前台 DIYP 正由家庭局域网直接收流后加载，随后回读同一直播连接、硬解帧和原出口选择器。回滚时恢复备份并按同样条件加载。
+
 ## 11 月 27 日主备版本断电开机验收
 
 用户断电重启后，网关审计于 12:56:12 开始记录，13:00:28 得到 `observed_checks_pass`。本次启动的早期网络、SmartTube 传输规则、晚期网络回执分别在第 7、15、25 秒写入。第 32、78、102、154、287 秒五次采样均确认主备守护只有一个实例，旧守护为零。业务默认网关和 UDP/TCP DNS 始终为 `.19`，默认网络编号为 101，配网失败为零，以太网没有全局 IPv6 地址或 IPv6 默认路由。另从电视发起普通 UDP/TCP DNS 和 HTTPS 请求，收到有效回答及 4523 字节的完整 JPEG，抓包确认三者的实际下一跳均为主网关。备用网关的独立探测也通过。本次开机验证的是自动启动和主态；主备往返的实测时序见上一节。
@@ -60,6 +76,10 @@ SmartTube 32.80 在同一位置反复重载，音视频缓冲见底。故障窗�
 电视把 UDP 和 TCP 53 发给网关。网关现役 `dsh-dns-relay.service` 运行 `/usr/local/sbin/dsh-dns-relay.py`，监听 LAN 的 UDP 53 和回环 TCP 19553。`dsh-dns-tcp.socket` 接收 LAN 的 TCP 53，由 `dsh-dns-tcp.service` 交给回环监听。两种协议优先走现有 sing-box DNS 分流。YouTube、Googlevideo、缩略图和播放器 API 的 A 查询如遇超时或 SERVFAIL，会经独立香港 SOCKS 入口尝试有证书校验的 DNS-over-TLS。备用入口按探针映射中的名称查端口。国内域名、AAAA 和有效的否定回答沿用原策略。两个香港入口共享香港节点。
 
 升级时先将中继部署到网关并确认回环 TCP 19553 已监听，再应用本目录 TCP 服务单元。离线回归运行 `python3 dsh-dns-relay-test.py` 和 `bash dsh-media-test.sh`。验证备用路径时，在单独的回环测试端口启动中继，将测试进程的主上游指向本地未监听端口。实测 UDP 与 TCP 各获得 8 条 A 记录。生产盒端验证了 YouTube UDP、缩略图 TCP、央视 IPv4、YouTube AAAA 空回答与无效域名 NXDOMAIN。
+
+2026-12-04 21:27:29，SmartTube 更新器记录下载主机无地址。翌晨复核时主 DNS 已能返回 4 条 IPv4 地址，旧中继的备用名单遗漏了这条更新路径。当时上游究竟超时还是返回空答案，现存日志无法区分。
+
+12 月 5 日开始，`github.com` 和 `release-assets.githubusercontent.com` 两个精确主机的 A 查询在主上游超时、SERVFAIL 或成功应答中缺少 IPv4 地址时，经证书校验的备用 DoT 查询。两种协议的 NXDOMAIN、截断应答及普通 AAAA 查询沿用原处理。部署前在独立回环端口分别模拟三种主上游故障，两个主机的 UDP、TCP 共 12 项均取回 IPv4 地址。生产 DNS 切换后，两个主机分别取得 1 条和 4 条 A 记录。
 
 ## 冷启动通过后的第二次播放错误
 

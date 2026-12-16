@@ -5,7 +5,7 @@
 //! - 进度:captured_samples 计数;真实已播 ≈ min(首帧起 wall-clock, captured)
 //!   (capture 被 200ms 队列背压限速,近似实时,用于打断后历史截断)。
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,7 @@ pub struct PlayoutControl {
     anchor: Instant,
     fade_ms: u32,
     fade_req: Arc<AtomicU64>, // resume 渐起请求(置 1=下帧起从 0 爬回)
+    capture_failed: Arc<AtomicBool>,
     /// 本轮播放终态(BufferWatch Drop 时写入;None=还没结束)
     final_stats: Arc<Mutex<Option<FinalStats>>>,
 }
@@ -52,6 +53,7 @@ pub fn detached_control(room: impl Into<String>) -> (
         anchor: Instant::now(),
         fade_ms: 0,
         fade_req: Arc::new(AtomicU64::new(0)),
+        capture_failed: Arc::new(AtomicBool::new(false)),
         final_stats: Arc::new(Mutex::new(None)),
     };
     ((pause_rx, abort_rx), ctl)
@@ -106,6 +108,11 @@ impl PlayoutControl {
     /// turn 的开播观察者依赖此退出条件:硬打断后未开播的 turn,观察者不得永转。
     pub fn aborted(&self) -> bool {
         *self.abort_tx.borrow()
+    }
+
+    /// RTC NativeAudioSource capture 重试耗尽异常退出标志：为 true 时严禁按自然完整播完结算。
+    pub fn capture_failed(&self) -> bool {
+        self.capture_failed.load(Ordering::Acquire)
     }
 
     /// 是否已真正开始出声(首帧已 capture)。
@@ -343,18 +350,31 @@ const CAPTURE_RETRY_GAP: Duration = Duration::from_millis(20);
 async fn capture_with_retry(
     source: &NativeAudioSource,
     frame: &AudioFrame<'_>,
+    abort: &watch::Receiver<bool>,
     room: &str,
     turn_id: u64,
 ) -> bool {
+    if *abort.borrow() {
+        return false;
+    }
     let first = match source.capture_frame(frame).await {
         Ok(()) => return true,
         Err(e) => e,
     };
+    if *abort.borrow() {
+        return false;
+    }
     warn!(room, turn_id, error = %first, "capture_frame 失败,进入重试窗口");
     let deadline = Instant::now() + CAPTURE_RETRY_WINDOW;
     let mut tries = 0u32;
     while Instant::now() < deadline {
+        if *abort.borrow() {
+            return false;
+        }
         tokio::time::sleep(CAPTURE_RETRY_GAP).await;
+        if *abort.borrow() {
+            return false;
+        }
         tries += 1;
         if source.capture_frame(frame).await.is_ok() {
             info!(room, turn_id, tries, "capture_frame 重试成功,本轮保住");
@@ -392,10 +412,42 @@ async fn wait_for_playing(
     }
 }
 
+struct PlayoutSourceGuard<'a> {
+    _guard: tokio::sync::MutexGuard<'a, ()>,
+    source: &'a NativeAudioSource,
+    clear_pending: &'a std::sync::atomic::AtomicBool,
+}
+
+impl Drop for PlayoutSourceGuard<'_> {
+    fn drop(&mut self) {
+        if self.clear_pending.swap(false, Ordering::SeqCst) {
+            self.source.clear_buffer();
+        }
+    }
+}
+
 /// PCM(24k i16le bytes)→ 10ms 帧逐帧 capture;暂停门 + 渐起 + 进度计数。
 /// RTC source 队列 200ms 背压限速(与 Python room_io queue_size_ms=200 对齐)。
 pub fn spawn_playout(
     source: NativeAudioSource,
+    pcm_rx: mpsc::Receiver<Vec<u8>>,
+    room: String,
+    turn_id: u64,
+) -> (JoinHandle<()>, PlayoutControl) {
+    spawn_playout_serialized(
+        source,
+        Arc::new(tokio::sync::Mutex::new(())),
+        Arc::new( std::sync::atomic::AtomicBool::new(false) ),
+        pcm_rx,
+        room,
+        turn_id,
+    )
+}
+
+pub fn spawn_playout_serialized(
+    source: NativeAudioSource,
+    source_lock: Arc<tokio::sync::Mutex<()>>,
+    clear_on_acquire: Arc<std::sync::atomic::AtomicBool>,
     mut pcm_rx: mpsc::Receiver<Vec<u8>>,
     room: String,
     turn_id: u64,
@@ -414,12 +466,38 @@ pub fn spawn_playout(
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
         fade_req: Arc::new(AtomicU64::new(0)),
+        capture_failed: Arc::new(AtomicBool::new(false)),
         final_stats: Arc::new(Mutex::new(None)),
     };
     let ctl2 = ctl.clone();
     let task = tokio::spawn(async move {
         const FRAME_SAMPLES: usize = (TTS_SAMPLE_RATE as usize) / 100; // 10ms
         let mut watch = BufferWatch::new(room, turn_id, ctl2.final_stats.clone());
+        let raw_guard = tokio::select! {
+            biased;
+            _ = abort_rx.changed() => {
+                if let Ok(_g) = source_lock.try_lock() {
+                    if clear_on_acquire.swap(false, Ordering::SeqCst) {
+                        source.clear_buffer();
+                    }
+                }
+                watch.exit(ExitWhy::Aborted);
+                return;
+            }
+            g = source_lock.lock() => g,
+        };
+        let source_guard = PlayoutSourceGuard {
+            _guard: raw_guard,
+            source: &source,
+            clear_pending: &clear_on_acquire,
+        };
+        if clear_on_acquire.swap(false, Ordering::SeqCst) {
+            source.clear_buffer();
+        }
+        if *abort_rx.borrow() {
+            watch.exit(ExitWhy::Aborted);
+            return;
+        }
         let mut residual: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 2);
         // 渐起状态:>0 时逐样本乘增益爬坡(fade_output.py fade_gains 同款线性)
         let mut fade_gain: f32 = 1.0;
@@ -487,8 +565,13 @@ pub fn spawn_playout(
                     num_channels: 1,
                     samples_per_channel: FRAME_SAMPLES as u32,
                 };
-                if !capture_with_retry(&source, &frame, &watch.room, watch.turn_id).await {
-                    watch.exit(ExitWhy::CaptureFailed);
+                if !capture_with_retry(&source, &frame, &abort_rx, &watch.room, watch.turn_id).await {
+                    if *abort_rx.borrow() {
+                        watch.exit(ExitWhy::Aborted);
+                    } else {
+                        ctl2.capture_failed.store(true, Ordering::Release);
+                        watch.exit(ExitWhy::CaptureFailed);
+                    }
                     return;
                 }
                 watch.on_frame(Instant::now());
@@ -516,11 +599,20 @@ pub fn spawn_playout(
                 num_channels: 1,
                 samples_per_channel: n as u32,
             };
-            if capture_with_retry(&source, &frame, &watch.room, watch.turn_id).await {
+            if capture_with_retry(&source, &frame, &abort_rx, &watch.room, watch.turn_id).await {
                 watch.on_frame(Instant::now()); // 末帧可能不足 10ms,但其后不再有等待,不影响欠载判定
                 ctl2.captured.fetch_add(n as u64, Ordering::SeqCst);
+            } else {
+                if *abort_rx.borrow() {
+                    watch.exit(ExitWhy::Aborted);
+                } else {
+                    ctl2.capture_failed.store(true, Ordering::Release);
+                    watch.exit(ExitWhy::CaptureFailed);
+                }
+                return;
             }
         }
+        drop(source_guard);
         // 收尾:等 source 队列(≤200ms)播完再退出,让 done 语义=真播完
         tokio::time::sleep(Duration::from_millis(220)).await;
     });
@@ -820,5 +912,32 @@ mod tests {
         let s = w.stats();
         assert_eq!(s.underrun_count, 1, "开播阶段的卡顿同样可听,必须计");
         assert_eq!(s.buffered_audio_ms, -1, "没灌满过就没有可信低水位,不能报 0");
+    }
+
+    #[tokio::test]
+    async fn stop_only_abort_consumes_clear_pending_on_exit_without_next_turn() {
+        let source = NativeAudioSource::new(Default::default(), TTS_SAMPLE_RATE, 1, 200);
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let clear_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel(8);
+        let (task, ctl) = spawn_playout_serialized(
+            source,
+            lock.clone(),
+            clear_pending.clone(),
+            rx,
+            "stop-only-raii".into(),
+            1,
+        );
+        tx.send(vec![0; 4800]).await.unwrap();
+        wait_captured(&ctl, 240).await;
+        // Simulate hard_abort_current() while playout holds source_lock and no next turn starts
+        clear_pending.store(true, Ordering::SeqCst);
+        assert!(lock.try_lock().is_err(), "active playout holds lock");
+        ctl.abort();
+        let _ = tokio::time::timeout(Duration::from_millis(200), task).await;
+        assert!(
+            !clear_pending.load(Ordering::SeqCst),
+            "RAII guard must clear buffer & consume flag on exit even with no successor turn"
+        );
     }
 }

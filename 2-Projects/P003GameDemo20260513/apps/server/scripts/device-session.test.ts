@@ -8,13 +8,16 @@ import assert from 'node:assert';
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 
+process.env.PROFILE_DB_PATH = `/tmp/p003-style-session-profile-${process.pid}.db`;
+
 // env 必须在业务模块加载前就位（虽然路由是请求时读 env，这里仍统一先设，杜绝顺序坑）
 process.env.AUTH_JWT_SECRET = 'test-auth-secret';
 process.env.LIVEKIT_API_KEY = 'voicekey';
 process.env.LIVEKIT_API_SECRET = '0123456789abcdef0123456789abcdef';
-process.env.DEVICE_SN_ALLOW = 'BJP00326060100200003,BJP00326060100200005';
+process.env.DEVICE_SN_ALLOW = 'BJP00326060100200003,BJP00326060100200005,BJP00326060100200007,BJP00326060100200008,BJP00326060100200009';
 process.env.DEVICE_SESSION_RPM = '100';
 // B89：后台覆盖开关存 config.db；测试用临时库，绝不碰 ./data/config.db
+process.env.DEVICES_DB_PATH = `${(await import('node:os')).tmpdir()}/p003-device-session-registry-${process.pid}.db`;
 process.env.CONFIG_DB_PATH = `${(await import('node:os')).tmpdir()}/p003-device-session-test-${process.pid}.db`;
 
 const { deviceSessionRoute, assertTokenMatchesResponse } = await import(
@@ -35,6 +38,9 @@ app.route('/v1/device', deviceSessionRoute);
 
 const SN = 'BJP00326060100200003';
 const SN2 = 'BJP00326060100200005';
+const SN3 = 'BJP00326060100200007';
+const SN4 = 'BJP00326060100200008';
+const SN5 = 'BJP00326060100200009';
 const enc = new TextEncoder().encode('test-auth-secret');
 async function deviceCred(sn: string): Promise<string> {
   return new SignJWT({ kind: 'p003-device' })
@@ -94,10 +100,29 @@ await t('合法 SN 返回 200 且 claims 与响应一致', async () => {
   assert.equal(j.expected_agent_name, 'rust-worker');
   assert.equal(j.trace_id, 'trace-test-1');
   assert.ok(j.session_id && j.expires_at_ms > Date.now());
+  const dispatchLine=logLines.find(l=>l.includes(`room=${j.room_name} `));
+  assert.ok(dispatchLine?.includes('selected_agent="rust-worker"'));
+  assert.ok(dispatchLine?.includes('canary_reason=disabled'));
   assertTokenMatchesResponse(j.token, j); // 不 throw 即一致
   const c = decodeJwt(j.token) as Record<string, any>;
   assert.equal(c.iss, 'voicekey');
   assert.equal(c.video.roomJoin, true);
+  assert.deepEqual(JSON.parse(c.roomConfig.agents[0].metadata).filler_policy, {version: 1, style: 'default', probability: 0.25});
+});
+
+await t('衔接配置读取异常不阻断票据；设备不能伪造策略', async () => {
+  const { configStore } = await import('../src/config-store.js');
+  const original = configStore.getFlag.bind(configStore);
+  configStore.getFlag = (key: string) => { if (key === 'xiaoke.filler_style_probability') throw new Error('test read failure'); return original(key); };
+  try {
+    const r = await callSession({ cred }); assert.equal(r.status,200);
+    const c = decodeJwt((await r.json()).token) as any;
+    assert.equal(JSON.parse(c.roomConfig.agents[0].metadata).filler_policy,undefined);
+  } finally { configStore.getFlag = original; }
+  const r = await callSession({cred,raw:JSON.stringify({device_sn:SN,trace_id:'test-forged-policy',filler_policy:{version:1,style:'chatty',probability:1}})});
+  assert.equal(r.status,200);
+  const c = decodeJwt((await r.json()).token) as any;
+  assert.deepEqual(JSON.parse(c.roomConfig.agents[0].metadata).filler_policy,{version:1,style:'default',probability:.25});
 });
 
 // 2. ADB serial → 400（身份红线）
@@ -227,17 +252,116 @@ await t('prefetch 返回 warming 且无 token', async () => {
   assert.equal('token' in j, false);
 });
 
-// 429：独立 SN + 收紧 RPM（不影响其他用例的额度）
-await t('超频返回 429', async () => {
+// 429：独立 SN + 收紧 RPM（不影响其他用例的额度）+ Retry-After 头 + 预热与正式签票独立桶验证
+await t('超频返回 429 且携带 Retry-After 与 retry_after_ms', async () => {
   process.env.DEVICE_SESSION_RPM = '2';
-  const c2 = await deviceCred(SN2);
-  const r1 = await callSession({ cred: c2, sn: SN2, trace: 'r1' });
-  const r2 = await callSession({ cred: c2, sn: SN2, trace: 'r2' });
-  const r3 = await callSession({ cred: c2, sn: SN2, trace: 'r3' });
-  assert.equal(r1.status, 200);
-  assert.equal(r2.status, 200);
-  assert.equal(r3.status, 429);
-  process.env.DEVICE_SESSION_RPM = '100';
+  try {
+    const c2 = await deviceCred(SN2);
+    const r1 = await callSession({ cred: c2, sn: SN2, trace: 'r1' });
+    const r2 = await callSession({ cred: c2, sn: SN2, trace: 'r2' });
+    const r3 = await callSession({ cred: c2, sn: SN2, trace: 'r3' });
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(r3.status, 429);
+    const retryHeader = Number(r3.headers.get('Retry-After'));
+    assert.ok(Number.isInteger(retryHeader) && retryHeader >= 1 && retryHeader <= 60);
+    const j3 = (await r3.json()) as Record<string, any>;
+    assert.equal(j3.code, 429);
+    assert.ok(typeof j3.retry_after_ms === 'number' && j3.retry_after_ms > 0 && j3.retry_after_ms <= 60_000);
+  } finally {
+    process.env.DEVICE_SESSION_RPM = '100';
+  }
+});
+
+await t('prefetch 与正式 session 独立滑窗：预热耗尽 429 绝不阻塞正式唤醒签票', async () => {
+  process.env.DEVICE_SESSION_RPM = '2';
+  process.env.DEVICE_SESSION_PREFETCH_RPM = '2';
+  try {
+    const c3 = await deviceCred(SN3);
+    const p1 = await app.request('/v1/device/session/prefetch', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${c3}` },
+    });
+    const p2 = await app.request('/v1/device/session/prefetch', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${c3}` },
+    });
+    const p3 = await app.request('/v1/device/session/prefetch', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${c3}` },
+    });
+    assert.equal(p1.status, 200);
+    assert.equal(p2.status, 200);
+    assert.equal(p3.status, 429, '预热桶已满应返回 429');
+
+    // 预热桶已满的情况下，正式唤醒 /session 仍拥有完整独立额度
+    const s1 = await callSession({ cred: c3, sn: SN3, trace: 's1' });
+    const s2 = await callSession({ cred: c3, sn: SN3, trace: 's2' });
+    const s3 = await callSession({ cred: c3, sn: SN3, trace: 's3' });
+    assert.equal(s1.status, 200, '预热 429 不得饿死正式签票 #1');
+    assert.equal(s2.status, 200, '预热 429 不得饿死正式签票 #2');
+    assert.equal(s3.status, 429, '正式签票自身超限时仍正常风控 429');
+  } finally {
+    process.env.DEVICE_SESSION_RPM = '100';
+    delete process.env.DEVICE_SESSION_PREFETCH_RPM;
+  }
+});
+
+await t('默认及 DEVICE_SESSION_RPM<=0 时彻底放开限频（连续 60 轮签票+预热共 120 次请求零 429）', async () => {
+  const saved = process.env.DEVICE_SESSION_RPM;
+  delete process.env.DEVICE_SESSION_RPM;
+  delete process.env.DEVICE_SESSION_PREFETCH_RPM;
+  try {
+    const c4 = await deviceCred(SN4);
+    for (let i = 1; i <= 30; i++) {
+      const sr = await callSession({ cred: c4, sn: SN4, trace: `burst-default-${i}` });
+      assert.equal(sr.status, 200, `默认未设 RPM 时第 ${i} 轮正式唤醒不应 429`);
+      const pr = await app.request('/v1/device/session/prefetch', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${c4}` },
+      });
+      assert.equal(pr.status, 200, `默认未设 RPM 时第 ${i} 轮退房预热不应 429`);
+    }
+    process.env.DEVICE_SESSION_RPM = '0';
+    process.env.DEVICE_SESSION_PREFETCH_RPM = '0';
+    for (let i = 31; i <= 60; i++) {
+      const sr = await callSession({ cred: c4, sn: SN4, trace: `burst-zero-${i}` });
+      assert.equal(sr.status, 200, `RPM=0 时第 ${i} 轮正式唤醒不应 429`);
+      const pr = await app.request('/v1/device/session/prefetch', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${c4}` },
+      });
+      assert.equal(pr.status, 200, `RPM=0 时第 ${i} 轮退房预热不应 429`);
+    }
+      process.env.DEVICE_SESSION_RPM = '-5';
+      process.env.DEVICE_SESSION_PREFETCH_RPM = '0';
+      for (let i = 61; i <= 65; i++) {
+        const sr = await callSession({ cred: c4, sn: SN4, trace: `burst-neg-${i}` });
+        assert.equal(sr.status, 200, `负数 RPM 时第 ${i} 轮正式唤醒不应 429`);
+      }
+      // 0/正数 与 正数/0 双组合独立校验
+      process.env.DEVICE_SESSION_RPM = '0';
+      process.env.DEVICE_SESSION_PREFETCH_RPM = '1';
+      assert.equal((await callSession({ cred: c4, sn: SN4, trace: 'combo-s1' })).status, 200);
+      assert.equal((await callSession({ cred: c4, sn: SN4, trace: 'combo-s2' })).status, 200);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c4}` } })).status, 200);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c4}` } })).status, 429);
+      assert.equal((await callSession({ cred: c4, sn: SN4, trace: 'combo-s3' })).status, 200);
+
+      // 正数/0 反向组合：正式签票限频=1，预热显式=0（预热连续多次均 200，正式签票第 2 次 429）
+      const c5 = await deviceCred(SN5);
+      process.env.DEVICE_SESSION_RPM = '1';
+      process.env.DEVICE_SESSION_PREFETCH_RPM = '0';
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c5}` } })).status, 200);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c5}` } })).status, 200);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c5}` } })).status, 200);
+      assert.equal((await callSession({ cred: c5, sn: SN5, trace: 'rev-s1' })).status, 200);
+      assert.equal((await callSession({ cred: c5, sn: SN5, trace: 'rev-s2' })).status, 429);
+      assert.equal((await app.request('/v1/device/session/prefetch', { method: 'POST', headers: { authorization: `Bearer ${c5}` } })).status, 200);
+  } finally {
+    process.env.DEVICE_SESSION_RPM = saved ?? '100';
+    delete process.env.DEVICE_SESSION_PREFETCH_RPM;
+  }
 });
 
 // 503：签发凭据缺失
@@ -281,8 +405,18 @@ await t('B23 名单内且声明 → 签 contract，metadata 三字段同源', as
       oneshot_first_turn: 'v1',
       local_receipt: 'v1',
       history_topic: 'p003.audio.history.v1',
-      worker_capabilities: ['android_local_receipt_v1', 'oneshot_first_turn_v1'],
+      worker_capabilities: ['android_local_receipt_v1', 'oneshot_first_turn_v1', 'empty_greet_early_mic_v1'],
     });
+
+    // P003_EMPTY_GREET_EARLY_MIC_ENABLED=0 可秒级摘除早开麦能力位（供回滚旧 Worker 前先切端侧降级）
+    process.env.P003_EMPTY_GREET_EARLY_MIC_ENABLED = '0';
+    try {
+      const rOff = await callSession({ cred, supports: ['oneshot_first_turn_v1', 'local_receipt_v1'] });
+      const jOff = (await rOff.json()) as Record<string, any>;
+      assert.deepEqual(jOff.contract.worker_capabilities, ['android_local_receipt_v1', 'oneshot_first_turn_v1']);
+    } finally {
+      delete process.env.P003_EMPTY_GREET_EARLY_MIC_ENABLED;
+    }
     assertTokenMatchesResponse(j.token, j);
     const c = decodeJwt(j.token) as Record<string, any>;
     const meta = JSON.parse(c.roomConfig.agents[0].metadata);
@@ -680,6 +814,64 @@ await t('B91 capability 下旧端（无 supports）：contract 键显式 null + 
   } finally {
     clearPolicy();
   }
+});
+
+await t('搜索灰度：完整SN、首句合同、JWT派单、到期回退', async () => {
+  const { writeFileSync, unlinkSync } = await import('node:fs');
+  const { refreshSearchCanaryLease } = await import('../src/search-canary-runtime.js');
+  const { configStore } = await import('../src/config-store.js');
+  const health = process.env.CONFIG_DB_PATH + '.health';
+  process.env.SEARCH_CANARY_HEALTH_FILE = health;
+  const flag = (k: string, v: string) => configStore.setFlag('p003.search.canary.' + k, v, 'test');
+  flag('enabled', '1'); flag('allowlist', JSON.stringify([SN]));
+  flag('agent', 'p003-search-canary-20261021');
+  const expires = Date.now() + 60000; flag('expires_at_ms', String(expires));
+  writeFileSync(health, JSON.stringify({agent:'p003-search-canary-20261021', until_ms:Date.now()+14000,ordered_pcm_v1:true,generation:'test'}));
+  await refreshSearchCanaryLease();
+  const { deviceRegistryStore } = await import('../src/device-registry-store.js');
+  const { traitStore } = await import('../src/trait-store.js');
+  for (const [sn, account, style] of [[SN,'style-a','quiet'],[SN2,'style-b','chatty']] as const) {
+    if (!deviceRegistryStore.get(sn)) deviceRegistryStore.add(sn,'filler-test');
+    deviceRegistryStore.setAccountId(sn,account); traitStore.setTemplate(account,style,{source:'parent'});
+  }
+  withPolicy('capability', '', FT_AGENT);
+  try {
+    const j:any = await (await callSession({cred,supports:['oneshot_first_turn_v1','local_receipt_v1']})).json();
+    assert.equal(j.expected_agent_name,'p003-search-canary-20261021');
+    assert.equal(j.contract.input_mode,'ordered_pcm'); assertTokenMatchesResponse(j.token,j);
+    assert.equal(metaOf(j).search_canary.sn,SN);
+    assert.deepEqual(metaOf(j).filler_policy,{version:1,style:'quiet',probability:.1});
+    assert.equal(metaOf(j).search_canary.expires_at_ms,expires);
+    assert.ok(j.expires_at_ms <= expires);
+    const selectedLog=logLines.find(l=>l.includes(`room=${j.room_name} `));
+    assert.ok(selectedLog?.includes(`selected_agent=${JSON.stringify(j.expected_agent_name)}`));
+    assert.ok(selectedLog?.includes('canary_reason=selected'));
+    const other:any = await (await callSession({cred:await deviceCred(SN2),sn:SN2,supports:['oneshot_first_turn_v1','local_receipt_v1']})).json();
+    assert.equal(other.expected_agent_name,FT_AGENT);
+    assert.deepEqual(metaOf(other).filler_policy,{version:1,style:'chatty',probability:.45});
+    assert.ok(logLines.find(l=>l.includes(`room=${other.room_name} `))?.includes('canary_reason=not_target'));
+    assert.equal((await callSession({cred:await deviceCred(SN2),sn:SN})).status,403);
+    for (const [invalidLease,reason] of [
+      [JSON.stringify({agent:'p003-search-canary-20261021',until_ms:0,ordered_pcm_v1:true,generation:'test',jobs:2,max_jobs:2,registered:true,at_ms:Date.now()}),'lease_invalid'],
+      [JSON.stringify({agent:'p003-search-canary-20261021',until_ms:Date.now()-1,ordered_pcm_v1:true,generation:'test'}),'lease_invalid'],
+      [JSON.stringify({agent:'p003-search-canary-20261021',until_ms:Date.now()+14000,ordered_pcm_v1:false,generation:'test'}),'contract_incompatible'],
+      [JSON.stringify({agent:'p003-search-canary-20261021',until_ms:Date.now()+14000,ordered_pcm_v1:true,generation:''}),'lease_invalid'],
+      ['invalid-json','lease_invalid'],
+    ]) {
+      writeFileSync(health, invalidLease); await refreshSearchCanaryLease();
+      const fallback:any=await (await callSession({cred,supports:['oneshot_first_turn_v1','local_receipt_v1']})).json();
+      assert.equal(fallback.expected_agent_name,FT_AGENT); assertTokenMatchesResponse(fallback.token,fallback);
+      const line=logLines.find(l=>l.includes(`room=${fallback.room_name} `));
+      assert.ok(line?.includes(`selected_agent=${JSON.stringify(fallback.expected_agent_name)}`));
+      assert.ok(line?.includes(`canary_reason=${reason}`));
+      if(invalidLease.includes('"jobs":2'))assert.ok(line?.includes('lease_jobs=2 lease_max_jobs=2 lease_registered=true'));
+    }
+    flag('expires_at_ms',String(Date.now()-1));
+    const closed:any = await (await callSession({cred,supports:['oneshot_first_turn_v1','local_receipt_v1']})).json();
+    assert.equal(closed.expected_agent_name,FT_AGENT); assert.equal(closed.contract.input_mode,'ordered_pcm');
+    assert.ok(logLines.find(l=>l.includes(`room=${closed.room_name} `))?.includes('canary_reason=window_invalid'));
+    assert.equal(logLines.filter(l=>/eyJ[A-Za-z0-9_-]{10,}/.test(l)).length,0);
+  } finally { flag('enabled','0'); clearPolicy(); unlinkSync(health); }
 });
 
 console.log = origLog;

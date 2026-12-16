@@ -5,12 +5,21 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 
 # P003 三端部署 + 邀请码运营 SOP · V1
 
+## PRnas 归档与容量接续
+
+处理 R1 领奖流水的单机验证与 OTA 放量、Ark 单写者检查点、NAS 归档、Analytics 容量/维护或与小程序并行集成时，读[检查点与容量验证](references/prnas-checkpoint-capacity.md)。发版前必核 `4.5 GiB` 磁盘停写地板、双 Node 运行时（`p003-voice` v22 vs `p003-analytics` `.runtime/node-v24.19.0`）、白名单叠加干跑及「先 `p003-analytics` 后 `p003-voice`」重启顺序；阶段回执、固定候选与真实部署分别核验。
+
+## 限时搜索灰度后台与验收
+
+先读 [限时语音灰度操作与交接](../voice-agent-ops/references/bounded-canary-handoff.md)：后台待测选择不等于启用派单，实际名单/窗口/健康/最近自报版本分开展示；只发布本次文件，回执与项目主入口同步，旧记录保留时间范围。
+
 ## 已归档的 P003 运维记录
 
 - [P003 管理后台：模块标签与并行静态发布](references/admin-module-tabs.md)
 - [小程序真实数据与历史授权对账](references/miniapp-realdata-reconciliation.md)
 - [家长任务联调与到账对账](references/parent-task-reconciliation.md)
 - [P003 PRnas 检查点与容量验证](references/prnas-checkpoint-capacity.md)
+- [P003 实时语音提速、投机隔离、v532退房收口、早开麦零吞字、开场回声收敛与反过度工程化真值](../voice-agent-ops/references/p003-latency-speculative-race-20261211.md)
 - [周报计算与验收](references/weekly-report-reconciliation.md)
 
 > 2026-06-16 沉淀。配套项目记忆 `project_p003_3end_integration`。场景美术化另见 `p003-scene-art`（主题不同）。
@@ -28,7 +37,7 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 | 后端 server(公司侧) | (内网 3001) | `/opt/p003/server` | pm2 `p003-voice`,tsx 直跑 src,`NODE_OPTIONS=--experimental-sqlite`,node:sqlite,**gemini**,全量 13 文件 |
 | **个人站 server** | `my.chenchuan.cc/kidshub-ai`(WS `/ws/voice`→3002) | `/opt/kidshub-personal/server` | pm2 `kidshub-voice`,**DeepSeek**,**2026-06-13 迁移的早期精简版 5 文件(无 orchestrator/curriculum/account)** |
 
-- 部署机 **aliyun-hk(8.218.26.17)**,同机还有 `chenchuan-site`(别动);**`kidshub-voice`=个人站 server(见上表,独立部署目标,与公司侧不同源,功能同步要适配见 Step 1b)**。
+- 部署机 **aliyun-hk(8.218.26.17)**,同机还有韩国个人站三条跨机依赖红线(**`kidshub-voice:3002` `/opt/kidshub-personal` + Nginx `chenchuan-site` 承接 `my.chenchuan.cc/kidshub-ai/` 实时语音回源、Nginx `kidshub-ai` `/myjavis/` 承接火山 RTC→`47.239.204.68:3003` 回调中转、`/var/www/chenchuan-site/media/` 视频兜底——维护/清盘严禁误动**;功能同步要适配见 Step 1b)。
 - server `.env.local`:`PORT=3001` / `STUDIO_USER` / `STUDIO_PASS`(admin 登录) / `AUTH_JWT_SECRET`(邀请码 JWT,生产 openssl 生成不外露) / `GEMINI_API_KEY`。
 - 三独立 SQLite:`data/accounts.db`(账号+邀请码) / `profile.db`(family_member+device) / `conversation.db` / `feedback.db`。`data/` 被 gitignore,生产单独 seed。
 - dev 端口差异:**parent vite proxy `/api`→8787**,**web vite proxy `/api`→3001**(本地验证起 server 要对应端口)。
@@ -53,7 +62,8 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 
 - **端点**:`POST /v1/device/session` + `/session/prefetch`(Base=kidshub-ai.hahaxiong.cc;nginx `/v1/` 反代本就存在零改动)。
 - **文件**:`src/device-sn.ts`(SN 纯函数)/`src/routes/device-session.ts`/`scripts/device-session.test.ts`(16 项,`npx tsx` 直跑)/`scripts/sign-device-credential.ts`。
-- **env 键**(.env.local 尾部):`LIVEKIT_API_KEY=voicekey`/`LIVEKIT_API_SECRET`(源=47.239 /etc/livekit/config.yaml,管道直传别落盘)/`LIVEKIT_URL`/`DEVICE_SN_ALLOW`(白名单 fail-closed,逗号分隔)/`DEVICE_SESSION_TTL_S=3600`/`DEVICE_SESSION_RPM=10`。
+- **env 键**(.env.local 尾部):`LIVEKIT_API_KEY=voicekey`/`LIVEKIT_API_SECRET`(源=47.239 /etc/livekit/config.yaml,管道直传别落盘)/`LIVEKIT_URL`/`DEVICE_SN_ALLOW`(白名单 fail-closed,逗号分隔)/`DEVICE_SESSION_TTL_S=3600`/`DEVICE_SESSION_RPM=0`+`DEVICE_SESSION_PREFETCH_RPM=0`(2026-12-14 起代码默认与生产均设为 `0`=彻底不限流零 `429`,且正式签票与预热物理分桶;同时下发 `empty_greet_early_mic_v1`)。
+- **🔴 工程交付铁律（避免过度工程化）**:遵循「先跑起来再迭代，够用就行」——只针对有真机/生产日志证据的问题和 P0 风险做最小改动面修复，双引擎交叉评审最多 1～2 轮有界收敛，严禁为极低频合成组合堆叠状态机拖慢上线。
 - **添加设备手机号预绑(2026-08-31)**:admin 添加表单「家长手机号(选填)」——已注册即绑/未注册设备照加+8s warning(响应 parent_bound/parent_bind_warning);未注册号预建走 `upsertPhoneAccount`(幂等,家长短信登录命中同一账号),绑定必须走 `PATCH /api/admin/devices/:sn/parent`(吃建档同步副作用,别直写 DB);**筛选框≠表单字段**(旧根因)。E2E 测试 SN 形态=`BJP003+YYMMDD(真实日期)+8位`,断 400 必须连 error 文本(同码不同因,只查 status 假绿)。
 - **加新设备**:SN 追加进 `DEVICE_SN_ALLOW` → `pm2 restart p003-voice` → 服务器上签凭据:`set -a; . ./.env.local; set +a; npx tsx scripts/sign-device-credential.ts <SN> 30`(输出即凭据,管道接走禁回显/进 git)。
 - **新设备接 brain(2026-08-20 起零配置)**:admin 台账加 SN → 点「开通 brain」即完成——身份由房名 SN 自动路由,**无 token 要配**(brain_token 分发已取消,commit af8d3cf0d;开通响应只回 account_id)。设备命令 canary 已全量(env 列表空=sn- 房全开),新设备开箱即用;**二遍 ASR 仍名单制**(火山账单口径观察中):`VOLC_ASR_NONSTREAM_CANARY_SN` 追加 SN 小写+64.90 纪律重启,不加=一遍链路(热词只 100 tokens)。
@@ -104,7 +114,7 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 
 ## 坑清单（都踩过,改前必看）
 
-1. **admin DOM 内 Vue 自闭合**:`<el-table-column .../>`/`<el-input .../>` 自闭合→浏览器解析成嵌套**吞掉后续列**布局错乱,**必须成对** `<el-table-column ...></el-table-column>`。`el-tag` 在该 admin CSS 环境**不可见**→用 `<span :style="{color:...}">` inline color。**第二变体(2026-08-18)**:in-DOM 模板属性名被 HTML 解析器小写化——`:viewBox` 动态绑定变 `:viewbox`,SVG 不认(图谱空白);camelCase SVG 属性**静态写**(浏览器 foreign-content 自动修正 case),值是常量就别用 v-bind。模板表达式里也不准写 `function(){}` 与多语句 `if`(用 $event/方法调用)。
+1. **admin DOM 内 Vue 自闭合与未导出函数静默白屏（2026-12-14 新增第三变体）**:`<el-table-column .../>`/`<el-input .../>` 自闭合→浏览器解析成嵌套**吞掉后续列**布局错乱,**必须成对** `<el-table-column ...></el-table-column>`。`el-tag` 在该 admin CSS 环境**不可见**→用 `<span :style="{color:...}">` inline color。**第二变体(2026-08-18)**:in-DOM 模板属性名被 HTML 解析器小写化——`:viewBox` 动态绑定变 `:viewbox`,SVG 不认(图谱空白);camelCase SVG 属性**静态写**(浏览器 foreign-content 自动修正 case),值是常量就别用 v-bind;静态 `style="..."` 属性必须用 kebab-case(`align-items`,不能写 `alignItems`)。模板表达式里也不准写 `function(){}` 与多语句 `if`(用 $event/方法调用)。**第三变体(2026-12-14 踩)**:`v-if` 子页模板引用未在 `setup()` `return { ... }` 导出的内部函数(如 `voiceDiff()`)时,登录页挂载能过,点进该 Tab 时 Vue3 `handleError` 会把 `TypeError: xxx is not a function` **吞进 `console.error`(不触发 `window.onerror`/`pageerror`!)并直接丢弃整块 `v-if` 子树导致点菜单打不开**;且从 macOS `/tmp`(默认 `0600`)`scp` 覆盖 `/opt/p003/web/dist/admin/index.html` 必紧跟 `chmod 644`,否则 `www-data` Nginx 报 `403`。**验收硬门禁**:改 admin HTML 必跑 `setup() return` 符号对账 + 无头 Chromium 登录真点目标 Tab,同时断言 `pageerror == []` **且** `console.error == []` + 截图复核。
 2. **parent base**(2026-08-23 已升根路径 base='/'):base 必须写进 `vite.config.ts`(别靠命令行 `--base`,换 `npm run build` 就丢)。通用教训:base 与 nginx location 不匹配→assets 被 SPA fallback 返 index.html(HTML 非 JS)**白屏**。验:`curl <站点>/assets/<bundle>.js | head -c 40` 看是 JS 还是 `<!doctype`(只看 HTTP 200 会被 fallback 骗)。
 3. **web PWA SW 子路径劫持**:web SW(VitePWA scope `/`)的 `navigateFallbackDenylist`+`globIgnores` 必须含每个同域新子路径(`/admin` `/parent`),否则子路径导航被 SW fallback 到 web 自己的 index.html(浏览器显错页,但 curl 是对的=纯客户端 SW 劫持)。改后 full build 重部署 SW,旧 SW 需无痕窗口/Unregister 才见新效果。
 4. **并行 session 污染**(★ 川哥多 OMC session):工作区文件随时被并行 session 改,**commit 之后也不例外**(替换 gemini API 时误操作碰到 admin 的真实事故)。team/部署关键改动 **commit 后到 build/部署前再 `grep`+`wc -l` 验文件没被改回**;部署关键文件用 `git show HEAD` 导出快照部署绕污染工作区;可疑并行 session(`ps aux|grep claude`)报川哥别擅自 kill。
@@ -358,10 +368,12 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 4. 端侧受控同步由 codex 触发；对撞 `[local-audio] manifest sn=****XXXX revision=N applied=N` + `file … 200` 计数。通过后 `PAUSED=0` + 重启 → 其余账号在沪时 3 点档自动出新套。
 5. **上限 5MiB 是合同不是配置**：Android parser 硬门 + 12MiB 双 revision 预算，server 单边提额=端侧整套拒收静默用旧套；提额必须双端同版本+重做包级 M0。
 
-## 语音调档（孩子说一句切风格档，2026-09-03 Phase A）
-- 键：`.env.local` `STYLE_VOICE_MODE=off|observe|execute`（默认 observe；改后 `pm2 restart`）。词表/处置在 `src/style-intent.ts`；防抖 10min/日 3 次进程内（重启清零只放宽一次）。
+## 语音调档（孩子说一句切风格档，2026-09-03 Phase A → 2026-12-16 直呼模式名/投机闭环/简短反馈升级）
+- 键：`.env.local` `STYLE_VOICE_MODE=off|observe|execute`（生产为 `execute`，默认 `observe`；改后 `pm2 restart`）。词表/处置在 `src/style-intent.ts`；2026-12-16 起默认防抖放宽为 **`VOICE_STYLE_COOLDOWN_MS=0`、`VOICE_STYLE_DAILY_MAX=100`**（同档由 `same_template` 天然幂等，仍支持 `STYLE_VOICE_COOLDOWN_MS` / `STYLE_VOICE_DAILY_MAX` env 收紧；回滚 `/opt/p003/_backup/20261216-0815-style-voice-fix/`）。
+- 词表与双端边界：除口语症状词（`少说一点`/`多说一点`/`搞笑一点`/`恢复默认`）外，已支持直呼模式名（`切换到安静模式/安静小可`、`话痨模式/话痨小可`、`搞笑模式/搞笑小可`、`默认模式/标准模式/正常模式` 及 `退出/关闭XX模式 -> default`），并排除否定与“什么是XX模式”纯询问。⚠️ **注意 Worker 退房词冲突**：单独说 `"安静一点"` / `"安静点"` 在 Worker `stop_variants.rs` 属 `CLOSE` 闭嘴退房词会被直接拦截关房，引导用户切安静档优先用 **「切换到安静模式」** 或 **「你少说一点」**。
+- 简短反馈与 `S1v3` 投机双阶段落库：纯切档口令免调 LLM 直接 SSE 短路返回 **`已切换为XX模式。`**（已在同档返回 **`当前已经是XX模式啦。`**），复合口令先推 `已切换为XX模式。` 再按新风格回答；**严禁带 `【...】` 方括号**（会被 `conversation-store.ts` `stripUnspokenStageDirectionsForHistory` 当旁白剥空）。`X-Xiaoke-Speculative: 1` 投机轮只调只读 `previewVoiceStyle`（防半句误写库），Worker 投机直采时由 `POST /v1/internal/speculative-persist` 幂等补调 `applyVoiceStyle` 落 `profile.db` 与 `growth_ledger`（严禁简单写 `if (!isSpeculative)` 跳过，否则投机直采不落库）。
 - 锚：`pm2 logs p003-voice | grep '\[style-intent\]'`（observed/executed/suppressed，不带原话）；账本 rule `child_voice_style`（admin 成长 tab 时间线 🔵）；GET style-template 的 `source`。
-- 测试：`NODE_OPTIONS=--experimental-sqlite npx tsx scripts/style-intent.test.ts`（语料改了必跑）。词表增删：只收「关于小可说话方式」的显式形态，内容诉求（讲个笑话）不进；含糊句留 S2。
+- 测试：`NODE_OPTIONS=--experimental-sqlite npx tsx scripts/style-intent.test.ts`（121 项）+ `NODE_OPTIONS=--experimental-sqlite npx tsx scripts/style-intent-http.test.ts`（路由含投机预览→直采落库闭环，改词表或路由必跑）。
 - **admin 加子页/枚举值的纪律**（2026-09-03 成长页串台实证）：新子页的加载要同时挂进 `selectBrainDevice`（点选设备）与 `refreshBrainTab`（顶部刷新）两处派发；切换先 `resetGrowthView()` 类清旧视图再拉，宁可短暂空白不要安静错着。
 - **语音调档实测判据**：看状态不看回复——`[style-intent] executed` + `trait_template.source=voice` + 账本 `child_voice_style`；LLM 会替漏召回的意图口头答应（「那就多聊两句」），回复内容不作证据。
 - **admin API 真通道 E2E（不登录浏览器）**：脚本必须放 `/opt/p003/server/scripts/_cc_xxx.mts`（放 /tmp 解析不到 `hono` 等包），内建 `new Hono()` 挂 `authRoute`+`adminDataRoute`，用 `--env-file=.env.local` 的 `STUDIO_USER/PASS` 走 `/api/auth/login` 拿 token（凭据只在进程内，不打印），再 `app.request` 打管理端点；用完 `rm`。mock 单测（`HOTWORD_CHANNEL_MOCK`）管形状，这条管真通道。
@@ -403,3 +415,4 @@ description: P003 KidsHub 三端(家长端 parent / 体验台 web / admin 后台
 - **注入热开关（2026-09-20 上线，优先于 env）**：`PUT /api/admin/diagnostics/inject {status:"401|403|429|500|503"|null, ttl_min?(默认15,≤60), retry_after_sec?(仅429), note?}` / `GET …/inject`；底层 config.db `runtime_flag` 键 `diaglog_acceptance_override`（后台覆盖 > env `DIAGLOG_ACCEPTANCE_OVERRIDE`），**到期自动失效**，改后下一请求生效、不重启。命中日志 `[diaglog] ⚠️ 验收注入生效 status= source= until= rid=`；设/撤日志 `[diaglog] inject set|cleared … by=`。对账 `GET /api/admin/diagnostics/batches?sn&hours&limit&request_id`（每批 accepted/duplicated/rejected/redacted/client_content_version）。生产验证脚本形态：python 在服务器内读 `.env.local` 登录、token 只在进程内，裸 POST 公网端点看注入（门 0 在凭据前，不需要设备凭据、不碰真机 SN）。备份 `_backup/20260920-134813-diaglog-inject/`。
 - **注入作用域 / 一次性 / 401 三重锁（2026-09-20 17:28 上线）**：PUT inject 多了 `scope`（endpoint=门 0 凭据前 / allowlist=门 2.5 凭据+名单之后）、`sn_suffix`（8..20 位数字，只在 allowlist 下）、`once`（命中前同步撤销）。**401 只能 `{status:"401",scope:"allowlist",sn_suffix:"<末8位>",once:true,ttl_min}`**，缺一 400 `unsafe_401`；解析点再强制（手工改库 / env 401 忽略）；401 应答与门 1 真实 401 同字节（端侧 401 策略可能看 error_code）。安全活体验证法：用不可能命中的假后缀（如 99990000）设 allowlist 作用域的 500，裸 POST 应为真实 401 unauthorized。演练辅助 `/opt/p003/_ops/diaglog_401_drill.py <precheck|preauth_on <days>|preauth_off|confirm|watch [HH:MM]> <末8位>`（只打掩码）；恢复路径 = 预授权自动认领 → claim existing_binding_recovery 换钥，锚 `[pairing] announce … auto=confirmed` / `preauth-confirm` / `v2 claim ok … source=preauth binding=existing_binding_recovery` / `credentials rotated`。**401 演练不得在没有川哥书面 GO 的情况下开**（会清设备凭据、全通道中断到 claim 成功）。备份 `_backup/20260920-172749-diaglog-inject-scope/`。 9-20 18:45 实跑：命中→claim 3 s（预授权 T−10 挂、announce 到达即代确认），配网抢跑 claim 先 404 属合同内；第一轮漏项（端侧 401 后 30 min disabled 无认领回调）由端侧 b267be5 修复，21:00 第二轮 claim 同秒诊断 200 闭合；两轮全靠定时器（T−10 preauth_on / T0 inject 401）零人工。
 - 已知漂移（本次发现未处理）：生产 `package.json` 的 npm scripts 与 HEAD 双向不同（生产多 test:persona/local-audio/memory-extract，缺 oneshot-admin/story-length/release-todo/hosts-status），本次**未部署** package.json；生产上直跑 `NODE_OPTIONS=--experimental-sqlite npx tsx scripts/diagnostics.test.ts` 不依赖 npm script。
+- **实时语音 P0/P1/P2 服务端+Worker 上产锚点（2026-12-11）**：Brain `src/net-tuning.ts`（`ipv4first` + `net.setDefaultAutoSelectFamily(false)` + `undici` `60s` Keep-Alive + `/v1/device/session` `GET /models` `arrayBuffer()+setImmediate` 热连接预热，禁发 `OPTIONS /chat/completions` 防火山空 gzip `Z_DATA_ERROR`）+ `X-Xiaoke-Speculative: 1` 废轮隔离与 `/v1/internal/speculative-persist`；回滚 `/opt/p003/server/backups/p2-voice-opt-20261211/rollback-brain-p2.sh`。Worker 二进制 `a045c27f…`（`Lookahead=1` 讯飞双缓冲 TTS + `P003_DNS_KEEPWARM_V1=1` + `DEVICE_GRAMMAR_MODE=execute`）；回滚 `/root/rust-worker/backups/p2-stage2-voice-opt-20261211/rollback-worker-p2-stage2.sh`。`config.db` `release_todo #2/#5` 已收口 `done`。

@@ -1,22 +1,20 @@
-type Write = (text: string) => Promise<void>;
-type Mode = 'chat' | 'search';
+import {fromLegacy, defaultVoiceCues, matchScene, type CueReceipt, type SceneLibrary, type VoiceCues} from './cue-scenes.js';
+export {DEFAULT_VOICE_PROGRESS_WINDOWS, defaultVoiceCues, type VoiceCues} from './cue-scenes.js';
 
-export interface VoiceCues { revision: number; chat: string[]; search: string[]; chatWaitMs: number; searchWaitMs: number }
-export const DEFAULT_VOICE_PROGRESS_WINDOWS = {chatWaitMs: 350, searchWaitMs: 250} as const;
-export const defaultVoiceCues: VoiceCues = {
-  ...DEFAULT_VOICE_PROGRESS_WINDOWS, revision: 0,
-  chat: ['让我想一想。', '我想一下啊。', '这个我想想。'],
-  search: ['我来查一下。', '让我查一查。', '我看下资料。'],
-};
-let cues = defaultVoiceCues;
-export function applyVoiceCues(settings: VoiceCues) { cues = settings; }
-const next = {chat: 0, search: 0};
+type Write = (text: string) => Promise<void>;
+let library=fromLegacy(defaultVoiceCues);
+const next=new Map<string,number>();
+export function applySceneLibrary(settings:SceneLibrary) {
+  library=settings;
+  next.clear();
+}
+export function applyVoiceCues(settings:VoiceCues) { applySceneLibrary(fromLegacy(settings)); }
 const chatCooldowns = new Map<string, ReturnType<typeof setTimeout>>();
 const maxCooldowns = 128;
 
-function pick(mode: Mode, room: string, choices: string[]): string | undefined {
+function pick(mode: string, room: string, choices: string[]): string | undefined {
   if (!choices.length) return;
-  if (mode === 'chat') {
+  if (mode !== 'search') {
     if (chatCooldowns.has(room)) return undefined;
     if (chatCooldowns.size >= maxCooldowns) {
       const oldest = chatCooldowns.keys().next().value!;
@@ -28,8 +26,8 @@ function pick(mode: Mode, room: string, choices: string[]): string | undefined {
     expiry.unref();
     chatCooldowns.set(room, expiry);
   }
-  const index = next[mode] % choices.length;
-  next[mode] = (index + 1) % choices.length;
+  const index = (next.get(mode) ?? 0) % choices.length;
+  next.set(mode,(index+1) % choices.length);
   return choices[index];
 }
 
@@ -50,19 +48,20 @@ export async function withVoiceProgress<T>(
   run: (body: Write, searchStarted: () => void, suppressCue: () => void) => Promise<T>,
   write: Write,
   signal: AbortSignal,
-  options: {chatWaitMs: number; searchWaitMs: number} = cues,
+  options: {chatWaitMs?:number;searchWaitMs?:number;text?:string;onCue?:(receipt:CueReceipt)=>void} = {},
 ): Promise<T> {
-  const phrases = cues;
-  let mode: Mode = 'chat';
+  const snapshot=library;
+  let {scene,keyword}=matchScene(snapshot.scenes,options.text??'');
   let first = true;
   let buffer = '';
   let queue = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  function send(text: string) {
+  function send(text: string, onSent?:()=>void) {
     if (!text) return queue;
     queue = queue.then(async () => {
       signal.throwIfAborted();
       await write(text);
+      onSent?.();
     });
     // A timer write may reject before the model completes. The primary stream
     // still observes that same rejection on its next write or final drain.
@@ -78,15 +77,16 @@ export async function withVoiceProgress<T>(
   }
   function deadline() {
     if (!first || signal.aborted) return;
-    const phrase = pick(mode, room, phrases[mode]);
-    if (phrase) void send(phrase);
+    const phrase = scene.enabled ? pick(scene.id,room,scene.phrases) : undefined;
+    if (phrase) void send(phrase,()=>options.onCue?.({sceneId:scene.id,sceneName:scene.name,keyword,
+      trigger:scene.id==='search'?'lookup':keyword?'keyword':'default',phrase,revision:snapshot.revision,at:Date.now()}));
     void flush();
   }
   function schedule(ms: number) {
     clearTimeout(timer);
     timer = setTimeout(deadline, ms);
   }
-  schedule(options.chatWaitMs);
+  schedule(options.chatWaitMs??scene.waitMs);
   try {
     const result = await run(async text => {
       signal.throwIfAborted();
@@ -94,9 +94,10 @@ export async function withVoiceProgress<T>(
       buffer += text;
       if (speakable(buffer) || buffer.length >= 256) await flush();
     }, () => {
-      if (first && mode !== 'search') {
-        mode = 'search';
-        schedule(options.searchWaitMs);
+      if (first && scene.id !== 'search') {
+        scene=snapshot.scenes.find(s=>s.id==='search')!;
+        keyword=null;
+        schedule(options.searchWaitMs??scene.waitMs);
       }
     }, () => {
       // The caller resolves the style before its first write or network await.

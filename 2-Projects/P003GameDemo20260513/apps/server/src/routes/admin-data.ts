@@ -4,6 +4,7 @@ import {arkStore,arkCapacity} from '../ark/service.js';
 import { listeningAdminRoute } from './listening-admin.js';
 import { miniappAdminRoute } from './miniapp-admin.js';
 import { getFillerStyleSettings, saveFillerStyleSettings, validFillerProbabilities } from '../filler-policy.js';
+import { getVoiceChainTuningView, resetVoiceChainTuning, saveVoiceChainTuning, validateVoiceChainTuning } from '../voice-tuning.js';
 import { Hono } from 'hono';
 import { canaryAdminRoute } from '../search-canary-status.js';
 import { analyticsAdminGateway } from '../analytics/admin-query.js';
@@ -21,7 +22,14 @@ import { canWrite, getTokenUser, isAdminRole, isValidToken } from './auth.js';
 import { readFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { configStore, RELEASE_TODO_OWNERS, RELEASE_TODO_STATUSES, type ReleaseTodoOwner, type ReleaseTodoStatus } from '../config-store.js';
-import { resolveFirstTurnPolicy, FIRST_TURN_POLICIES, FIRST_TURN_POLICY_FLAG } from './device-session.js';
+import {
+  resolveFirstTurnPolicy,
+  FIRST_TURN_POLICIES,
+  FIRST_TURN_POLICY_FLAG,
+  DEFAULT_DEVICE_SESSION_RPM,
+  DEFAULT_DEVICE_PREFETCH_RPM,
+  parseRpmEnv,
+} from './device-session.js';
 import { resetAllQuotas } from '../guard.js';
 import { deviceRegistryStore } from '../device-registry-store.js';
 import { extractionLogStore } from '../extraction-log-store.js';
@@ -662,16 +670,20 @@ adminDataRoute.get('/devices/:sn/isolation', (c) => {
       env_allow_count: envAllow.length,
       env_allow_hit: envAllow.includes(sn),
       ttl_s: Number(process.env.DEVICE_SESSION_TTL_S || 3600),
-      rpm: Number(process.env.DEVICE_SESSION_RPM || 10),
+      rpm: parseRpmEnv(process.env.DEVICE_SESSION_RPM, DEFAULT_DEVICE_SESSION_RPM),
+      prefetch_rpm: parseRpmEnv(
+        process.env.DEVICE_SESSION_PREFETCH_RPM,
+        parseRpmEnv(process.env.DEVICE_SESSION_RPM, DEFAULT_DEVICE_PREFETCH_RPM),
+      ),
       recent_sessions: deviceRegistryStore.listSessions(sn, 5).map((r) => ({
         room: r.room, session_id: r.session_id, status: r.status, ttl_s: r.ttl_s, created_at: r.created_at,
       })),
     };
 
-    // ── 跳2 身份路由一致性自检：现场跑生产同一 resolveDeviceIdentity——喂「web 家长 token 身份 +
-    //    本设备房名」，验证 token 身份被丢弃、路由到设备自己账号（防串号的关键行为，不是文案是现场证据）──
+    // ── 跳2 身份路由一致性自检：现场跑生产同一 resolveDeviceIdentity——喂「worker 通行证 probe 身份 +
+    //    本设备房名」，验证通行证兜底账号被丢弃、路由到设备自己账号（防串号的关键行为，不是文案是现场证据）──
     const PROBE_TOKEN_ACCOUNT = '__isolation_probe__';
-    const resolved = resolveDeviceIdentity({ accountId: PROBE_TOKEN_ACCOUNT, role: 'parent' }, `sn-${sn}-0`);
+    const resolved = resolveDeviceIdentity({ accountId: PROBE_TOKEN_ACCOUNT, role: 'device' }, `sn-${sn}-0`);
     const identity = {
       room_pattern: `sn-${sn}-<unix秒>`,
       probe_token_account: PROBE_TOKEN_ACCOUNT,
@@ -731,7 +743,17 @@ adminDataRoute.get('/devices/:sn/isolation', (c) => {
       { layer: '接入', item: '设备状态', value: dbStatus ?? '不在台账（回落 env）', source: 'DB 台账', scope: 'per-SN', effect: '即时', where: '设备接入 tab' },
       { layer: '接入', item: 'env 白名单', value: `${envAllow.length} 台（DB 无记录时兜底）`, source: 'env DEVICE_SN_ALLOW', scope: 'global', effect: '重启生效', where: '.env' },
       { layer: '接入', item: 'session TTL', value: `${access.ttl_s}s`, source: 'env DEVICE_SESSION_TTL_S', scope: 'global', effect: '下次签发', where: '.env' },
-      { layer: '接入', item: '签发限频', value: `${access.rpm}/min/SN`, source: 'env DEVICE_SESSION_RPM', scope: 'per-SN', effect: '下次签发', where: '.env' },
+      {
+        layer: '接入',
+        item: '签发限频',
+        value: access.rpm <= 0
+          ? `不限频（已放开；预热${access.prefetch_rpm <= 0 ? '不限频' : ` ${access.prefetch_rpm}/min/SN`}）`
+          : `${access.rpm}/min/SN（预热独立 ${access.prefetch_rpm <= 0 ? '不限频' : `${access.prefetch_rpm}/min/SN`}）`,
+        source: 'env DEVICE_SESSION_RPM / DEVICE_SESSION_PREFETCH_RPM（<=0 放开）',
+        scope: 'per-SN',
+        effect: '下次签发',
+        where: '.env',
+      },
       { layer: '身份', item: '房名模式', value: 'sn-<SN>-<unix秒>', source: 'S2B1 合同（代码常量）', scope: 'global', effect: '不可变', where: '—' },
       { layer: 'prompt', item: '世界观人设', value: wv ? `本设备 override（${wv.length} 字）` : '默认 ARK_WORLDVIEW_BASE', source: wv ? 'DB per-device' : '代码常量', scope: 'per-device', effect: '下一轮对话', where: 'brain 编辑 tab' },
       { layer: 'prompt', item: 'AI 安全基座', value: `常驻 ${AI_SAFETY_BASELINE.length} 字`, source: '代码常量', scope: 'global', effect: '不可编辑（儿童安全红线）', where: '—' },
@@ -768,7 +790,7 @@ adminDataRoute.get('/isolation-overview', (c) => {
 
     // ── 逐台租户行：每台现场跑一遍生产 resolveDeviceIdentity（防串号自检），并挂上她的数据边界 ──
     const tenants = devices.map((d) => {
-      const resolved = resolveDeviceIdentity({ accountId: PROBE, role: 'parent' }, `sn-${d.sn}-0`);
+      const resolved = resolveDeviceIdentity({ accountId: PROBE, role: 'device' }, `sn-${d.sn}-0`);
       const routeMatch = d.account_id
         ? resolved?.accountId === d.account_id && resolved?.accountId !== PROBE
         : resolved === null;
@@ -1282,6 +1304,40 @@ adminDataRoute.put('/worker-voice/filler-probabilities', async (c) => {
     return c.json({ ok: false, error: '请完整填写四种风格的概率（0–100%）' }, 400);
   }
   return c.json({ ok: true, ...saveFillerStyleSettings(body.probabilities, opUser(c)) });
+});
+
+// 语音链路唤醒与延时参数配置（2026-12-14 川哥：Worker 管理 → 语音链路可视化配置 + 快捷档位/微调 + 收益风险评估；
+// 存 config.db runtime_flag 秒级生效，随 /v1/device/session & /prefetch 与签名 job.metadata 同步下发端侧及云端 Worker，无需重启或重编 APK）。
+adminDataRoute.get('/worker-voice/tuning', (c) => c.json({ ok: true, ...getVoiceChainTuningView() }));
+adminDataRoute.put('/worker-voice/tuning', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => !['tuning', 'note'].includes(k))) {
+    return c.json({ ok: false, error: '请求体格式不合法（仅允许 tuning 与可选 note）' }, 400);
+  }
+  if (body.note !== undefined && typeof body.note !== 'string') {
+    return c.json({ ok: false, error: 'note 须为字符串' }, 400);
+  }
+  const check = validateVoiceChainTuning(body.tuning);
+  if (!check.ok) {
+    return c.json({ ok: false, error: check.error }, 400);
+  }
+  const by = opUser(c);
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : '';
+  const view = saveVoiceChainTuning(check.tuning, by, note);
+  console.log(
+    `[admin-voice-tuning] saved by=${by} grace=${view.tuning.greeting_speech_grace_ms}ms` +
+      ` empty_handoff=${view.tuning.empty_greet_handoff_enabled} quiet=${view.tuning.greeting_fresh_quiet_ms}ms` +
+      ` hedge=${view.tuning.filler_hedge_delay_ms}ms clause=${view.tuning.tts_first_clause_min}` +
+      ` lookahead=${view.tuning.tts_lookahead_enabled} coalesce=${view.tuning.device_reply_exit_coalesce_ms}ms` +
+      (note ? ` note=${JSON.stringify(note)}` : ''),
+  );
+  return c.json({ ok: true, ...view });
+});
+adminDataRoute.delete('/worker-voice/tuning', (c) => {
+  const by = opUser(c);
+  const res = resetVoiceChainTuning();
+  console.log(`[admin-voice-tuning] reset removed=${res.removed} by=${by} → default 600ms`);
+  return c.json({ ok: true, ...res });
 });
 
 // ── 说话风格模板（P0 2026-09-01 风格系统方案 §四）──

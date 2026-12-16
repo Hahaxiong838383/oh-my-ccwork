@@ -1,0 +1,362 @@
+{
+  "at": "2026-12-03T09:17:39.413Z",
+  "probe_kind": "server-generated short-lived credentials; no telemetry or business records posted",
+  "devices": [
+    {
+      "suffix": "00000002",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "00100010",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "00200003",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "03800006",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "04800006",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "00800010",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "00800046",
+      "binding_version": 1,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "02000002",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "02000004",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "02000020",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "02000021",
+      "binding_version": 1,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 1
+      }
+    },
+    {
+      "suffix": "02000025",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "02000026",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "02000031",
+      "binding_version": 1,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 20
+      }
+    },
+    {
+      "suffix": "02000038",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "02000053",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "02000060",
+      "binding_version": 1,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    },
+    {
+      "suffix": "01700006",
+      "binding_version": 0,
+      "config": {
+        "status": 200,
+        "ark_records": {
+          "enabled": true,
+          "contract_id": "p003-ark-records-r1"
+        }
+      },
+      "context": {
+        "status": 200,
+        "contract": "p003.ark.records.r1"
+      },
+      "records_read": {
+        "status": 200,
+        "count": 0
+      }
+    }
+  ],
+  "old_scope_preserved": true,
+  "old_scope_records": [
+    {
+      "suffix": "02000031",
+      "count": 37
+    }
+  ],
+  "r1_limits": {
+    "ARK_RECORDS_GLOBAL_PAYLOAD_BYTES": "1677721600",
+    "ARK_RECORDS_GLOBAL_RECORDS": "500000",
+    "ARK_RECORDS_GLOBAL_UPLOAD_PER_HOUR": "6000",
+    "ARK_RECORDS_GLOBAL_UPLOAD_PER_MINUTE": "300",
+    "ARK_RECORDS_MIN_FREE_BYTES": "2147483648"
+  }
+}

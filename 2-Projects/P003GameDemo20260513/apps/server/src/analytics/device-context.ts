@@ -1,6 +1,7 @@
 import {STORAGE_POLICY_KEY,VERIFIED_PROFILE_KEY,readStoragePolicy,readVerifiedProfile} from '../storage/policy.js';
 import {readArkIdentity} from '../ark/identity.js';
 import { createHmac } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { dirname,join,isAbsolute } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {UPLOAD_POLICY_KEY,parseUploadPolicy} from './upload-policy.js';
@@ -9,16 +10,56 @@ import {diagnosticRequests,type DiagnosticRequest} from './tier-settings.js';
 export type AnalyticsDeviceContext = { deviceKey: string; active: boolean; uploadEnabled: boolean; uploadHourCst: number;subject?:string;diagnosticRequests?:DiagnosticRequest[] };
 export class AnalyticsDependencyUnavailable extends Error { constructor(){super('ANALYTICS_DEPENDENCY_UNAVAILABLE');} }
 export class AnalyticsDeviceReader {
+  private readonly handles = new Map<string, { db: DatabaseSync; dev: number; ino: number; busyMs: number }>();
   constructor(private options: { devicesPath: string; configPath: string; deviceKeySecret: string; envAllow: readonly string[];arkPath?:string }) {
     for (const p of [options.devicesPath, options.configPath]) if (!isAbsolute(p)) throw new Error('analytics dependency paths must be absolute');
     if(options.arkPath&&!isAbsolute(options.arkPath))throw new Error('ark dependency path must be absolute');
     if (!options.deviceKeySecret) throw new Error('ANALYTICS_DEVICE_KEY_SECRET_REQUIRED');
   }
+  private closePath(path: string) {
+    const existing = this.handles.get(path);
+    if (!existing) return;
+    this.handles.delete(path);
+    try { if (existing.db.isTransaction) existing.db.exec('ROLLBACK'); } catch {}
+    try { existing.db.close(); } catch {}
+  }
+  close() {
+    for (const path of [...this.handles.keys()]) this.closePath(path);
+  }
+  private getHandle(path: string, busyMs: number): DatabaseSync {
+    const st = statSync(path);
+    const existing = this.handles.get(path);
+    if (existing && existing.dev === st.dev && existing.ino === st.ino) {
+      if (existing.busyMs !== busyMs) {
+        existing.db.exec('PRAGMA busy_timeout=' + busyMs + ';');
+        existing.busyMs = busyMs;
+      }
+      return existing.db;
+    }
+    this.closePath(path);
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      db.exec('PRAGMA query_only=ON; PRAGMA cache_size=-2048; PRAGMA busy_timeout=' + busyMs + ';');
+      this.handles.set(path, { db, dev: st.dev, ino: st.ino, busyMs });
+      return db;
+    } catch (error) {
+      try { db.close(); } catch {}
+      throw error;
+    }
+  }
   private read<T>(path: string, fn: (db: DatabaseSync) => T, busyMs=250): T {
     let db: DatabaseSync | undefined;
-    try { db = new DatabaseSync(path, {readOnly:true}); db.exec('PRAGMA busy_timeout='+busyMs+';'); return fn(db); }
-    catch { throw new AnalyticsDependencyUnavailable(); }
-    finally { db?.close(); }
+    try {
+      db = this.getHandle(path, busyMs);
+      return fn(db);
+    } catch {
+      this.closePath(path);
+      throw new AnalyticsDependencyUnavailable();
+    } finally {
+      if (db) {
+        try { if (db.isTransaction) db.exec('ROLLBACK'); } catch {}
+      }
+    }
   }
   acceptsCredential(subject: string, iatSec: number): boolean {
     return this.read(this.options.devicesPath, db => {
@@ -60,13 +101,15 @@ export class AnalyticsDeviceReader {
       const row = db.prepare('SELECT status FROM device_registry WHERE sn=?').get(subject) as {status:string}|undefined;
       return row ? row.status === 'active' : this.options.envAllow.includes(subject);
     });
-    const config = this.collectionConfigForScope(subject);
-    const requests=this.read(this.options.configPath,db=>{
+    const { config, requests } = this.read(this.options.configPath, db => {
+      const cfg = this.readCollectionConfigFromDb(db, subject);
       // Old configuration databases remain valid before the main-service additive migration.
-      if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='analytics_diagnostic_request'").get())return [];
-      return diagnosticRequests(db,subject);
+      const reqs = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='analytics_diagnostic_request'").get()
+        ? diagnosticRequests(db, subject)
+        : [];
+      return { config: cfg, requests: reqs };
     });
-    return {deviceKey:createHmac('sha256',this.options.deviceKeySecret).update('p003-analytics-v1\0'+subject).digest('hex'),subject,diagnosticRequests:requests,active,...config};
+    return {deviceKey:this.arkDeviceKey(subject),subject,diagnosticRequests:requests,active,...config};
   }
   readArkIdentity(subject:string){
     return this.read(this.options.devicesPath,db=>readArkIdentity(db,subject),15);
@@ -79,22 +122,23 @@ export class AnalyticsDeviceReader {
     },15);
   }
   arkDeviceKey(subject:string){return createHmac('sha256',this.options.deviceKeySecret).update('p003-analytics-v1\0'+subject).digest('hex');}
+  private readCollectionConfigFromDb(db: DatabaseSync, subject?: string): {uploadEnabled:boolean;uploadHourCst:number} {
+    let uploadEnabled=false,uploadHourCst=23;
+    for(const scope of subject ? ['(global)',subject] : ['(global)']) {
+      const rows=db.prepare("SELECT key,value_json FROM device_config WHERE scope=? AND key IN ('analytics.event_upload_enabled','analytics.daily_upload_hour_cst')").all(scope) as {key:string;value_json:string}[];
+      for(const row of rows){const value=JSON.parse(row.value_json);if(row.key==='analytics.event_upload_enabled'&&typeof value==='boolean')uploadEnabled=value;if(row.key==='analytics.daily_upload_hour_cst'&&Number.isInteger(value)&&value>=0&&value<=23)uploadHourCst=value;}
+    }
+    return {uploadEnabled,uploadHourCst};
+  }
   private collectionConfigForScope(subject?: string): {uploadEnabled:boolean;uploadHourCst:number} {
-    return this.read(this.options.configPath, db => {
-      let uploadEnabled=false,uploadHourCst=23;
-      for(const scope of subject ? ['(global)',subject] : ['(global)']) {
-        const rows=db.prepare("SELECT key,value_json FROM device_config WHERE scope=? AND key IN ('analytics.event_upload_enabled','analytics.daily_upload_hour_cst')").all(scope) as {key:string;value_json:string}[];
-        for(const row of rows){const value=JSON.parse(row.value_json);if(row.key==='analytics.event_upload_enabled'&&typeof value==='boolean')uploadEnabled=value;if(row.key==='analytics.daily_upload_hour_cst'&&Number.isInteger(value)&&value>=0&&value<=23)uploadHourCst=value;}
-      }
-      return {uploadEnabled,uploadHourCst};
-    });
+    return this.read(this.options.configPath, db => this.readCollectionConfigFromDb(db, subject));
   }
   readGlobalCollectionConfig(): {event_upload_enabled:boolean;daily_upload_hour_cst:number} {
     const value=this.collectionConfigForScope();return {event_upload_enabled:value.uploadEnabled,daily_upload_hour_cst:value.uploadHourCst};
   }
   readiness(): boolean {
-    this.read(this.options.devicesPath, db=>db.prepare('SELECT sn FROM device_credential_revocation LIMIT 1').get());
-    this.read(this.options.devicesPath,db=>{
+    this.read(this.options.devicesPath, db=>{
+      db.prepare('SELECT sn FROM device_credential_revocation LIMIT 1').get();
       db.prepare('SELECT binding_policy,binding_version,parent_account_id FROM device_registry LIMIT 1').get();
       db.prepare('SELECT sn,binding_policy,binding_version FROM device_binding_state LIMIT 1').get();
     });

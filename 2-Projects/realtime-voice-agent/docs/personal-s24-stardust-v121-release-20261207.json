@@ -1,0 +1,139 @@
+{
+  "scope": "personal-voice",
+  "sampled_at": "2026-12-07T11:43:57+08:00",
+  "release_tag": "release/personal-voice/v1.0.21",
+  "deployments": {
+    "s24-night-apk": {
+      "source_commit": "891af6c6f259c91c5e6836944e2c328f01ed15f7",
+      "versionCode": 1000021,
+      "versionName": "V1.0.21",
+      "url": "https://pa.hahaxiong.cc:8666/mobile/night/xiaoke-night-1000021.apk",
+      "size": 1105198,
+      "sha256": "7d5baa3572f914bd8e82fbe069a7259960107e1cdbf7e4d23a72e1ab42aee2e1",
+      "signer_sha256": "a3bbed9e5634c6d5bed307873f801590d02750aa60275de56f35610e668dea6f"
+    }
+  },
+  "acceptance": {
+    "apk_checks": {
+      "passed": 77,
+      "failed": 0
+    },
+    "changed_apk_entries_from_v120": [
+      "AndroidManifest.xml",
+      "assets/index.html",
+      "assets/letter-field.js",
+      "assets/night.css",
+      "assets/night.js",
+      "assets/stardust.js",
+      "classes.dex"
+    ],
+    "android_upgrade": {
+      "sha256": "7d5baa3572f914bd8e82fbe069a7259960107e1cdbf7e4d23a72e1ab42aee2e1",
+      "api": "34",
+      "oldVersion": 1000020,
+      "newVersion": 1000021,
+      "selection": "番茄红电视",
+      "accent": "#EC4899",
+      "familyTabs": 4,
+      "installation": "adb install -r",
+      "foreground": true
+    },
+    "installed_webview": {
+      "results": [
+        {
+          "family": "classic",
+          "variant": "night",
+          "selected": "暗夜小可",
+          "accent": "#EC4899"
+        },
+        {
+          "family": "open",
+          "variant": "controller:flat",
+          "selected": "游戏手柄·平涂",
+          "accent": "#EC4899"
+        },
+        {
+          "family": "boop",
+          "variant": "classic-3d",
+          "selected": "经典黑·立体",
+          "accent": "#EC4899"
+        },
+        {
+          "family": "robot",
+          "variant": "tv-tomato",
+          "selected": "番茄红电视",
+          "accent": "#EC4899"
+        }
+      ],
+      "before": {
+        "n": 3327,
+        "h": 1940703245
+      },
+      "after": {
+        "n": 4157,
+        "h": 1957409771
+      },
+      "old": false,
+      "ua": "Mozilla/5.0 (Linux; Android 14; Android SDK built for x86_64 Build/UE1A.230829.036.A1; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/113.0.5672.136 Mobile Safari/537.36 XiaokeNightHost/1.0.0"
+    },
+    "voice_room": {
+      "same_room": true,
+      "non_silent_remote_pcm": true,
+      "rounds": [
+        1,
+        2,
+        3,
+        3,
+        4
+      ],
+      "caption_styles": [
+        "glass",
+        "loom",
+        "orbit",
+        "orbit",
+        "glass"
+      ],
+      "barge_in_same_style": true,
+      "dust_frames": {
+        "remote": 483,
+        "local": 306,
+        "varying": 95,
+        "idleMax": 0,
+        "strongDuringPcm": 354
+      },
+      "accent": "#EC4899"
+    },
+    "visual": "前后半球在真实头像上的遮挡、多帧运动、四种配色和声音强弱、波形留白、横屏、紧凑布局和系统减动效。限位拖动与松手前五次取样，对照隐藏前层后的趣物偶暗眼像素，5/5 次没有可见变化。",
+    "checks": [
+      "avatar-halo-release",
+      "playback-release",
+      "appearance-restore-release",
+      "appearance-release",
+      "letter-field-release",
+      "orb-pulse-release",
+      "orb-input-release",
+      "touch-sound-release",
+      "ota-ui-release",
+      "eye-final",
+      "pixel-release-final",
+      "verify",
+      "orb-motion",
+      "controlled-drag-old"
+    ],
+    "ota": "飞牛发布目录、下载缓存、公网回下载的完整 APK 和原生产证书均核对。",
+    "physical_device": "覆盖升级在 Android 14 模拟器执行，真实语音房使用候选 APK 内 WebView 资产和合成麦克风输入。未操作用户的 S24 Ultra。",
+    "ota_device": {
+      "api": 34,
+      "fromCode": 1000020,
+      "toCode": 1000021,
+      "source": "public OTA through V1.0.20 app",
+      "systemConfirmation": true,
+      "packageSha256": "7d5baa3572f914bd8e82fbe069a7259960107e1cdbf7e4d23a72e1ab42aee2e1",
+      "actions": [
+        "安装新版",
+        "系统安装确认"
+      ],
+      "allowUnknownAppSources": true
+    }
+  }
+}

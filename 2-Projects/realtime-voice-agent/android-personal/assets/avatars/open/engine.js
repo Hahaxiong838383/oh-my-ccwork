@@ -8322,6 +8322,10 @@
       if (!rgb) return DEFAULT_EYE_COLOR;
       return luminance(rgb) < 0.08 ? toHex(autoEyeColor(rgb)) : DEFAULT_EYE_COLOR;
     }
+    const headStates = new Map(["thinking", "blocked", "working", "done"].map((name) => {
+      const def = stateDefinition(name);
+      return [name, { ...def, pose: (ctx) => ({ ...def.pose(ctx), marks: [], ribbons: 0 }) }];
+    }));
     function mount(host, variantId) {
       if (!host || typeof host.appendChild !== "function") {
         throw new Error("open-bot-avatar: mount(host) requires a valid DOM element");
@@ -8402,9 +8406,6 @@
           pose.lift = -0.8 * (0.5 + 0.5 * ctx.wave(1.9));
           pose.gazeX = 0.45 * ctx.wave(2.6);
           pose.gazeY = -0.15 + 0.12 * ctx.wave(1.8, 1.1);
-          pose.ribbons = 0.38;
-          pose.cage = 0;
-          pose.sweep = ctx.t * 2.2;
           return applyToneOverlay(pose, live.tone, ctx, 0.5);
         }
       };
@@ -8513,7 +8514,7 @@
       };
       function makeFreshUpstreamExpr(upstreamName, startAge) {
         exprSeq += 1;
-        const baseDef = stateDefinition(upstreamName);
+        const baseDef = headStates.get(upstreamName);
         return {
           id: `oba:expr:${upstreamName}:${exprSeq}`,
           startAge,
@@ -8632,7 +8633,7 @@
         const namedPose = stateKey.replace(/^oba:/, "");
         renderedId = live.exprId || (look.state === connectingDef ? "waiting" : look.state === idleTonedDef || stateKey === "idle" ? look.mood === "happy" ? "happy" : "idle" : namedPose);
         mounted.update({
-          state: look.state,
+          state: headStates.get(look.state) || look.state,
           mood: look.mood,
           color: live.color,
           eyeColor: live.eyeColor,

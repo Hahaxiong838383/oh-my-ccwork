@@ -1,3 +1,4 @@
+import './net-tuning.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -39,10 +40,21 @@ const QUERY_PREFIX = '为这个句子生成表示以用于检索相关文章：'
 const EMBED_URL = 'https://api.siliconflow.cn/v1/embeddings';
 const EMBED_TIMEOUT_MS = 2500; // interim 预热窗口内的宽限；final 兜底等待另有 80ms 上限
 const FINAL_WAIT_MS = 80;
+// P1-1 (2026-12-11): ipv4first + 60s keep-alive 下 SiliconFlow 冷请求 ~150ms、热连接 ~75ms；
+// 同步检索超时从 400ms 收紧至默认 160ms（env 可调），消除慢尾拖累主 LLM TTFT。
+const SYNC_TIMEOUT_MS = Math.max(60, Number(process.env.COMPANION_SYNC_TIMEOUT_MS ?? '160') || 160);
+const EMBED_CACHE_MAX = 128;
+const SHORT_STRIP_RE = /[\s，。！？、,.!?~～…—\-"'“”‘’（）()【】\[\]《》<>]+/g;
+
+export function normalizeCompanionQuery(text: string): string {
+  return text.replace(SHORT_STRIP_RE, '').trim();
+}
 
 class CompanionKG {
   private topics = new Map<string, CompanionTopic>();
   private prereqIn = new Map<string, string[]>();
+  private directKeywords: string[] = [];
+  private embedCache = new Map<string, Float32Array>();
   private ids: string[] = [];
   private vectors: Float32Array[] = [];
   private loaded = false;
@@ -58,7 +70,15 @@ class CompanionKG {
     try {
       const slice = JSON.parse(readFileSync(resolve(DATA_DIR, 'slice-zh.json'), 'utf8'));
       const emb = JSON.parse(readFileSync(resolve(DATA_DIR, 'topics-embeddings.json'), 'utf8'));
-      for (const t of slice.topics as CompanionTopic[]) this.topics.set(t.id, t);
+      const kwSet = new Set<string>();
+      for (const t of slice.topics as CompanionTopic[]) {
+        this.topics.set(t.id, t);
+        for (const w of [t.name, ...t.triggers]) {
+          const nw = normalizeCompanionQuery(w);
+          if (nw.length >= 2) kwSet.add(nw);
+        }
+      }
+      this.directKeywords = [...kwSet];
       for (const e of slice.dependencies as CompanionEdge[]) {
         const arr = this.prereqIn.get(e.topicId);
         if (arr) arr.push(e.prerequisiteId);
@@ -74,7 +94,37 @@ class CompanionKG {
     }
   }
 
+  /** 短句闲聊/应答快筛（<4 净字符且未直接命中任何主题词/触发词 → 0ms 跳过外部 embedding）。 */
+  shouldSkipShortQuery(text: string): boolean {
+    const norm = normalizeCompanionQuery(text);
+    const charLen = [...norm].length;
+    if (charLen === 0) return true;
+    if (charLen >= 4) return false;
+    return !this.directKeywords.some((kw) => norm.includes(kw));
+  }
+
+  private getCachedVector(normKey: string): Float32Array | null {
+    const hit = this.embedCache.get(normKey);
+    if (!hit) return null;
+    this.embedCache.delete(normKey);
+    this.embedCache.set(normKey, hit);
+    return hit;
+  }
+
+  private putCachedVector(normKey: string, vec: Float32Array): void {
+    if (!normKey) return;
+    if (this.embedCache.has(normKey)) this.embedCache.delete(normKey);
+    else if (this.embedCache.size >= EMBED_CACHE_MAX) {
+      const oldest = this.embedCache.keys().next().value;
+      if (oldest !== undefined) this.embedCache.delete(oldest);
+    }
+    this.embedCache.set(normKey, vec);
+  }
+
   private async embed(text: string, signal: AbortSignal, timeoutMs = EMBED_TIMEOUT_MS): Promise<Float32Array | null> {
+    const normKey = normalizeCompanionQuery(text).slice(0, 120);
+    const cached = this.getCachedVector(normKey);
+    if (cached) return cached;
     const key = process.env.SILICONFLOW_API_KEY;
     if (!key) return null;
     try {
@@ -92,7 +142,9 @@ class CompanionKG {
       let norm = 0;
       for (const x of v) norm += x * x;
       norm = Math.sqrt(norm) || 1;
-      return Float32Array.from(v, (x) => x / norm);
+      const out = Float32Array.from(v, (x) => x / norm);
+      this.putCachedVector(normKey, out);
+      return out;
     } catch {
       return null; // 网络/超时/取消一律静默降级（interim 高频调用，报错会刷屏）
     }
@@ -121,8 +173,8 @@ class CompanionKG {
       const winner = await Promise.race([w!.promise, new Promise<null>((r) => setTimeout(() => r(null), FINAL_WAIT_MS))]);
       if (winner) return winner;
     }
-    // 同步场景（chat.trigger / RTC custom-llm 无 interim）：超时收紧到 400ms 上限，最坏加 400ms TTFT，超时降级不注入
-    if (allowSync) return this.embed(t, new AbortController().signal, 400);
+    // 同步场景（chat.trigger / RTC custom-llm 无 interim）：超时收紧到 SYNC_TIMEOUT_MS（默认 160ms），超时降级不注入
+    if (allowSync) return this.embed(t, new AbortController().signal, SYNC_TIMEOUT_MS);
     return null;
   }
 
@@ -145,6 +197,9 @@ class CompanionKG {
   async buildGuardrail(finalText: string, allowSync = false): Promise<string | null> {
     this.load();
     if (!this.ok || !finalText.trim()) return null;
+    if (this.shouldSkipShortQuery(finalText)) {
+      return null;
+    }
     const qv = await this.queryVector(finalText, allowSync);
     // skip 日志区分两种失败模式（真机验收诊断用）：no-vector=interim 没预热上 / low-score=检索到但低于阈值
     if (!qv) { console.log('[companion-kg] skip(no-vector)'); return null; }
