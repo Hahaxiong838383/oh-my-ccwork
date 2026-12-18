@@ -1,4 +1,4 @@
-# H 平台 Antigravity 单席授权
+# H 平台 Antigravity 席位授权与运行维护
 
 2026-12-07 dev198。执行器发布标签为 `release/rayman-antigravity-seat-20261207`，网关为 `e413107`。该记录描述 Rayman 席位的现场状态。
 
@@ -61,3 +61,18 @@ dev198 执行器 `92250c3` 已用真实日历回放这两天，均正常跳过�
 - [project/H平台/生产版本] 投递修复后 dev198 网关为 `7c8ef0b`，执行器仍为 `f6f8a93`。网关重载前后在线集合均为 14 个。8 条回执记为未送达，原 332 条 ACK 保留。新旧版只读模拟 30 天后均无重放。以后按当次实机清单核验，不能固定使用 14 或 15 作为发布要求。[投递验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/0dbc635f794989feffb0ad20074047f38571bc04/docs/rollbacks/2026-12-15-dev198-feishu-230013.json)
 
 维护分支继续保留，供后续发布或归档时核对实物与回滚依据。操作步骤见[定时投递排障](../.claude/skills/h-platform-ops/SKILL.md#每日回执反复重试与飞书-230013)。
+
+## 2026-12-19 分片和模型连接复盘
+
+维护工作树为 `~/.codex/worktrees/h-antigravity-seat-ops`，分支 `codex/h-antigravity-seat-ops`。前文按当时的单席配置记录。12 月 18 日后，已验证租户共用 Turbo 逻辑，各自保留模式偏好、授权和运行目录。
+
+| 现场 | 教训与修复 | 可复核的证据 |
+|---|---|---|
+| 开了 Turbo，仍有单次审批 | Grok Build 在启动时设置自动批准。Antigravity 由 H 接收 ACP 的逐次请求，飞书业务和私聊附件还有各自的审批入口。三处都要核对本轮模式，保留会话和租户校验。 | [PR #7 多租户审批](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/b75205960652024651c1ddd3c86eb404f2db19f0/docs/rollbacks/2026-12-18-turbo-all.md) |
+| 已能写分享设置，外部成员仍无权限 | 分开回读密级、外分享和目标成员权限。标签拦截、待审批、请求结果未知分别处理。回滚代码不会撤销文档变更。 | [PR #8 外分享验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/769a83cfc3a945aad2ae72891e1908268b5a52da/docs/rollbacks/2026-12-18-drive-sharing.md) |
+| `#1081` 运行约 30 分钟，`#fbbe` 延长至约 38 分钟后仍中断 | 第一次按工具进展续时，仍会撞到单轮上限。第二次把长任务分片，同时调整网关等待时间。实机两片核对会话连续性，回归另测去重与无进展停止。 | [PR #9 续时](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/f8d8f11e4dcc4c342744a997f32cef3033c6993f/docs/rollbacks/2026-12-18-agy-timeout.json) · [PR #10 分片](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/a296a48e14a2b60baf970318c6ae85c90253c09d/docs/rollbacks/2026-12-19-agy-slices.json) |
+| `#b95d` 已跑过九片，下一片报模型不可用 | 新建与加载原会话均能读到所选模型和档位，故障瞬间目录未留存。旧提示混淆目录缺失与偏好不可用。修复后仅在提交前重连，回读不一致时停止。 | [PR #11 模型恢复](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/2f8c4d0bd75637d57b92d23c223b361b8604621b/docs/rollbacks/2026-12-19-agy-model-recovery.json) |
+
+12 月 19 日 01:50 的 dev198 发布回执记录网关 `5df3da19`、执行器 `42f005ac`。本次仅替换执行器。独立连接隐藏首次模型目录后，第二次握手成功，只发一次无业务提示词。原业务会话只核验到提交前，提示词为零，状态未变。14 个 Bot 在线，投递重试为零，8 条历史拒收仍封存。在线数不能代表实测席位数。
+
+**交接要点。** 先核实原任务终态和清单，再按对象回读。已完成、失败、待查分开统计。新消息的幂等键会变，禁止直接重发整批。具体步骤及回归命令见[运维技能](../.claude/skills/h-platform-ops/SKILL.md#antigravity-长任务与模型连接排障)。保留本分支供多租户运维知识更新，合入知识库或维护移交时再复核。

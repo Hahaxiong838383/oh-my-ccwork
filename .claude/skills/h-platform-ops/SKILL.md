@@ -1,6 +1,6 @@
 ---
 name: h-platform-ops
-description: H 平台（BYOS 多用户飞书 agent 网关）运维：开通新用户、真机验收、引擎排障、Antigravity 执行模式与更新、投递重试与飞书 230013、需求与缺陷闭环、合并部署。适用 dev198 feishu-grok-bridge + aliyun-hk 控制面 ai.kidshub.cn。触发词："H 平台"、"开通 H 用户"、"给用户开通飞书 agent"、"BYOS 开通"、"feishu-grok bridge 多用户"、"需求与缺陷闭环"、"H-P 运维"
+description: H 平台（BYOS 多用户飞书 agent 网关）运维：开通新用户、真机验收、引擎排障、Antigravity 执行模式与更新、Turbo 审批、分片续跑、ACP 模型重连、飞书外分享回读、投递重试与飞书 230013、需求与缺陷闭环、合并部署。适用 dev198 feishu-grok-bridge + aliyun-hk 控制面 ai.kidshub.cn。触发词："H 平台"、"开通 H 用户"、"给用户开通飞书 agent"、"BYOS 开通"、"feishu-grok bridge 多用户"、"需求与缺陷闭环"、"H-P 运维"
 layer: 项目层
 authorization: B区（生产 bridge + 控制面变更需明确 scope）
 output_levels: L2
@@ -22,11 +22,41 @@ BYOS 多用户飞书 agent 网关。用户扫码得自己的 Bot + 隔离 agent 
 ### Antigravity 执行模式与 CLI 更新
 
 - **模式按助手核对。** 2026-12-15 上线时，仅通过验证的本人席位默认 Accept Edits。网页「引擎」与本人原私聊共用设置，下一次交互任务生效。私聊用 `执行模式` 查询，用 `/mode default`、`/mode accept-edits`、`/mode plan` 切换。验收需比对飞书回复、H 端回读和实际任务行为。代发命令须有明确授权，测完恢复约定模式。
-- **区分原生模式和 H 层策略。** 本席位的 1.5.31 经 ACP 回读提供 Default、Accept Edits、Plan。H 的 Turbo 基于 Accept Edits，对允许清单内的原生工具逐次自动批准，可能直接运行命令和修改文件。网页需确认，飞书用 `/mode turbo` 后在原私聊两分钟内按提示确认。高风险业务及附件权限独立。勿在生产席位擅自开启。控制面不可用时不能沿用旧 Turbo。
+- **Turbo 按本人选择生效。** 1.5.31 的 ACP 提供 Default、Accept Edits、Plan。H 引擎页需确认，原私聊用 `/mode turbo` 并在两分钟内按提示确认。切换从下一次交互生效。各租户保留自己的偏好，读取失败时不得沿用旧 Turbo。
+- **核对三处审批。** 自 2026-12-18 起，已验证席位的 Turbo 使用 Accept Edits，并为有效会话中带调用 ID、唯一 `allow_once` 的 ACP 请求自动单次批准，涵盖 `run_workflow` 和 MCP。H 的飞书业务与私聊附件也按本轮模式自动审批。仍需核验身份、业务参数、文件范围与飞书权限。取消、外来会话、歧义选项或仅提供永久授权时不自动批准。[多租户验收记录](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/b75205960652024651c1ddd3c86eb404f2db19f0/docs/rollbacks/2026-12-18-turbo-all.md)
 - **单次审批按原卡核验。** 本人点拒绝或确认单次允许后，核对卡片、请求、操作者、回调时间及实际文件结果。过期后新建独立样本。聊天中说“已点”、连接在线、文字入站时间都无法单独证明回调成功。[私聊审批双向回执](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/230abe54474e55a707343ba7b2ebc49085a12ed2/docs/rollbacks/2026-12-14-dev198-dm-bound-round2.json)
 - **自动检测和手动安装分别验收。** `h-agy-update.timer` 每轮结束约 45 秒后触发检查，官方清单缓存 240 秒。先核对服务实际触发时间，再等缓存过期，确认 H 端 `checkedAt` 前移且当前版本与官方版本均有值。若仅本机版本可读，比较登录环境和 systemd 服务的 HTTPS 代理、TLS 结果。服务退出码 0 也可能只上报了错误。仅检测到更新版本时允许本人确认安装。无新版时用隔离测试验证升级失败恢复。
 
 [1.5.31 单席发布与模式验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/2dc6a788612a64c9a1d7f0b93ecd17cd90327b64/docs/rollbacks/2026-12-15-dev198-antigravity-1531.json)
+
+### Antigravity 长任务与模型连接排障
+
+按原消息定位席位、应用、发送者和私聊，再核对任务状态、最后一次新增回执、分片号及执行器版本。后台卡只说明任务转入后台。先确认旧任务是否仍在运行，避免重复派单。
+
+| 现象 | 先查什么 | 处理与验收 |
+|---|---|---|
+| Turbo 仍弹单次允许 | 本轮实际模式、卡片所属层、`antigravity seat permissions` 的 `automatic/requested/declined` | 分开测原生工具、飞书业务、私聊附件。已选 Turbo 的有效请求应无人工请求。用 Default 和错误会话作反例。飞书密级审批另查。 |
+| 仍有进展却超时 | 区分单片时限、全任务时限、网关等待和审批等待。对照 `lib/antigravity-slices.mjs`、`lib/runner-timeout.mjs` 与实机版本 | 每片最多 20 分钟，全任务最多 96 片、5 小时。网关另留回传时间。用同一私聊任务验证两片共用会话、目录和消息身份，重复请求不产生第二次写入。 |
+| 报“此模型未在 H 的官方 ACP 席位提供” | 查 `antigravity seat setup` 的 `reason/attempt/resume/retry`。区分 `catalog_empty`、`model_missing` 和配置回读不一致 | 对照新会话及原会话返回的模型列表和分组选项。`gemini-4-neon-high` 也可由 `gemini-4-neon` 与 `thought_level=high` 组成。设置模式后复核模型、档位和模式。缺少故障当时的目录就保留原因未知。 |
+
+**续跑条件。** 每片取得 100 个不同的已验证工具回执后提示保存游标和剩余清单。仅在本片有新回执，且末行单独为 `[[H_CONTINUE]]` 或收到 `H_AGY_SLICE_LIMIT`（执行超时、轮数或输出触顶）时才进入下一片。重新核验席位和模式，沿用任务选定的模型。无新回执、只有原生 Shell 活动、待审批、用户停止或普通异常均不能据此重放。
+
+**恢复前对账。** 执行器的 `~/.local/state/h-agy-execution/checkpoints/<uid>/` 按席位、应用、发送者、私聊和入站消息隔离。回执计操作，业务清单按目标对象计完成。先查待定写入，跳过已生效项。同消息相同请求可复用幂等记录。新消息不能假定沿用旧键。重启不复活已终止任务，勿跨席位复制检查点或把原始清单提交到仓库。
+
+**握手边界。** 目录暂空、选项缺失或握手中断时，在本片剩余时间内按 1、3、8、20、40 秒退避。取得会话 ID 后复用原会话。进入 `onReady` 即停止握手重试，禁止因断线重发 `session/prompt` 或静默降档。在隔离会话模拟首次目录缺失，核对恢复后只提交一次。检查原业务会话时停在提交前，核对零提示词和原状态不变。
+
+### 飞书批量外分享与协作者验收
+
+1. 只处理获授权的范围。Wiki 节点先解析 `obj_type` 和 `obj_token`，按底层对象去重。分列记录密级、外分享开关、目标协作者权限及未决原因。
+2. `lark_business` 的 `drive permission.public patch` 仅接受开启外分享的单一字段 `external_access=true` 或 `external_access_entity=open`。H 使用绑定身份写 v1，随后用 `drive +permission-get-setting` 查 v2。已为 `open` 则跳过。响应不明先回读。
+3. `91011` 表示标签阻止外分享。只有原密级已核实且获明确授权时，才用 `drive +secure-label-list` 精确匹配本租户的“外部受控”，用 `drive +secure-label-update` 调整，经 `drive metas batch_query` 回读后再试开关。`1063013` 记为待飞书审批，跳过并继续，不循环提交。
+4. 开启外分享不会自动更改链接范围或授予成员权限。按授权单独核对目标成员 ID 和 `full_access`。汇报已核验、失败、待核验三类数量及快照时间，按对象总数对账。
+
+在 `feishu-grok-bridge` 根目录运行定向回归。发布与回滚证据见[分片和模型连接复盘](../../../tasks/h-platform-antigravity-seat.md#2026-12-19-分片和模型连接复盘)。
+
+```sh
+node --test test/antigravity-mode.test.mjs test/antigravity-budget.test.mjs test/antigravity-slices.test.mjs test/antigravity-model-recovery.test.mjs test/tenant-lark-business.test.mjs
+```
 
 ### 从真实飞书入口验收引擎能力
 
