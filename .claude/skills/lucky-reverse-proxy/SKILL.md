@@ -15,7 +15,9 @@ output_levels: L1
 
 动 DNS 前从完整规则确认域名、上游与监听端口，特别留意共用同一域名的桌面、相册、文件和管理入口。列出所有跟随目标的 CNAME，避免牵连无关服务。只迁 IPv4 时保留 AAAA 和 IPv6 更新任务。改别名后复核 A、AAAA 的最终落点，含未迁移域名的对照。
 
-家宽重拨后以路由器 PPPoE 页为准。UPnP 返回值可能和公网查询一致，仍需核对实际 WAN 地址。详见[中转与白名单恢复流程](../ssh-tunnel/references/nas-hy2-recovery.md)。
+家宽重拨后以路由器 PPPoE 页和外部实测为准。UPnP 返回值可能和公网查询一致，仍需核对实际 WAN 地址。详见[中转与白名单恢复流程](../ssh-tunnel/references/nas-hy2-recovery.md)。
+
+- **公网 IPv4 恢复直连核验（2026-12-19 实战）**：北京移动原生公网段（`120.244.x.x`）实测 ICMP 及 `:8666`/`:16601`/`:21110` 均可从外部直连；被拦入站的 `39.157.10x.x` / `100.x` WAN 只能靠外网 VPS（如北京 ECS `60.205.5.246` 与东京 `47.74.43.55`）实测区分。回切全量业务 `A` 记录至家宽直连时，务必保留非家宽专用子域（`bridge.hahaxiong.cc` 小程序备案 `:443`、`xiaoke-voice.hahaxiong.cc` 继续指 `60.205.5.246`），同步复核 `familyfiles` 等 CNAME，并恢复 Lucky DDNS 任务 `MN4YWWZnPSqfpX3o` 全部 `A` 条目的 `Disable=false` 与 `home-studio` 的 `alidns-ddns.timer`（5 分钟双保险）。
 
 ## 关键事实
 
@@ -78,8 +80,7 @@ def encrypt(pem, text):
 - **本机测试必须加 `--noproxy '*'`**：这台机器设了 `https_proxy=127.0.0.1:10808`，不加会走代理，
   LAN 目标会返回 `000`/`502`，看起来像规则坏了。
 - 带 SNI 测本机：`curl -sk --noproxy '*' --resolve 域名:8666:192.168.1.115 https://域名:8666/…`
-- **家宽通常只有 IPv6 入站**：IPv4 端口从外部连不上；本机也不支持 IPv6 hairpin，
-  所以「公网可达」往往只能拿手机（IPv6）实测，别在本机下结论。
+- **家宽入站需外网实测**：北京移动原生公网 IPv4（`120.244.x.x`）入站通畅，但拨入 CGNAT/限入站池（`39.157.10x.x` / `100.x`）时外部连不上；本机亦不支持 IPv6 hairpin，因此「公网可达」务必从外网 VPS（IPv4/IPv6）或手机网络实测，别在本机下结论。
 - Lucky 的 TLS 证书按域名自动管理，新增域名后本地 HTTPS 通常立即可用；外网要等 DNS/证书生效。
 - 类似 Caddy 的坑（本项目另一个反代）：`handle /x/*` 不剥前缀，`handle_path /x/*` 才剥；改 Caddy 要
   `caddy validate` 后重启容器（`admin off` 时 `caddy reload` 不可用）。
@@ -135,10 +136,11 @@ App 里有 VPS IPv4 备用通道自动回退。
 修法：
 
 1. `V6QueryIPType="netInterface"`、`V6NetInterface="eno1"`（直接读网卡 GUA，不依赖外部接口）；
-2. `V4QueryIPType="url"`、`V4QueryUrl="https://myip.ipip.net/s"`（国内可用的纯文本回显）；
-3. 需要新记录时在 `Records[]` 里加 `SyncRecordData{type:"AAAA", ipv6Address:"{ipv6Addr}", SubDomainName:...}`；
-4. `PUT /api/ddns?key=…` 保存 → `manualSync` → 查 `lastlogs` 确认不再报错；
-5. `dig +short AAAA 域名 @223.5.5.5 @1.1.1.1 @8.8.8.8` 三处一致即生效。
+2. `V4QueryIPType="url"`、`V4QueryUrl` 用**换行分隔的多源兜底**（单配 `https://myip.ipip.net/s` 偶发失败报「所有 IPv4 公网 IP 查询接口均失败」），当前基线 4 源：
+   `https://myip.ipip.net/s` / `https://ddns.oray.com/checkip` / `http://members.3322.org/dyndns/getip` / `https://ipinfo.io/ip`；
+3. 需要新记录时在 `Records[]` 里加 `SyncRecordData{type:"A"|"AAAA", ipv4Address:"{ipv4Addr}" | ipv6Address:"{ipv6Addr}", SubDomainName:..., fullDomainName:"<sub>.hahaxiong.cc", remark:...}`；**深拷贝模板新增时必须同时改 `SubDomainName` 与 `fullDomainName`**，否则 `PUT /api/ddns` 会报 `ret:1 RecordSetConflict`；
+4. `PUT /api/ddns?key=…` 保存 → `manualSync` → 查 `GET /api/ddnstasklist` 的 `Ipv4Addr`/`Ipv6Addr`/`Ipv4AddrErrMsg`/`LastSyncTime` 及 `GET /api/ddns/logs?page=1&pageSize=20` 确认无错；
+5. `dig +short A/AAAA 域名 @dns7.hichina.com @dns8.hichina.com` 权威一致即生效（TTL 600s）。
 
 ### 验证 IPv6 的正确姿势
 
