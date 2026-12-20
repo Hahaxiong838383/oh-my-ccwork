@@ -265,7 +265,7 @@ adb shell 'am start -a android.intent.action.VIEW -d "https://www.youtube.com/wa
 |---|---|---|
 | 获取令牌时报域名解析失败 | DNS 或承载远程 DNS 的出口 | `UnknownHostException` 或 `EAI_NODATA`，对照同窗盒端解析结果与网关超时记录 |
 | 播放失败且挑战持续未就绪 | PoToken 挑战 | 日志反复出现 `SabrPoTokenError` 且详情为 `PoToken error: PENDING`，同时确认相关域名解析和连接正常 |
-| 播放卡顿 | 带宽不足 | `state=3` 但码率低、buffer 反复 |
+| 播放卡顿 | 分片供给不足、播放器异常或状态读数滞后 | 对齐分片、音轨、硬解帧和同一视频连接。仅有 `state=3`、低码率或进度不变不足以切线，见[双主力排障](tv-gateway-exit-picking-20261122.md) |
 | 打不开、转圈 | 路由/DNS | 网关日志里没有该连接，或 DNS 不干净 |
 | 国内直连 YouTube 返回什么 | 超时(000)，**不是 403** | 所以「路由漂移→403」这个假设不成立 |
 

@@ -1,13 +1,46 @@
-# 网关层出口优选与 IPv6 接入（2026-11-22）
+# 电视网关双主力择优与 IPv6 接入（2026-12-20 更新）
 
-网关上游可以使用 IPv6 出口。X96 有线口独立采用静态 IPv4；其开机策略和播放中测速约束以 [11 月 26 日实机记录](../../../../2-Projects/vps-proxy/tv-gateway/README.md) 为准。
+X96 有线口保持静态 IPv4，网关上游可单独使用 IPv6。先看[现行策略和现场复盘](../../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)及[实际判决代码](../../../../2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py)。下方 11 月的测法与 v4.1 门槛仅供追溯。
+
+## SmartTube 卡顿与择优失效排障
+
+### 先留现场，区分卡顿、恢复和切线时间
+
+1. 复用已有 ADB。按同一开机、前台 Activity、PID 和视频分段，连续读 `dumpsys media_session` 与 `/sys/class/vdec/vdec_status`。对齐 `DefaultSabrChunkSource` 同轨分片的 `startTimeMs` 增量、`dumpsys audio` 同一 AudioTrack 的停顿和原始播放器异常。分片请求时间只作旁证。若帧持续增加而进度没动，优先怀疑状态读数滞后。
+2. 在 Armbian 的 `127.0.0.1:9090` 读取 `/proxies/proxy` 的 `now` 和 `/connections`。按电视源 IP 和 Googlevideo 域名筛选，比较同一连接的 `start`、`chains`、`download`。新请求可走新节点，老连接保留原出口。卡点之后才建立的连接不能证明卡点当时的路径。播放中禁止为验证强断流、重载 sing-box 或全量测速。
+
+### 查定时器有没有真正作出判决
+
+在网关执行只读检查。间隔数秒复读监测文件，核对其中的 `time` 与网关时钟。空闲测速持锁时监测可能暂缓。
+
+```bash
+date +%s
+systemctl is-active dsh-watch-exit.service dsh-pick-exit.timer dsh-probe.service
+systemctl list-timers --all 'dsh-*-exit.timer'
+for f in /run/dsh-watch-state.json /run/dsh-pick-pair.stamp /run/dsh-pick-pending; do
+    if test -r "$f"; then printf '%s ' "$f"; cat "$f"; else echo "$f absent"; fi
+done
+journalctl -t dsh-watch -t dsh-pick --since '45 minutes ago' -o short-iso --no-pager
+```
+
+- `dsh-watch-exit.timer` 启动常驻服务后 NEXT 可能为 `-`。查服务和心跳是否在更新。`dsh-pick-exit.timer` 每分钟检查，成功后 30 分钟内通常跳过，存在 pending 或选择器变化可提前复评。判决证据为 `median Mbps`、随后 `keep` 或 `switch`，并且 stamp 的时间和出口匹配。手动切换日志、进程退出码 0 均不能替代这些证据。重启后 /run 状态会重建。
+- 前台 `defer` 正常。若关机后仍反复推迟，按 [dsh-media-state.sh](../../../../2-Projects/vps-proxy/tv-gateway/dsh-media-state.sh) 逐项查 ADB 不在线、同接口直连路由、主路由可达、电视 ping 无应答、唯一邻居记录和有效连接列表内无电视流量。用 `ip -4 neigh show to "$TV_IP" dev "$iface" | sed -n l` 显示行尾，变量取脚本中的地址及实际路由接口。匹配首字段 IP 和末字段 `FAILED`，不要用 `FAILED$`。开机空闲要求当贝前台、无活跃播放且明确 `No vdec.`。未知状态一律推迟，测速途中丢失空闲条件就取消。
+
+### 如果选错出口，核对测量路径与触发分支
+
+- 从 `/var/lib/dsh/probe-map.json` 读取顺序，按 19201 加零起始下标定位专用 SOCKS，核实 `/etc/dsh-gateway/probe.json` 对应入站和出口。生产 1080 对 `dl.google.com` 实测走 `direct`，当前节点和候选都应走各自探针。缺当前映射时跳过缓冲救援。204 仅说明可达。
+- **空闲择优。** `hk-hy2`（香港）和 `tv-hy2`（圣何塞）交替串行各测 3 次，每次最多 12 MiB、5 秒。有效 Range 须 206 且有正文，按 `size_download × 8 / time_total / 10⁶` Mbps 取中位数，包含建连和首字节。双主力都低于 20 Mbps 才评估备用。回主力不要求比旧节点快 25%。候选复测须达到 `min(20, 候选中位数 × 0.75)` 且可达。提交前复核空闲和旧选择器，提交后回读。
+- **卡顿监测。** 约每 3 秒读同一前台会话，状态、位置、缓冲和硬解帧连续至少 6 秒无变化才记录冻结并排队。仅 `state=6` 持续缓冲才进入小流量救援，每次最多 1 MiB、2 秒。当前低于 5 Mbps、另一主力至少 5 Mbps 且可达，复核仍冻结、选择器未变才切新连接，冷却 120 秒。查 `frozen buffer`，不要把排队日志当成已切换。
+- **持续失联。** 约每分钟经 1080 检查 YouTube 或 Google 204。同一出口连续失败两次需通过 `can-recover`、候选可达、原出口再测仍失败才可切。此路径日志为 `repeated outage`，与缓冲救援分开验收。离线回归运行项目内 `bash tv-gateway/dsh-media-test.sh`，实机等自然触发。
+
+## 11 月旧版记录与专项参考
 
 > 场景：电视盒 YouTube 4K 由 Armbian 网关（`192.168.1.19` / 组网 `10.10.10.25`）跑 sing-box 分流，
-> 多出口（hy2/REALITY）择优。本文是「怎么选出口、怎么测、哪些坑」的现行真值。
+> 多出口（hy2/REALITY）择优。以下第一至三节描述 2026-11-22 的旧策略。
 > 配套文档：`2-Projects/vps-proxy/2026-11-22-测速源调研与出口实测.md`、
 > `2026-11-22-出口优选与IPv6接入经验教训.md`。
 
-## 一、现行架构（2026-11-22 上线）
+## 一、历史架构（2026-11-22 上线）
 
 | 组件 | 作用 | 要点 |
 |---|---|---|
@@ -20,7 +53,7 @@
 出口清单**单一真源**：`/etc/dsh-gateway/probe-exits`（每行一个 tag）。选择器与看门狗都从这里读；
 加/删出口只改这一处 + 重新生成探针。
 
-## 二、测速方法（踩过坑后定稿）
+## 二、历史测速方法（不用于当前自动判决）
 
 - 主指标 `https://dl.google.com/go/go1.23.0.linux-amd64.tar.gz`（73.6MB，版本路径永不变，与 YouTube 同网）
 - 副指标 `https://sin-speed.hetzner.com/1GB.bin`（Range 206，中立新加坡源站）
@@ -30,7 +63,7 @@
   1MB 文件实测低估 **4.6 倍**（5.28 vs 真实 24.4 MB/s）
 - 判据：4K 门槛 2.5 MB/s（YouTube 官方 20 Mbps），健康线 4 MB/s
 
-## 三、扫描与判决算法（v4.1）
+## 三、历史扫描与判决算法（v4.1，已停用）
 
 ```
 轻量体检（每 10min）：当前出口 Google 12MiB/5s；低于底线再复测一次（防冷启动误判）

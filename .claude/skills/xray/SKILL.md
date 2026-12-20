@@ -54,7 +54,7 @@ SmartTube 开机提示有新版，进入「设置 → 关于 → 检查更新」
 
 ## X96 断电后无网、DIYP 断流或 SmartTube 卡住
 
-现役 X96 有线口仅走 IPv4，首选 Armbian（.19），备用 TR3000（.254），实际转发与 DNS 由盒端选择。前台有人观看时，复用已有 ADB 会话，记录前台应用、启动编号与 uptime，保留当前频道、视频和播放器进程。排障从同一段播放的被动采样开始。[盒端主备与实播验收](references/tv-gateway-architecture-20261121.md#现役盒端-ipv4-主备2026-11-27)
+现役 X96 有线口仅走 IPv4，首选 Armbian（.19）。截至 2026-12-20 用户已关停备用 TR3000（.254），排查时先确认是否重新启用。Armbian 上的香港、圣何塞出口择优不改变盒端网关与 DNS。前台有人观看时，复用已有 ADB 会话，记录前台应用、启动编号与 uptime，保留当前频道、视频和播放器进程。排障从同一段播放的被动采样开始。[盒端主备与实播验收](references/tv-gateway-architecture-20261121.md#现役盒端-ipv4-主备2026-11-27)
 
 1. **辨认开机故障。** 从盒上读取 `/proc/sys/kernel/random/boot_id`，在已有 ADB 连接的网关取 `/var/lib/dsh-tv-boot-audit/<boot-id>.json`。若为 `observing`，等该编号的采样收尾。`observed_checks_pass` 覆盖实际开机，`late_join_checks_pass` 只覆盖接入后的时段。核对同次 early、late、transport 回执、分时 netId 和 IpClient 配网历史。核验双网关还要看 `/data/misc/x96-boot-status/gateway` 的 boot ID 与所选地址、`ha_controller_count` 是否为 1，以及路由、DNS 转发规则和流量计数。旧版审计缺少这些字段时，记为主备未核验。判断真实下一跳时，核对普通套接字的 DNS 回答、HTTPS 正文与对应以太网目的 MAC。[盒端验读方法](../../../2-Projects/vps-proxy/tv-gateway/x96-install.md#双网关验读)
 2. **定位重复配网。** 在同一启动内，将 Android 默认网络重建、IpClient 配网失败和 DIYP 读流错误按时序对齐。核对 Magisk 启动目录中的可执行备份及真实进程命令行。退役入口应移出启动目录，并查清它此前拉起的进程。保留 Android 对地址和路由的管理，核对有线口的实际 IPv4 网关与唯一 DNS，并确认全局 IPv6 地址数和 IPv6 默认路由数均为零。`fe80::` 链路本地地址可以保留。[盒端启动接线与回退](../../../2-Projects/vps-proxy/tv-gateway/x96-install.md)
@@ -90,18 +90,14 @@ UID 迁移、观察器重建与更新线取舍见该参考。
 IP 段兜底、Android 按网卡分表、旧栈 `VIDEO_DNS` 链残留、Magisk 启动目录扫描可执行文件等。X96 现役静态地址由 Android 管理，路由偏离时的应急条件与 DNS 转发见上面的冷启动入口。
 盒端主备切换和回切的现役判据见该文开头。第 4 节保留 TR3000 的安装细节与 **extroot 死锁**教训（U 盘只能做数据盘）。
 
-## 网关层「多出口择优」与 IPv6 出口（2026-11-22 起现行）
+## 网关双主力择优、SmartTube 卡顿与上游 IPv6（2026-12-20）
 
-要给电视选出「实测带宽最好」的出口、加/删出口、换测速源，或排查「明明节点不慢但电视卡」，先读
-[网关层出口优选与 IPv6 接入](references/tv-gateway-exit-picking-20261122.md)。要点：
+排查卡顿、自动择优失效、增删出口或换测速源，先读[双主力排障与验收](references/tv-gateway-exit-picking-20261122.md)。现场反例见[12 月 20 日复盘](../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)。
 
 - **先查 CPU 和磁盘，再怀疑出口**：`/var/log` 是 47M zram 卷，写满会让 rsyslog 自旋（实测 1.5 核、
   5 分钟 5 万条日志），同一出口吞吐从 19 掉到 9 MB/s。已装 `dsh-log-guard.timer` 兜底。
-- **测速源与方法**：Google 固定版本大包 + Hetzner 新加坡 1GB（Range）交叉；文件 ≥50MB、
-  `identity`、不跟重定向、8s 窗口、**有效速率 = size/(total−ttfb)**（裸 `speed_download` 对 1MB 文件低估 4.6×）。
-  Cloudflare `__down` 只做快检，`bytes≥1e8` 直接 403。
-- **判决用中位不用最大**：并行探路 3 轮取中位 → 前二串行 3 采取中位。突发型通道（一采 15MB/s、后两采 0.1）
-  用最大值会被判成好通道，切过去电视立刻卡。
+- **先确认卡点和实际出口。** 对齐分片、AudioTrack、硬解帧和电视 Googlevideo 连接的起始时间、链路及下载增量。进度静止但帧在增加时保留连接。不要用低码率、单次 204、切换后的选择器值推断旧视频卡顿原因。
+- **查判决是否发生。** 核对监测心跳、空闲条件、择优日志和成功时间戳。前台不跑大流量测速、不重启网关、不切断旧连接。空闲时香港和圣何塞各用专用探针交替做单流测速，按含建连耗时的中位数比较。生产 1080 对测速域可能直连。
 - **REALITY 兼容坑**：sing-box 1.14.4 ↔ Xray 26.11.9 握手不通（`reality verification failed`），
   同参数换 xray 客户端可通 → 服务端无罪；新 v6 出口改 **VLESS+TLS** 即通。
 - **野草云端口 ACL**：面板防火墙客户不可关，新端口不报白在 v6 上会被静默丢弃；放行后由
