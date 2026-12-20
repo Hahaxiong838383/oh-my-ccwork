@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a safe TV exit comparison window
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

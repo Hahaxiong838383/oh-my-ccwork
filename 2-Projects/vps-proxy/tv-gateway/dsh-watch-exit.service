@@ -1,0 +1,9 @@
+[Unit]
+Description=Monitor TV decoding and exit availability
+After=dsh-gateway.service dsh-probe.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/dsh-watch-exit.sh monitor
+Restart=on-failure
+RestartSec=5s

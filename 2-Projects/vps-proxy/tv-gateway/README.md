@@ -1,5 +1,13 @@
 # 电视盒播放与网关 DNS
 
+## 2026-12-20 香港与圣何塞双主力
+
+网关每分钟查一次空闲窗口。仅在当贝桌面且无活动播放和硬解，或已核实盒子离线时，经独立 SOCKS 探针交替测 `hk-hy2`、`tv-hy2`。关机判据按字段读邻居状态，兼容 `ip neigh` 在 FAILED 后输出的空格，同时要求路由器正常、盒子不应答、没有盒端转发连接。测速途中复查，一旦播放或状态不明就终止。每条线路三次单流取中位数（每次最多 12 MiB、5 秒，含建连），选快者，切换前复测并确认 YouTube 或 Google 可达。双主力均低于 20 Mbps 时再检查备用。成功后 30 分钟重评，卡顿或出口变化会提前重评。
+
+`dsh-watch-exit.timer` 在开机后启动常驻服务。每 3 秒读取同一 SmartTube 前台会话的播放状态、位置、缓冲和硬解帧。连续 6 秒都没有推进才记录并排队。正常播放状态的旧进度、低码率、手动暂停均不触发换线。持续缓冲时仅做小流量复核（每次至多 1 MiB、2 秒），当前低于 5 Mbps 且另一主力达到 5 Mbps 才考虑切换，提交前再次核对原会话仍冻结及选择器未变。缓冲救援后冷却 120 秒。另每分钟检查可达性，连续两次失联且确认可恢复时才启用可达备用。选择器只改变新连接。
+
+同目录部署 `dsh_media_exit.py` 和下表的脚本至 `/usr/local/sbin/`，服务与定时器同名放在 `/etc/systemd/system/`。只需重新加载 systemd，重启 `dsh-watch-exit.service` 和 `dsh-pick-exit.timer`。查 `/run/dsh-watch-state.json`、`/run/dsh-pick-pair.stamp`、`/run/dsh-pick-pending` 及 `journalctl -t dsh-watch -t dsh-pick`。用 `/connections` 核对电视发往 Googlevideo 的实际链路。离线回归运行 `bash dsh-media-test.sh`。
+
 2026-11-26 在 X96 和 Armbian 网关验证。电视以太网使用静态 IPv4，网关和 DNS 均为 `192.168.1.19`。DIYP 的家庭直播源由同一局域网的 `192.168.1.211:4022` 提供。
 
 ## 盒端双网关

@@ -14,12 +14,16 @@ offline() {
     route=$(ip -4 route get "$TV_IP") || return 1
     read -r dest dev iface _ <<< "$route"
     [[ "$dest" = "$TV_IP" && "$dev" = dev && -n "$iface" ]] || return 1
-    router=$(ip -4 route show table main default dev "$iface" | awk '$1=="default" && $2=="via" {print $3; exit}')
-    [ -n "$router" ] && ping -n -I "$iface" -c 1 -W 2 "$router" >/dev/null 2>&1 || return 1
-    ping -n -I "$iface" -c 1 -W 4 "$TV_IP" >/dev/null 2>&1
-    reply=$?
-    [ "$reply" -eq 1 ] || return 1
-    ip -4 neigh show to "$TV_IP" dev "$iface" | grep -Eq '(^| )FAILED$' || return 1
+    if [[ "$1" != still-idle ]]; then
+        router=$(ip -4 route show table main default dev "$iface" | awk '$1=="default" && $2=="via" {print $3; exit}')
+        [ -n "$router" ] && ping -n -I "$iface" -c 1 -W 2 "$router" >/dev/null 2>&1 || return 1
+        ping -n -I "$iface" -c 1 -W 4 "$TV_IP" >/dev/null 2>&1
+        reply=$?
+        [ "$reply" -eq 1 ] || return 1
+    fi
+    # iproute2 pads the last column. Require one exact neighbour, including on recheck.
+    ip -4 neigh show to "$TV_IP" dev "$iface" |
+        awk -v ip="$TV_IP" 'END {exit !(NR == 1 && $1 == ip && $NF == "FAILED")}' || return 1
     flows=$(curl -fsS --max-time 3 http://127.0.0.1:9090/connections) || return 1
     python3 -c 'import json,sys
 connections=json.load(sys.stdin)["connections"]
@@ -28,11 +32,13 @@ sys.exit(any(c["metadata"]["sourceIP"] == sys.argv[1] for c in connections))' "$
 }
 
 snapshot() {
-    tv 'dumpsys activity activities | grep mResumedActivity; dumpsys media_session'
+    tv 'dumpsys activity activities | grep mResumedActivity; dumpsys media_session; cat /sys/class/vdec/vdec_status'
 }
 idle() {
     local view="$1"
     grep -q 'mResumedActivity:.* com\.dangbei\.tvlauncher/' <<< "$view" &&
+    grep -Eiq '^[[:space:]]*No vdec\.[[:space:]]*$' <<< "$view" &&
+    ! grep -Eq 'frame count|vdec channel' <<< "$view" &&
     grep -q 'Sessions Stack - have [0-9][0-9]* sessions:' <<< "$view" &&
     ! grep -Eq 'state=PlaybackState \{state=(3|4|5|6|8|9|10|11),' <<< "$view"
 }
@@ -77,19 +83,17 @@ sample() {
 }
 
 case "${1:-}" in
-idle)
-    if view=$(snapshot 2>/dev/null) && [ -n "$view" ]; then idle "$view"; else offline; fi
+idle|still-idle)
+    if view=$(snapshot 2>/dev/null) && [ -n "$view" ]; then idle "$view"; else offline "$1"; fi
     ;;
 can-recover)
-    before=$(sample 2>/dev/null) || { offline; exit $?; }
+    before=$(sample 2>/dev/null) || { offline idle; exit $?; }
     sleep 2
     after=$(sample 2>/dev/null) || exit 1
     [[ "$before" == "$after" ]] || exit 1
-    if [ "$after" = none ]; then
-        view=$(snapshot) || exit 1
-        idle "$view" && exit 0
-        smarttube_stalled "$view"
-    fi
+    view=$(snapshot) || exit 1
+    idle "$view" && exit 0
+    smarttube_stalled "$view"
     ;;
 *) exit 2 ;;
 esac

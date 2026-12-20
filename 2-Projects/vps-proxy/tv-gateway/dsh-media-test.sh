@@ -31,6 +31,7 @@ case "$*" in
         echo "state=PlaybackState {state=2, position=0}"
         if [ "$mode" = buffering ]; then echo 'package=org.smarttube.beta'; echo 'active=true'; fi
         [[ "$mode" = background || "$mode" = buffering ]] && echo "state=PlaybackState {state=6, position=0}"
+        echo 'No vdec.'
         ;;
     *vdec_status*)
         if [ -f "$RUNTIME_DIRECTORY/decoder" ]; then cat "$RUNTIME_DIRECTORY/decoder"; exit 0; fi
@@ -57,6 +58,7 @@ case "$*" in
         case "$*" in
             *'127.0.0.1:1080'*) [ -f "$RUNTIME_DIRECTORY/reachable" ] && echo 204 || echo 000 ;;
             *'127.0.0.1:19202'*) echo 204 ;;
+            *'127.0.0.1:19201'*) [ -f "$RUNTIME_DIRECTORY/pair" ] && echo 204 || echo 000 ;;
             *) echo 000 ;;
         esac ;;
     *'--range'*)
@@ -68,6 +70,14 @@ case "$*" in
             *':19203 '*) size=7000000 ;;
             *':19204 '*) size=3500000 ;;
         esac
+        if [ -f "$RUNTIME_DIRECTORY/pair" ]; then
+            read -r hk tv < "$RUNTIME_DIRECTORY/pair"
+            case "$*" in
+                *':19201 '*) size=$hk ;;
+                *':19202 '*) size=$tv ;;
+                *':1080 '*) size=100000 ;;
+            esac
+        fi
         if [[ -f "$RUNTIME_DIRECTORY/become-busy" && "$*" == *':19202 '* && "$*" == *'0-12582911'* ]]; then
             echo foreground > "$RUNTIME_DIRECTORY/mode"
         fi
@@ -128,6 +138,9 @@ touch "$work/advancing"
 [ "$(cat "$work/selector")" = current ]
 rm "$work/advancing"
 "$here/dsh-watch-exit.sh"
+[ "$(cat "$work/selector")" = current ]
+echo buffering > "$work/mode"
+"$here/dsh-watch-exit.sh"
 [ "$(cat "$work/selector")" = steady ]
 [ "$(cat "$work/dsh-watch.fails")" = 0 ]
 ! grep -q -- '--range' "$LOG" || exit 1
@@ -137,7 +150,7 @@ grep -q 'PoToken errors in the last 5 minutes: 1' "$LOG"
 ! grep -Eq 'force-stop|logcat -c|rm -rf|rm -f' "$LOG" || exit 1
 touch "$work/disconnected"
 echo off > "$work/mode"
-echo '192.168.1.144 dev eth1 FAILED' > "$work/neigh"
+printf '192.168.1.144 FAILED \n' > "$work/neigh"
 echo '{"connections":[]}' > "$work/flows"
 "$here/dsh-media-state.sh" idle
 : > "$work/decoder"
@@ -196,3 +209,69 @@ if "$here/dsh-media-state.sh" can-recover; then exit 1; fi
 echo 'PASS foreground SmartTube state 7 with no decoder, confirmed outage recovery, wrong owner, background playback, inactive session and ambiguous samples'
 echo 'PASS offline: failed L2 + live router + empty flows, ambiguous neighbour, existing flows, broken LAN, empty/malformed decoder, software player, declared no-decoder with SmartTube buffering'
 echo 'PASS idle, foreground, background, unknown, mid-scan start, serial ranking, healthy path, advancing frames, lightweight failover, diagnostic guard'
+
+# Exercise both directions and the return from a healthy, non-primary exit.
+rm -f "$work/view" "$work/decoder"
+echo idle > "$work/mode"
+echo '["hk-hy2","tv-hy2","zgo-reality"]' > "$DSH_PROBE_MAP"
+echo zgo-reality > "$work/selector"
+echo '3500000 3100000' > "$work/pair"
+: > "$LOG"
+"$here/dsh-media-pick-exit.sh"
+[ "$(cat "$work/selector")" = hk-hy2 ]
+[ "$(grep -c -- '--range' "$LOG")" = 7 ]
+! grep -q ':19203 ' "$LOG" || exit 1
+echo '3100000 3300000' > "$work/pair"
+"$here/dsh-media-pick-exit.sh"
+[ "$(cat "$work/selector")" = hk-hy2 ]
+touch "$work/dsh-pick-pending"
+"$here/dsh-media-pick-exit.sh"
+[ "$(cat "$work/selector")" = tv-hy2 ]
+echo '4000000 3000000' > "$work/pair"
+touch "$work/dsh-pick-pending" "$work/become-busy"
+"$here/dsh-media-pick-exit.sh"
+[ "$(cat "$work/selector")" = tv-hy2 ]
+[ -f "$work/dsh-pick-pending" ]
+rm "$work/become-busy"
+echo off > "$work/mode"
+touch "$work/disconnected"
+printf '192.168.1.144 FAILED \n' > "$work/neigh"
+"$here/dsh-media-pick-exit.sh"
+[ "$(cat "$work/selector")" = hk-hy2 ]
+[ ! -f "$work/dsh-pick-pending" ]
+echo 'PASS dual-primary return, faster peer in both directions, cooldown, foreground cancellation, padded FAILED'
+
+# Replay an actual X96-style stale MediaSession and a confirmed rebuffer.
+rm "$work/disconnected" "$work/dsh-watch-switched"
+sed -e '/mResumedActivity/a 12338\n082ee4a7-cb2d-4109-9507-dd1fc408f990' \
+    -e 's/{state=7,/{state=6,/' "$work/smart-error" > "$work/view"
+echo 'frame count : 27102' >> "$work/view"
+echo '800000 1000000' > "$work/pair"
+PYTHONPATH="$here" python3 -B - <<'PY'
+import dsh_media_exit as policy
+from unittest.mock import patch
+ports = {"hk-hy2":19201, "tv-hy2":19202}
+sample = policy.playback()
+assert sample and sample[1] == 6 and sample[4] == "27102"
+monitor = policy.Monitor()
+for t in range(0, 15, 3):
+    monitor.observe(ports, (sample[0], 3, 29602, 32533, str(2000 + 30*t)), t)
+assert not policy.PENDING.exists()
+for t in (15, 18, 21):
+    monitor.observe(ports, (sample[0], 3, 29602, 32533, "2701"), t)
+assert policy.PENDING.exists() and policy.selector() == "hk-hy2"
+monitor = policy.Monitor()
+for t in (30, 33):
+    monitor.observe(ports, sample, t)
+monitor.observe(ports, None, 36)
+monitor.observe(ports, sample, 39)
+assert policy.selector() == "hk-hy2"
+with patch.object(policy, "playback", side_effect=[sample, sample, None]):
+    policy.rescue(ports, sample)
+assert policy.selector() == "hk-hy2"
+for t in (42, 45):
+    monitor.observe(ports, sample, t)
+assert policy.selector() == "tv-hy2"
+assert policy.COOLDOWN.exists()
+PY
+echo 'PASS stale position, frame freeze, unknown state reset, recovery during probe, confirmed buffering and rescue'
