@@ -75,7 +75,7 @@ case "$*" in
             case "$*" in
                 *':19201 '*) size=$hk ;;
                 *':19202 '*) size=$tv ;;
-                *':1080 '*) size=100000 ;;
+                *':1080 '*) size=1000000 ;; # Production download bypasses the selector.
             esac
         fi
         if [[ -f "$RUNTIME_DIRECTORY/become-busy" && "$*" == *':19202 '* && "$*" == *'0-12582911'* ]]; then
@@ -246,7 +246,7 @@ rm "$work/disconnected" "$work/dsh-watch-switched"
 sed -e '/mResumedActivity/a 12338\n082ee4a7-cb2d-4109-9507-dd1fc408f990' \
     -e 's/{state=7,/{state=6,/' "$work/smart-error" > "$work/view"
 echo 'frame count : 27102' >> "$work/view"
-echo '800000 1000000' > "$work/pair"
+echo '100000 1000000' > "$work/pair"
 PYTHONPATH="$here" python3 -B - <<'PY'
 import dsh_media_exit as policy
 from unittest.mock import patch
@@ -273,5 +273,9 @@ for t in (42, 45):
     monitor.observe(ports, sample, t)
 assert policy.selector() == "tv-hy2"
 assert policy.COOLDOWN.exists()
+with patch.object(policy, "measure") as probe:
+    policy.rescue({"hk-hy2": 19201}, sample)
+    probe.assert_not_called()
 PY
+! grep -q ':1080 .*--range' "$LOG" || exit 1
 echo 'PASS stale position, frame freeze, unknown state reset, recovery during probe, confirmed buffering and rescue'

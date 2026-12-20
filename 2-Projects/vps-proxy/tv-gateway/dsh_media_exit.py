@@ -204,7 +204,12 @@ def rescue(ports, sample):
     cur = selector()
     # A successful 204 alone says nothing about sustained media. Use small,
     # bounded transfers only after the decoder AND buffering have stopped.
-    speed = measure(1080, MIB, 2, idle_only=False)
+    # The production SOCKS rules send dl.google.com direct. Pin both
+    # measurements to the sidecar so the comparison covers the selected exit.
+    if cur not in ports:
+        log("watch", f"no dedicated probe for {cur}, deferring to idle comparison")
+        return
+    speed = measure(ports[cur], MIB, 2, idle_only=False)
     if speed >= 5 or playback() != sample:
         return
     candidates = {}
