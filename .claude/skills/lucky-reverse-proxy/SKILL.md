@@ -65,14 +65,19 @@ def encrypt(pem, text):
 
 ## 新增一个域名的步骤
 
-1. 先备份：把目标规则整条存成 JSON（例如 `/tmp/lucky-rule-backup.json`）。
+0. **先建显式 DNS + 挂 DDNS（⚠️ 切勿依赖 `*.hahaxiong.cc` 泛解析）**：
+   Lucky DDNS 任务 `MN4YWWZnPSqfpX3o` 只同步显式子域名列表，不包含 `*`，导致 `*.hahaxiong.cc` 长期停留在失效旧 IP（直连 `:8666` 会 `000` 超时）。每新增一个回家子域，必须：
+   - 用 `aliyun alidns AddDomainRecord --profile cc-remote` 显式创建 `A` 与 `AAAA` 记录；
+   - 在 Lucky DDNS `MN4YWWZnPSqfpX3o` 的 `Records[]` 追加 `A` + `AAAA`（**同时改 `SubDomainName` 与 `fullDomainName`**，否则报 `RecordSetConflict`）并 `manualSync`。
+1. 先备份：用**单条接口** `GET /api/webservice/rule/{RuleKey}` 把目标规则整条存成 JSON（例如 `/tmp/lucky-rule-backup.json`）。
 2. 从 `ProxyList` 里挑一条启用的做模板，深拷贝，改：
    - `Key`：16 位随机字母数字
    - `Domains`：`["新域名"]`
-   - `Locations`：`["http://内网IP:端口"]`
+   - `Locations`：`["http://内网IP:端口"]`（或自签 `https://127.0.0.1:端口`）
    - `Remark`：写清用途
+   - **清理模板继承的脏开关（2026-12-21 实战防坑）**：深拷贝 `fn2` 等条目做模板时，默认带了 `OtherParams.ProxyProtocolV2: true` 与 `DisplayInFrontendList: true`。反代普通 HTTP/HTTPS 容器或本地服务时，**必须显式置 `OtherParams.ProxyProtocolV2 = false`、`DisplayInFrontendList = false`**；自签 HTTPS 上游设 `LocationInsecureSkipVerify = true`，明文 HTTP 上游设 `false`；有大响应/长连接/断点下载的服务设 `HttpClientTimeout = 300`（默认仅 10s）。
 3. 把新条目 append 回 `ProxyList`，`PUT` 整条规则；`ret=0` 即成功。
-4. 用 `GET rules` 复核条目数 + 目标地址。
+4. 用单条 `GET /api/webservice/rule/{RuleKey}` 复核条目数、目标地址与关键布尔字段。
 5. 回滚 = 从 `ProxyList` 删掉那一项再 `PUT`（或整条恢复备份）。
 
 ## 验证与陷阱
