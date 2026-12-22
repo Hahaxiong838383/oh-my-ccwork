@@ -1,6 +1,6 @@
-# 电视网关双主力择优与 IPv6 接入（2026-12-20 更新）
+# 电视网关双主力择优与 IPv6 接入（2026-12-22 更新）
 
-X96 有线口保持静态 IPv4，网关上游可单独使用 IPv6。先看[现行策略和现场复盘](../../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)及[实际判决代码](../../../../2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py)。下方 11 月的测法与 v4.1 门槛仅供追溯。
+X96 有线口保持静态 IPv4，网关上游可单独使用 IPv6。先看[起播与自动切换验收](../../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-playback-20261222)、[旧连接与测速路径复盘](../../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)及[实际判决代码](../../../../2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py)。下方 11 月的测法与 v4.1 门槛仅供追溯。
 
 ## SmartTube 卡顿与择优失效排障
 
@@ -26,11 +26,18 @@ journalctl -t dsh-watch -t dsh-pick --since '45 minutes ago' -o short-iso --no-p
 - `dsh-watch-exit.timer` 启动常驻服务后 NEXT 可能为 `-`。查服务和心跳是否在更新。`dsh-pick-exit.timer` 每分钟检查，成功后 30 分钟内通常跳过，存在 pending 或选择器变化可提前复评。判决证据为 `median Mbps`、随后 `keep` 或 `switch`，并且 stamp 的时间和出口匹配。手动切换日志、进程退出码 0 均不能替代这些证据。重启后 /run 状态会重建。
 - 前台 `defer` 正常。若关机后仍反复推迟，按 [dsh-media-state.sh](../../../../2-Projects/vps-proxy/tv-gateway/dsh-media-state.sh) 逐项查 ADB 不在线、同接口直连路由、主路由可达、电视 ping 无应答、唯一邻居记录和有效连接列表内无电视流量。用 `ip -4 neigh show to "$TV_IP" dev "$iface" | sed -n l` 显示行尾，变量取脚本中的地址及实际路由接口。匹配首字段 IP 和末字段 `FAILED`，不要用 `FAILED$`。开机空闲要求当贝前台、无活跃播放且明确 `No vdec.`。未知状态一律推迟，测速途中丢失空闲条件就取消。
 
+### 已开始测速却反复取消
+
+- 先区分进入前的 `defer` 和开始后的 `cancelled comparison`。对照 `journalctl -u dsh-pick-exit.service -u dsh-tv-guard.service -o short-iso-precise` 与同窗 `dsh-pick` 日志。旧窗口可查网关 `/var/log/syslog`。按每次守护服务的开始和结束时间统计重叠，再在隔离网络复现。日志重叠本身无法证明因果。
+- 盒子关机后，周期性 ADB 重连也能让邻居项从 `FAILED` 短暂变成 `INCOMPLETE`。仅对目标唯一匹配的这一中间状态每 0.2 秒复查，最多约 4 秒。最终必须回到 `FAILED` 且 ADB 仍不在线、电视转发流量为空。若变为 `REACHABLE`、状态不明、记录重复或等到超时，停止比较。不要放宽为直接接受 `INCOMPLETE`，也不要关闭守护。
+- 分开记录隔离网络中断电重连和开机取消、当贝桌面空闲择优、自然关机择优。桌面实测成功只能覆盖桌面路径。验收自动切换时核对成功时间戳、待评标记清除、新请求实际出口和后续媒体流。若两主力均低于门槛，自动选中合格的备用线路是预期行为。不要把某次最快的 ZGO 固定成主力。
+
 ### 如果选错出口，核对测量路径与触发分支
 
 - 从 `/var/lib/dsh/probe-map.json` 读取顺序，按 19201 加零起始下标定位专用 SOCKS，核实 `/etc/dsh-gateway/probe.json` 对应入站和出口。生产 1080 对 `dl.google.com` 实测走 `direct`，当前节点和候选都应走各自探针。缺当前映射时跳过缓冲救援。204 仅说明可达。
 - **空闲择优。** `hk-hy2`（香港）和 `tv-hy2`（圣何塞）交替串行各测 3 次，每次最多 12 MiB、5 秒。有效 Range 须 206 且有正文，按 `size_download × 8 / time_total / 10⁶` Mbps 取中位数，包含建连和首字节。双主力都低于 20 Mbps 才评估备用。回主力不要求比旧节点快 25%。候选复测须达到 `min(20, 候选中位数 × 0.75)` 且可达。提交前复核空闲和旧选择器，提交后回读。
-- **卡顿监测。** 约每 3 秒读同一前台会话，状态、位置、缓冲和硬解帧连续至少 6 秒无变化才记录冻结并排队。仅 `state=6` 持续缓冲才进入小流量救援，每次最多 1 MiB、2 秒。当前低于 5 Mbps、另一主力至少 5 Mbps 且可达，复核仍冻结、选择器未变才切新连接，冷却 120 秒。查 `frozen buffer`，不要把排队日志当成已切换。
+- **尚未起播。** 同一 SmartTube 播放页持续至少 15 秒，明确无硬解，且会话数为零或唯一活动的 SmartTube 会话为 `state=0`，才记录 `waiting for player` 并排队空闲复评。查[起播锁等待和 DNS](tv-gateway-architecture-20261121.md#x96-startup-dns)。这个信号不触发测速、强制换线或重启。没有读到解码器信息时不能当作 `No vdec.`。
+- **卡顿监测。** 约每 3 秒读同一前台会话，状态、位置、缓冲和硬解帧连续至少 6 秒无变化才记录冻结并排队。仅 `state=6` 持续缓冲才进入小流量救援，每次最多 1 MiB、2 秒。当前低于 5 Mbps、另一主力至少 5 Mbps 且可达，复核仍冻结、选择器未变才切新连接，冷却 120 秒。查 `frozen buffer`，不要把排队日志当成已切换。实播曾出现 `state=3`、位置为 0、缓冲为 2802 ms，但 6 秒内硬解帧从 4999 增至 5381，两条媒体连接都在收流，此时保留原连接。
 - **持续失联。** 约每分钟经 1080 检查 YouTube 或 Google 204。同一出口连续失败两次需通过 `can-recover`、候选可达、原出口再测仍失败才可切。此路径日志为 `repeated outage`，与缓冲救援分开验收。离线回归运行项目内 `bash tv-gateway/dsh-media-test.sh`，实机等自然触发。
 
 ## 11 月旧版记录与专项参考

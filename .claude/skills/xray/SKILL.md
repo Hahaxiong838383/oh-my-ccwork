@@ -54,6 +54,8 @@ SmartTube 开机提示有新版，进入「设置 → 关于 → 检查更新」
 
 ## X96 断电后无网、DIYP 断流或 SmartTube 卡住
 
+SmartTube 点开不播、原版 YouTube 也卡住时，先读[起播、认证与 DNS 排查](references/tv-gateway-architecture-20261121.md#x96-startup-dns)。按应用分别核对前台时间、线程等待、DNS 和实播结果。保留当前播放，勿凭令牌告警清账号、清缓存或重启应用。[12 月 22 日故障与实播记录](../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-playback-20261222)
+
 现役 X96 有线口仅走 IPv4，首选 Armbian（.19）。截至 2026-12-20 用户已关停备用 TR3000（.254），排查时先确认是否重新启用。Armbian 上的香港、圣何塞出口择优不改变盒端网关与 DNS。前台有人观看时，复用已有 ADB 会话，记录前台应用、启动编号与 uptime，保留当前频道、视频和播放器进程。排障从同一段播放的被动采样开始。[盒端主备与实播验收](references/tv-gateway-architecture-20261121.md#现役盒端-ipv4-主备2026-11-27)
 
 1. **辨认开机故障。** 从盒上读取 `/proc/sys/kernel/random/boot_id`，在已有 ADB 连接的网关取 `/var/lib/dsh-tv-boot-audit/<boot-id>.json`。若为 `observing`，等该编号的采样收尾。`observed_checks_pass` 覆盖实际开机，`late_join_checks_pass` 只覆盖接入后的时段。核对同次 early、late、transport 回执、分时 netId 和 IpClient 配网历史。核验双网关还要看 `/data/misc/x96-boot-status/gateway` 的 boot ID 与所选地址、`ha_controller_count` 是否为 1，以及路由、DNS 转发规则和流量计数。旧版审计缺少这些字段时，记为主备未核验。判断真实下一跳时，核对普通套接字的 DNS 回答、HTTPS 正文与对应以太网目的 MAC。[盒端验读方法](../../../2-Projects/vps-proxy/tv-gateway/x96-install.md#双网关验读)
@@ -71,7 +73,7 @@ SmartTube 开机提示有新版，进入「设置 → 关于 → 检查更新」
 Magisk 启动链和应用偏好；下面的 `launchctl`、`networksetup`、`~/xray/` 客户端命令不用于电视。
 先核当前前台与用户允许的中断范围，再选择只读取证、下次启动部署或已授权的重启验收。
 
-2026-11-19 起 `org.smarttube.beta` 已是官方 32.79（UID 10087，可自助更新、无全局画质上限）；
+2026-12-22 `org.smarttube.beta` 已从官方 32.93 原位升级至 32.99（2489，armeabi-v7a），实播通过。现场版本和 UID 用 `dumpsys package` 回读。
 UID 迁移、观察器重建与更新线取舍见该参考。
 启动慢、桌面联网浮窗或重启截图验收，再读
 [启动耗时与联网提示](references/tv-startup-status.md)：按本 boot 的真实就绪门计时，保留播放归属与验收边界。
@@ -90,9 +92,9 @@ UID 迁移、观察器重建与更新线取舍见该参考。
 IP 段兜底、Android 按网卡分表、旧栈 `VIDEO_DNS` 链残留、Magisk 启动目录扫描可执行文件等。X96 现役静态地址由 Android 管理，路由偏离时的应急条件与 DNS 转发见上面的冷启动入口。
 盒端主备切换和回切的现役判据见该文开头。第 4 节保留 TR3000 的安装细节与 **extroot 死锁**教训（U 盘只能做数据盘）。
 
-## 网关双主力择优、SmartTube 卡顿与上游 IPv6（2026-12-20）
+## 网关双主力择优、SmartTube 卡顿与上游 IPv6（2026-12-22）
 
-排查卡顿、自动择优失效、增删出口或换测速源，先读[双主力排障与验收](references/tv-gateway-exit-picking-20261122.md)。现场反例见[12 月 20 日复盘](../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)。
+排查卡顿、自动择优失效、增删出口或换测速源，先读[双主力排障与验收](references/tv-gateway-exit-picking-20261122.md)。关机后若一直推迟，查[邻居状态尾空格](../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)。若启动后反复取消，查[ADB 重连与 ARP 状态变化](../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-playback-20261222)。
 
 - **先查 CPU 和磁盘，再怀疑出口**：`/var/log` 是 47M zram 卷，写满会让 rsyslog 自旋（实测 1.5 核、
   5 分钟 5 万条日志），同一出口吞吐从 19 掉到 9 MB/s。已装 `dsh-log-guard.timer` 兜底。

@@ -1,3 +1,5 @@
+> 2026-12-22 [SmartTube 与原版 YouTube 起播故障、DNS 回退和自动择优](tv-gateway/README.md#x96-playback-20261222)。SmartTube 32.99 已实播确认，桌面空闲时网关自动切到 ZGO。原版 YouTube 待单独验证。
+
 > 2026-12-20 [SmartTube 卡顿与自动择优复盘](tv-gateway/README.md#smarttube-stall-20261220)。X96 保持 IPv4，TR3000 已关机。Armbian 在香港与圣何塞间择优，换出口只影响新连接。
 
 > 2026-12-16 [NAS 双栈入口与家宽重拨恢复](../../.claude/skills/ssh-tunnel/references/nas-hy2-recovery.md)覆盖 HY2 回源、SSH 兜底、白名单更新及播放器验收。
