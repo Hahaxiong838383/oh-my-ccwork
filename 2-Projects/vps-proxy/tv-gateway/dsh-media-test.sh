@@ -90,7 +90,13 @@ cat > "$work/ip" <<'STUB'
 case "$*" in
     *'route get'*) echo '192.168.1.144 dev eth1 src 192.168.1.19' ;;
     *'route show'*) echo 'default via 192.168.1.1 dev eth1' ;;
-    *'neigh show'*) cat "$RUNTIME_DIRECTORY/neigh" ;;
+    *'neigh show'*)
+        if [ -f "$RUNTIME_DIRECTORY/reconnecting" ]; then
+            echo '192.168.1.144 dev eth1 INCOMPLETE '
+            rm "$RUNTIME_DIRECTORY/reconnecting"
+        else
+            cat "$RUNTIME_DIRECTORY/neigh"
+        fi ;;
 esac
 STUB
 cat > "$work/ping" <<'STUB'
@@ -235,6 +241,19 @@ touch "$work/dsh-pick-pending" "$work/become-busy"
 rm "$work/become-busy"
 echo off > "$work/mode"
 touch "$work/disconnected"
+for state in INCOMPLETE REACHABLE STALE; do
+    touch "$work/reconnecting"
+    echo "192.168.1.144 dev eth1 $state" > "$work/neigh"
+    if "$here/dsh-media-state.sh" still-idle; then exit 1; fi
+done
+printf '192.168.1.144 dev eth1 FAILED \n' > "$work/neigh"
+touch "$work/reconnecting"
+"$here/dsh-media-state.sh" still-idle
+touch "$work/reconnecting"
+echo '{"connections":[{"metadata":{"sourceIP":"192.168.1.144"}}]}' > "$work/flows"
+if "$here/dsh-media-state.sh" still-idle; then exit 1; fi
+echo '{"connections":[]}' > "$work/flows"
+touch "$work/reconnecting"
 printf '192.168.1.144 FAILED \n' > "$work/neigh"
 "$here/dsh-media-pick-exit.sh"
 [ "$(cat "$work/selector")" = hk-hy2 ]
@@ -279,3 +298,25 @@ with patch.object(policy, "measure") as probe:
 PY
 ! grep -q ':1080 .*--range' "$LOG" || exit 1
 echo 'PASS stale position, frame freeze, unknown state reset, recovery during probe, confirmed buffering and rescue'
+
+# A blocked extractor has a foreground activity but may have no player yet.
+rm -f "$work/dsh-pick-pending"
+sed -i '/Sessions Stack/,$d' "$work/view"
+printf 'Sessions Stack - have 0 sessions:\nNo vdec.\n' >> "$work/view"
+PYTHONPATH="$here" python3 -B - <<'PY'
+import dsh_media_exit as policy
+from unittest.mock import patch
+sample = policy.playback()
+assert sample and sample[1:] == (None, None, None, None)
+monitor = policy.Monitor()
+with patch.object(policy, "rescue") as rescue:
+    for t in range(0, 15, 3):
+        monitor.observe({}, sample, t)
+    assert not policy.PENDING.exists()
+    monitor.observe({}, sample, 15)
+    assert policy.read(policy.PENDING) == "startup"
+    rescue.assert_not_called()
+PY
+sed -i '/No vdec/d' "$work/view"
+PYTHONPATH="$here" python3 -B -c 'import dsh_media_exit as policy; assert policy.playback() is None'
+echo 'PASS transient ARP recheck, wake cancellation, startup-only detection and missing decoder data'

@@ -1,5 +1,15 @@
 # 电视盒播放与网关 DNS
 
+## 2026-12-22 起播等待、DNS 超时与关机择优
+
+19:24:23 进入 SmartTube 播放页，19:25:17 已离开。19:25:45 同一取格式线程记录 `getPlayerDataExtractorSync` 等锁 73.231 秒，覆盖了大部分等待时间。后续 `InterruptedIOException` 发生在退出之后。没有证据把持锁线程的等待全部归给 DNS。官方 YouTube 同时有过期令牌及刷新失败告警，前一天也有相似告警，单凭此项无法判定账号失效。保留登录，未清数据。SmartTube Beta 从 32.93 原位升级到 32.99（2489，armeabi-v7a），验过同包同签名与开机检查器回读。32.97 发布记录包含起播改进。实际起播和官方应用账号刷新需分别观察。
+
+- **DNS**。盒端对 .19 的 86 次 UDP 查询中有 11 次超时，SmartTube 实际报错域名 `yt4.ggpht.com` 未纳入原备用范围。线上还曾将四个备用入口串行尝试，最坏预算 7.2 秒超过 Android 5 秒。现按下方 DNS 策略执行。隔离主上游无应答时，四个域名经 UDP、TCP 均取得 A 记录，耗时 0.78–1.12 秒。生产盒端另验四个域名共八次解析及四次公开 HTTPS 请求。公开登录配置和播放器脚本可读不代表登录或正片实播通过。
+- **关机窗口**。435 次取消中有 418 次处于 `dsh-tv-guard` 重连窗口。隔离网络复现了关机时 ARP 从 `FAILED` 变为 `INCOMPLETE` 再回到 `FAILED`，旧脚本在中间状态退出。现仅对唯一目标的 `INCOMPLETE` 每 0.2 秒复读，最多约 4 秒，最终必须明确 `FAILED` 并复核 ADB 和转发流量。模拟恢复为 `REACHABLE` 时已验证取消。实机前台播放期间保留 `defer`，待自然关机核对一次完整判决及 stamp。
+- **起播监测**。同一 SmartTube 播放页持续至少 15 秒，明确无硬解且会话数为零或唯一活动会话状态为 0 时，记录 `waiting for player`、排队空闲复评。该信号不触发测速、切线或重启。12 月 21 日已有实际 `frozen buffer` 切换记录，此分支与未建立播放器时的等待分开验收。
+
+部署仅替换网关的 `dsh-dns-relay.py`、`dsh-media-state.sh`、`dsh_media_exit.py`，原件在 `/var/backups/dsh-repair-20261222.40npz6IH/before/`。回退先确认现役指纹及播放窗口，恢复对应文件与权限，按需重启独立 DNS 中继和监测服务。无需重启 sing-box。升级与部署前后飞牛影视保持相同 NAS 连接、硬解帧推进、零掉帧。
+
 ## 2026-12-20 香港与圣何塞双主力
 
 网关每分钟查一次空闲窗口。仅在当贝桌面且无活动播放和硬解，或已核实盒子离线时，经独立 SOCKS 探针交替测 `hk-hy2`、`tv-hy2`。关机判据按字段读邻居状态，兼容 `ip neigh` 在 FAILED 后输出的空格，同时要求路由器正常、盒子不应答、没有盒端转发连接。测速途中复查，一旦播放或状态不明就终止。每条线路三次单流取中位数（每次最多 12 MiB、5 秒，含建连），选快者，切换前复测并确认 YouTube 或 Google 可达。双主力均低于 20 Mbps 时再检查备用。成功后 30 分钟重评，卡顿或出口变化会提前重评。
@@ -102,7 +112,7 @@ SmartTube 32.80 在同一位置反复重载，音视频缓冲见底。故障窗�
 
 ## 网关 DNS
 
-电视把 UDP 和 TCP 53 发给网关。网关现役 `dsh-dns-relay.service` 运行 `/usr/local/sbin/dsh-dns-relay.py`，监听 LAN 的 UDP 53 和回环 TCP 19553。`dsh-dns-tcp.socket` 接收 LAN 的 TCP 53，由 `dsh-dns-tcp.service` 交给回环监听。两种协议优先走现有 sing-box DNS 分流。YouTube、Googlevideo、缩略图和播放器 API 的 A 查询如遇超时或 SERVFAIL，会经独立香港 SOCKS 入口尝试有证书校验的 DNS-over-TLS。备用入口按探针映射中的名称查端口。国内域名、AAAA 和有效的否定回答沿用原策略。两个香港入口共享香港节点。
+电视把 UDP 和 TCP 53 发给网关。网关现役 `dsh-dns-relay.service` 运行 `/usr/local/sbin/dsh-dns-relay.py`，监听 LAN 的 UDP 53 和回环 TCP 19553。`dsh-dns-tcp.socket` 接收 LAN 的 TCP 53，由 `dsh-dns-tcp.service` 交给回环监听。两种协议优先走现有 sing-box DNS 分流。仅对脚本列出的媒体、图片、登录、更新域名的 A 查询，在主路超时、SERVFAIL、无有效 IPv4 地址或回复无效时启动独立 SOCKS 上的 DNS-over-TLS。先并行圣何塞和香港，均失败再并行 ZGO 和日本中转，按映射查端口。每组最多 1.55 秒，加主路 0.5 秒共 3.6 秒。保留 TLS 证书、问题和事务 ID 校验。国内域名、AAAA、明确 NXDOMAIN 和截断后 TCP 重试沿用原策略。
 
 升级时先将中继部署到网关并确认回环 TCP 19553 已监听，再应用本目录 TCP 服务单元。离线回归运行 `python3 dsh-dns-relay-test.py` 和 `bash dsh-media-test.sh`。验证备用路径时，在单独的回环测试端口启动中继，将测试进程的主上游指向本地未监听端口。实测 UDP 与 TCP 各获得 8 条 A 记录。生产盒端验证了 YouTube UDP、缩略图 TCP、央视 IPv4、YouTube AAAA 空回答与无效域名 NXDOMAIN。
 

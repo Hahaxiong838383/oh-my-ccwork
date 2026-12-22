@@ -189,12 +189,19 @@ def playback():
     data = result.stdout
     owner = re.search(r"mResumedActivity:.* org\.smarttube\.beta/[^ ]*PlaybackActivity [^\n]+\n(\d+)\n([0-9a-f-]{36})\n", data)
     sessions = re.findall(r"package=(\S+)", data)
-    if (not owner or data.count("mResumedActivity:") != 1 or
-            sessions != ["org.smarttube.beta"] or "Sessions Stack - have 1 sessions:" not in data
+    if not owner or data.count("mResumedActivity:") != 1 or data.count("Sessions Stack - have") != 1:
+        return None
+    frames = re.findall(r"frame count\s*:\s*(\d+)", data)
+    # Format discovery may block before the player publishes a MediaSession.
+    # A positive no-decoder reading is required. Never grant switching rights.
+    if (not sessions and "Sessions Stack - have 0 sessions:" in data and
+            "state=PlaybackState" not in data and "active=" not in data and
+            data.rstrip().endswith("No vdec.") and "vdec channel" not in data and "frame count" not in data):
+        return (owner[0], None, None, None, None)
+    if (sessions != ["org.smarttube.beta"] or "Sessions Stack - have 1 sessions:" not in data
             or "active=true" not in data or data.count("state=PlaybackState") != 1):
         return None
-    state = re.search(r"PlaybackState \{state=([367]), position=(-?\d+), buffered position=(-?\d+)", data)
-    frames = re.findall(r"frame count\s*:\s*(\d+)", data)
+    state = re.search(r"PlaybackState \{state=([0367]), position=(-?\d+), buffered position=(-?\d+)", data)
     if not state or len(frames) > 1 or bool(frames) == ("No vdec." in data):
         return None
     return (owner[0], int(state[1]), int(state[2]), int(state[3]), frames[0] if frames else None)
@@ -247,6 +254,13 @@ class Monitor:
         if not sample or now - self.since < 6 or now < self.next_probe:
             return
         _, state, position, buffered, frames = sample
+        if state in (None, 0):
+            if frames is None and now - self.since >= 15:
+                log("watch", f"SmartTube waiting for player {now-self.since:.1f}s "
+                    f"state={state} no decoder, queued idle comparison only")
+                write(PENDING, "startup")
+                self.next_probe = now + 60
+            return
         if state == 3 and frames is None:
             return
         log("watch", f"SmartTube frozen {now-self.since:.1f}s state={state} frame={frames} "

@@ -5,6 +5,22 @@ TV_IP=192.168.1.144
 TV="$TV_IP:5555"
 tv() { timeout 5 adb -s "$TV" shell "$1"; }
 
+# The ADB reconnect guard starts ARP every few seconds, even with the TV
+# unplugged. Only wait out INCOMPLETE. Never accept it as an offline result.
+failed_neighbour() {
+    local iface=$1 row state attempt
+    for ((attempt=0; attempt<=20; attempt++)); do
+        row=$(ip -4 neigh show to "$TV_IP" dev "$iface") || return 1
+        state=$(awk -v ip="$TV_IP" 'END {if (NR != 1 || $1 != ip) exit 1; print $NF}' <<< "$row") || return 1
+        case "$state" in
+            FAILED) return 0 ;;
+            INCOMPLETE) sleep 0.2 ;;
+            *) return 1 ;;
+        esac
+    done
+    return 1
+}
+
 # ADB alone cannot distinguish boot, playback or power-off. Require a working
 # on-link route and router, a failed ARP resolution for the TV, and zero live
 # forwarded TV flows. The LAN check also protects an early boot before adbd.
@@ -21,13 +37,13 @@ offline() {
         reply=$?
         [ "$reply" -eq 1 ] || return 1
     fi
-    # iproute2 pads the last column. Require one exact neighbour, including on recheck.
-    ip -4 neigh show to "$TV_IP" dev "$iface" |
-        awk -v ip="$TV_IP" 'END {exit !(NR == 1 && $1 == ip && $NF == "FAILED")}' || return 1
+    failed_neighbour "$iface" || return 1
+    # ADB may have come online while the outstanding request completed.
+    state=$(timeout 3 adb -s "$TV" get-state 2>/dev/null) && [ "$state" = device ] && return 1
     flows=$(curl -fsS --max-time 3 http://127.0.0.1:9090/connections) || return 1
     python3 -c 'import json,sys
 connections=json.load(sys.stdin)["connections"]
-assert isinstance(connections,list)
+if not isinstance(connections,list): sys.exit(1)
 sys.exit(any(c["metadata"]["sourceIP"] == sys.argv[1] for c in connections))' "$TV_IP" <<< "$flows"
 }
 
