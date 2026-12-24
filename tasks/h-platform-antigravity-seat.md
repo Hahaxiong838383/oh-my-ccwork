@@ -76,3 +76,12 @@ dev198 执行器 `92250c3` 已用真实日历回放这两天，均正常跳过�
 12 月 19 日 01:50 的 dev198 发布回执记录网关 `5df3da19`、执行器 `42f005ac`。本次仅替换执行器。独立连接隐藏首次模型目录后，第二次握手成功，只发一次无业务提示词。原业务会话只核验到提交前，提示词为零，状态未变。14 个 Bot 在线，投递重试为零，8 条历史拒收仍封存。在线数不能代表实测席位数。
 
 **交接要点。** 先核实原任务终态和清单，再按对象回读。已完成、失败、待查分开统计。新消息的幂等键会变，禁止直接重发整批。具体步骤及回归命令见[运维技能](../.claude/skills/h-platform-ops/SKILL.md#antigravity-长任务与模型连接排障)。保留本分支供多租户运维知识更新，合入知识库或维护移交时再复核。
+
+## 2026-12-24 私聊文档与代理断流
+
+私聊指令和链接相隔约 1.6 秒，被拆成两个任务。客户端以正常结束标志返回网络告警，旧逻辑可能误报成功。先核实旧任务退出和原表内容，只补空白，51 个公式逐格回读匹配。进度查询、业务重试和断点续跑各走独立判断，禁止把原消息再次提交当成恢复。
+
+- [应用复盘](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/7593ab464fe60729a74617054f9768aa031fa2d3/docs/retrospectives/2026-12-24-antigravity-network.md)与[分组件版本及回滚](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/7593ab464fe60729a74617054f9768aa031fa2d3/docs/rollbacks/2026-12-24-agy-network.json)记录 `fix/h-agy-feishu-network-20261224` 的发布。网关 `fa72a678`、执行器 `70069b2a`、双层 HAProxy `bf4e83ac` 分开核验。旧 45 秒空闲限制已改为 5 分钟，隔离测试空置 55 秒仍可传输。不得由一次 EOF 推断所有故障均来自代理。
+- [Xray 实机回执](evidence/2026-12-24-dev198-xray.json)对应 `release/dev198-xray-policy-20261224`。dev198 主入口对 Antigravity 指定域名首选 DMIT → Lisa，备用独立 ZGO，移除 Mini。飞书直连，Grok 保留原有选择策略。实测模型 8.526 秒完成，7 条对应请求均走主线。隔离切换时点不构成时限承诺。
+- 固化时按[应用运维步骤](../.claude/skills/h-platform-ops/SKILL.md#antigravity-私聊拆单与网络断流)跑定向回归，53 项通过，退出码 0。按[路由核验步骤](../.claude/skills/xray/SKILL.md#dev198-antigravity-主备路由)复核在用配置及受限快照，退出码 0，另检出 5 种篡改。14 个 Bot 在线，8 条历史拒收保留。此次只固化记录，未重载生产。
+- Mac Studio 保留 `codex/h-antigravity-seat-ops` 和应用维护分支，待合入或维护移交时复核两仓引用、实机摘要与任务状态。

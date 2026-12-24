@@ -1,6 +1,6 @@
 ---
 name: h-platform-ops
-description: H 平台（BYOS 多用户飞书 agent 网关）运维：开通新用户、真机验收、引擎排障、Antigravity 执行模式与更新、Turbo 审批、分片续跑、ACP 模型重连、飞书外分享回读、投递重试与飞书 230013、需求与缺陷闭环、合并部署。适用 dev198 feishu-grok-bridge + aliyun-hk 控制面 ai.kidshub.cn。触发词："H 平台"、"开通 H 用户"、"给用户开通飞书 agent"、"BYOS 开通"、"feishu-grok bridge 多用户"、"需求与缺陷闭环"、"H-P 运维"
+description: H 平台（BYOS 多用户飞书 agent 网关）运维：开通新用户、真机验收、引擎排障、Antigravity 执行模式与更新、Turbo 审批、分片续跑、ACP 模型重连、网络断流、私聊文档拆单、飞书外分享回读、投递重试与飞书 230013、需求与缺陷闭环、合并部署。适用 dev198 feishu-grok-bridge + aliyun-hk 控制面 ai.kidshub.cn。触发词："H 平台"、"开通 H 用户"、"给用户开通飞书 agent"、"BYOS 开通"、"feishu-grok bridge 多用户"、"需求与缺陷闭环"、"H-P 运维"
 layer: 项目层
 authorization: B区（生产 bridge + 控制面变更需明确 scope）
 output_levels: L2
@@ -39,11 +39,19 @@ BYOS 多用户飞书 agent 网关。用户扫码得自己的 Bot + 隔离 agent 
 | 仍有进展却超时 | 区分单片时限、全任务时限、网关等待和审批等待。对照 `lib/antigravity-slices.mjs`、`lib/runner-timeout.mjs` 与实机版本 | 每片最多 20 分钟，全任务最多 96 片、5 小时。网关另留回传时间。用同一私聊任务验证两片共用会话、目录和消息身份，重复请求不产生第二次写入。 |
 | 报“此模型未在 H 的官方 ACP 席位提供” | 查 `antigravity seat setup` 的 `reason/attempt/resume/retry`。区分 `catalog_empty`、`model_missing` 和配置回读不一致 | 对照新会话及原会话返回的模型列表和分组选项。`gemini-4-neon-high` 也可由 `gemini-4-neon` 与 `thought_level=high` 组成。设置模式后复核模型、档位和模式。缺少故障当时的目录就保留原因未知。 |
 
-**续跑条件。** 每片取得 100 个不同的已验证工具回执后提示保存游标和剩余清单。仅在本片有新回执，且末行单独为 `[[H_CONTINUE]]` 或收到 `H_AGY_SLICE_LIMIT`（执行超时、轮数或输出触顶）时才进入下一片。重新核验席位和模式，沿用任务选定的模型。无新回执、只有原生 Shell 活动、待审批、用户停止或普通异常均不能据此重放。
+**常规续跑条件。** 每片取得 100 个不同的已验证工具回执后提示保存游标和剩余清单。仅在本片有新回执，且末行单独为 `[[H_CONTINUE]]` 或收到 `H_AGY_SLICE_LIMIT`（执行超时、轮数或输出触顶）时才进入下一片。重新核验席位和模式，沿用任务选定的模型。无新回执、只有原生 Shell 活动、待审批、用户停止或普通异常均不能据此重放。
 
 **恢复前对账。** 执行器的 `~/.local/state/h-agy-execution/checkpoints/<uid>/` 按席位、应用、发送者、私聊和入站消息隔离。回执计操作，业务清单按目标对象计完成。先查待定写入，跳过已生效项。同消息相同请求可复用幂等记录。新消息不能假定沿用旧键。重启不复活已终止任务，勿跨席位复制检查点或把原始清单提交到仓库。
 
 **握手边界。** 目录暂空、选项缺失或握手中断时，在本片剩余时间内按 1、3、8、20、40 秒退避。取得会话 ID 后复用原会话。进入 `onReady` 即停止握手重试，禁止因断线重发 `session/prompt` 或静默降档。在隔离会话模拟首次目录缺失，核对恢复后只提交一次。检查原业务会话时停在提交前，核对零提示词和原状态不变。
+
+### Antigravity 私聊拆单与网络断流
+
+1. 核对两条消息的时间差、原消息 ID、发送人、私聊和最终任务数。启用合并时，绑定用户单独发来指向文档的指令，默认最多等 3 秒接收同一私聊的独立链接。群聊或其他用户的消息不能拼入。带编号与耗时的纯进度问题应读任务面板，带重试等动作的请求另判。
+2. 核对来源对象和目标范围。无锚点的首页可一次读取完整 Markdown，须确认未截断且不超过 32 KiB。锚点只读指定块，长文走分块。恢复前等旧任务退出，按原对象回读。建表回执只证明表已创建，先核对已填区域，再补缺并逐格验值和公式。
+3. ACP 返回 `end_turn` 也要核对正文。整条回复命中官方网络告警时按 `H_AGY_NETWORK` 处理，不能报告完成。仅当本片未见工具、审批、私有 MCP 请求或新增回执，且尚有分片与时间预算时，整项任务最多一次加载原会话和目录，只发断点指令。普通断线、审批未决、写入不明或用户停止均不重发。
+4. 将错误时刻对齐两层 HAProxy 的连接关闭时间和 Xray 出站日志。约 45 秒空闲后出现 EOF 时，先核对 `forward.cfg` 与 `egress.cfg` 双向及隧道空闲时限。当前均为 5 分钟。隔离测试需空置 55 秒后仍可传输，非白名单仍被拒。建连、模型握手与任务预算分别排查。
+5. 在应用仓运行 `node --test test/antigravity-{slices,model-recovery,inbound,linked-office}.test.mjs test/command-probe.test.mjs`。出口按 [dev198 主备路由](../xray/SKILL.md#dev198-antigravity-主备路由)核验。[事件复盘与版本依据](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/7593ab464fe60729a74617054f9768aa031fa2d3/docs/retrospectives/2026-12-24-antigravity-network.md)
 
 ### 飞书批量外分享与协作者验收
 

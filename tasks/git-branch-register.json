@@ -210,7 +210,7 @@
     "codex/h-antigravity-seat-ops": {
       "task": "tasks/h-platform-antigravity-seat.md",
       "state": "keep",
-      "until": "保留多租户审批、分片与模型恢复的运维记录，合入知识库或维护移交时复核。"
+      "until": "保留多租户审批、分片、模型恢复及 dev198 断流与主备核验记录，合入知识库或维护移交时复核。"
     },
     "governance/wordpath-dictation-close-20261214": {
       "task": "词途听写复标、候选核验与跨页复训流程，home-studio 独立技能工作树",
@@ -635,6 +635,17 @@
         "object": "82f14fec5d9eae5e160f617f9af2a08149ba4155:2-Projects/vps-proxy/tv-gateway/dsh-pick-exit.timer"
       },
       "readback": "Armbian 网关原文件 sha256sum /etc/systemd/system/dsh-pick-exit.timer"
+    },
+    "dev198-xray": {
+      "scope": "h-dev198",
+      "source_commit": "09ba205f999661301f0baa71fe1972e6e266c511",
+      "source_ref": "refs/tags/release/dev198-xray-policy-20261224",
+      "maintainer_branch": "codex/h-antigravity-seat-ops",
+      "sha256": "1724a4b4b6a6d09449af32d6752f1ad21d93302f9698edddc280709ed6f7658d",
+      "proof": {
+        "object": "d55478010f656ba85c9bd9ae35e7c408fa2bde85:tasks/evidence/2026-12-24-dev198-xray.json",
+        "digest_key": "sha256"
+      }
     }
   }
 }

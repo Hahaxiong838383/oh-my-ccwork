@@ -1,6 +1,6 @@
 ---
 name: xray
-description: Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Claude 的 SSH 入口、固定 ISP 出口、回显测速与部署验收，Mac mini headless mihomo TUN、pf fail-closed、Proxy302 美国入口与 Stripe 全链路验证，手机节点排障、VPS 迁移与双栈接入，Android 电视盒后台测试、X96 静态 IPv4 冷启动、DIYP 直播、SmartTube 卡顿与更新转圈、YouTube DNS、启动提速与联网浮窗，网关 TUN 分流、双网关冗余、多出口择优、IPv6 出口与证书续期，以及 X 平台定向路由（ZGO）与 DSH 进程局部代理核验。Netflix 登录、遥控适配和 DRM 不在此技能范围内。
+description: dev198 Antigravity 主备路由与断流排查，Xray 客户端与 VLESS/REALITY 服务端运维，含 Hostinger Claude 的 SSH 入口、固定 ISP 出口、回显测速与部署验收，Mac mini headless mihomo TUN、pf fail-closed、Proxy302 美国入口与 Stripe 全链路验证，手机节点排障、VPS 迁移与双栈接入，Android 电视盒后台测试、X96 静态 IPv4 冷启动、DIYP 直播、SmartTube 卡顿与更新转圈、YouTube DNS、启动提速与联网浮窗，网关 TUN 分流、双网关冗余、多出口择优、IPv6 出口与证书续期，以及 X 平台定向路由（ZGO）与 DSH 进程局部代理核验。Netflix 登录、遥控适配和 DRM 不在此技能范围内。
 ---
 
 # xray - Xray 代理管理
@@ -134,11 +134,31 @@ IP 段兜底、Android 按网卡分表、旧栈 `VIDEO_DNS` 链残留、Magisk �
 
 - **分开四层**：Air→Studio SSH/鉴权健康接口（按当前版本确认方法、路径和JSON响应；0.42.2实测POST `/api/health`，GET `/health`可能只是SPA HTML）、远端回环HTTP/文件权限、ACP/原生模型请求、模型上游出站。UI重连文字和同名节点不证明是哪段断了；workspace routing超时不能直接归咎公司→DMIT。WS回落后仍查HTTPS/SSE；200响应头不等于流完整完成。
 - **对照要同条件**：同设备/同时间/同目标/真实HTTP mixed与SOCKS入口，多轮采样；固定路径探针绕过自动选路以免自证。401只证到站，最终补现有账号隔离短推理及真实长任务结果，不动原auth/session。历史长流断开仍不能由短canary排除。
-- **容灾不扩范围**：精确替换已授权Lisa规则，保留GitHub balancer、X/Grok和其他分流；dev198没有Lisa规则时先确认业务域名，不整体替换main-balancer。日常API改新连接出口；首次重载须授权和任务空闲门，旧连接不能迁移。
+- **容灾不扩范围**：精确替换已授权Lisa规则，保留GitHub balancer、X/Grok和其他分流；dev198 只对已核准的精确域名使用专组，保留 main-balancer 的其他业务。日常API改新连接出口；首次重载须授权和任务空闲门，旧连接不能迁移。
 - **状态正确解读**：以state更新时间和进程启动时间解释累计计数；`ALL_DOWN`是本轮三路探测均失败，一轮容忍期间selected仍可能是旧出口，不等于已切block。连续失败门槛后才block；`CONTROL_ERROR`是控制面异常，不能伪装为节点失败；日志读回/配置哈希冲突须停止变更。
 - **家中备用隔离**：Studio mesh10810与Air SSH→home loopback10811是不同服务。Air曾在home被观察为改写后的来源IP；先核对两端socket实际源地址，不盲目扩大ACL。SSH使用既有授权密钥、严格hostkey校验、仅loopback本地转发和独立SOCKS认证；不能绕过权限或重启家中原代理。
 - **失败留证与可恢复**：每次验收保存无凭据exit/http/耗时/路径回执。未达标恢复原配置，并核对原始字节和服务；回滚必须支持“文件已恢复、重载未完成”的再次执行。禁止遇未知失败反复上线，先隔离复测。只操作本次拥有的进程/目录；配置漂移不强覆盖。
 - **验证与告警边界**：三路最终都依赖Lisa，不能覆盖Lisa整体故障、物理断网、账号权益或TCC权限；短时全失败后自恢复与持续故障分开报告。只读观察不自动改生产，健康不刷屏；部署完成不等于一个工作日或长SSE观察已通过。
+
+## dev198 Antigravity 主备路由
+
+2026-12-24 生效。先对照设备记忆确认别名，用 `systemctl --user status xray.service` 和 `ss -ltnp` 核对实际进程及监听。主入口为本机回环 mixed 10808，10809 已撤。核对 `~/.config/xray/config.json` 的规则顺序。
+
+| 流量 | 路由和验收 |
+|---|---|
+| 飞书 | 5 条后缀匹配优先直连。核对直连规则在模型分流及兜底之前。 |
+| Antigravity | `in-main` 的 9 个精确域名见[只读核验脚本](scripts/verify_dev198_20261224.py)。`agy-lisa` 只选 `cf-dmit`，即 Air 实测的 DMIT → Lisa。`fallbackTag` 为独立的 `admin-dmit-ZGO-不限速`。Air 的 `cf-zgo` 也经过 Lisa，不能替代这个备用出口。 |
+| Grok 和其他请求 | `main-balancer` 保留 ZGO 和两条 US2 的 leastPing 选择，保底 ZGO。不要全局改为 Lisa。 |
+
+- 核对 Air 时先看 `xray api bi` 中 `cf-lisa` 的实际选择，再用同时间的请求日志确认。只在私有环境比对出站参数。停用 Mini 要同时检查监听、入站、出站、规则、选择器、保底和探测列表，旧备份不能整份回灌。
+- 对本次发布，在仓库根目录执行下方只读命令。使用 dev198 上的私有原件在内存重建并比对字节和摘要。失败先查版本与备份，禁止自动覆盖。验收快照另存为同目录的 `accepted-config.json`，不得提交原件或输出节点链接。
+
+```sh
+ssh -T dev198 'cd ~/.local/state/h-main-dmit-20261224 && python3 -IB - original.json ~/.config/xray/config.json' < .claude/skills/xray/scripts/verify_dev198_20261224.py
+```
+
+- 配置一致后仍要验证运行态。涉及重载时先核实授权、在途任务、投递队列、连续静默及现有连接。以真实席位完整回复和同时间 `journalctl --user -u xray.service` 路由记录验收，另核对飞书直连及 Grok 选路。
+- 只在隔离实例模拟主线失效与恢复，复用生产探测节奏。`burstObservatory` 共用 Grok 探针，间隔 15 秒、采样 2 次、超时 8 秒，可能漏掉 Google 单站故障。[实机回执](../../../tasks/evidence/2026-12-24-dev198-xray.json)中的 28 秒和 6 秒仅是观测值。
 
 ## Air 受管代理、ChatGPT 重连与维护
 
@@ -294,14 +314,14 @@ DMIT 常规端口（6443/7443 等）流量超额被限速后，DMIT 新开了两
 | Air | LISA+ZGO | 11 条规则 + 1 balancer(`github-us2` fallbackTag) | B组(US2/美宅_mychenchuan 直连)未动 |
 | Mini | LISA+ZGO | 2 条规则(#4/#8) + 1 balancer | 复刻 Air |
 | Studio | 只ZGO | 1 条规则(#1) + 1 balancer | 本来就没走丽萨这条线 |
-| dev198 | 只ZGO | `main-balancer` 的 **selector**（不是fallbackTag） | 架构特殊，见下 |
+| dev198 | 当时只换 ZGO | 当时修改 `main-balancer` 的 selector | 历史记录，现行规则见 [dev198 主备路由](#dev198-antigravity-主备路由) |
 | home-studio/linux-lan | 未处理 | — | 这次范围限定"公司里"设备，家用机未动 |
 
-**dev198 架构特殊，三个坑一次踩全**：
+**dev198 旧配置排查记录，已于 2026-12-24 更新主备线路**
 1. **身份陷阱**：`ssh dev198` 的 `~.ssh/config` 没写 `User`，实际登录身份是 `chuan` 不是我以为的默认用户——之前"无标准xray config"的判断是错的，只是没找对路径模式（真实路径 `/home/chuan/.config/xray/config.json`，既不是 `~/xray/` 也不是 `/usr/local/etc/xray/`）。排查"某机器没有 xray"前必须先 `ss -tlnp`/`lsof -i :<port>` 查真实监听进程 + `cat /proc/<pid>/cmdline` 反查配置路径，标准路径试不到不等于没有。
 2. **猜错转发方向**：一开始猜"10808 是被 frp 从别的机器转发进来的"，结果 `frpc.toml` 其实是反方向（把 dev198 自己的服务暴露到公网），跟 10808 毫无关系——10808 是本机自己的 xray 在监听（`systemctl --user` 管理，unit 名 `xray.service`）。
 3. **access.log 不是想当然的"同目录文件"**：这台配置里 `log` 没有 `access` 字段，不产生文件日志，走 stdout 被 `systemd-journald` 接管——查日志要 `journalctl --user -u xray`，不是 grep 一个瞎拼的文件路径（瞎拼路径去 grep 违反不准猜红线，必须先读 config 确认 `log.access` 字段存在与否）。
-4. **改对了还可能验出"没生效"，且这次是正常的**：`main-balancer` 的 selector 已确认指向新 `admin-dmit-ZGO-不限速`，但当前 DMIT 限流下这个新端口被 leastPing 健康探测判定不健康，实际流量走了 `fallbackTag=mini`（降级到 Mini 代理）——这是 balancer 设计的正常降级，不是配置错误；跟 [[feedback_xray_balancer_bug]]（没设 fallbackTag 时无声落到任意节点）不是同一回事，这次是**设了 fallbackTag 后按设计触发**。流量恢复后健康检查会自动切回，不需要额外操作。
+4. 旧配置曾因探测失败转到 Mini。当前已移除该线路。核验要同时看选择器、保底出口、探测状态和真实请求日志。
 
 **摸排方法论坑（最贵的一个，进了 memory `feedback_xray_domain_ip_and_rule`）**：判断"哪些 outbound 指向丽萨/ZGO 这两个落地"时，一开始只查 outbound 的 `settings.address` 字段是否**直接等于**落地 IP——完全漏掉了「新美宅-Claude-GPT」「DMIT-Gemini-vps-chenchuan」这两个经 `64.186.235.107` 中转访问同一落地的节点（它们的 `address` 字段是中转 IP 不是落地 IP），而这两个恰恰是本次真正要换的对象。查某个落地 IP 归属，必须同时覆盖"直连该 IP"和"经中转到该 IP"两种 outbound 定义模式，只查字面地址字段相等 = 只覆盖了对象的一种形态。
 
