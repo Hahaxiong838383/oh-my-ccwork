@@ -1,0 +1,24 @@
+{
+  "source_commit": "09ba205f999661301f0baa71fe1972e6e266c511",
+  "source_ref": "refs/tags/release/dev198-xray-policy-20261224",
+  "maintainer_branch": "codex/h-antigravity-seat-ops",
+  "sha256": "1724a4b4b6a6d09449af32d6752f1ad21d93302f9698edddc280709ed6f7658d",
+  "scope": "h-dev198",
+  "sampled_at": "2026-12-24T17:24:21+08:00",
+  "component": "dev198-xray",
+  "verification": "SHA-256 of active user config bytes. Rebuilt from the verified private pre-change snapshot and the authorized primary outbound. Credentials remain off Git.",
+  "protected_copy_matches": true,
+  "quiet_seconds": 65,
+  "private_route_tests": {
+    "cadence": "production",
+    "backup_observed_after_seconds": 28,
+    "primary_observed_after_restore_seconds": 6
+  },
+  "seat": {
+    "elapsed_ms": 8526,
+    "google_requests_in_access_log": 7,
+    "route": "cf-dmit",
+    "reply_verified": true
+  },
+  "negative_cases": 5
+}
