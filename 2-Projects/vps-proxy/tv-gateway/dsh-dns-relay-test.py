@@ -45,11 +45,11 @@ async def test():
     resolver_class = mod["Resolver"]
     with tempfile.TemporaryDirectory() as tmp:
         mapping = Path(tmp)/"map.json"
-        mapping.write_text(json.dumps(["irrelevant", "hk-v6", "hk-hy2"]))
+        mapping.write_text(json.dumps(["irrelevant", "hk-hy2", "tv-hy2", "zgo-hy2", "rack-jp-hy2"]))
         resolver = resolver_class("127.0.0.1", 53, mapping)
         assert resolver.tls.check_hostname and resolver.tls.verify_mode == ssl.CERT_REQUIRED
         # Healthy primary returns its exact DNS response for all types, including legitimate negatives.
-        for code, count in ((0, 1), (0, 0), (3, 0), (5, 0)):
+        for code, count in ((0, 1), (3, 0), (5, 0)):
             expected = answer(q, code, count)
             fallback = AsyncMock()
             with patch.dict(mod, primary=AsyncMock(return_value=expected), dot=fallback):
@@ -60,13 +60,16 @@ async def test():
         for packet in (query("myyoutube.com"), query("youtube.com.example"), query("example.org"),
                        query("sub.github.com"), query("other.githubusercontent.com"),
                        query("release-assets.githubusercontent.com.invalid"), query("github.com", 28),
+                       query("notggpht.com"), query("ggpht.com.example"), query("maps.googleapis.com"),
                        query("i.ytimg.com", 28), query("i.ytimg.com", 65), query("i.ytimg.com", 1, 3)):
             fallback = AsyncMock()
             with patch.dict(mod, primary=AsyncMock(side_effect=TimeoutError()), dot=fallback):
                 assert await resolver.resolve(packet) is None
                 fallback.assert_not_awaited()
 
-        for host in ("GitHub.COM", "release-assets.githubusercontent.com"):
+        for host in ("GitHub.COM", "release-assets.githubusercontent.com", "yt4.ggpht.com",
+                     "youtubei.googleapis.com", "www.youtube.com", "accounts.google.com",
+                     "oauth2.googleapis.com", "www.gstatic.com"):
             update = query(host)
             positive = answer(update)
             empty = answer(update, count=0)
@@ -104,6 +107,33 @@ async def test():
             assert await resolver.resolve(q, tcp=True) == large
         with patch.dict(mod, primary=AsyncMock(return_value=answer(q, 2, 0)), dot=AsyncMock(side_effect=OSError())):
             assert await resolver.resolve(q) == answer(q, 2, 0)
+
+        # A blocked primary must neither consume the peer's budget nor survive its win.
+        started, cancelled = asyncio.Event(), asyncio.Event()
+        async def slow_peer(port, *_):
+            if port == 19203:
+                started.set()
+                try:
+                    await asyncio.sleep(10)
+                finally:
+                    cancelled.set()
+            assert port == 19202 and started.is_set()
+            return answer(q)
+        with patch.dict(mod, primary=AsyncMock(side_effect=TimeoutError()), dot=slow_peer):
+            assert await asyncio.wait_for(resolver.resolve(q), 0.5) == answer(q)
+            assert cancelled.is_set()
+
+        for last in (None, 19205):
+            async def blocked(port, *_):
+                if port == last:
+                    return answer(q)
+                await asyncio.sleep(10)
+            fallback = AsyncMock(side_effect=blocked)
+            with patch.dict(mod, primary=AsyncMock(side_effect=TimeoutError()), dot=fallback, DOT_BUDGET=0.04):
+                reply = await resolver.resolve(q)
+                assert [call.args[0] for call in fallback.await_args_list] == [19203, 19202, 19204, 19205]
+                assert reply == (answer(q) if last else answer(q, 2, 0))
+        assert mod["PRIMARY_BUDGET"] + len(mod["DOT_TIERS"]) * mod["DOT_BUDGET"] < 4
 
         # Run normal and fallback-facing sockets locally with ordinary A, preserving upstream TCP/UDP.
         udp, _ = await asyncio.get_running_loop().create_datagram_endpoint(LocalUDP, local_addr=("127.0.0.1", 0))

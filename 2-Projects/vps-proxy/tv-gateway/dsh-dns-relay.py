@@ -11,12 +11,15 @@ import struct
 import time
 
 MEDIA_DOMAINS = tuple(tuple(name.split(b".")) for name in (
-    b"youtube.com", b"googlevideo.com", b"ytimg.com", b"youtubei.googleapis.com"))
+    b"youtube.com", b"googlevideo.com", b"ytimg.com", b"youtubei.googleapis.com",
+    b"youtube-nocookie.com", b"ggpht.com", b"gstatic.com", b"googleusercontent.com"))
+MEDIA_HOSTS = {tuple(host.split(b".")) for host in (
+    b"www.google.com", b"accounts.google.com", b"android.clients.google.com",
+    b"oauth2.googleapis.com", b"youtube.googleapis.com")}
 UPDATE_HOSTS = {(b"github", b"com"), (b"release-assets", b"githubusercontent", b"com")}
-DOT_PATHS = (("hk-hy2", "8.8.8.8", "dns.google"),
-             ("hk-v6", "1.1.1.1", "cloudflare-dns.com"))
+DOT_TIERS = (("tv-hy2", "hk-hy2"), ("zgo-hy2", "rack-jp-hy2"))
 PROBE_BASE = 19201  # dsh-gen-probe.py indexes the deployed probe-map.json from this port.
-PRIMARY_BUDGET = 1.0
+PRIMARY_BUDGET = 0.5
 DOT_BUDGET = 1.55
 IO_ERRORS = (OSError, TimeoutError, ValueError, asyncio.IncompleteReadError)
 
@@ -65,12 +68,12 @@ def fallback_scope(qs):
     if (qtype, qclass) == (1, 1):
         if labels in UPDATE_HOSTS:
             return "update"
-        if any(labels[-len(tail):] == tail for tail in MEDIA_DOMAINS):
+        if labels in MEDIA_HOSTS or any(labels[-len(tail):] == tail for tail in MEDIA_DOMAINS):
             return "media"
     return None
 
 
-def empty_update_answer(reply):
+def empty_a_answer(reply):
     # A truncated reply belongs to the client's TCP retry. Preserve genuine negative rcodes.
     if reply[2] & 2 or reply[3] & 15:
         return False
@@ -161,6 +164,17 @@ class Resolver:
             logging.info("%s A fallback %s via %s", scope, result, path)
             self.last_report[key] = now
 
+    async def alternate(self, tag, port, query, qs):
+        try:
+            reply = await asyncio.wait_for(dot(port, "8.8.8.8", "dns.google", self.tls, query),
+                                           DOT_BUDGET)
+            check_reply(query, qs, reply)
+            if (reply[3] & 15) in (0, 3) and not empty_a_answer(reply):
+                return tag, reply
+        except IO_ERRORS:
+            pass
+        return None
+
     async def resolve(self, query, tcp=False):
         if len(query) < 12 or query[2] & 0x80:
             return None
@@ -174,7 +188,7 @@ class Resolver:
             reply = await asyncio.wait_for(primary(self.host, self.port, query, tcp),
                                           PRIMARY_BUDGET if scope else 6)
             check_reply(query, qs, reply)
-            empty = scope == "update" and empty_update_answer(reply)
+            empty = scope and empty_a_answer(reply)
             original = reply
             if not scope or ((reply[3] & 15) != 2 and not empty):
                 return reply
@@ -184,30 +198,31 @@ class Resolver:
             return None
         try:
             tags = json.loads(self.probe_map.read_text())
-            if not isinstance(tags, list):
+            if (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)
+                    or len(set(tags)) != len(tags)):
                 raise ValueError("invalid probe map")
         except (OSError, ValueError):
             tags = []
-        for tag, address, hostname in DOT_PATHS:
-            if tag not in tags:
-                continue
+        # Android retries after 5s. Race the two primaries, then the two
+        # reserves. Worst case 0.5 + 2 * 1.55s instead of 1 + 4 * 1.55s.
+        for tier in DOT_TIERS:
+            jobs = [asyncio.create_task(self.alternate(tag, PROBE_BASE + tags.index(tag), query, qs))
+                    for tag in tier if tag in tags]
             try:
-                reply = await asyncio.wait_for(dot(PROBE_BASE + tags.index(tag), address, hostname,
-                                                   self.tls, query), DOT_BUDGET)
-                check_reply(query, qs, reply)
-                if (reply[3] & 15) not in (0, 3):
-                    continue
-                if scope == "update" and empty_update_answer(reply):
-                    if original is None:
-                        original = reply
-                    continue
-                self.report(scope, tag, "answered")
-                if not tcp and len(reply) > 512:
-                    # A conservative truncated reply lets an EDNS or legacy client retry via TCP.
-                    return reply[:2] + bytes([reply[2] | 2, reply[3]]) + query[4:6] + bytes(6) + query[12:end]
-                return reply
-            except IO_ERRORS:
-                continue
+                for job in asyncio.as_completed(jobs):
+                    answer = await job
+                    if answer is None:
+                        continue
+                    tag, reply = answer
+                    self.report(scope, tag, "answered")
+                    if not tcp and len(reply) > 512:
+                        # Let the caller retry the large answer over TCP.
+                        return reply[:2] + bytes([reply[2] | 2, reply[3]]) + query[4:6] + bytes(6) + query[12:end]
+                    return reply
+            finally:
+                for job in jobs:
+                    job.cancel()
+                await asyncio.gather(*jobs, return_exceptions=True)
         self.report(scope, "all", "unavailable")
         return original or (query[:2] + bytes([query[2] | 0x80, 0x82]) + query[4:6] + bytes(6) + query[12:end])
 

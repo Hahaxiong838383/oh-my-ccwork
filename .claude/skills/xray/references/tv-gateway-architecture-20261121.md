@@ -8,6 +8,18 @@ Android 保持静态以太网配置，盒端 `x96-gateway-watch.sh` 通过 `x96-
 
 11 月 27 日的演练只阻断主网关的健康探针，采样覆盖同次开机内主、备、回主三个阶段。故障条件、实际下一跳与前台直播的实测数据见[项目验收记录](../../../../2-Projects/vps-proxy/tv-gateway/README.md#盒端双网关)。
 
+<a id="x96-startup-dns"></a>
+
+## SmartTube 和原版 YouTube 无法起播（2026-12-22）
+
+1. **按应用还原时间线。** 复用已有 ADB，用 `logcat -b events -d -v time` 的 Activity 和进程事件界定各自的前台时间、PID 和离开时间。网关 `/var/lib/dsh/tvlog/tv-YYYYmmdd-HH.log` 保留警告及以上日志，跨小时查相邻文件，按行内时间筛选。事件摘要未命中也要查小时日志。只保留时间、异常类型与域名，过滤账号、令牌、视频标识和完整 URL。
+2. **分开判断起播阻塞和中途断流。** 查 `Long monitor contention`、`getPlayerDataExtractorSync`、`getFormatInfo` 及同一线程的最早异常。用打印时刻减去等待时长，再与播放页重叠区间对齐。等锁线程只能证明在等，持锁线程的耗时原因要另证。离开播放器后的 `InterruptedIOException` 可能来自取消请求。Chromium 的 renderer crash 还要核对同 PID 的 `dumpsys activity exit-info`，排除系统回收隔离进程。
+3. **单独判读原版 YouTube。** `starboard_SyncAuth` 报令牌过期或刷新失败时，比较进入前、前台中及正常时段。分别验证登录域名解析、公开 HTTPS 配置、应用认证和媒体实播。不能从公开端点可达推断私人会话已刷新，也不能凭反复告警认定必须重新登录。
+4. **对齐解析超时。** 在盒端查 `dumpsys dnsresolver`、`dumpsys connmetrics` 的当前 netId、超时数、统计时间窗和客户端等待上限。累计超时不能全部归给某个应用。按失败的实际域名检查 [DNS 中继源码](../../../../2-Projects/vps-proxy/tv-gateway/dsh-dns-relay.py) 与线上指纹，核实是否属于备用范围。头像域 `yt4.ggpht.com` 曾漏配，不能由其失败推断视频域也失败。
+5. **对照验证。** 网关查 `journalctl -u dsh-dns-relay` 的 `media A fallback answered via`。只在独立回环端口模拟主 DNS 无响应，再从盒子经 .19 用 UDP 和 TCP 验证真实 IPv4 地址与耗时。公开 HTTPS 检查需核对预期正文或指定的 204。最后分应用确认同段视频连接与硬解帧推进，见[自动择优和播放验收](tv-gateway-exit-picking-20261122.md)。
+
+如确认需原位更新，先备份已装 APK，查官方对应渠道和 ABI，比对 `apksigner verify --print-certs` 的签名摘要、`aapt2 dump badging` 的包名和版本码。确认目标应用不在播放、前台连接可保留后才执行已授权的更新。回读版本、首次安装时间和原前台连接，保留应用数据。验收结果和证据范围见[12 月 22 日复盘](../../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-playback-20261222)。
+
 ## SmartTube 原生更新转圈
 
 X96 的开机提示会读取 Beta 版本清单。SmartTube 的「设置 → 关于 → 检查更新」还会在发现新版时下载整个 APK，拿到文件后才提示安装。菜单一直转圈时，按这两段取证。
@@ -132,6 +144,10 @@ adb shell "ip route replace default via 192.168.1.19 dev eth0; \
 ```
 
 ## 3. 局域网 DNS 的可靠做法
+
+**Armbian 现行策略（2026-12-22）**。LAN UDP 53 由中继接收，TCP 53 通过 socket 转至回环 19553。优先使用 sing-box 的分流解析。只对名单内媒体、图片、登录和更新域的 A 查询，在超时、SERVFAIL、无有效 IPv4 或回包不匹配时启用经独立 SOCKS 的 DoT。首组圣何塞与香港并行，均失败再并行 ZGO 与日本中转，保留证书和问题校验。明确 NXDOMAIN、截断后重试和 AAAA 沿用原策略。计算总等待预算时按串行阶段相加，每个并行组只算一次。旧线上配置 1 + 4 × 1.55 = 7.2 秒，超过 Android 当时的 5 秒。新配置 0.5 + 2 × 1.55 = 3.6 秒，实测仍要看客户端耗时。回归运行项目内 `python3 -B tv-gateway/dsh-dns-relay-test.py`。
+
+以下为 11 月基础架构记录。
 
 `hijack-dns` 在本场景**对转发流量不生效**（本地查询能劫持，电视盒进来的不行，按 `port:53` 或
 `protocol:dns` 都不行）。可行做法二选一：
@@ -265,7 +281,7 @@ adb shell 'am start -a android.intent.action.VIEW -d "https://www.youtube.com/wa
 |---|---|---|
 | 获取令牌时报域名解析失败 | DNS 或承载远程 DNS 的出口 | `UnknownHostException` 或 `EAI_NODATA`，对照同窗盒端解析结果与网关超时记录 |
 | 播放失败且挑战持续未就绪 | PoToken 挑战 | 日志反复出现 `SabrPoTokenError` 且详情为 `PoToken error: PENDING`，同时确认相关域名解析和连接正常 |
-| 播放卡顿 | 带宽不足 | `state=3` 但码率低、buffer 反复 |
+| 播放卡顿 | 分片供给不足、播放器异常或状态读数滞后 | 对齐分片、音轨、硬解帧和同一视频连接。仅有 `state=3`、低码率或进度不变不足以切线，见[双主力排障](tv-gateway-exit-picking-20261122.md) |
 | 打不开、转圈 | 路由/DNS | 网关日志里没有该连接，或 DNS 不干净 |
 | 国内直连 YouTube 返回什么 | 超时(000)，**不是 403** | 所以「路由漂移→403」这个假设不成立 |
 
