@@ -1,0 +1,38 @@
+{
+  "source_commit": "91ebb71643ef42a8fe52b9d68886bfdde6118a77",
+  "source_ref": "refs/tags/release/dev198-model-pin-20261226",
+  "maintainer_branch": "codex/h-antigravity-seat-ops",
+  "sha256": "91848d0600fd8be47c96f6b94a3117e091a8ee86a966a7b9d8a0626b2b131394",
+  "component": "dev198-xray",
+  "scope": "h-dev198",
+  "sampled_at": "2026-12-26T22:16:40+0800",
+  "verification": "SHA-256 of live config bytes, identical to private accepted snapshot and output regenerated from previous snapshot. Active process verified.",
+  "previous": "2026-12-24-dev198-xray.json",
+  "quiet_seconds": 62,
+  "domains": {
+    "grok": 5,
+    "antigravity": 9
+  },
+  "route_samples": {
+    "daily-cloudcode-pa.googleapis.com": "cf-dmit",
+    "oauth2.googleapis.com": "cf-dmit",
+    "open.feishu.cn": "direct",
+    "cli-chat-proxy.grok.com": "cf-dmit",
+    "api.x.ai": "cf-dmit",
+    "auth.x.ai": "cf-dmit"
+  },
+  "simulated_outage": "Both model targets failed closed on cf-dmit without a second outbound.",
+  "tls_samples": 28,
+  "max_tls_ms": 10087,
+  "cli_replies": {
+    "grok": {
+      "ok": true,
+      "wall_seconds": 26,
+      "reported_ms": 13714
+    },
+    "antigravity": {
+      "ok": true,
+      "elapsed_ms": 32359
+    }
+  }
+}
