@@ -210,7 +210,7 @@
     "codex/h-antigravity-seat-ops": {
       "task": "tasks/h-platform-antigravity-seat.md",
       "state": "keep",
-      "until": "保留多租户审批、分片、模型恢复及 dev198 断流与主备核验记录，合入知识库或维护移交时复核。"
+      "until": "保留多租户审批、分片、模型恢复及 dev198 断流、固定模型出口与分引擎探测记录，合入知识库或维护移交时复核。"
     },
     "governance/wordpath-dictation-close-20261214": {
       "task": "词途听写复标、候选核验与跨页复训流程，home-studio 独立技能工作树",
@@ -638,12 +638,12 @@
     },
     "dev198-xray": {
       "scope": "h-dev198",
-      "source_commit": "09ba205f999661301f0baa71fe1972e6e266c511",
-      "source_ref": "refs/tags/release/dev198-xray-policy-20261224",
+      "source_commit": "91ebb71643ef42a8fe52b9d68886bfdde6118a77",
+      "source_ref": "refs/tags/release/dev198-model-pin-20261226",
       "maintainer_branch": "codex/h-antigravity-seat-ops",
-      "sha256": "1724a4b4b6a6d09449af32d6752f1ad21d93302f9698edddc280709ed6f7658d",
+      "sha256": "91848d0600fd8be47c96f6b94a3117e091a8ee86a966a7b9d8a0626b2b131394",
       "proof": {
-        "object": "d55478010f656ba85c9bd9ae35e7c408fa2bde85:tasks/evidence/2026-12-24-dev198-xray.json",
+        "object": "37af61ba5fbbc089d2e1aef9379e395ed54476c3:tasks/evidence/2026-12-26-dev198-xray.json",
         "digest_key": "sha256"
       }
     }

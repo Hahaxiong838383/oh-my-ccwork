@@ -85,3 +85,9 @@ dev198 执行器 `92250c3` 已用真实日历回放这两天，均正常跳过�
 - [Xray 实机回执](evidence/2026-12-24-dev198-xray.json)对应 `release/dev198-xray-policy-20261224`。dev198 主入口对 Antigravity 指定域名首选 DMIT → Lisa，备用独立 ZGO，移除 Mini。飞书直连，Grok 保留原有选择策略。实测模型 8.526 秒完成，7 条对应请求均走主线。隔离切换时点不构成时限承诺。
 - 固化时按[应用运维步骤](../.claude/skills/h-platform-ops/SKILL.md#antigravity-私聊拆单与网络断流)跑定向回归，53 项通过，退出码 0。按[路由核验步骤](../.claude/skills/xray/SKILL.md#dev198-antigravity-主备路由)复核在用配置及受限快照，退出码 0，另检出 5 种篡改。14 个 Bot 在线，8 条历史拒收保留。此次只固化记录，未重载生产。
 - Mac Studio 保留 `codex/h-antigravity-seat-ops` 和应用维护分支，待合入或维护移交时复核两仓引用、实机摘要与任务状态。
+
+## 2026-12-26 固定出口与按引擎探测
+
+dev198 的 Grok 和 Antigravity 已固定走 DMIT → Lisa，取消两者自动切线。其他业务选路不变。之前的 Grok 探针会误拦 Antigravity，网关现在按引擎探测，未派发的每日任务遇短时故障最多等待 5 分钟。执行器未重启。主线失效会影响两者，禁止以探针正常代替端到端验证。
+
+[网关验收与回滚](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/0cba179c82a694246d0a0943c890af0ac4702bcd/docs/handoffs/2026-12-26-engine-egress.md) · [固定出口回执](evidence/2026-12-26-dev198-xray.json) · [运维步骤](../.claude/skills/xray/SKILL.md#dev198-模型固定出口)。复用原维护分支，保留至合入或移交。

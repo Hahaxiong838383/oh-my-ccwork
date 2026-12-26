@@ -51,7 +51,7 @@ BYOS 多用户飞书 agent 网关。用户扫码得自己的 Bot + 隔离 agent 
 2. 核对来源对象和目标范围。无锚点的首页可一次读取完整 Markdown，须确认未截断且不超过 32 KiB。锚点只读指定块，长文走分块。恢复前等旧任务退出，按原对象回读。建表回执只证明表已创建，先核对已填区域，再补缺并逐格验值和公式。
 3. ACP 返回 `end_turn` 也要核对正文。整条回复命中官方网络告警时按 `H_AGY_NETWORK` 处理，不能报告完成。仅当本片未见工具、审批、私有 MCP 请求或新增回执，且尚有分片与时间预算时，整项任务最多一次加载原会话和目录，只发断点指令。普通断线、审批未决、写入不明或用户停止均不重发。
 4. 将错误时刻对齐两层 HAProxy 的连接关闭时间和 Xray 出站日志。约 45 秒空闲后出现 EOF 时，先核对 `forward.cfg` 与 `egress.cfg` 双向及隧道空闲时限。当前均为 5 分钟。隔离测试需空置 55 秒后仍可传输，非白名单仍被拒。建连、模型握手与任务预算分别排查。
-5. 在应用仓运行 `node --test test/antigravity-{slices,model-recovery,inbound,linked-office}.test.mjs test/command-probe.test.mjs`。出口按 [dev198 主备路由](../xray/SKILL.md#dev198-antigravity-主备路由)核验。[事件复盘与版本依据](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/7593ab464fe60729a74617054f9768aa031fa2d3/docs/retrospectives/2026-12-24-antigravity-network.md)
+5. 在应用仓运行 `node --test test/antigravity-{slices,model-recovery,inbound,linked-office}.test.mjs test/command-probe.test.mjs`。出口按 [dev198 固定出口](../xray/SKILL.md#dev198-模型固定出口)核验。[事件复盘与版本依据](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/7593ab464fe60729a74617054f9768aa031fa2d3/docs/retrospectives/2026-12-24-antigravity-network.md)
 
 ### 飞书批量外分享与协作者验收
 
@@ -7008,6 +7008,12 @@ ssh dev198 'systemctl --user restart feishu-grok-bridge'
 - 任务被重启杀掉：trace 只有 `task_begin` 没 `task_end` + worker 日志同刻 `shutdown SIGTERM`
 - 任务被 pending 丢失：state `lastSlotMs` = 今天 slot 但 bridge.log 无该任务 `schedule fire`
 - `runnerRpc.orphaned` = 被杀任务的残留记录，重启即清，**不是在途**
+
+### 定时任务提示线路不通
+
+遇到 `H_EGRESS_DOWN`，对齐飞书时间与网关 UTC 日志，按任务 ID 核对 `rpc_requested`、`rpc_acked`、`rpc_error`。2026-12-26 起，查 `/healthz` 的 `egressByEngine.grok` 与 `egressByEngine.antigravity`，旧字段 `egress` 仅代表 Grok。两个引擎共用固定出口，各按自身目标的 TLS 探测结果判断。单个目标异常不能证明另一目标也异常。
+
+每日任务若派发前检测到本引擎异常，保持 `pendingSince`，按分钟重读定义，最多等 5 分钟。未开始时可等待恢复，超过窗口进入原派发或失败流程。一次性提醒不等待模型。已经派发、已失败或写入状态不明的任务不因此补跑。对照[发布与验收](https://github.com/Hahaxiong838383/feishu-grok-bridge/blob/0cba179c82a694246d0a0943c890af0ac4702bcd/docs/handoffs/2026-12-26-engine-egress.md)核对网关和执行器各自的版本。
 
 ### 工时日报在周末或节假日报错
 
