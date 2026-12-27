@@ -54,6 +54,12 @@ case "$*" in
         ;;
     *'/connections'*) cat "$RUNTIME_DIRECTORY/flows";;
     *'/proxies/proxy'*) printf '{"now":"%s"}\n' "$(cat "$RUNTIME_DIRECTORY/selector")" ;;
+    *'/youtubei/v1/player?'*)
+        [[ "$*" == *"--http1.1"* && "$*" == *"--data-binary @-"* ]] || exit 8
+        read -r body || true
+        [[ ${#body} -ge 2700 && "${body}" != *"videoId"* ]] || exit 9
+        printf '{"playabilityStatus":{"status":"ERROR"}}\n200 0.3 0.6'
+        ;;
     *'/generate_204'*)
         case "$*" in
             *'127.0.0.1:1080'*) [ -f "$RUNTIME_DIRECTORY/reachable" ] && echo 204 || echo 000 ;;
@@ -371,6 +377,76 @@ with patch.object(policy, "log") as event:
     monitor.check_recovery((sample[0], 3, 1, 10, "100"), 31)
     assert monitor.followup is None and "no confirmed frame progress" in event.call_args.args[1]
 print("PASS outage guard, second freeze at 97s, per-path exclusion and no false recovery")
+
+# The December 27 startup failure happened before the first frame. A healthy
+# download on the independent instance cannot rule out a hung production POST.
+import subprocess
+for code, body, want in [
+    (28, "\n000 0.32 0", "timeout"), (28, "\n000 0 0", "unknown"),
+    (28, "\n200 0.4 0.64", "unknown"), (0, "{}\n200 0.34 0.64", "unknown"),
+    (0, "<html>\n200 0.34 0.64", "unknown"), (0, "{}\n403 0.34 0.64", "unknown"),
+    (0, '{"playabilityStatus":{"status":"ERROR"}}\n200 0.34 0.6', "reply"),
+]:
+    with patch.object(policy.subprocess, "run", return_value=subprocess.CompletedProcess([], code, body)):
+        assert policy.player_probe(1080) == want
+
+startup = (sample[0], 0, 0, 0, None)
+policy.COOLDOWN.unlink()
+policy.AVOID.unlink()
+for state in (startup, (sample[0], 6, 0, 0, None)):
+    monitor = policy.Monitor()
+    with patch.object(policy, "selector", return_value="tv-hy2"), \
+            patch.object(policy, "playback", return_value=state), \
+            patch.object(policy, "online", return_value=True), \
+            patch.object(policy, "measure", side_effect=[0.43, 21.63, 15.15, 23.10]) as size, \
+            patch.object(policy, "change", return_value=True) as put, \
+            patch.object(policy, "player_probe", side_effect=["timeout","timeout","reply","reply"]) as request:
+        delay = 15 if state[1] == 0 else 6
+        for t in range(0, delay, 3):
+            monitor.observe(ports, state, t)
+        request.assert_not_called()
+        monitor.observe(ports, state, delay)
+        assert [c.args[0] for c in request.call_args_list] == [1080,1080,19203,1080]
+        assert [c.args[0] for c in size.call_args_list] == [19201,19203,19204,19203]
+        assert put.call_count == 1 and put.call_args.args[2] == "zgo-hy2"
+        assert policy.player_excluded() == "tv-hy2" and monitor.followup
+        policy.COOLDOWN.unlink()
+        policy.AVOID.unlink()
+        policy.PLAYER_BAD.unlink()
+
+for replies in (["reply"], ["unknown"], ["timeout","reply"], ["timeout","unknown"]):
+    with patch.object(policy, "playback", return_value=startup), \
+            patch.object(policy, "player_probe", side_effect=replies), \
+            patch.object(policy, "measure") as size, patch.object(policy, "change") as put:
+        policy.rescue(ports, startup)
+        size.assert_not_called()
+        put.assert_not_called()
+        assert not policy.PLAYER_BAD.exists()
+with patch.object(policy, "playback", side_effect=[startup, startup, startup, None]), \
+        patch.object(policy, "player_probe", return_value="timeout"), patch.object(policy, "change") as put:
+    policy.rescue(ports, startup)
+    put.assert_not_called()
+    assert not policy.PLAYER_BAD.exists()
+print("PASS production POST vs independent bandwidth, zero-frame startup, cancelled and ambiguous replies")
+
+# A fast independent candidate can still be unusable after the idle switch.
+# Roll back only if the previous production path answered and TV remains idle.
+for still_idle in (True, False):
+    policy.write(policy.RUN / "selector", "tv-hy2")
+    policy.write(policy.PENDING, "startup")
+    policy.PLAYER_BAD.unlink(missing_ok=True)
+    idle_checks = iter([True, True, still_idle])
+    def allowed(mode):
+        return next(idle_checks) if mode == "idle" else True
+    with patch.object(policy, "permitted", side_effect=allowed), \
+            patch.object(policy, "scores", return_value={"hk-hy2":30,"tv-hy2":22}), \
+            patch.object(policy, "measure", return_value=31), \
+            patch.object(policy, "player_probe", side_effect=["reply","reply","timeout","timeout"]):
+        policy.pick(ports)
+    assert policy.selector() == ("tv-hy2" if still_idle else "hk-hy2")
+    assert policy.player_excluded() == "hk-hy2"
+    assert policy.read(policy.PENDING) == "player"
+print("PASS failed production candidate rollback while idle only")
 PY
 ! grep -q ':1080 .*--range' "$LOG" || exit 1
 echo 'PASS stale position, frame freeze, unknown state reset, recovery during probe, confirmed buffering and rescue'

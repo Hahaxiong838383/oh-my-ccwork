@@ -25,6 +25,7 @@ PENDING = RUN / "dsh-pick-pending"
 FAILS = RUN / "dsh-watch.fails"
 COOLDOWN = RUN / "dsh-watch-switched"
 AVOID = RUN / "dsh-watch-avoid"
+PLAYER_BAD = RUN / "dsh-player-timeout"
 
 
 def log(tag, message):
@@ -72,6 +73,57 @@ def online(port, youtube_only=False):
         if result.returncode == 0 and result.stdout.strip() == "204":
             return True
     return False
+
+
+def player_probe(port):
+    # A small GET and a separate HY2 instance both passed during the incident.
+    # Match the HTTP/1.1 request size. No video, cookies or user identifiers.
+    body = json.dumps({"context": {"client": {"clientName": "WEB",
+                                              "clientVersion": "2.20261220.00.00"}},
+                       "padding": "x" * 2800})
+    result = subprocess.run(
+        ["curl", "-q", "-s", "--http1.1", "--noproxy", "", "--max-time", "4",
+         "--socks5-hostname", f"127.0.0.1:{port}", "--max-filesize", "65536",
+         "-H", "Content-Type: application/json", "--data-binary", "@-",
+         "-w", "\\n%{http_code} %{time_appconnect} %{time_starttransfer}",
+         "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"],
+        input=body, stdout=subprocess.PIPE, text=True, errors="replace")
+    payload, _, stats = result.stdout.rpartition("\n")
+    try:
+        code, tls, first = stats.split()
+        if result.returncode == 28 and code == "000" and float(tls) > 0 and float(first) == 0:
+            return "timeout"
+        if not result.returncode and code == "200":
+            response = json.loads(payload)
+            status = response.get("playabilityStatus") if isinstance(response, dict) else None
+            if isinstance(status, dict) and status.get("status"):
+                return "reply"
+    except ValueError:
+        pass
+    return "unknown"
+
+
+def player_path(tag, safe):
+    # Only two confirmed post-TLS timeouts on production authorize bypassing
+    # a good sidecar score. HTTP errors and invalid responses are inconclusive.
+    for _ in range(2):
+        if not safe():
+            raise PlaybackStarted
+        result = player_probe(1080)
+        if not safe():
+            raise PlaybackStarted
+        if result != "timeout":
+            return result
+    log("watch", f"player POST: two response timeouts via production {tag}")
+    write(PLAYER_BAD, f"{int(time.time())} {tag}")
+    return "timeout"
+
+
+def player_excluded():
+    row = read(PLAYER_BAD).split()
+    if len(row) == 2 and row[0].isdigit() and 0 <= time.time() - int(row[0]) < 900:
+        return row[1]
+    return None
 
 
 class PlaybackStarted(Exception):
@@ -134,19 +186,20 @@ def pick(ports):
         log("pick", "defer: TV active or idle not confirmed")
         return
     cur = selector()
-    primaries = [name for name in PRIMARY if name in ports]
+    excluded = player_excluded()
+    primaries = [name for name in PRIMARY if name in ports and name != excluded]
     rates = scores(ports, primaries, 12 * MIB)
     log("pick", f"current={cur} median Mbps " + " ".join(f"{k}={v:.2f}" for k, v in rates.items()))
     best = max(primaries, key=lambda name: (rates[name], name == cur), default=None)
     if not best or rates[best] < TARGET:
         # Test reserves only when both primaries fall short. Confirm the two
         # strongest reserves serially, retaining the primary if neither qualifies.
-        reserves = [name for name in ports if name not in PRIMARY]
+        reserves = [name for name in ports if name not in PRIMARY and name != excluded]
         short = scores(ports, reserves, 8 * MIB)
         finalists = sorted(short, key=short.get, reverse=True)[:2]
         confirmed = scores(ports, finalists, 25 * MIB)
         rates.update(confirmed)
-        if cur not in rates and cur in ports:
+        if cur not in rates and cur in ports and cur != excluded:
             rates.update(scores(ports, [cur], 12 * MIB))
         log("pick", "reserve Mbps " + " ".join(f"{k}={v:.2f}" for k, v in confirmed.items()))
         backup = max(confirmed, key=confirmed.get, default=None)
@@ -158,12 +211,15 @@ def pick(ports):
     if not best or rates[best] <= 0:
         log("pick", "no usable download, retry next idle check")
         return
+    previous_ok = False
     if best != cur:
         verified = measure(ports[best], 12 * MIB, 5)
         floor = min(TARGET, rates[best] * 0.75)
-        if verified <= 0 or verified < floor or not online(ports[best]):
+        if (verified <= 0 or verified < floor or not online(ports[best])
+                or player_probe(ports[best]) != "reply"):
             log("pick", f"{best} verification failed ({verified:.2f} Mbps), retry")
             return
+        previous_ok = player_path(cur, lambda: selector() == cur and permitted("still-idle")) == "reply"
         if not change("pick", cur, best, f"median {rates[best]:.2f}, verify {verified:.2f} Mbps",
                       lambda: permitted("idle")):
             return
@@ -171,6 +227,14 @@ def pick(ports):
         return
     else:
         log("pick", f"keep {best} ({rates[best]:.2f} Mbps)")
+    result = player_path(best, lambda: selector() == best and permitted("still-idle"))
+    if result != "reply":
+        log("pick", f"production player transport unconfirmed on {best}, retry when idle")
+        write(PENDING, "player")
+        if result == "timeout" and previous_ok:
+            change("pick", best, cur, "new production player POST timed out twice",
+                   lambda: permitted("idle"))
+        return
     write(PAIR, f"{int(time.time())} {best}")
     PENDING.unlink(missing_ok=True)
 
@@ -223,7 +287,7 @@ def avoided(cur):
 
 
 def rescue(ports, sample, rotation=0):
-    if not sample or sample[1] != 6:
+    if not sample or (sample[1] != 6 and sample[1:] != (0, 0, 0, None)):
         return None
     cur = selector()
     if cur not in ports:
@@ -244,12 +308,17 @@ def rescue(ports, sample, rotation=0):
 
     readings = []
     try:
-        speed = probe(cur)
-        if speed >= TARGET:
-            speed = min(speed, probe(cur))
+        startup = sample[1:] in ((0, 0, 0, None), (6, 0, 0, None))
+        stalled_api = startup and player_path(cur, unchanged) == "timeout"
+        if sample[1] == 0 and not stalled_api:
+            return None
+        if not stalled_api:
+            speed = probe(cur)
             if speed >= TARGET:
-                return None
-        excluded = {cur, avoided(cur)}
+                speed = min(speed, probe(cur))
+                if speed >= TARGET:
+                    return None
+        excluded = {cur, avoided(cur), player_excluded()}
         peers = [n for n in PRIMARY if n in ports and n not in excluded]
         backups = [n for n in RESERVE if n in ports and n not in excluded]
         # Bound live traffic. Rotate across reserves if a freeze persists.
@@ -264,12 +333,19 @@ def rescue(ports, sample, rotation=0):
                 verified = probe(name)
                 if verified < TARGET or not online(ports[name], youtube_only=True):
                     continue
-                reason = f"frozen buffer, {speed:.2f} -> {rates[name]:.2f}, verify {verified:.2f} Mbps"
+                if not unchanged():
+                    raise PlaybackStarted
+                if player_probe(ports[name]) != "reply":
+                    continue
+                cause = "player POST timeout" if stalled_api else f"frozen buffer, {speed:.2f}"
+                reason = f"{cause} -> {rates[name]:.2f}, verify {verified:.2f} Mbps"
                 if change("watch", cur, name, reason, unchanged):
                     now = int(time.time())
                     write(AVOID, f"{now} {cur} {name}")
                     write(COOLDOWN, now)
                     write(FAILS, 0)
+                    result = player_probe(1080)
+                    log("watch", f"post-switch {name}: production player transport={result}")
                     return name
                 return None
         log("watch", f"no confirmed {TARGET} Mbps exit, keep {cur}")
@@ -329,19 +405,21 @@ class Monitor:
         if state in (None, 0):
             if frames is None and now - self.since >= 15:
                 log("watch", f"SmartTube waiting for player {now-self.since:.1f}s "
-                    f"state={state} no decoder, queued idle comparison only")
+                    f"state={state} no decoder, queued idle comparison")
                 write(PENDING, "startup")
-                self.next_probe = now + 60
-            return
-        if state == 3 and frames is None:
-            return
-        log("watch", f"SmartTube frozen {now-self.since:.1f}s state={state} frame={frames} "
-                     f"position={position} buffered={buffered}, queued idle comparison")
-        write(PENDING, "stall")
-        self.next_probe = now + 15
+                self.next_probe = now + 30
+            if now - self.since < 15 or sample[1:] != (0, 0, 0, None):
+                return
+        else:
+            if state == 3 and frames is None:
+                return
+            log("watch", f"SmartTube frozen {now-self.since:.1f}s state={state} frame={frames} "
+                         f"position={position} buffered={buffered}, queued idle comparison")
+            write(PENDING, "stall")
+            self.next_probe = now + 15
         # Stale PLAYING metadata or an application error is insufficient
         # for an IP change. A real outage is checked independently below.
-        if state == 6 and time.time() - int(read(COOLDOWN) or 0) >= 30:
+        if state in (0, 6) and time.time() - int(read(COOLDOWN) or 0) >= 30:
             switched = rescue(ports, sample, self.rotation)
             self.rotation = 0 if switched else self.rotation + 1
             if switched:
@@ -365,7 +443,7 @@ def outage(ports):
     if sample and sample[1] == 6:
         return
     for name in dict.fromkeys((*PRIMARY, *ports)):
-        if name == cur or name not in ports or not online(ports[name]):
+        if name in (cur, player_excluded()) or name not in ports or not online(ports[name]):
             continue
         if online(1080):
             write(FAILS, 0)
