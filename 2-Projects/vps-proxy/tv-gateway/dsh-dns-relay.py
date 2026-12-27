@@ -2,6 +2,7 @@
 """TV DNS relay. Keep sing-box DNS primary; retry selected A queries via independent DoT."""
 import argparse
 import asyncio
+from collections import Counter
 import json
 import logging
 from pathlib import Path
@@ -15,12 +16,15 @@ MEDIA_DOMAINS = tuple(tuple(name.split(b".")) for name in (
     b"youtube-nocookie.com", b"ggpht.com", b"gstatic.com", b"googleusercontent.com"))
 MEDIA_HOSTS = {tuple(host.split(b".")) for host in (
     b"www.google.com", b"accounts.google.com", b"android.clients.google.com",
-    b"oauth2.googleapis.com", b"youtube.googleapis.com")}
+    b"oauth2.googleapis.com", b"youtube.googleapis.com", b"www.googleapis.com")}
 UPDATE_HOSTS = {(b"github", b"com"), (b"release-assets", b"githubusercontent", b"com")}
 DOT_TIERS = (("tv-hy2", "hk-hy2"), ("zgo-hy2", "rack-jp-hy2"))
 PROBE_BASE = 19201  # dsh-gen-probe.py indexes the deployed probe-map.json from this port.
 PRIMARY_BUDGET = 0.5
 DOT_BUDGET = 1.55
+# Queries outside the DoT allowlist must stay on the existing split resolver.
+SPLIT_BUDGET = 1.6
+CLIENT_BUDGET = 4.0
 IO_ERRORS = (OSError, TimeoutError, ValueError, asyncio.IncompleteReadError)
 
 
@@ -98,6 +102,12 @@ def check_reply(query, qs, reply):
     return reply
 
 
+def servfail(query, end):
+    # Copy just the question, not EDNS/additional records. Preserve RD and CD.
+    return (query[:2] + bytes([0x80 | (query[2] & 1), 0x82 | (query[3] & 16)]) +
+            query[4:6] + bytes(6) + query[12:end])
+
+
 def frame(data):
     return struct.pack("!H", len(data)) + data
 
@@ -156,6 +166,18 @@ class Resolver:
         self.probe_map = probe_map
         self.tls = ssl.create_default_context()
         self.last_report = {}
+        self.counts = Counter()
+        self.last_stats = time.monotonic()
+
+    def record(self, event):
+        # No hostnames, client addresses or query payloads in the journal.
+        self.counts[event] += 1
+        now = time.monotonic()
+        if now - self.last_stats >= 60:
+            logging.info("DNS interval %.0fs %s", now-self.last_stats,
+                         " ".join(f"{k}={v}" for k, v in sorted(self.counts.items())))
+            self.counts.clear()
+            self.last_stats = now
 
     def report(self, scope, path, result):
         key = (scope, path, result)
@@ -182,20 +204,47 @@ class Resolver:
             qs, end = questions(query)
         except ValueError:
             return None
-        scope = None if query[2] & 0x78 else fallback_scope(qs)
+        if len(qs) != 1 or query[2] & 0x78:
+            return None
+        scope = fallback_scope(qs)
+        self.record("tcp" if tcp else "udp")
+        try:
+            reply = await asyncio.wait_for(self.lookup(query, tcp, qs, end, scope), CLIENT_BUDGET)
+        except (TimeoutError, OSError, ValueError, asyncio.IncompleteReadError):
+            self.record("deadline_or_io")
+            reply = servfail(query, end)
+        self.record("rcode_" + str(reply[3] & 15))
+        return reply
+
+    async def lookup(self, query, tcp, qs, end, scope):
         original = None
         try:
             reply = await asyncio.wait_for(primary(self.host, self.port, query, tcp),
-                                          PRIMARY_BUDGET if scope else 6)
+                                          PRIMARY_BUDGET if scope else SPLIT_BUDGET)
             check_reply(query, qs, reply)
             empty = scope and empty_a_answer(reply)
             original = reply
-            if not scope or ((reply[3] & 15) != 2 and not empty):
+            if (reply[3] & 15) != 2 and not empty:
                 return reply
         except IO_ERRORS:
             pass
         if not scope:
-            return None
+            # The old 6s wait and silent drop outlived Android's 5s timeout.
+            # Retry via TCP on the same upstream even for AAAA and local names.
+            kind = {1: "a", 28: "aaaa"}.get(qs[0][1], "other")
+            self.record("split_retry_" + kind)
+            try:
+                reply = await asyncio.wait_for(primary(self.host, self.port, query, True),
+                                               SPLIT_BUDGET)
+                check_reply(query, qs, reply)
+                if (reply[3] & 15) != 2:
+                    self.record("split_recovered")
+                if not tcp and len(reply) > 512:
+                    return reply[:2] + bytes([reply[2] | 2, reply[3]]) + query[4:6] + bytes(6) + query[12:end]
+                return reply
+            except IO_ERRORS:
+                return original or servfail(query, end)
+        self.record(scope + "_retry")
         try:
             tags = json.loads(self.probe_map.read_text())
             if (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)
@@ -214,6 +263,7 @@ class Resolver:
                     if answer is None:
                         continue
                     tag, reply = answer
+                    self.record("dot_" + tag)
                     self.report(scope, tag, "answered")
                     if not tcp and len(reply) > 512:
                         # Let the caller retry the large answer over TCP.
@@ -224,7 +274,7 @@ class Resolver:
                     job.cancel()
                 await asyncio.gather(*jobs, return_exceptions=True)
         self.report(scope, "all", "unavailable")
-        return original or (query[:2] + bytes([query[2] | 0x80, 0x82]) + query[4:6] + bytes(6) + query[12:end])
+        return original or servfail(query, end)
 
 
 class UDP(asyncio.DatagramProtocol):
@@ -240,6 +290,13 @@ class UDP(asyncio.DatagramProtocol):
             task = asyncio.create_task(self.reply(data, peer))
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
+        elif len(data) >= 12 and not data[2] & 0xf8 and data[4:6] == b"\x00\x01":
+            self.resolver.record("udp_overload")
+            try:
+                _, end = questions(data)
+            except ValueError:
+                return
+            self.transport.sendto(servfail(data, end), peer)
 
     async def reply(self, query, peer):
         result = await self.resolver.resolve(query)

@@ -11,6 +11,7 @@ failed_neighbour() {
     local iface=$1 row state attempt
     for ((attempt=0; attempt<=20; attempt++)); do
         row=$(ip -4 neigh show to "$TV_IP" dev "$iface") || return 1
+        [[ -n "$row" ]] || return 2
         state=$(awk -v ip="$TV_IP" 'END {if (NR != 1 || $1 != ip) exit 1; print $NF}' <<< "$row") || return 1
         case "$state" in
             FAILED) return 0 ;;
@@ -18,7 +19,7 @@ failed_neighbour() {
             *) return 1 ;;
         esac
     done
-    return 1
+    return 2
 }
 
 # ADB alone cannot distinguish boot, playback or power-off. Require a working
@@ -37,7 +38,17 @@ offline() {
         reply=$?
         [ "$reply" -eq 1 ] || return 1
     fi
-    failed_neighbour "$iface" || return 1
+    # A garbage-collected row or overlapping probes cannot authorize a scan.
+    # Only a fresh full check (including both pings) can renew a prior idle
+    # decision. Never retry positive, malformed, duplicate or reachable rows.
+    local rc=0
+    failed_neighbour "$iface" || rc=$?
+    if [[ "$1" == still-idle && "$rc" == 2 ]]; then
+        echo 'neighbour missing or still resolving, renewing full offline check' >&2
+        offline idle
+        return $?
+    fi
+    [[ "$rc" == 0 ]] || { echo "offline check rejected neighbour rc=$rc" >&2; return 1; }
     # ADB may have come online while the outstanding request completed.
     state=$(timeout 3 adb -s "$TV" get-state 2>/dev/null) && [ "$state" = device ] && return 1
     flows=$(curl -fsS --max-time 3 http://127.0.0.1:9090/connections) || return 1
@@ -100,7 +111,11 @@ sample() {
 
 case "${1:-}" in
 idle|still-idle)
-    if view=$(snapshot 2>/dev/null) && [ -n "$view" ]; then idle "$view"; else offline "$1"; fi
+    if view=$(snapshot 2>/dev/null) && [ -n "$view" ]; then
+        idle "$view" || { [[ "$1" != still-idle ]] || echo 'active or ambiguous TV snapshot' >&2; exit 1; }
+    else
+        offline "$1" || { [[ "$1" != still-idle ]] || echo 'offline recheck failed' >&2; exit 1; }
+    fi
     ;;
 can-recover)
     before=$(sample 2>/dev/null) || { offline idle; exit $?; }

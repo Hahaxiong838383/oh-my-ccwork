@@ -91,7 +91,9 @@ case "$*" in
     *'route get'*) echo '192.168.1.144 dev eth1 src 192.168.1.19' ;;
     *'route show'*) echo 'default via 192.168.1.1 dev eth1' ;;
     *'neigh show'*)
-        if [ -f "$RUNTIME_DIRECTORY/reconnecting" ]; then
+        if [ -f "$RUNTIME_DIRECTORY/expired" ]; then
+            rm "$RUNTIME_DIRECTORY/expired"
+        elif [ -f "$RUNTIME_DIRECTORY/reconnecting" ]; then
             echo '192.168.1.144 dev eth1 INCOMPLETE '
             rm "$RUNTIME_DIRECTORY/reconnecting"
         else
@@ -241,6 +243,15 @@ touch "$work/dsh-pick-pending" "$work/become-busy"
 rm "$work/become-busy"
 echo off > "$work/mode"
 touch "$work/disconnected"
+printf '192.168.1.144 dev eth1 FAILED \n' > "$work/neigh"
+touch "$work/expired" "$work/lan-down"
+if "$here/dsh-media-state.sh" still-idle; then exit 1; fi
+rm "$work/lan-down"
+touch "$work/expired"
+"$here/dsh-media-state.sh" still-idle
+echo '192.168.1.144 dev eth1 REACHABLE' > "$work/neigh"
+touch "$work/expired"
+if "$here/dsh-media-state.sh" still-idle; then exit 1; fi
 for state in INCOMPLETE REACHABLE STALE; do
     touch "$work/reconnecting"
     echo "192.168.1.144 dev eth1 $state" > "$work/neigh"
@@ -265,7 +276,7 @@ rm "$work/disconnected" "$work/dsh-watch-switched"
 sed -e '/mResumedActivity/a 12338\n082ee4a7-cb2d-4109-9507-dd1fc408f990' \
     -e 's/{state=7,/{state=6,/' "$work/smart-error" > "$work/view"
 echo 'frame count : 27102' >> "$work/view"
-echo '100000 1000000' > "$work/pair"
+echo '100000 3000000' > "$work/pair"
 PYTHONPATH="$here" python3 -B - <<'PY'
 import dsh_media_exit as policy
 from unittest.mock import patch
@@ -292,9 +303,74 @@ for t in (42, 45):
     monitor.observe(ports, sample, t)
 assert policy.selector() == "tv-hy2"
 assert policy.COOLDOWN.exists()
+assert policy.avoided("tv-hy2") == "hk-hy2"
+started = monitor.followup[2]
+monitor.observe(ports, (sample[0], 3, 1, 10, "100"), started+3)
+assert monitor.followup
+monitor.observe(ports, (sample[0], 3, 1, 10, "110"), started+6)
+assert not monitor.followup
 with patch.object(policy, "measure") as probe:
     policy.rescue({"hk-hy2": 19201}, sample)
     probe.assert_not_called()
+
+# Reproduce the 12:21 failure. 7.35 was formerly enough to win without a
+# second sample. A reserve must beat the same threshold twice via its own port.
+from contextlib import ExitStack
+ports.update({"zgo-hy2": 19203, "rack-jp-hy2": 19204, "rack-jp": 19205})
+def trial(scores, expected, rotating=0, reachable=True):
+    with ExitStack() as ctx:
+        def mock(name, **kwargs):
+            return ctx.enter_context(patch.object(policy, name, **kwargs))
+        mock("playback", return_value=sample)
+        mock("selector", return_value="hk-hy2")
+        mock("write")
+        mock("online", return_value=reachable)
+        probe=mock("measure", side_effect=scores)
+        put=mock("change", return_value=True)
+        assert policy.rescue(ports, sample, rotating) == expected
+        assert put.call_count == int(expected is not None)
+        if expected:
+            assert put.call_args.args[2] == expected
+            assert put.call_args.args[-1]()
+        return [p.args[0] for p in probe.call_args_list]
+assert trial([0.23, 7.35, 28, 16, 24], "zgo-hy2") == [19201,19202,19203,19204,19203]
+trial([0.23, 7.35, 14, 19], None)
+trial([0.23, 27, 3, 24, 21, 2, 23], "rack-jp-hy2")
+trial([8, 21, 20], "tv-hy2")
+trial([22, 24], None)
+trial([0.23, 21, 20, 0, 0], None, reachable=False)
+assert 19205 in trial([8, 7, 24, 2, 25], "rack-jp", 1)
+with patch.object(policy, "playback", side_effect=[sample, sample, sample, None]), \
+        patch.object(policy, "measure", side_effect=[1, 30]), patch.object(policy, "change") as put:
+    policy.rescue(ports, sample)
+    put.assert_not_called()
+print('PASS 0.23 -> 7.35 rejection, repeat qualification, reserves, rotation, cancellation and post-switch frames')
+
+# A failed connectivity check must not bypass bandwidth checks during buffering.
+with patch.object(policy, "online", side_effect=[False, True]) as reach, \
+        patch.object(policy, "read", return_value="tv-hy2 1"), \
+        patch.object(policy, "permitted", return_value=True), \
+        patch.object(policy, "change") as put:
+    policy.outage(ports)
+    assert reach.call_count == 1
+    put.assert_not_called()
+
+# A second freeze on the new path is actionable after 30 s, even while the
+# previous exit is still excluded. A lack of advancing frames is not success.
+switched = int(policy.read(policy.COOLDOWN))
+for age in (29, 30, 97, 120):
+    with patch.object(policy.time, "time", return_value=switched+age), \
+            patch.object(policy, "rescue", return_value=None) as attempt:
+        monitor = policy.Monitor()
+        for t in (0, 3, 6):
+            monitor.observe(ports, sample, t)
+        assert attempt.call_count == int(age >= 30)
+        assert policy.avoided("tv-hy2") == ("hk-hy2" if age < 120 else None)
+monitor.followup = sample[0], "tv-hy2", 0, 100
+with patch.object(policy, "log") as event:
+    monitor.check_recovery((sample[0], 3, 1, 10, "100"), 31)
+    assert monitor.followup is None and "no confirmed frame progress" in event.call_args.args[1]
+print("PASS outage guard, second freeze at 97s, per-path exclusion and no false recovery")
 PY
 ! grep -q ':1080 .*--range' "$LOG" || exit 1
 echo 'PASS stale position, frame freeze, unknown state reset, recovery during probe, confirmed buffering and rescue'

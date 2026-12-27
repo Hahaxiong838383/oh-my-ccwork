@@ -63,13 +63,33 @@ async def test():
                        query("notggpht.com"), query("ggpht.com.example"), query("maps.googleapis.com"),
                        query("i.ytimg.com", 28), query("i.ytimg.com", 65), query("i.ytimg.com", 1, 3)):
             fallback = AsyncMock()
-            with patch.dict(mod, primary=AsyncMock(side_effect=TimeoutError()), dot=fallback):
-                assert await resolver.resolve(packet) is None
-                fallback.assert_not_awaited()
+            split = AsyncMock(side_effect=TimeoutError())
+            with patch.dict(mod, primary=split, dot=fallback):
+                assert await resolver.resolve(packet) == answer(packet, 2, 0)
+                assert [call.args[-1] for call in split.await_args_list] == [False, True]
+            fallback.assert_not_awaited()
+
+        for packet in (query("igmp.vip"), query("www.cctv.com"), query("www.youtube.com", 28)):
+            fallback = AsyncMock()
+            for first in (TimeoutError(), answer(packet, 2, 0), answer(query("wrong.test"))):
+                split = AsyncMock(side_effect=[first, answer(packet, 0, 0)])
+                with patch.dict(mod, primary=split, dot=fallback):
+                    assert await resolver.resolve(packet) == answer(packet, 0, 0)
+                    assert split.await_args_list[1].args == ("127.0.0.1", 53, packet, True)
+                    fallback.assert_not_awaited()
+            with patch.dict(mod, primary=AsyncMock(side_effect=[TimeoutError(), answer(packet, 0, 40)])):
+                assert (await resolver.resolve(packet))[2] & 2
+        async def stalled(*_):
+            await asyncio.sleep(20)
+        with patch.dict(mod, primary=stalled, CLIENT_BUDGET=0.05):
+            for packet in [q, query("igmp.vip")]:
+                assert await asyncio.wait_for(resolver.resolve(packet), 0.3) == answer(packet, 2, 0)
+        assert 2 * mod["SPLIT_BUDGET"] < mod["CLIENT_BUDGET"] < 5
+        assert resolver.counts["deadline_or_io"] == 2
 
         for host in ("GitHub.COM", "release-assets.githubusercontent.com", "yt4.ggpht.com",
                      "youtubei.googleapis.com", "www.youtube.com", "accounts.google.com",
-                     "oauth2.googleapis.com", "www.gstatic.com"):
+                     "oauth2.googleapis.com", "www.gstatic.com", "www.googleapis.com"):
             update = query(host)
             positive = answer(update)
             empty = answer(update, count=0)
