@@ -180,3 +180,14 @@ home-studio 的旧 `lisa-direct-then-dmit` 标签保留，以免改动三条现�
 - **Hostinger + Proxy302 口径更新**：川哥确认 Hostinger 经 Proxy302 访问 Claude 同样触发 KYC，仅租用 1 个月，到期后不再续用（本次未提前关停）。
 - **验收**：ZGO 4 口隔离 E2E 出口全为 `38.49.38.237`（OpenAI/Anthropic 401）；DMIT 5 路 IPv4 + 2 路 IPv6 隔离 E2E 出口全为 `131.143.181.60`（Anthropic 401）；home-studio `127.0.0.1:10808` 出口 `131.143.181.60`（Anthropic/OpenAI 401、ChatGPT/Grok/GitHub/Stripe 200、Google Accounts 302、Baidu `direct` 200）；公司 Mac Studio 与 MacBook Air 的 `company-lisa-failover` 均 `status=OK`、`dmit/zgo/home` 三路探针全绿，Studio 实测出口 `131.143.181.60`。
 - **回滚（丽萨 US 到期前）**：停 `xray-dmit-lisa-takeover.service` / `xray-zgo-lisa-takeover.service` 并重新 `enable --now` 对应旧 `gost`/`socat` 转发 unit 即可。
+
+## 2026-12-27 · 阿里云日本（`aliyun-jp` / `47.74.43.55`）独立 Xray 日本出口节点（IPv4 + IPv6 兼容）
+
+- **落地机**：`aliyun-jp`（`47.74.43.55:52022`，阿里云国际东京 SWAS `3792460f545041cb9e61993d81919242`，2C / 894MiB RAM + 2G swap / BBR+fq / 200Mbps）。阿里云 SWAS 本身**无原生公网 IPv6**（元数据实测仅私有 IPv4 + 公网 NAT IPv4），因此采用「本机直连 IPv4/域名 + DMIT 原生 IPv6 透传」双入口，出口恒为东京 `47.74.43.55`（`AS45102`）：
+  - **独立服务**：`xray-jp-exit.service`（`/usr/local/bin/xray` 26.3.27，配置 `/usr/local/etc/xray-jp-exit/config.json` 0600，`DynamicUser=yes`、`MemoryMax=96M`、`GOMEMLIMIT=64MiB`，监听 `*:24443` VLESS+REALITY+Vision，dest/SNI `r.chenchuan.cc`，`freedom` `ForceIPv4` + 封禁私网/IPv6）。
+  - **SWAS 防火墙**：新增 TCP `24443` 放行规则（`FirewallId=c17a0870f3364b5f97953fa32795f244`，remark `xray-jp-reality-24443`）。
+  - **域名直连（IPv4 + 蜂窝 NAT64/DNS64）**：AliDNS（`hahaxiong.cc`，profile `cc-remote`）新增 `jp-xray.hahaxiong.cc` `A -> 47.74.43.55`（RecordId `2137128227507504128`）；不挂 AAAA 避免双栈客户端默认绕美。
+  - **原生 IPv6 入口**：DMIT（`131.143.181.60` / `2605:52c0:2:c1a:e896:25ff:fe53:fea7`）新增 `gost-jp-r.service`（`*:24443 -> 47.74.43.55:24443`），与日本本机共用同一套 Reality 认证参数。
+- **参数与链接指针**（无密钥入 Git）：远端 `/root/aliyun-jp-xray-params.json`（0600）；本机 `~/.local/share/vps-proxy/aliyun-jp-xray-params.json` 与 `~/.local/share/vps-proxy/aliyun-jp-xray-links.txt`（0600）。
+- **零扰动与验收**：部署前后 `aliyun-jp` 原有 `jp-nas-fast`(PID `3377935`)、`rack-jp-hy2`(PID `3377909`)、`rack-jp-relay`(PID `3377933`)、`ssh`(PID `3377860`) 全部零重启零变化，`xray-jp-exit` 实占约 19.5 MiB 内存；由交付 URI 反向解析构造隔离客户端实测：`jp-xray.hahaxiong.cc:24443`、`47.74.43.55:24443`、`[2605:52c0:2:c1a:e896:25ff:fe53:fea7]:24443` 三条链接出口均为 `47.74.43.55`（Tokyo/JP），OpenAI/Anthropic `401`、ChatGPT/GitHub/YouTube `200`、IANA 正文有效、1 MiB 载荷 1,048,576 字节精确通过；错误 UUID 负例拦截（rc=35，空正文）。
+- **回滚**：日本机 `systemctl disable --now xray-jp-exit.service` + 删 SWAS 规则 `c17a0870f3364b5f97953fa32795f244`；DMIT `systemctl disable --now gost-jp-r.service`；AliDNS 删 `jp-xray.hahaxiong.cc`。
