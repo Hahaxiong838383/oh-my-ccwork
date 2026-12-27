@@ -1,6 +1,8 @@
 # 电视盒代理从设备迁到网关层：架构、七个坑与验收（2026-11-21）
 
-## 现役盒端 IPv4 主备（2026-11-27）
+## 盒端 IPv4 主备（2026-12-27）
+
+当前 X96 使用 .19，用户已关闭 TR3000。下文保留 11 月演练与脚本能力，未确认备用重新上线前，不把 .254 列为可用网关。
 
 Android 保持静态以太网配置，盒端 `x96-gateway-watch.sh` 通过 `x96-gateway-route.sh` 同时切换外网 IPv4 下一跳与 TCP/UDP DNS。首选 Armbian（.19），备用 TR3000（.254）。家庭直播源继续走局域网。11 月 25 日退役的旧 `watch.sh` 会反复清理 IPv6 地址，应留在启动目录外。11 月 26 日曾验证静态 IPv4 断电开机，11 月 27 日这次切换发生在同一次开机内。[盒端安装与状态检查](../../../../2-Projects/vps-proxy/tv-gateway/x96-install.md)
 
@@ -10,10 +12,11 @@ Android 保持静态以太网配置，盒端 `x96-gateway-watch.sh` 通过 `x96-
 
 <a id="x96-startup-dns"></a>
 
-## SmartTube 和原版 YouTube 无法起播（2026-12-22）
+## SmartTube 和原版 YouTube 无法起播（2026-12-27）
 
 1. **按应用还原时间线。** 复用已有 ADB，用 `logcat -b events -d -v time` 的 Activity 和进程事件界定各自的前台时间、PID 和离开时间。网关 `/var/lib/dsh/tvlog/tv-YYYYmmdd-HH.log` 保留警告及以上日志，跨小时查相邻文件，按行内时间筛选。事件摘要未命中也要查小时日志。只保留时间、异常类型与域名，过滤账号、令牌、视频标识和完整 URL。
 2. **分开判断起播阻塞和中途断流。** 查 `Long monitor contention`、`getPlayerDataExtractorSync`、`getFormatInfo` 及同一线程的最早异常。用打印时刻减去等待时长，再与播放页重叠区间对齐。等锁线程只能证明在等，持锁线程的耗时原因要另证。离开播放器后的 `InterruptedIOException` 可能来自取消请求。Chromium 的 renderer crash 还要核对同 PID 的 `dumpsys activity exit-info`，排除系统回收隔离进程。
+   若 `getVideoInfo` 在 `Http1Codec.readResponseHeaders` 超时，核对请求上传后是否收到首字节，再按[生产播放器通道对照](tv-gateway-exit-picking-20261122.md#x96-player-path)验证。已建连后等响应和域名解析超时要分别记录。
 3. **单独判读原版 YouTube。** `starboard_SyncAuth` 报令牌过期或刷新失败时，比较进入前、前台中及正常时段。分别验证登录域名解析、公开 HTTPS 配置、应用认证和媒体实播。不能从公开端点可达推断私人会话已刷新，也不能凭反复告警认定必须重新登录。
 4. **对齐解析超时。** 在盒端查 `dumpsys dnsresolver`、`dumpsys connmetrics` 的当前 netId、超时数、统计时间窗和客户端等待上限。累计超时不能全部归给某个应用。按失败的实际域名检查 [DNS 中继源码](../../../../2-Projects/vps-proxy/tv-gateway/dsh-dns-relay.py) 与线上指纹，核实是否属于备用范围。头像域 `yt4.ggpht.com` 曾漏配，不能由其失败推断视频域也失败。
 5. **对照验证。** 网关查 `journalctl -u dsh-dns-relay` 的 `media A fallback answered via`。只在独立回环端口模拟主 DNS 无响应，再从盒子经 .19 用 UDP 和 TCP 验证真实 IPv4 地址与耗时。公开 HTTPS 检查需核对预期正文或指定的 204。最后分应用确认同段视频连接与硬解帧推进，见[自动择优和播放验收](tv-gateway-exit-picking-20261122.md)。
@@ -145,7 +148,11 @@ adb shell "ip route replace default via 192.168.1.19 dev eth0; \
 
 ## 3. 局域网 DNS 的可靠做法
 
-**Armbian 现行策略（2026-12-22）**。LAN UDP 53 由中继接收，TCP 53 通过 socket 转至回环 19553。优先使用 sing-box 的分流解析。只对名单内媒体、图片、登录和更新域的 A 查询，在超时、SERVFAIL、无有效 IPv4 或回包不匹配时启用经独立 SOCKS 的 DoT。首组圣何塞与香港并行，均失败再并行 ZGO 与日本中转，保留证书和问题校验。明确 NXDOMAIN、截断后重试和 AAAA 沿用原策略。计算总等待预算时按串行阶段相加，每个并行组只算一次。旧线上配置 1 + 4 × 1.55 = 7.2 秒，超过 Android 当时的 5 秒。新配置 0.5 + 2 × 1.55 = 3.6 秒，实测仍要看客户端耗时。回归运行项目内 `python3 -B tv-gateway/dsh-dns-relay-test.py`。
+**Armbian 现行策略（2026-12-27）**。LAN UDP 53 由中继接收，TCP 53 通过 socket 转至回环 19553。标准单问题查询在中继内总预算 4 秒，短于盒端观测到的约 5 秒单次等待。仍要用盒端实测核对耗时。
+
+- 名单内媒体、登录、图片和更新域的 A 查询先走 sing-box，主查 0.5 秒。超时、SERVFAIL、无有效 IPv4 或回包不匹配时，按层走独立 SOCKS 上的 DoT。先并发圣何塞与香港，再并发 ZGO 与日本中转。预算 0.5 + 2 × 1.55 = 3.6 秒，保留证书和问题校验。名单已包含 `www.googleapis.com`。
+- 其他查询含普通 A、AAAA 保留原分流，主查 1.6 秒，必要时同一上游 TCP 重试 1.6 秒。保留有效否定答复及截断提示。两次通信均失败时明确返回 SERVFAIL。旧逻辑可能等 6 秒且无回复。缩短超时不保证一定有地址。
+- 对照 `journalctl -u dsh-dns-relay` 的 `split_retry_*`、`split_recovered`、`rcode_2`、`deadline_or_io` 和 `dot_*`，按时间与应用异常匹配。区间统计不含域名，不能仅凭计数认定哪条请求失败。点踩统计域解析曾失败而视频仍在收流。回归运行项目内 `python3 -B tv-gateway/dsh-dns-relay-test.py`，故障注入限隔离实例。
 
 以下为 11 月基础架构记录。
 

@@ -1,6 +1,6 @@
-# 电视网关双主力择优与 IPv6 接入（2026-12-22 更新）
+# 电视网关双主力择优与 IPv6 接入（2026-12-27 更新）
 
-X96 有线口保持静态 IPv4，网关上游可单独使用 IPv6。先看[起播与自动切换验收](../../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-playback-20261222)、[旧连接与测速路径复盘](../../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)及[实际判决代码](../../../../2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py)。下方 11 月的测法与 v4.1 门槛仅供追溯。
+X96 有线口保持静态 IPv4，网关上游可单独使用 IPv6。先看[圣何塞实播与生产通道重建](../../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-sj-20261227)、[起播与自动切换验收](../../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-playback-20261222)、[旧连接与测速路径复盘](../../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)及[实际判决代码](../../../../2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py)。下方 11 月的测法与 v4.1 门槛仅供追溯。
 
 ## SmartTube 卡顿与择优失效排障
 
@@ -8,6 +8,7 @@ X96 有线口保持静态 IPv4，网关上游可单独使用 IPv6。先看[起�
 
 1. 复用已有 ADB。按同一开机、前台 Activity、PID 和视频分段，连续读 `dumpsys media_session` 与 `/sys/class/vdec/vdec_status`。对齐 `DefaultSabrChunkSource` 同轨分片的 `startTimeMs` 增量、`dumpsys audio` 同一 AudioTrack 的停顿和原始播放器异常。分片请求时间只作旁证。若帧持续增加而进度没动，优先怀疑状态读数滞后。
 2. 在 Armbian 的 `127.0.0.1:9090` 读取 `/proxies/proxy` 的 `now` 和 `/connections`。按电视源 IP 和 Googlevideo 域名筛选，比较同一连接的 `start`、`chains`、`download`。新请求可走新节点，老连接保留原出口。卡点之后才建立的连接不能证明卡点当时的路径。播放中禁止为验证强断流、重载 sing-box 或全量测速。
+3. 即使前台 Activity 和 PID 不变，硬解帧归零、分片序号重置或媒体连接被替换时也要重新分段。2026-12-27 在 `position=81600` 静止时，54 秒内硬解帧从 457 增至 2147，两条新连接合计增加约 121 MB。播放器重建时的 `InterruptedIOException` 单独不能判定断网。视频宽高读数为 0 时也不能凭电视输出分辨率判定片源清晰度。
 
 ### 查定时器有没有真正作出判决
 
@@ -17,7 +18,7 @@ X96 有线口保持静态 IPv4，网关上游可单独使用 IPv6。先看[起�
 date +%s
 systemctl is-active dsh-watch-exit.service dsh-pick-exit.timer dsh-probe.service
 systemctl list-timers --all 'dsh-*-exit.timer'
-for f in /run/dsh-watch-state.json /run/dsh-pick-pair.stamp /run/dsh-pick-pending; do
+for f in /run/dsh-watch-state.json /run/dsh-pick-pair.stamp /run/dsh-pick-pending /run/dsh-player-timeout /run/dsh-watch-avoid; do
     if test -r "$f"; then printf '%s ' "$f"; cat "$f"; else echo "$f absent"; fi
 done
 journalctl -t dsh-watch -t dsh-pick --since '45 minutes ago' -o short-iso --no-pager
@@ -29,16 +30,39 @@ journalctl -t dsh-watch -t dsh-pick --since '45 minutes ago' -o short-iso --no-p
 ### 已开始测速却反复取消
 
 - 先区分进入前的 `defer` 和开始后的 `cancelled comparison`。对照 `journalctl -u dsh-pick-exit.service -u dsh-tv-guard.service -o short-iso-precise` 与同窗 `dsh-pick` 日志。旧窗口可查网关 `/var/log/syslog`。按每次守护服务的开始和结束时间统计重叠，再在隔离网络复现。日志重叠本身无法证明因果。
-- 盒子关机后，周期性 ADB 重连也能让邻居项从 `FAILED` 短暂变成 `INCOMPLETE`。仅对目标唯一匹配的这一中间状态每 0.2 秒复查，最多约 4 秒。最终必须回到 `FAILED` 且 ADB 仍不在线、电视转发流量为空。若变为 `REACHABLE`、状态不明、记录重复或等到超时，停止比较。不要放宽为直接接受 `INCOMPLETE`，也不要关闭守护。
+- 盒子关机后，周期性 ADB 重连也能让邻居项从 `FAILED` 短暂变成 `INCOMPLETE`。仅对目标唯一匹配的这一中间状态每 0.2 秒复查，最多约 4 秒。最终必须回到 `FAILED` 且 ADB 仍不在线、电视转发流量为空。仅在已确认离线后的 `still-idle` 复核中，邻居项消失或持续解析约 4 秒时可完整重做一次离线检查，含两次 ping、ADB 与连接表。仍未确认离线、状态变为可达或记录异常均停止。不要放宽为直接接受 `INCOMPLETE`，也不要关闭守护。
 - 分开记录隔离网络中断电重连和开机取消、当贝桌面空闲择优、自然关机择优。桌面实测成功只能覆盖桌面路径。验收自动切换时核对成功时间戳、待评标记清除、新请求实际出口和后续媒体流。若两主力均低于门槛，自动选中合格的备用线路是预期行为。不要把某次最快的 ZGO 固定成主力。
+
+<a id="x96-player-path"></a>
 
 ### 如果选错出口，核对测量路径与触发分支
 
-- 从 `/var/lib/dsh/probe-map.json` 读取顺序，按 19201 加零起始下标定位专用 SOCKS，核实 `/etc/dsh-gateway/probe.json` 对应入站和出口。生产 1080 对 `dl.google.com` 实测走 `direct`，当前节点和候选都应走各自探针。缺当前映射时跳过缓冲救援。204 仅说明可达。
-- **空闲择优。** `hk-hy2`（香港）和 `tv-hy2`（圣何塞）交替串行各测 3 次，每次最多 12 MiB、5 秒。有效 Range 须 206 且有正文，按 `size_download × 8 / time_total / 10⁶` Mbps 取中位数，包含建连和首字节。双主力都低于 20 Mbps 才评估备用。回主力不要求比旧节点快 25%。候选复测须达到 `min(20, 候选中位数 × 0.75)` 且可达。提交前复核空闲和旧选择器，提交后回读。
-- **尚未起播。** 同一 SmartTube 播放页持续至少 15 秒，明确无硬解，且会话数为零或唯一活动的 SmartTube 会话为 `state=0`，才记录 `waiting for player` 并排队空闲复评。查[起播锁等待和 DNS](tv-gateway-architecture-20261121.md#x96-startup-dns)。这个信号不触发测速、强制换线或重启。没有读到解码器信息时不能当作 `No vdec.`。
-- **卡顿监测。** 约每 3 秒读同一前台会话，状态、位置、缓冲和硬解帧连续至少 6 秒无变化才记录冻结并排队。仅 `state=6` 持续缓冲才进入小流量救援，每次最多 1 MiB、2 秒。当前低于 5 Mbps、另一主力至少 5 Mbps 且可达，复核仍冻结、选择器未变才切新连接，冷却 120 秒。查 `frozen buffer`，不要把排队日志当成已切换。实播曾出现 `state=3`、位置为 0、缓冲为 2802 ms，但 6 秒内硬解帧从 4999 增至 5381，两条媒体连接都在收流，此时保留原连接。
-- **持续失联。** 约每分钟经 1080 检查 YouTube 或 Google 204。同一出口连续失败两次需通过 `can-recover`、候选可达、原出口再测仍失败才可切。此路径日志为 `repeated outage`，与缓冲救援分开验收。离线回归运行项目内 `bash tv-gateway/dsh-media-test.sh`，实机等自然触发。
+1. **分清测什么。** 读取 `/var/lib/dsh/probe-map.json`，专用 SOCKS 端口为 19201 加零起始下标。吞吐走各自探针，生产 1080 对 `dl.google.com` 可能直连。播放器请求须另测生产 1080，同名 HY2 出口在主进程和探针进程中有各自的 UDP 会话。用 `/connections` 核对测试请求与盒端真实连接各自的出口。
+2. **分清超时阶段。** `getVideoInfo` 卡在 HTTP/1.1 `readResponseHeaders` 时，对齐电视 YouTube 连接的上传和下载增量。按需在网关调用现役脚本的轻量探针，匿名请求不带视频 ID 和账号。它只读当前路径，不选择出口。独立端口成功而 1080 超时，要进一步核对生产通道。遇 `UnknownHostException` 另按[域名和时间窗](tv-gateway-architecture-20261121.md#x96-startup-dns)查 DNS。
+
+```bash
+cd /usr/local/sbin && python3 -B - <<'PYPROBE'
+import json
+import dsh_media_exit as policy
+tags = json.loads(policy.MAP.read_text())
+current = policy.selector()
+assert current in tags and tags.count(current) == 1
+for port in (1080, 19201 + tags.index(current)):
+    print(current, port, policy.player_probe(port))
+assert policy.selector() == current, "出口已变，丢弃本轮对照"
+PYPROBE
+```
+
+`reply` 表示收到含状态字段的结构化响应，未验证具体视频许可或分片。`timeout` 要求 TLS 已完成且 4 秒内未收到首字节。HTTP 拒绝、空壳 200、TLS 超时等归 `unknown`。避免把 204、单次响应或独立测速当作实播。
+
+- **零帧起播。** 同一前台唯一活动 SmartTube 会话，位置和缓冲均为 0，明确 `No vdec.`，状态 0 持续至少 15 秒或状态 6 持续至少 6 秒，才查生产播放器 POST。连续两次 `timeout` 才能在专用测速良好时仍尝试救援，相关故障出口避开 15 分钟。无会话仅排队空闲复评。状态 6 仍可独立触发带宽救援。
+- **缓冲救援。** 约每 3 秒采样，状态 6、位置、缓冲和硬解帧至少 6 秒不变才查带宽。单次最多 4 MiB、2.5 秒，含建连。当前连续两次达到 20 Mbps 且无上述接口故障则保留。先查另一主力，主力不合格时每轮轮测至多两个备用。候选需两次均达 20 Mbps、YouTube 204 和播放器 POST 有结构化回复。会话、进度或出口变化即取消。全局冷却 30 秒，换下的故障路径另避开 120 秒。查 `rescue Mbps`、`switch` 和 `post-switch`。换线后复测生产 POST，同会话 30 秒内进入状态 3 且硬解帧递增才记录恢复。
+- **空闲择优。** 香港 `hk-hy2` 与圣何塞 `tv-hy2` 各交替测 3 次，每次至多 12 MiB、5 秒。有效 Range 要求 206 且有正文，按下载字节乘 8 除以总秒数再除以 10⁶ 得到 Mbps，取中位数。可选主力均低于 20 Mbps 才评估备用。新候选复测须达 `min(20, 中位数 × 0.75)` 且可达并通过播放器探针。更换前后验证生产路径。若原路径有响应、新路径连续超时，仅在仍确认空闲时回切。生产验证未通过不写成功戳。
+- **持续失联。** 每分钟经 1080 检查 YouTube 或 Google 204。连续两次失败还须通过 `can-recover`、候选可达且原出口复测仍失败。状态 6 交给缓冲救援。日志 `repeated outage` 与起播、缓冲救援分开验收。离线运行项目内 `bash tv-gateway/dsh-media-test.sh`，实机等自然触发。
+
+### 生产 HY2 异常时的处置边界
+
+先保留正在收流的连接。只有在已获准修复、流量已转移时，才考虑单独更新故障通道。持择优锁重读选择器及全部客户端连接，核对主服务与探针 PID、远端、源端口、套接字 inode 和字节增量。目标仍有活动或归属不明就停止。不要复用历史端口、批量断流或重启整个网关。处置后核验临时规则已清理、旧套接字消失、新套接字建立、原视频继续收流及新视频实际选路。这是人工排障步骤，自动救援不会重建套接字。单次恢复不能证明远端具体原因。
 
 ## 11 月旧版记录与专项参考
 

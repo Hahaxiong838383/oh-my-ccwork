@@ -92,7 +92,9 @@ UID 迁移、观察器重建与更新线取舍见该参考。
 IP 段兜底、Android 按网卡分表、旧栈 `VIDEO_DNS` 链残留、Magisk 启动目录扫描可执行文件等。X96 现役静态地址由 Android 管理，路由偏离时的应急条件与 DNS 转发见上面的冷启动入口。
 盒端主备切换和回切的现役判据见该文开头。第 4 节保留 TR3000 的安装细节与 **extroot 死锁**教训（U 盘只能做数据盘）。
 
-## 网关双主力择优、SmartTube 卡顿与上游 IPv6（2026-12-22）
+## 网关双主力择优、SmartTube 卡顿与上游 IPv6（2026-12-27）
+
+**测速快但无法起播。** 若 `getVideoInfo` 卡在 `readResponseHeaders`，对比生产 1080 和同名独立出口的播放器 POST。切换后看电视新建的 Googlevideo 连接，旧流可能仍留在原出口。[圣何塞实播验收](../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-sj-20261227)和[分支判定与通道复核](references/tv-gateway-exit-picking-20261122.md#x96-player-path)。
 
 排查卡顿、自动择优失效、增删出口或换测速源，先读[双主力排障与验收](references/tv-gateway-exit-picking-20261122.md)。关机后若一直推迟，查[邻居状态尾空格](../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-stall-20261220)。若启动后反复取消，查[ADB 重连与 ARP 状态变化](../../../2-Projects/vps-proxy/tv-gateway/README.md#x96-playback-20261222)。
 
