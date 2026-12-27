@@ -533,13 +533,13 @@
     },
     "armbian-tv-dns-relay": {
       "scope": "tv-gateway-dns",
-      "source_commit": "196a2ac37012601ddecf928163e125d50c721c61",
+      "source_commit": "0b4670c0fdd42903c80bfd0aa0381aa6f16d887b",
       "source_ref": "refs/heads/main",
       "maintainer_branch": "main",
-      "sha256": "19719a5006cbde25f9a712771326bdada0862fe409b225c6245678626bf98649",
+      "sha256": "b04e6956ffb635308cb8e3b00f304bda150f6fadf5f024a70597fc96215b3503",
       "proof": {
         "kind": "file",
-        "object": "196a2ac37012601ddecf928163e125d50c721c61:2-Projects/vps-proxy/tv-gateway/dsh-dns-relay.py"
+        "object": "0b4670c0fdd42903c80bfd0aa0381aa6f16d887b:2-Projects/vps-proxy/tv-gateway/dsh-dns-relay.py"
       }
     },
     "armbian-x96-github-release-route": {
@@ -590,25 +590,25 @@
     },
     "armbian-dsh-media-state.sh": {
       "scope": "tv-gateway-exit",
-      "source_commit": "196a2ac37012601ddecf928163e125d50c721c61",
+      "source_commit": "0b4670c0fdd42903c80bfd0aa0381aa6f16d887b",
       "source_ref": "refs/heads/main",
       "maintainer_branch": "main",
-      "sha256": "a9059170452c7310e109d49270ba82df956ea3c8728c0a9e481d484b454ba7e2",
+      "sha256": "e191998a7c1ec8eb8fca22b03cfde3a7e946c42d4c9253cfc0ff98274dc4c646",
       "proof": {
         "kind": "file",
-        "object": "196a2ac37012601ddecf928163e125d50c721c61:2-Projects/vps-proxy/tv-gateway/dsh-media-state.sh"
+        "object": "0b4670c0fdd42903c80bfd0aa0381aa6f16d887b:2-Projects/vps-proxy/tv-gateway/dsh-media-state.sh"
       },
       "readback": "Armbian 网关原文件 sha256sum /usr/local/sbin/dsh-media-state.sh"
     },
     "armbian-dsh_media_exit.py": {
       "scope": "tv-gateway-exit",
-      "source_commit": "196a2ac37012601ddecf928163e125d50c721c61",
+      "source_commit": "0b4670c0fdd42903c80bfd0aa0381aa6f16d887b",
       "source_ref": "refs/heads/main",
       "maintainer_branch": "main",
-      "sha256": "2973b2050149f5165a2503a8f8ed27a72fab922d01bdf0b3750e1dc915ae2c32",
+      "sha256": "61ecf99bea64f1b53cbbe5719adfe4d0889ed90c16fd6ce0f2db85b4b17950d4",
       "proof": {
         "kind": "file",
-        "object": "196a2ac37012601ddecf928163e125d50c721c61:2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py"
+        "object": "0b4670c0fdd42903c80bfd0aa0381aa6f16d887b:2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py"
       },
       "readback": "Armbian 网关原文件 sha256sum /usr/local/sbin/dsh_media_exit.py"
     },
