@@ -602,13 +602,13 @@
     },
     "armbian-dsh_media_exit.py": {
       "scope": "tv-gateway-exit",
-      "source_commit": "0b4670c0fdd42903c80bfd0aa0381aa6f16d887b",
+      "source_commit": "52b0a1b5180a09fdfca17cbf2f5f82644e914f87",
       "source_ref": "refs/heads/main",
       "maintainer_branch": "main",
-      "sha256": "61ecf99bea64f1b53cbbe5719adfe4d0889ed90c16fd6ce0f2db85b4b17950d4",
+      "sha256": "512811a4466f754ae6c3a7ee481ecd42e124f830a5b1b1a79c84388fcddbbaad",
       "proof": {
         "kind": "file",
-        "object": "0b4670c0fdd42903c80bfd0aa0381aa6f16d887b:2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py"
+        "object": "52b0a1b5180a09fdfca17cbf2f5f82644e914f87:2-Projects/vps-proxy/tv-gateway/dsh_media_exit.py"
       },
       "readback": "Armbian 网关原文件 sha256sum /usr/local/sbin/dsh_media_exit.py"
     },
