@@ -7,7 +7,7 @@
     "tun-in"
   ],
   "network": "tcp",
-  "outbound": "hk-hy2",
+  "outbound": "proxy",
   "port": [
     443
   ],

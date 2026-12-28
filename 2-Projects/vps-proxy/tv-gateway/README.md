@@ -1,5 +1,14 @@
 # 电视盒播放与网关 DNS
 
+## 2026-12-28 SmartTube 能看到新版却无法安装
+
+X96 从官方 Beta 32.99（2489）原位升级至 33.05（2495），上游随后发布 33.06（2496），已继续升级并验证。网关仅把电视访问 GitHub 发布页与下载域的 TCP 443 规则从固定香港改为跟随 `proxy` 选择器。保留原 DNS、电视网关、播放器择优及其他客户端路由。
+
+- **现场。** 20:38:15 版本清单已读完，20:38:16 开始取 APK，20:39:16 报 `Install path is null`。重复点击还会报 `Another update is running`。安装包约 25.75 MB，下载器的 60 秒窗口至少需要约 3.43 Mbps 的有效吞吐，还要留出重定向和写盘时间。实测同一资源的前 2 MiB，香港 12 秒只取到 540,663 字节，圣何塞 3.55 秒取齐。12 月 5 日的香港固定规则绕过了此后部署的双主力择优。
+- **修复。** [规则生成器](smarttube-update/github-download-route.py) 会替换旧固定规则。运行 `python3 -B smarttube-update/test-github-route.py` 复核幂等、顺序、冲突与作用域。重建私有配置后对比变更，仅在无活动播放时加载。回读 `/rules` 应命中 `route(proxy)`，查 `/connections` 确定新连接的真实出口。原件在网关 `/var/backups/dsh-app-update-20261228.m5ZXG30l/before.json`。
+- **版本交替。** 20:46 上游替换发布文件，通用下载地址短时仍返回 33.05。核对官方发布资产的版本、大小与 SHA-256，若不一致则暂停安装，按本次资产 ID 重新取包并复核包名、签名证书、ABI、递增版本码与哈希，切勿把旧包当作新包安装。
+- **验收。** 两次覆盖安装后 UID 和首次安装时间均未变。33.05 原生下载器取 33.06 用时 9.472 秒。升级后重开 SmartTube，20:49:15 自行检查显示已是最新版 2496。另用已装 33.06 的 UID 与自带下载器实测，两个域都经圣何塞，7.667 秒下载 25,746,342 字节，SHA-256 与官方发布记录和盒上实装包一致。临时测试 APK 已清理。以后若再次转圈，仍需按两个域的真实路径和整包耗时排查，视频带宽不代表 GitHub 下载速度。
+
 <a id="x96-sj-20261227"></a>
 
 ## 2026-12-27 圣何塞通道重建与 SmartTube 实播验收
@@ -112,6 +121,8 @@ Android 的有线设置始终显示 `.19`。盒端用表 189 选择 IPv4 外网�
 提示包使用本机专属签名。构建入口为 `smarttube-update/build.sh BUILD_DIR OUTPUT.apk KEYSTORE ALIAS`，环境变量 `KS_PASS` 提供密码。离线回归使用 `python3 -B smarttube-update/test-watch.py`。[官方 Beta 更新源配置](https://github.com/yuliskov/SmartTube/blob/32.85/common/src/stbeta/res/values/update_urls.xml)
 
 ### SmartTube 原生更新下载的香港出口（2026-12-05）
+
+以下为历史处置。12 月 28 日已改为跟随选择器，勿恢复香港固定规则。
 
 Armbian 主网关把电视 TUN 来源 `192.168.1.144/32`、TCP 443、目的域名为 `github.com` 或 `release-assets.githubusercontent.com` 的新连接送到 `hk-hy2`。规则在 TLS 嗅探之后、一般路由之前生效。运行中可从回环 Clash API 的 `/rules` 核对匹配条件，从 `/connections` 核对上述两个域的实际 `chains`。
 

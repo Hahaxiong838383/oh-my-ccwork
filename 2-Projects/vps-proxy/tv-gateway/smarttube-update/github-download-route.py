@@ -10,17 +10,22 @@ RULE = json.loads(Path(__file__).with_name("github-download-rule.json").read_byt
 
 
 def add_rule(config):
-    if not any(item.get("tag") == "hk-hy2" for item in config["outbounds"]):
-        raise ValueError("the Hong Kong outbound is missing")
+    if not any(item.get("tag") == RULE["outbound"] and item.get("type") == "selector"
+               for item in config["outbounds"]):
+        raise ValueError("the TV exit selector is missing")
     if not any(item.get("tag") == "tun-in" and item.get("type") == "tun" for item in config["inbounds"]):
         raise ValueError("the TV TUN inbound is missing")
-    rules = config["route"]["rules"]
-    # TLS sniffing supplies the host. Place the exact match before routing actions.
-    rules[:] = [rule for rule in rules if rule != RULE]
+    # Replace only our old HK pin or an existing canonical rule. Other clients'
+    # GitHub rules must survive. Do not shadow a conflicting TV policy.
+    old = dict(RULE, outbound="hk-hy2")
+    rules = [r for r in config["route"]["rules"] if r != old and r != RULE]
+    if any(all(r.get(k) == v for k, v in RULE.items() if k != "outbound") for r in rules):
+        raise ValueError("conflicting TV update rule")
     index = next((i for i, rule in enumerate(rules) if rule.get("action") not in ("sniff", "hijack-dns")), len(rules))
     if not any(rule.get("action") == "sniff" and "tls" in rule.get("sniffer", []) for rule in rules[:index]):
         raise ValueError("no TLS sniff action precedes the routing rules")
     rules.insert(index, RULE)
+    config["route"]["rules"] = rules
 
 
 if __name__ == "__main__":

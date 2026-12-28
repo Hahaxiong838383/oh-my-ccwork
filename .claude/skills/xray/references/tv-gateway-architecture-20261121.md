@@ -29,7 +29,7 @@ X96 的开机提示会读取 Beta 版本清单。SmartTube 的「设置 → 关�
 
 1. 从当前启动的 `/data/misc/x96-boot-status/smarttube-update` 读盒上与上游的版本号。按操作时间在盒端 logcat 或网关小时日志 `/var/lib/dsh/tvlog/tv-YYYYMMDD-HH.log` 查 `AppVersionChecker`、`OkHttpManager` 和 `AppDownloader`。若报 `release-assets.githubusercontent.com` 无地址，查当时所用网关对该主机的 IPv4 应答。若报 `Install path is null`，表示下载阶段没交出可用文件。此时对照网络异常、应用缓存写入和实际文件长度；32.85/32.87 的内置下载器还会放弃写入超过 60 秒的包。
 2. 在盒上按已装 SmartTube UID 测原生更新器，对照网关 `/connections` 中同一时段的发布主机、实际出口和接收字节。12 月 4 日留下过下载域名无地址的日志，具体 DNS 应答未留存。12 月 5 日能解析时，应用的下载连接走 `direct`，仍在约 20 秒后超时。两段故障应分别验收。
-3. 当次修复在 Armbian 主网关上给 `github.com` 和 `release-assets.githubusercontent.com` 的 A 查询补备用解析，并将该电视发往这两个精确主机的 TCP 443 新连接送往 `hk-hy2`。重载 sing-box 会影响它承载的连接；前台走外网时延后重载。本次先确认 DIYP 正从局域网直播源直连收流，再对照重载前后的同一连接、硬解帧增量和掉帧计数。[DNS 回退](../../../../2-Projects/vps-proxy/tv-gateway/README.md#网关-dns) · [分流规则](../../../../2-Projects/vps-proxy/tv-gateway/smarttube-update/github-download-rule.json)
+3. 2026-12-28 起，Armbian 保留两个发布域的 A 记录备用解析，盒端 TCP 443 的精确规则改为 `route(proxy)`，随自动择优走新连接。不要恢复 12 月 5 日的香港固定规则。若清单成功后约 61 秒报空路径，先核对 `/rules`、`/connections` 中两个域的实际链路和有效吞吐。主网关重载须避开播放。上游刚换版时通用地址可能仍返回旧文件，必须核对本次官方资产哈希、版本码和签名。[更新分流和实测](../../../../2-Projects/vps-proxy/tv-gateway/README.md#2026-12-28-smarttube-能看到新版却无法安装) · [规则](../../../../2-Projects/vps-proxy/tv-gateway/smarttube-update/github-download-rule.json)
 4. 从电视后台调用已装包的 `AppVersionChecker` 核对版本回调，再用同包的 `DownloadManager` 下载适配该盒 ABI 的官方 APK 到独立临时文件，核对耗时、完整字节数及 SHA-256 并清理。若需后台升级，先核对包名和签名证书与已装包一致，且新版 versionCode 更高，只在 SmartTube 退出前台后覆盖安装。12 月 5 日原生检查用时 2.137 秒，25,625,420 字节的完整包用时 3.855 秒，DIYP 同一条直播连接持续出帧、零掉帧。[原生下载与实播验收](../../../../2-Projects/vps-proxy/tv-gateway/README.md#smarttube-原生更新下载的香港出口2026-12-05)
 
 ## 11 月 21 日的迁移记录
