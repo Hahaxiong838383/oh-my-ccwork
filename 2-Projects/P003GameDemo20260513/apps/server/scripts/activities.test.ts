@@ -990,3 +990,109 @@ test('三审边界 回滚安全版与原批次截止日不同，再同版延期�
   assert.equal((await f.request(path,one)).status,403);
   assert.equal((await f.request(path,two)).status,200);
 });
+
+const heartbeat = {trigger:'heartbeat',...runningA,current_release_id:'A',request_id:'original'};
+
+test('四审 1 原局到期后重传、换请求号、同版新授权和重开库均不得续旧局', async () => {
+  const f = setup();
+  await f.start();
+  const valid = await f.query({...heartbeat,request_id:'valid'});
+  f.time.now += leaseMs;
+  const first = await f.query(heartbeat);
+  const retry = await f.query(heartbeat);
+  const other = await f.query({...heartbeat,request_id:'other'});
+  const next = await f.query({trigger:'ready',request_id:'new'});
+  assert.equal(next.action,'offer');
+  assert.equal((await f.request(path,one,'HEAD')).status,200);
+  f.reopen();
+  const after = await f.query(heartbeat);
+  assert.deepEqual([valid,first,retry,other,after].map(r=>r.running_action),
+    ['keep','stop','stop','stop','stop']);
+});
+
+async function oldPausedRollback() {
+  const f = setup();
+  await f.add(a);
+  await f.add(a2);
+  await f.issue(0,{...register,sns:[s1]});
+  await f.issue(1,{...publish,sns:[s1]});
+  await f.issue(2,rollout);
+  const original = await f.query();
+  assert.equal(original.release.release_id,'A2');
+  await f.issue(3,cmd('pause'));
+  await f.issue(4,register);
+  await f.issue(5,{...rollback,all:true,sns:[]});
+  // 5243b817 persisted only paused_sns. A2 is now stopped by rollback.
+  // Its receipt has the wider requested scope and no fault list or deadline.
+  const db = f.config.activityDatabase();
+  const p = JSON.parse(String(db.prepare('SELECT data FROM activity_policy WHERE channel=?').get('beta')!.data));
+  const t = p.targets[0];
+  const {activity_id,status,paused_sns,release_id,start_ms,end_ms,generation} = t;
+  assert.deepEqual(paused_sns,[s1]);
+  const batch = {release_id,start_ms,end_ms,generation,all:true,sns:[]};
+  delete p.entries;
+  p.targets = [{...batch,activity_id,status,paused_sns,retained:[]}];
+  db.prepare('UPDATE activity_policy SET data=? WHERE channel=?').run(JSON.stringify(p),'beta');
+  const r = JSON.parse(String(db.prepare("SELECT receipt FROM activity_audit WHERE action='rollback'").get()!.receipt));
+  delete r.faulty_release_ids;
+  r.batches = [batch];
+  db.prepare("UPDATE activity_audit SET receipt=? WHERE action='rollback'").run(JSON.stringify(r));
+  f.reopen();
+  return f;
+}
+
+test('四审 2 旧服务端暂停中扩大登记再全量回滚，升级重开库保留已命中和原通知范围', async () => {
+  const f = await oldPausedRollback();
+  f.time.now += 100;
+  const safe = await f.query({running_release_id:'A2'});
+  const unseen = await f.query({},two);
+  const head = (await f.request(path,two,'HEAD')).status;
+  f.reopen();
+  const revoked = await f.issue(6,cmd('revoke'));
+  const off = [s1,s2].map(sn=>f.config.effectiveSnapshot(sn).revision);
+  f.reopen();
+  const restored = await f.issue(7,cmd('restore'));
+  const on = [s1,s2].map(sn=>f.config.effectiveSnapshot(sn).revision);
+  assert.deepEqual([safe.release?.release_id,safe.running_action,safe.lease_until_ms,unseen.action,head,
+    revoked.scope,off,restored.scope,on],['A','stop',now+leaseMs,'none',403,
+    [s1],['cfg-1','cfg-0'],[s1],['cfg-2','cfg-0']]);
+});
+
+async function pausedSwitch() {
+  const f = setup();
+  await f.start();
+  await f.add(a2);
+  await f.add(b);
+  await f.issue(2,{...publish,release_id:'A2'});
+  await f.query({},two);
+  await f.issue(3,pairOnly);
+  assert.equal((await f.query(boot)).release.release_id,'B');
+  await f.issue(4,cmd('pause'));
+  const op = {...rollback,operation_id:'targeted-back'};
+  const receipt = await f.issue(5,op);
+  f.reopen();
+  assert.deepEqual(await f.issue(5,op),receipt);
+  return f;
+}
+
+test('四审 3 暂停期间定向回滚 A，恢复后两台均切 A，重放不变，原 B 只能按旧租约收尾',async () => {
+  const f = await pausedSwitch();
+  assert.equal((await f.query(boot)).release.release_id,'B');
+  assert.equal((await f.query()).action,'none');
+  assert.equal((await f.request(path,one,'HEAD')).status,403);
+  assert.equal((await f.query({running_release_id:'A2'},two)).running_action,'stop');
+  const op = {...cmd('resume'),operation_id:'resume-selected'};
+  const receipt = await f.issue(6,op);
+  f.reopen();
+  assert.deepEqual(await f.issue(6,op),receipt);
+  const first = await f.query({...boot,running_release_id:'B'});
+  const second = await f.query(boot,two);
+  assert.deepEqual([first.release?.release_id,second.release?.release_id],['A','A']);
+  assert.equal(first.running_action,'keep');
+  for (const token of [one,two]) {
+    for (const trigger of ['click','ready']) assert.equal((await f.query({trigger},token)).release.release_id,'A');
+    assert.equal((await f.request(path,token,'GET',undefined,range)).status,206);
+    assert.equal((await f.request(bPath,token,'HEAD')).status,403);
+    assert.equal((await f.query({activity_id:'pair'},token)).action,'none');
+  }
+});
