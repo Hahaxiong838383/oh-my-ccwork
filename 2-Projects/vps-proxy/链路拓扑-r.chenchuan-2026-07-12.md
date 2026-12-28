@@ -191,3 +191,18 @@ home-studio 的旧 `lisa-direct-then-dmit` 标签保留，以免改动三条现�
 - **参数与链接指针**（无密钥入 Git）：远端 `/root/aliyun-jp-xray-params.json`（0600）；本机 `~/.local/share/vps-proxy/aliyun-jp-xray-params.json` 与 `~/.local/share/vps-proxy/aliyun-jp-xray-links.txt`（0600）。
 - **零扰动与验收**：部署前后 `aliyun-jp` 原有 `jp-nas-fast`(PID `3377935`)、`rack-jp-hy2`(PID `3377909`)、`rack-jp-relay`(PID `3377933`)、`ssh`(PID `3377860`) 全部零重启零变化，`xray-jp-exit` 实占约 19.5 MiB 内存；由交付 URI 反向解析构造隔离客户端实测：`jp-xray.hahaxiong.cc:24443`、`47.74.43.55:24443`、`[2605:52c0:2:c1a:e896:25ff:fe53:fea7]:24443` 三条链接出口均为 `47.74.43.55`（Tokyo/JP），OpenAI/Anthropic `401`、ChatGPT/GitHub/YouTube `200`、IANA 正文有效、1 MiB 载荷 1,048,576 字节精确通过；错误 UUID 负例拦截（rc=35，空正文）。
 - **回滚**：日本机 `systemctl disable --now xray-jp-exit.service` + 删 SWAS 规则 `c17a0870f3364b5f97953fa32795f244`；DMIT `systemctl disable --now gost-jp-r.service`；AliDNS 删 `jp-xray.hahaxiong.cc`。
+
+## 2026-12-28 · DMIT Reality 回落 Cloudflare 偷跑止血（SNI 闸门 + 回落限速）、僵尸口清理与 TC IPv6 补齐
+
+- **根因定位**：DMIT（`131.143.181.60`）月流量意外耗尽并非 `tc` 限速失效（`dmit-limited-4mbit.service` 持续生效，`1:10` 5Mbps / `1:20` Alex 10Mbps 均正常工作），而是**未认证 Reality 回落被公网当成 Cloudflare ProxyIP 白嫖**：
+  - `r.chenchuan.cc` / `api.hahaxiong.top` 经小橙云 Cloudflare 托管，陌生连接向 DMIT `:11449`（`xray-dmit-direct`，属 `1:30` 不限速类；唯一合法用户为家里 `maxtkf-server`）与已无客户端的 `:5443`（`dmit-takeover-lisa3-5443`）发送无 SNI 或自带 CF Worker SNI，触发 Xray 原生回落直连 Cloudflare IPv6（绕过 `outbounds.ForceIPv4` 与仅匹配 IPv4 的 `tc`）。
+  - 12-26 重启后仅 2.5 天即消耗约 40.17 GB IPv6（双向 ~80 GB，占 `eth0` 总量 110.4 GB 的 ~73%）；抓取到 56 条活跃 Cloudflare IPv6 偷跑连接（`:11449` 31 条 + `:5443` 25 条），实时 IPv6 入站增量达 `1.09 MB / 10s`。
+  - **关键实测教训**：仅加单连接 `limitFallbackUpload`/`limitFallbackDownload`（4 KB 后 1 KB/s）不足以归零——因 `:11449` 已进入公网 ProxyIP 采集列表，27 条并发白嫖连接叠加后每 10s 仍偷跑 ~490 KB（~4.2 GB/天）且内核 Recv-Q 积压 4.35 MB。
+- **双保险根治（零改客户端、零新增进程、认证流量零降速）**：
+  - 在三台 VPS 共 5 个 Xray 实例内统一加装 **`127.0.0.1` 回环 `dokodemo-door` TLS SNI 闸门**（`address: 127.0.0.2:443`，`sniffing: tls`，`routeOnly: false`）+ **`limitFallbackUpload`/`limitFallbackDownload`**（`afterBytes: 4096, bytesPerSec: 1024, burstBytesPerSec: 1024`）：Reality `dest` 指向本机回环闸门，`routing.rules` 顶部仅放行精确 `full:r.chenchuan.cc`（及老入口 `full:my.chenchuan.cc`）走 `direct`（`ForceIPv4`），其余任何 SNI / 无 SNI 直接 `blackhole` 毫秒级掐断；合法客户端认证在握手阶段完成，完全不走回落分支，速度零影响。
+  - **覆盖范围**：DMIT `xray-dmit-direct`（`:11449 → 127.0.0.1:18449`）、`xray-dmit-lisa-takeover`（`:11443/:8446/:11444 → 18443`、`:7443 → 18444`）、`xray`（`:11448 → 18448`）；ZGO `xray-zgo-lisa-takeover`（`:12443/:11445/:11444 → 18443`、`:12444 → 18444`）；阿里云日本 `xray-jp-exit`（`:24443 → 18443`）。
+- **僵尸口清理与 TC IPv6 补齐（DMIT）**：
+  - 从 `xray-dmit-lisa-takeover` 移除 24h 零认证连接的 `:5443`；`disable --now` 死链 `gost-us-vps.service`（`:443/:9443/:10086`）与不可达的 `gost-ph-r.service`（`:8448`）。
+  - 更新 `/usr/local/sbin/dmit-limited-4mbit.sh`：清理已退役丽萨 `154.44.3.170` 规则，保留 IPv4 限速（11 条）并新增 `protocol ipv6 prio 2 u32 match ip6 sport` 限速（9 条）。
+- **验收**：DMIT 发往 Cloudflare 的 IPv6 活跃偷跑连接 `56 → 27 → 0`，10s IPv6 入站增量 `1.09 MB → 305 KB → 26.3 KB`（降幅 >97%），`:11449` 活跃连接仅剩自家 `maxtkf-server`；各口伪装探测 `r.chenchuan.cc` 保持 `200 ok`，伪造 CF SNI（`speed.cloudflare.com`）17 ms 即 `SSL_ERROR_SYSCALL` 掐断；`home-studio`（`:11443`，1 MiB `290 KB/s`）、`maxtkf-server`（`:11449`，1 MiB `298 KB/s`）、公司 `Mac Studio`（三路全绿，1 MiB `512 KB/s`）、`MacBook Air`（三路全绿）、ZGO（`38.49.38.237`，1 MiB `239 KB/s`）及阿里云日本（`47.74.43.55`，1 MiB `881 KB/s`，原服务 PID 零变化）全部实测通过。
+- **回滚**：三机原配置均保留 `*.bak-before-antifallback-20261228`（0600），DMIT TC 脚本备份 `/usr/local/sbin/dmit-limited-4mbit.sh.bak-20261228`。
