@@ -550,15 +550,15 @@
     },
     "armbian-x96-github-release-route": {
       "scope": "tv-gateway-route",
-      "source_commit": "93691634ab8a87936803dd63d88366a85dd6f697",
-      "source_ref": "refs/heads/tv/smarttube-github-route-20261205",
-      "maintainer_branch": "tv/smarttube-github-route-20261205",
-      "sha256": "1d1f11f6b6fa58249cf754e4672e4311aa00cd8b2b2a8eb622f245c609392393",
+      "source_commit": "51a0479f10faddb176c307626db10e30f1c85240",
+      "source_ref": "refs/heads/main",
+      "maintainer_branch": "main",
+      "sha256": "d7febe20caa31f89e120cdb007a1ad7a2947cd2d42032311e9c0fb4ea6a999f5",
       "proof": {
         "kind": "file",
-        "object": "93691634ab8a87936803dd63d88366a85dd6f697:2-Projects/vps-proxy/tv-gateway/smarttube-update/github-download-rule.json"
+        "object": "51a0479f10faddb176c307626db10e30f1c85240:2-Projects/vps-proxy/tv-gateway/smarttube-update/github-download-rule.json"
       },
-      "readback": "从现役 /etc/dsh-gateway/config.json 抽取唯一含 github.com 的精确 domain 规则，以 JSON sort_keys=True、indent=2、UTF-8 加换行序列化后取 SHA256。Clash API /rules 同时回读精确来源、两域和 hk-hy2。"
+      "readback": "从现役 /etc/dsh-gateway/config.json 抽取唯一含 github.com 的精确 domain 规则，以 JSON sort_keys=True、indent=2、UTF-8 加换行序列化后取 SHA256。Clash API /rules 同时回读精确来源、两域和 route(proxy)，从 /connections 核对两个域实际使用的择优出口。"
     },
     "hostinger-claude-web.service": {
       "source_commit": "9389a94135e963777f7b971e36ea63aaee849fbb",
