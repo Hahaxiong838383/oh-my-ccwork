@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { zipMembers } from './activity-zip-fixture.js';
 import { SignJWT } from 'jose';
-import { now, build, click, report, sample } from './activity-samples.js';
+import { now, build, click, report, sample, splitCommands } from './activity-samples.js';
 import { leaseMs, thanksgiving } from '../src/activities/protocol.js';
 import { ActivityStore } from '../src/activities/store.js';
 
@@ -848,4 +848,145 @@ test('三审 5 同版延期扩量保留旧断点和暂停资格，不延长原�
   await f.issue(5,{...publish,sns:[s2],end_ms:null});
   assert.equal((await f.request(path,one)).status,403);
   assert.equal((await f.query(runningA)).running_action,'stop');
+});
+
+test('三审边界 暂停后失效不能借安全版历史授权进入，暂停不能先拿未查过的 A2',async () => {
+  for (const mode of ['expired','build','capability','removed']) {
+    const f = setup();
+    await f.start();
+    await f.add(a2);
+    await f.issue(2,{...publish,release_id:'A2'});
+    await f.issue(3,cmd('pause'));
+    assert.equal((await f.query(runningA)).action,'none');
+    let rev = 4;
+    if (mode === 'expired') f.time.now += leaseMs;
+    if (mode === 'build') await f.query({version_code:999});
+    if (mode === 'capability') await f.query({capabilities:[]});
+    if (mode === 'removed') {
+      await f.issue(rev++,{...register,sns:[s2]});
+      await f.issue(rev++,register);
+    }
+    f.reopen();
+    await f.issue(rev,rollback);
+    const denied = await f.query(runningA);
+    assert.deepEqual([denied.action,denied.running_action],['none','stop'],mode);
+    assert.equal((await f.request(path,one,'HEAD')).status,403);
+  }
+});
+
+test('三审边界 换期清除旧授权，回到原期亦须重新命中，不能跨期回滚',async () => {
+  const f = setup();
+  await f.add(b);
+  await f.add(sample('B2',true,'p2'));
+  await f.issue(0,register);
+  await f.issue(1,pairOnly);
+  assert.equal((await f.query(boot)).release.release_id,'B');
+  await f.issue(2,{...pairOnly,release_id:'B2'});
+  f.reopen();
+  assert.equal((await f.issue(3,{...pairOnly,action:'rollback'},409)).error,'invalid_rollback');
+  assert.equal((await f.request(bPath,one)).status,403);
+  assert.equal((await f.query({...boot,running_release_id:'B'})).running_action,'stop');
+  await f.issue(3,pairOnly);
+  await f.issue(4,{action:'pause',activity_id:'pair'});
+  assert.equal((await f.query(boot)).action,'none');
+  assert.equal((await f.request(bPath,one)).status,403);
+});
+
+test('三审边界 暂停扩登记后全量回滚，未恢复前旧开关只通知原投放范围',async () => {
+  const f = setup();
+  await f.start();
+  await f.add(a2);
+  await f.issue(2,rollout);
+  await f.issue(3,cmd('pause'));
+  await f.issue(4,{...register,sns:[s1,s2,s3]});
+  await f.issue(5,{...rollback,all:true,sns:[]});
+  f.reopen();
+  assert.equal((await f.query({},three)).action,'none');
+  const before = f.config.effectiveSnapshot(s3);
+  for (const [rev,action] of ['revoke','restore'].entries()) {
+    const receipt = await f.issue(6+rev,cmd(action));
+    assert.deepEqual(receipt.scope.sort(),[s1,s2]);
+    assert.deepEqual(f.config.effectiveSnapshot(s3),before);
+    assert.deepEqual((await f.state()).audit[0].receipt,receipt);
+  }
+});
+
+test('三审边界 通过本机 HTTP 重放 split.json，验证保留批次回滚、局部换入口和再次授权',async () => {
+  const f = setup();
+  for (const fixture of [a,a2,b]) await f.add(fixture);
+  const listener = serve({fetch:f.app.fetch,hostname:'localhost',port:0});
+  try {
+    await once(listener,'listening');
+    const addr = listener.address();
+    assert(addr && typeof addr !== 'string');
+    const origin = 'http://localhost:'+addr.port;
+    const post = (url:string,token:string,body:object) => f.expect(fetch(origin+url,{
+      method:'POST',headers:{...jsonHeaders,authorization:'Bearer '+token},body:JSON.stringify(body),
+    }));
+    const issue = (i:number) => post(admin+'/commands',adminToken,splitCommands[i]);
+    const query = (token:string,run?:string) =>
+      post(base+'/resolve',token,{...click,...boot,running_release_id:run});
+    const head = async (token:string) => (await fetch(origin+path,{
+      method:'HEAD',headers:{authorization:'Bearer '+token},
+    })).status;
+    await issue(0);
+    await issue(1);
+    for (const token of [one,two]) assert.equal((await query(token)).release.release_id,'A');
+    await issue(2);
+    assert.equal((await query(one)).release.release_id,'A2');
+    await issue(3);
+    const receipt = await issue(4);
+    assert.deepEqual(receipt.faulty_release_ids,['A2']);
+    assert.deepEqual(await issue(4),receipt);
+    assert.equal((await query(one,'A2')).running_action,'stop');
+    await issue(5);
+    assert.deepEqual([await head(one),await head(two)],[403,200]);
+    assert.equal((await query(one,'A')).release.release_id,'B');
+    assert.equal((await query(two,'A')).release.release_id,'A');
+    await issue(6);
+    assert.equal((await query(one)).action,'none');
+    assert.equal((await query(two)).release.release_id,'A');
+    await f.issue(7,publish);
+    assert.deepEqual([await head(one),await head(two)],[403,200]);
+    assert.equal((await query(one)).release.release_id,'A');
+    assert.equal(await head(one),200);
+  } finally {
+    listener.close();
+  }
+});
+
+test('三审边界 旧格式 all 策略重开后按原登记和审计还原通知范围',async () => {
+  for (const changeBuild of [true,false]) {
+    const f = setup();
+    await f.add(a);
+    await f.issue(0,{...register,sns:[s1]});
+    await f.issue(1,{...publish,all:true,sns:[]});
+    let rev = 2;
+    if (!changeBuild) await f.issue(rev++,cmd('offline'));
+    await f.issue(rev++,{...register,build:changeBuild ? {...build,version_code:600} : build});
+    // Simulate the persisted 5243b817 shape: channel pointer and implicit all.
+    const db = f.config.activityDatabase();
+    const old = JSON.parse(String(db.prepare('SELECT data FROM activity_policy WHERE channel=?').get('beta')!.data));
+    delete old.entries;
+    old.targets[0].sns = [];
+    db.prepare('UPDATE activity_policy SET data=? WHERE channel=?').run(JSON.stringify(old),'beta');
+    f.reopen();
+    assert.deepEqual((await f.issue(rev++,cmd('revoke'))).scope,[s1]);
+    assert.deepEqual((await f.issue(rev,cmd('restore'))).scope,[s1]);
+    assert.equal(f.config.effectiveSnapshot(s2).revision,'cfg-0');
+  }
+});
+
+test('三审边界 回滚安全版与原批次截止日不同，再同版延期均可续传且租期独立',async () => {
+  const f = await splitRollout();
+  await f.query();
+  await f.issue(3,{...rollback,sns:[s1],end_ms:now+1000});
+  assert.equal((await f.query()).lease_until_ms,now+1000);
+  assert.equal((await f.request(path,two,'HEAD')).status,200);
+  await f.issue(4,publish);
+  f.reopen();
+  for (const token of [one,two]) assert.equal((await f.request(path,token,'GET',undefined,range)).status,206);
+  f.time.now += 1000;
+  assert.equal((await f.request(path,one)).status,403);
+  assert.equal((await f.request(path,two)).status,200);
 });

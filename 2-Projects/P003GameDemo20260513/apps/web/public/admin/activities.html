@@ -61,7 +61,7 @@
     <section>
       <details>
         <summary>构建登记与准入名单</summary>
-        <p>保存将整体替换本渠道的构建与名单。全量投放的活动随名单变动，保存前请核对候选构建和已授权设备。</p>
+        <p>保存将整体替换本渠道的构建与名单。仅在投且未到期的全量批次随登记扩量。暂停、已终止及保留批次不补入新增设备。</p>
         <form id="register" autocomplete="off">
           <div class="grid">
             <label>包名<input id="package_name" required></label>
@@ -111,7 +111,7 @@
           <label>操作
             <select id="action" required>
               <option value="">选择操作</option>
-              <option value="publish">发布并切换默认入口</option><option value="rollback">回滚到指定版本</option>
+              <option value="publish">发布并切换所选设备入口</option><option value="rollback">回滚到指定版本</option>
               <option value="pause">暂停扩量</option><option value="resume">恢复扩量</option>
               <option value="offline">普通下架</option><option value="revoke">紧急撤回</option>
               <option value="restore">解除撤回</option>
@@ -155,7 +155,7 @@
   const errors = {
     revision_conflict:'另一位管理员已更新投放，请刷新并重新核对。',
     incompatible_save:'目标版本不能读取现有存档，已拒绝操作，当前投放不变。如需停用，请先下架或紧急撤回，再提交兼容版本。',
-    invalid_rollback:'回滚目标须是同一期次内曾经投放的其他版本。',
+    invalid_rollback:'请选择本期已投过的安全版，名单中至少一台设备须在其他版本。',
     manifest_mismatch:'入口、正文或能力声明与版本信息不符。',
     ambiguous_group:'请检查名单和构建是否与另一渠道冲突。',
     invalid_scope:'请先登记构建，并核对投放范围。'
@@ -201,10 +201,10 @@
       if ($('target').options.length === 1) $('target').options[0].textContent = '暂无可操作目标';
     }
     $('hint').textContent = ({
-      publish:'更新同一版本时请填该版本的完整名单。分批换版保留同期次未升级的设备。切换活动时保留原活动。',
-      rollback:'回滚会停用当前主批次。未选中的安全批次继续保留。暂停期间回滚，仍须显式恢复扩量。',
-      pause:'已命中设备保留资格，暂停新增命中。', resume:'恢复后允许名单内新设备命中。',
-      offline:'普通下架会关闭新入口。', revoke:'紧急撤回将拒发资源，感恩节同时关闭旧版入口。',
+      publish:'更新同一版本时请填该版本的完整名单。分批换版保留同期次未升级的设备。切换活动仅影响所选设备。',
+      rollback:'将停用所选设备所在的故障版本，包括该版本未选中的设备。其他版本保持原投放。暂停中回滚后仍须显式恢复扩量。',
+      pause:'暂停新增命中，已命中资格受原租期限制。', resume:'恢复后允许名单内新设备命中。',
+      offline:'关闭本活动所有批次，已切换的设备不会回到旧入口。', revoke:'紧急撤回将拒发资源，感恩节同时关闭旧版入口。',
       restore:'解除感恩节撤回将恢复旧版入口。新版需重新发布。'
     })[name] || '';
     resetRange();
@@ -229,13 +229,14 @@
     $('register').reset();
     const data = await api('state?channel=' + value('channel'));
     if (data.channel !== value('channel') || !Number.isSafeInteger(data.revision)) throw Error('渠道或投放序号异常，请刷新。');
-    $('scope').textContent = '序号 ' + data.revision + '　默认入口 ' + (data.default_activity_id || '未设置');
+    $('scope').textContent = '序号 ' + data.revision + '　各设备入口见投放范围';
     $('summary').textContent = '已登记 ' + data.sns.length + ' 台设备，共 ' + data.targets.length + ' 项投放。';
     for (const t of data.targets) {
       const hits = new Set(t.paused_sns || []);
       for (const b of batches(t)) {
         const row = $('targets').insertRow();
-        const sns = b.all ? data.sns : b.sns;
+        const sns = b.sns;
+        const entry = sn => data.entries[sn]?.activity_id === t.activity_id && ['live','paused'].includes(t.status);
         const label = b.release_id + (b === t ? ' · 主批次' : ' · 保留批次');
         const paused = t.status === 'paused' ? '，已命中 ' + sns.filter(sn => hits.has(sn)).length + ' 台' : '';
         row.insertCell().textContent = t.activity_id;
@@ -243,9 +244,10 @@
         row.insertCell().textContent = statusText[t.status] || t.status;
         const list = document.createElement('details');
         const summary = document.createElement('summary');
-        summary.textContent = (b.all ? '全部已登记 ' : '') + sns.length + ' 台' + paused;
+        summary.textContent = (b.all ? '全量批次 ' : '') + sns.length + ' 台，入口指向 '
+          + sns.filter(entry).length + ' 台' + paused;
         const names = document.createElement('pre');
-        names.textContent = sns.map(sn => sn + (paused && hits.has(sn) ? ' · 已命中' : '')).join('\n');
+        names.textContent = sns.map(sn => sn + (entry(sn) ? ' · 当前入口' : '') + (paused && hits.has(sn) ? ' · 已命中' : '')).join('\n');
         list.append(summary, names);
         row.insertCell().append(list);
         row.insertCell().textContent = b.start_ms ? beijing(b.start_ms) : '立即';
@@ -302,7 +304,7 @@
       data.sns = list('allowed');
       scope = '整体替换准入范围\n' + Object.values(data.build).join(' / ');
       if (state.build && fields.some(k => data.build[k] !== state.build[k])) scope += '\n变更构建会停用当前投放，需重新发布。';
-      else if (state.targets.some(t => t.all && t.status === 'live')) scope += '\n已全量投放的活动将随名单变动。';
+      else if (state.targets.some(t => t.all && t.status === 'live')) scope += '\n未到期的在投全量批次随名单变动。';
     } else if (action === 'publish' || action === 'rollback') {
       data.release_id = value('target');
       data.start_ms = asTime('start') ?? 0;
@@ -313,10 +315,26 @@
       if (data.sns.some(sn => !state.sns.includes(sn))) throw Error('投放名单包含未登记设备。');
       scope = $('target').selectedOptions[0].textContent + '\n' + (value('start') || '立即') + ' 至 ' + (value('end') || '常驻');
       scope += '\n' + $('hint').textContent;
+      if (action === 'rollback') {
+        const release = state.releases.find(r => r.release_id === data.release_id);
+        const t = state.targets.find(item => item.activity_id === release.activity_id);
+        const selected = new Set(data.all ? state.sns : data.sns);
+        const faults = new Set(t && ['live','paused'].includes(t.status) ? batches(t)
+          .filter(b => b.release_id !== data.release_id && b.sns.some(sn => selected.has(sn)))
+          .map(b => b.release_id) : []);
+        if (!faults.size || state.releases.find(r => r.release_id === t.release_id).period_id !== release.period_id)
+          throw Error(errors.invalid_rollback);
+        const omitted = batches(t).filter(b => faults.has(b.release_id))
+          .flatMap(b => b.sns).filter(sn => !selected.has(sn));
+        scope += '\n停用故障版 ' + [...faults].join('、') + '，其中未选中并停用 ' + omitted.length + ' 台';
+      }
     } else {
       data.activity_id = value('target');
       const target = state.targets.find(t => t.activity_id === data.activity_id);
-      const count = batches(target).reduce((n,b) => n + (b.all ? state.sns : b.sns).length, 0);
+      const assigned = batches(target).flatMap(b => b.sns);
+      const count = action === 'resume'
+        ? (target.all && (target.end_ms == null || target.end_ms > Date.now()) ? state.sns : assigned).length
+        : (target.paused_scope || assigned).length;
       scope = data.activity_id + ' · ' + versions(target) + ' · 共 ' + count + ' 台\n' + $('hint').textContent;
     }
     if (data.sns && !data.all && !data.sns.length) throw Error('指定设备名单不能为空。');

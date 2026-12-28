@@ -18,8 +18,8 @@ export const report = reportRequest.parse({
 });
 
 // 合成协议夹具，不包含原活动素材或真实用户档案。
-export function sample(release_id: string, pair = false) {
-  const base = pair ? { activity_id:'pair', period_id:'p1' } : { activity_id:thanksgiving, period_id:'legacy-20261126' };
+export function sample(release_id: string, pair = false, period = 'p1') {
+  const base = pair ? { activity_id:'pair', period_id:period } : { activity_id:thanksgiving, period_id:'legacy-20261126' };
   const entry = { ...base, entries:[{ tank_id:'default', label:'进入'+release_id, hotspot:[pair ? 0.5 : release_id === 'A' ? 0.1 : 0.3,0.2,0.3,0.4] }] };
   const content = pair ? { ...base, primitive:'pair_v1', nodes:[
     {id:'pair',pairs:[['甲','A'],['乙','B']],on_match:'ok',on_miss:'retry'},
@@ -52,6 +52,18 @@ export function sample(release_id: string, pair = false) {
   };
 }
 
+// Replay in a fresh channel with A, A2 and B uploaded. All SNs are synthetic.
+const [first,second,third] = [1,2,3].map(n => 'BJP0032601010000000'+n);
+export const splitCommands = [
+  {action:'register',build,sns:[first,second,third]},
+  {action:'publish',release_id:'A',all:false,sns:[first,second]},
+  {action:'publish',release_id:'A2',all:false,sns:[first]},
+  {action:'publish',release_id:'A',all:false,sns:[second]},
+  {action:'rollback',release_id:'A',all:false,sns:[first]},
+  {action:'publish',release_id:'B',all:false,sns:[first]},
+  {action:'offline',activity_id:'pair'},
+].map((cmd,i) => ({...cmd,operation_id:'split'+i,expected_revision:i,channel:'beta',reason:'synthetic'}));
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = mkdtempSync(join(tmpdir(),'g2-synthetic-'));
   const json = (name: string, value: unknown) => writeFileSync(join(dir,name+'.json'),JSON.stringify(value,null,2)+'\n');
@@ -70,7 +82,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   json('report-legacy',report);
   json('report',reportRequest.parse({...report,channel:offer.channel}));
   json('report-stable',reportRequest.parse({...report,event_id:'e2',channel:'stable'}));
-  const [first,second,third] = [1,2,3].map(n => 'BJP0032601010000000'+n);
+  json('split',splitCommands);
   json('rollout',[
     {action:'register',build,sns:[first,second,third]},
     {action:'publish',release_id:'A',all:false,sns:[first,second]},

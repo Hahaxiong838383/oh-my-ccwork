@@ -14,24 +14,31 @@ type Target = Batch & {
   // Disjoint, still assigned batches. Never search release history to select a device version.
   retained?: Batch[];
   paused_sns?: string[];
+  paused_until?: Record<string,number>;
+  paused_scope?: string[];
 };
 
 function batches(t: Target): Batch[] {
-  const { activity_id, status, retained = [], paused_sns, ...current } = t;
+  const { activity_id, status, retained = [], paused_sns, paused_until, paused_scope, ...current } = t;
   return [current,...retained];
 }
 
 function assigned(t: Target, sn: string): Batch|undefined {
-  return t.all || t.sns.includes(sn) ? t : t.retained?.find(b => b.sns.includes(sn));
+  return t.sns.includes(sn) ? t : t.retained?.find(b => b.sns.includes(sn));
 }
 
-function scope(p: Policy, t: Target) {
-  return t.all ? p.sns : batches(t).flatMap(b => b.sns);
+function scope(t: Target) {
+  return batches(t).flatMap(b => b.sns);
+}
+
+function selectEntry(p: Policy, sn: string, activity_id: string) {
+  if (p.entries[sn]?.activity_id !== activity_id) p.entries[sn] = {activity_id,since:p.revision+1};
 }
 
 type Policy = {
   channel: Channel; revision: number; build: Build|null; sns: string[];
   default_activity_id: string|null; targets: Target[];
+  entries: Record<string,{activity_id:string; since:number}>;
 };
 const equalBuild = (a: Build, b: Build) => a.package_name === b.package_name
   && a.version_code === b.version_code && a.version_name === b.version_name && a.build_track === b.build_track;
@@ -91,23 +98,96 @@ export class ActivityStore {
 
   private policy(channel: Channel): Policy {
     const row = this.db.prepare('SELECT data FROM activity_policy WHERE channel=?').get(channel);
-    if (!row) return {channel,revision:0,build:null,sns:[],default_activity_id:null,targets:[]};
+    if (!row) return {channel,revision:0,build:null,sns:[],default_activity_id:null,targets:[],entries:{}};
     const p = decode<Policy>(row);
-    // Compatibility with single-batch policies paused before the snapshot field existed.
+    // Old policies had one channel-wide pointer. Never infer a fallback from history.
+    const legacy = !p.entries;
+    p.entries ??= {};
+    const now = this.clock();
     for (const t of p.targets) {
-      if (t.status === 'paused') t.paused_sns ??= this.hits(channel,t);
+      if (legacy) {
+        if (t.all) t.sns = this.legacyScope(p,t);
+        if (t.activity_id === p.default_activity_id) {
+          for (const sn of scope(t)) p.entries[sn] = {activity_id:t.activity_id,since:0};
+        }
+      }
+      if (t.status === 'paused') {
+        if (!t.paused_until) this.freeze(p,t);
+        t.paused_sns = t.paused_sns?.filter(sn => {
+          const b = assigned(t,sn);
+          return b && t.paused_until![sn] > now && (b.end_ms === null || b.end_ms > now);
+        });
+      }
     }
     return p;
   }
 
-  private hits(channel: Channel, t: Target) {
-    const rows = this.db.prepare(`SELECT DISTINCT sn,release,generation FROM activity_grants
-      WHERE channel=? AND activity=? AND stopped=0`).all(channel,t.activity_id);
-    return rows.flatMap(row => {
+  // Pre-snapshot all=true stored an empty list. Recover only the notification
+  // scope, never entry or file authorization, from the original command receipts.
+  private legacyScope(p: Policy, t: Target) {
+    if (t.status === 'live' && (t.end_ms === null || t.end_ms > this.clock())) return [...p.sns];
+    let build: Build|undefined;
+    let live = false;
+    let sns: string[] = [];
+    const rows = this.db.prepare(`SELECT at,data,receipt FROM activity_audit
+      WHERE channel=? ORDER BY seq`).all(p.channel);
+    for (const row of rows) {
+      const cmd = decode<Command>(row);
+      if (cmd.action === 'register') {
+        if (build && !equalBuild(build,cmd.build)) live = false;
+        build = cmd.build;
+        sns = live && (t.end_ms === null || Number(row.at) < t.end_ms)
+          ? cmd.sns : sns.filter(sn => cmd.sns.includes(sn));
+      } else {
+        const receipt = JSON.parse(String(row.receipt));
+        if (receipt?.activity_id !== t.activity_id) continue;
+        if ('release_id' in cmd || cmd.action === 'resume' || cmd.action === 'revoke') sns = receipt.scope;
+        live = receipt.status === 'live';
+      }
+    }
+    return sns.filter(sn => p.sns.includes(sn));
+  }
+
+  private hits(p: Policy, t: Target, safety?: string) {
+    const now = this.clock();
+    const rows = this.db.prepare(`SELECT sn,release,generation,revision,expires FROM activity_grants
+      WHERE channel=? AND activity=? AND stopped=0 AND expires>?`).all(p.channel,t.activity_id,now);
+    const until: Record<string,number> = {};
+    for (const row of rows) {
       const sn = String(row.sn);
+      const entry = p.entries[sn];
       const b = assigned(t,sn);
-      return b && b.release_id === row.release && b.generation === row.generation ? [sn] : [];
-    });
+      if (!b || entry?.activity_id !== t.activity_id || Number(row.revision) < entry.since
+        || (safety ? row.release !== safety : row.release !== b.release_id || row.generation !== b.generation)
+        || (!safety && t.paused_sns && !t.paused_sns.includes(sn))) continue;
+      const end = Math.min(Number(row.expires),b.end_ms ?? Infinity);
+      if (end > now) until[sn] = Math.max(until[sn] ?? 0,end);
+    }
+    return until;
+  }
+
+  private freeze(p: Policy, t: Target) {
+    t.paused_scope = scope(t);
+    t.paused_until = this.hits(p,t);
+    t.paused_sns = Object.keys(t.paused_until);
+  }
+
+  private savePolicy(p: Policy) {
+    this.db.prepare('INSERT OR REPLACE INTO activity_policy VALUES(?,?)').run(p.channel,JSON.stringify(p));
+  }
+
+  private invalidate(p: Policy, sn: string, activity?: string) {
+    let changed = false;
+    for (const t of p.targets) {
+      if (activity && t.activity_id !== activity) continue;
+      this.stop(p.channel,t.activity_id,sn);
+      if (t.paused_until?.[sn]) {
+        delete t.paused_until[sn];
+        t.paused_sns = t.paused_sns?.filter(id => id !== sn);
+        changed = true;
+      }
+    }
+    if (changed) this.savePolicy(p);
   }
 
   private group(sn: string) {
@@ -179,22 +259,47 @@ export class ActivityStore {
     // Do not carry a live rollout over to a replacement build without a new publish.
     const changed = p.build && !equalBuild(build,p.build);
     if (changed) {
-      for (const t of p.targets) if (t.status === 'live' || t.status === 'paused') t.status = 'offline';
+      for (const t of p.targets) if (t.status === 'live' || t.status === 'paused') {
+        this.clearPause(t);
+        t.status = 'offline';
+      }
       p.default_activity_id = null;
     }
     const allowed = new Set(sns);
     const stop = this.db.prepare('UPDATE activity_grants SET stopped=1 WHERE channel=? AND sn=? AND stopped=0');
-    for (const sn of p.sns) if (!allowed.has(sn) || changed) stop.run(p.channel,sn);
+    for (const sn of p.sns) if (!allowed.has(sn) || changed) {
+      stop.run(p.channel,sn);
+      delete p.entries[sn];
+    }
     // Removing a device also removes it from targeted rollouts, including the legacy switch scope.
     for (const t of p.targets) {
-      t.sns = t.sns.filter(sn => allowed.has(sn));
+      if (t.all && t.status === 'live' && (t.end_ms === null || t.end_ms > this.clock())) {
+        t.sns = [...sns];
+        for (const sn of sns) if (!p.sns.includes(sn)) selectEntry(p,sn,t.activity_id);
+      } else t.sns = t.sns.filter(sn => allowed.has(sn));
       t.retained = (t.retained ?? []).map(b => ({...b,sns:b.sns.filter(sn => allowed.has(sn))}))
         .filter(b => b.sns.length);
-      if (t.status === 'paused') t.paused_sns = (t.paused_sns ?? []).filter(sn => allowed.has(sn));
-      else delete t.paused_sns;
+      if (t.status === 'paused') {
+        t.paused_sns = t.paused_sns?.filter(sn => allowed.has(sn));
+        t.paused_scope = t.paused_scope?.filter(sn => allowed.has(sn));
+        for (const sn of Object.keys(t.paused_until!)) if (!allowed.has(sn)) delete t.paused_until![sn];
+      }
     }
     p.build = build;
     p.sns = sns;
+  }
+
+  private clearPause(t: Target, resume = false) {
+    if (!resume && t.paused_scope) {
+      // Wider rollback lists have not reached the extra devices before resume.
+      const reached = new Set(t.paused_scope);
+      t.sns = t.sns.filter(sn => reached.has(sn));
+      t.retained = t.retained?.map(b => ({...b,sns:b.sns.filter(sn => reached.has(sn))}))
+        .filter(b => b.sns.length);
+    }
+    delete t.paused_sns;
+    delete t.paused_scope;
+    delete t.paused_until;
   }
 
   private publish(p: Policy, cmd: Extract<Command,{release_id:string}>) {
@@ -210,63 +315,89 @@ export class ActivityStore {
       || (cmd.end_ms !== null && cmd.end_ms <= Math.max(this.clock(),start_ms))) conflict('invalid_window');
     const history = this.db.prepare(`SELECT release,schema_id FROM activity_history
       WHERE channel=? AND activity=? AND period=?`).all(p.channel,activity_id,d.period_id);
-    if (cmd.action === 'rollback' && (!old || this.release(old.release_id).period_id !== d.period_id
-      || !history.some(r => r.release === release_id) || old.release_id === release_id)) conflict('invalid_rollback');
+    const selected = cmd.all ? [...p.sns] : cmd.sns;
+    const faults = new Set<string>();
+    const current = old && (old.status === 'live' || old.status === 'paused')
+      && this.release(old.release_id).period_id === d.period_id;
+    if (cmd.action === 'rollback') {
+      if (current) for (const sn of selected) {
+        const b = assigned(old,sn);
+        if (b && b.release_id !== release_id) faults.add(b.release_id);
+      }
+      if (!faults.size || !history.some(r => r.release === release_id)) conflict('invalid_rollback');
+    }
     if (history.some(r => !d.readable_save_schemas.includes(Number(r.schema_id)))) conflict('incompatible_save');
     assertFile(this.dir,this.file(d.entry_sha256));
     assertFile(this.dir,this.file(d.content_sha256));
     this.db.prepare('INSERT OR IGNORE INTO activity_history VALUES(?,?,?,?,?)')
       .run(p.channel,release_id,activity_id,d.period_id,d.save_schema);
     const next: Target = {
-      activity_id,release_id,start_ms,end_ms:cmd.end_ms,all:cmd.all,sns:cmd.sns,
+      activity_id,release_id,start_ms,end_ms:cmd.end_ms,all:cmd.all,sns:selected,
       status:old?.status === 'paused' ? 'paused' : 'live',generation:p.revision+1,retained:[],
     };
-    if (old && (old.status === 'live' || old.status === 'paused')
-        && this.release(old.release_id).period_id === d.period_id) {
-      this.partition(p,old,next,cmd.action === 'rollback');
-      // Retiring faulty grants must not reset or widen the pause snapshot.
+    if (current) {
+      // An unexpired offer of the safety version still qualifies on rollback
+      // even if the device never fetched its replacement. It cannot unlock A2.
+      const safety = old.status === 'paused' ? this.hits(p,old,release_id) : {};
+      this.partition(p,old,next,faults);
       if (old.status === 'paused') {
-        const active = new Set(scope(p,next));
-        next.paused_sns = (old.paused_sns ?? []).filter(sn => active.has(sn));
+        const active = new Set(scope(next));
+        next.paused_scope = old.paused_scope?.filter(sn => active.has(sn));
+        next.paused_until = {};
+        for (const sn of active) {
+          if (p.entries[sn]?.activity_id !== activity_id) continue;
+          const prior = old.paused_sns?.includes(sn) ? old.paused_until![sn] : 0;
+          const until = Math.max(prior,selected.includes(sn) ? safety[sn] ?? 0 : 0);
+          if (until > this.clock()) next.paused_until[sn] = until;
+        }
+        next.paused_sns = Object.keys(next.paused_until);
       }
     } else if (old) {
       this.stop(p.channel,activity_id);
     }
+    for (const sn of selected) {
+      if (!next.paused_sns || next.paused_sns.includes(sn) || !p.entries[sn]) selectEntry(p,sn,activity_id);
+    }
     p.targets = p.targets.filter(t => t !== old);
     p.targets.push(next);
     p.default_activity_id = activity_id;
-    return d;
+    return {release:d,faults:[...faults]};
   }
 
-  private partition(p: Policy, old: Target, next: Target, rollback: boolean) {
-    // Publish replaces the specified version's scope. Rollback retires the faulty
-    // version instead. Only devices still assigned now can stay in another batch.
-    const replace = rollback ? old.release_id : next.release_id;
-    const selected = new Set(next.all ? p.sns : next.sns);
-    const retained: Batch[] = [];
+  private partition(p: Policy, old: Target, next: Target, faults: Set<string>) {
+    // Publish replaces the version's complete list. Rollback instead retires
+    // the actual faulty releases, including any omitted members of those batches.
+    const now = this.clock();
+    const selected = new Set(next.sns);
+    const continues = (b: Batch, dest: Batch) => b.release_id === dest.release_id
+      && b.start_ms === dest.start_ms && (b.end_ms ?? Infinity) > now
+      && (dest.end_ms ?? Infinity) >= (b.end_ms ?? Infinity);
     for (const b of batches(old)) {
-      const unchanged = b.release_id === next.release_id && b.start_ms === next.start_ms && b.end_ms === next.end_ms;
-      if (unchanged) next.generation = b.generation;
-      if (b.release_id === replace) continue;
-      // A split of all=true retains only the current registered remainder.
-      const remaining = (b.all ? p.sns : b.sns).filter(sn => !selected.has(sn));
-      if (!remaining.length) continue;
-      if (unchanged) next.sns = [...next.sns,...remaining];
-      else retained.push({...b,all:false,sns:remaining});
+      const same = b.release_id === next.release_id;
+      const continuous = continues(b,next);
+      if (continuous) next.generation = b.generation;
+      if (faults.size ? faults.has(b.release_id) : same) continue;
+      const remaining = b.sns.filter(sn => !selected.has(sn));
+      if (continuous && b.end_ms === next.end_ms) next.sns = [...next.sns,...remaining];
+      else if (remaining.length) next.retained!.push({...b,all:false,sns:remaining});
     }
-
-    next.retained = retained;
-    for (const sn of scope(p,old)) {
-      const assignedNext = assigned(next,sn);
-      if (!assignedNext) {
+    for (const sn of scope(old)) {
+      const before = assigned(old,sn)!;
+      const after = assigned(next,sn);
+      if (!after || (before.end_ms !== null && before.end_ms <= now)) {
         this.stop(p.channel,old.activity_id,sn);
-      } else if (assignedNext.generation <= p.revision && assigned(old,sn)?.release_id !== assignedNext.release_id) {
-        // New entry always requires a fresh offer. Do not revive a grant from a
-        // previous visit to a batch that still serves other devices.
-        this.stop(p.channel,old.activity_id,sn,assignedNext.release_id);
+      } else if (!continues(before,after)) {
+        // A previous visit to the destination release is not a new download grant.
+        this.stop(p.channel,old.activity_id,sn,after.release_id);
+      } else if (before.generation !== after.generation) {
+        // Two windows of the same release coalesce. Rebind only valid downloads,
+        // preserving the offer revision, original deadline and stopped grants.
+        this.db.prepare(`UPDATE activity_grants SET generation=? WHERE channel=? AND sn=?
+          AND release=? AND generation=? AND stopped=0 AND expires>?`)
+          .run(after.generation,p.channel,sn,before.release_id,before.generation,now);
       }
     }
-    if (rollback) this.stop(p.channel,old.activity_id,null,old.release_id);
+    for (const id of faults) this.stop(p.channel,old.activity_id,null,id);
   }
 
   private stop(channel: Channel, activity: string, sn: string|null = null, release?: string) {
@@ -287,11 +418,12 @@ export class ActivityStore {
       const p = this.policy(cmd.channel);
       if (p.revision !== cmd.expected_revision) conflict('revision_conflict');
       let release: Draft|undefined;
+      let faults: string[]|undefined;
       let legacyRevision: number|undefined;
       if (cmd.action === 'register') {
         this.register(p,cmd.build,cmd.sns);
       } else if ('release_id' in cmd) {
-        release = this.publish(p,cmd);
+        ({release,faults} = this.publish(p,cmd));
       } else {
         const t = p.targets.find(item => item.activity_id === cmd.activity_id) ?? missing();
         release = this.release(t.release_id);
@@ -302,21 +434,28 @@ export class ActivityStore {
         } as const;
         const transition = transitions[cmd.action];
         if (!transition.from.some(s => s === t.status)) conflict('invalid_transition');
-        if (cmd.action === 'pause') t.paused_sns = this.hits(p.channel,t);
-        else delete t.paused_sns;
+        if (cmd.action === 'pause') this.freeze(p,t);
+        else {
+          if (cmd.action === 'resume' && (t.end_ms === null || t.end_ms > this.clock())) {
+            if (t.all) t.sns = [...p.sns];
+            for (const sn of t.sns) if (!t.paused_scope?.includes(sn)) selectEntry(p,sn,t.activity_id);
+          }
+          this.clearPause(t,cmd.action === 'resume');
+        }
         t.status = transition.to;
         if (t.status === 'offline' || t.status === 'revoked') this.stop(p.channel,t.activity_id);
         if (t.activity_id === thanksgiving && (cmd.action === 'revoke' || cmd.action === 'restore')) {
-          const sns = scope(p,t);
+          const sns = scope(t);
           if (sns.length) legacyRevision = this.config.setThanksgivingEnabled(sns,cmd.action === 'restore');
         }
       }
       p.revision++;
-      this.db.prepare('INSERT OR REPLACE INTO activity_policy VALUES(?,?)').run(p.channel,JSON.stringify(p));
+      this.savePolicy(p);
       const target = p.targets.find(t => t.activity_id === release?.activity_id);
       const receipt = {
         activity_id:target?.activity_id,release_id:target?.release_id,
-        scope:target ? scope(p,target) : p.sns,
+        scope:target ? scope(target) : p.sns,
+        faulty_release_ids:faults?.length ? faults : undefined,
         status:target?.status,paused_sns:target?.paused_sns,batches:target && batches(target),
         channel:p.channel,revision:p.revision,legacy_revision:legacyRevision,
         entry_sha256:release?.entry_sha256,content_sha256:release?.content_sha256,
@@ -339,7 +478,7 @@ export class ActivityStore {
       .get(p.channel,sn,q.running_release_id,now,now);
     const t = grant && p.targets.find(item => item.activity_id === grant.activity);
     const batch = t && assigned(t,sn);
-    return batch && (t.status === 'live' || (t.status === 'paused' && t.paused_sns?.includes(sn)))
+    return batch && (t.status === 'live' || t.status === 'paused')
       && (batch.end_ms === null || now < batch.end_ms) && compatible(q,this.release(q.running_release_id));
   }
 
@@ -361,11 +500,13 @@ export class ActivityStore {
     return this.transaction(() => {
       const now = this.clock();
       const p = this.group(sn);
-      const target = q.activity_id ?? p?.default_activity_id;
+      const entry = p?.entries[sn];
+      const target = q.activity_id ?? entry?.activity_id;
+      let keep = false;
       const t = p?.targets.find(item => item.activity_id === target);
       const batch = t && assigned(t,sn);
       const reply = (action: string, reason: string, release: ReturnType<ActivityStore['manifest']>|null = null,
-        lease: number|null = null, keep = false) => {
+        lease: number|null = null) => {
         this.count(p?.channel ?? 'unknown',batch?.release_id ?? '',q.trigger+'.'+action+'.'+reason);
         if (p) this.db.prepare('INSERT OR REPLACE INTO activity_last_decision VALUES(?,?,?,?,?,?,?,?,?)')
           .run(p.channel,sn,now,p.revision,batch?.release_id ?? null,q.trigger,action,reason,keep ? 'keep' : 'stop');
@@ -377,27 +518,28 @@ export class ActivityStore {
       if (!p?.build) return reply('blocked','unregistered');
       if (q.known_revision > p.revision) conflict('revision_ahead');
       if (q.product_model !== 'G2' || !equalBuild(p.build,q)) {
-        this.db.prepare('UPDATE activity_grants SET stopped=1 WHERE channel=? AND sn=? AND stopped=0').run(p.channel,sn);
+        this.invalidate(p,sn);
         return reply('blocked',q.product_model !== 'G2' ? 'model_mismatch' : 'build_mismatch');
       }
-      if (t?.status === 'revoked') return reply('revoked','withdrawn');
+      keep = !!this.canContinue(p,sn,q,now);
+      if (t?.status === 'revoked' && batch) return reply('revoked','withdrawn');
       if (!t || t.status === 'offline') return reply('none','offline');
       if (!batch) return reply('none','not_targeted');
       if (batch.end_ms !== null && batch.end_ms <= now) return reply('none','expired');
-      const keep = !!this.canContinue(p,sn,q,now);
-      if (target !== p.default_activity_id) return reply('none','default_changed',null,null,keep);
+      if (target !== entry?.activity_id) return reply('none','default_changed');
       const d = this.release(batch.release_id);
       if (!compatible(q,d)) {
-        this.stop(p.channel,t.activity_id,sn);
+        this.invalidate(p,sn,t.activity_id);
+        keep = !!this.canContinue(p,sn,q,now);
         return reply('blocked','incompatible');
       }
       if (t.status === 'paused' && !t.paused_sns?.includes(sn)) return reply('none','paused');
-      const lease = Math.min(now+leaseMs,batch.end_ms ?? Infinity);
+      const lease = Math.min(now+leaseMs,batch.end_ms ?? Infinity,t.paused_until?.[sn] ?? Infinity);
       const manifest = this.manifest(d,batch);
       this.db.prepare(`INSERT INTO activity_grants(sn,channel,activity,release,generation,revision,starts,expires)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(sn,channel,release,revision) DO UPDATE SET expires=excluded.expires,stopped=0`)
         .run(sn,p.channel,t.activity_id,d.release_id,batch.generation,p.revision,batch.start_ms,lease);
-      return reply('offer',now < batch.start_ms ? 'prefetch' : 'eligible',manifest,lease,keep);
+      return reply('offer',now < batch.start_ms ? 'prefetch' : 'eligible',manifest,lease);
     });
   }
 
@@ -409,11 +551,11 @@ export class ActivityStore {
       if (t?.status === 'revoked') throw new ActivityError(410,'revoked');
       const batch = t && assigned(t,sn);
       const now = this.clock();
-      if (!t || !batch || t.status === 'offline' || t.activity_id !== p.default_activity_id
+      if (!t || !batch || t.status === 'offline' || t.activity_id !== p.entries[sn]?.activity_id
         || (t.status === 'paused' && !t.paused_sns?.includes(sn))
         || (batch.end_ms !== null && batch.end_ms <= now) || !this.db.prepare(`SELECT 1 FROM activity_grants
-          WHERE channel=? AND sn=? AND release=? AND generation=? AND stopped=0 AND expires>?`)
-          .get(p.channel,sn,release,batch.generation,now)) throw new ActivityError(403,'forbidden');
+          WHERE channel=? AND sn=? AND release=? AND generation=? AND revision>=? AND stopped=0 AND expires>?`)
+          .get(p.channel,sn,release,batch.generation,p.entries[sn].since,now)) throw new ActivityError(403,'forbidden');
       const d = this.release(release);
       if (sha !== d.entry_sha256 && sha !== d.content_sha256) missing();
       this.count(p.channel,release,'file.authorized');
