@@ -25,7 +25,9 @@ export function sample(release_id: string, pair = false) {
     {id:'pair',pairs:[['甲','A'],['乙','B']],on_match:'ok',on_miss:'retry'},
     {id:'retry',text:'重选',next:'pair'}, {id:'ok',text:'成功'},
   ] } : { ...base, primitive:'timeline_v1', nodes:[
-    {id:'a',text:'开始'+release_id,duration_ms:100,next:'end'}, {id:'end',text:'结束',reward_id:'local1'},
+    ...(release_id === 'A2' ? ['second','first'] : ['first','second']).map((id,i,order) =>
+      ({id,text:id === 'first' ? '收集' : '制作',duration_ms:100,next:order[i+1] ?? 'end'})),
+    {id:'end',text:'结束',reward_id:'local1'},
   ] };
   function file(name: string, root: unknown) {
     const zip = zipJson(name,root);

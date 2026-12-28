@@ -3,7 +3,8 @@
   "branches": {
     "task/1": {
       "task": "Codeg d19 · P003 G2 活动独立热更新服务端、最小管理页和隔离测试（2-Projects/P003GameDemo20260513/apps/server、apps/web/public/admin/activities.html）",
-      "state": "active",
+      "state": "keep",
+      "until": "保留供刘子贤联调及双方 T01–T09 评审，联测收口并由看板落地后复查",
       "worktree": "Mac Studio:/Users/fu-121/mycc-task-1"
     },
     "ops/nas-hy2-allowlist-20261216": {

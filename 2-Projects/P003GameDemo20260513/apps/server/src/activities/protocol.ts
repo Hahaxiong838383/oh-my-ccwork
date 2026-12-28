@@ -18,7 +18,7 @@ const build = z.object({
 }).strict();
 
 export const resolveRequest = build.extend({
-  schema_version: z.literal(1), request_id: id, product_model: z.literal('G2'),
+  schema_version: z.literal(1), request_id: id, product_model: id,
   trigger: z.enum(['boot','idle','click','resume','heartbeat','ready']),
   activity_id: id.nullish(), host_api: positive,
   capabilities: z.array(id).max(64).refine(unique),

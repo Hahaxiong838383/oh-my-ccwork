@@ -13,8 +13,11 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { throws } from 'node:assert/strict';
 
 const tmp = mkdtempSync(join(tmpdir(), 'devcfg-test-'));
+process.chdir(tmp); // 也隔离路由间接依赖默认打开的本地库。
+delete process.env.DEVICE_CONFIG_ACCEPTANCE_OVERRIDE;
 process.env.CONFIG_DB_PATH = join(tmp, 'config.db');
 process.env.DEVICES_DB_PATH = join(tmp, 'devices.db');
 process.env.AUTH_JWT_SECRET = 'test-secret';
@@ -168,6 +171,43 @@ eq('val-7 边界 86400 收', (await adminPut('/global', { key: KEY, value: 86400
   const k2 = oj.keys.find((k: any) => k.key === K2);
   eq('srv-11 admin 总览含 server 键元数据', { so: k2?.server_only, g: k2?.global, unit: k2?.unit, min: k2?.min, max: k2?.max }, { so: true, g: 5, unit: 'day', min: 1, max: 30 });
   eq('srv-12 正锚:改设备键仍会动设备 revision', (await adminPut('/global', { key: KEY, value: 777 })).status === 200 ? (await pull(credDb)).json.revision !== before.json.revision : false, true);
+}
+
+// ---------- 感恩节旧入口：仅活动投放事务可写，指定 SN 显式停用与恢复 ----------
+{
+  const { configStore } = await import('../src/config-store.js');
+  const key = 'seasonal_activities.thanksgiving-2026.enabled';
+  const a = await deviceCred(SN_DB);
+  const b = await deviceCred(SN_ENV);
+  const before = (await pull(a)).json;
+  const unaffected = (await pull(b)).json;
+  const rev = configStore.setThanksgivingEnabled([SN_DB], false);
+  const stopped = (await pull(a)).json;
+  eq('activity-1 明确停用，保留其他字段', stopped, {
+    ...before, revision: `cfg-${rev}`, seasonal_activities: { 'thanksgiving-2026': { enabled: false } },
+  });
+  eq('activity-2 停用版本前进', rev > Number(before.revision.slice(4)), true);
+  eq('activity-3 其他 SN 快照和版本不变', (await pull(b)).json, unaffected);
+  eq('activity-4 通用全局配置不能改', (await adminPut('/global', { key, value: true })).status, 400);
+  eq('activity-5 通用单机配置不能改', (await adminPut(`/sn/${SN_DB}`, { key, value: true })).status, 400);
+  const del = await app.request(`/api/admin/device-config/sn/${SN_DB}?key=${key}`, { method: 'DELETE' });
+  eq('activity-6 不能删键恢复', del.status, 400);
+  throws(() => configStore.setThanksgivingEnabled([], true));
+  throws(() => configStore.setThanksgivingEnabled([SN_DB, '(global)'], true));
+  throws(() => configStore.setThanksgivingEnabled([SN_DB], 'false' as any));
+  const db = configStore.activityDatabase();
+  db.exec('BEGIN IMMEDIATE');
+  configStore.setThanksgivingEnabled([SN_DB, SN_ENV], true);
+  db.exec('ROLLBACK');
+  eq('activity-7 投放失败撤销同一事务内配置', (await pull(a)).json, stopped);
+  eq('activity-8 未误伤另一台', (await pull(b)).json, unaffected);
+  const next = configStore.setThanksgivingEnabled([SN_DB, SN_ENV], true);
+  eq('activity-9 恢复版本前进', next > rev, true);
+  for (const [cred, previous] of [[a, before], [b, unaffected]]) {
+    eq('activity-10 明确恢复且同批版本一致', (await pull(cred)).json, {
+      ...previous, revision: `cfg-${next}`, seasonal_activities: { 'thanksgiving-2026': { enabled: true } },
+    });
+  }
 }
 
 // ---------- 限频（独立 SN + 临时收紧 RPM=6：第 7 次必 429）----------

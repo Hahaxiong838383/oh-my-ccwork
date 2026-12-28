@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
+import { validateDeviceSn } from './device-sn.js';
 import {TIER_CONFIG_KEYS,TIER_SETTING_NAMES,initDiagnosticRequests,diagnosticRequests} from './analytics/tier-settings.js';
 import {DIAGNOSTIC_SOURCES} from './analytics/tier-contracts.js';
 import {UPLOAD_POLICY_KEY,parseUploadPolicy,parseUploadChange,type UploadPolicy} from './analytics/upload-policy.js';
@@ -111,6 +112,9 @@ export const CONFIG_SCHEMA_VERSION = 1;
 
 const GLOBAL_SCOPE = '(global)';
 const DEFAULT_DB_PATH = './data/config.db';
+// 活动后台专管，不开放给通用 CONFIG_KEYS 的全局设置、单机覆盖和清除接口。
+const THANKSGIVING_ID = 'thanksgiving-2026';
+const THANKSGIVING_KEY = `seasonal_activities.${THANKSGIVING_ID}.enabled`;
 
 export type RuntimeFlag = { key: string; value: string; updated_at: number; updated_by: string; note: string };
 
@@ -383,20 +387,48 @@ export class ConfigStore {
     return row.v;
   }
 
+  private valueUpsert() {
+    return this.db.prepare(
+      `INSERT INTO device_config (scope, key, value_json, rev, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(scope, key) DO UPDATE SET value_json = excluded.value_json,
+         rev = excluded.rev, updated_at = excluded.updated_at`,
+    );
+  }
+
+  /** 投放、审计和旧版开关在同一个 SQLite 事务中提交。 */
+  activityDatabase(): DatabaseSync {
+    return this.db;
+  }
+
+  /** 旧端只识别凭据 SN。调用方按渠道筛选名单，禁止用全局默认替代。 */
+  setThanksgivingEnabled(sns: readonly string[], enabled: boolean): number {
+    const targets = new Set(sns);
+    if (!targets.size || typeof enabled !== 'boolean') throw new Error('invalid_legacy_switch');
+    for (const sn of targets) {
+      if (!validateDeviceSn(sn).ok) throw new Error('invalid_legacy_sn');
+    }
+    this.db.exec('SAVEPOINT activity_legacy');
+    try {
+      const rev = this.nextSeq();
+      const now = Date.now();
+      const write = this.valueUpsert();
+      for (const sn of targets) write.run(sn, THANKSGIVING_KEY, JSON.stringify(enabled), rev, now);
+      this.db.exec('RELEASE activity_legacy');
+      return rev;
+    } catch (error) {
+      this.db.exec('ROLLBACK TO activity_legacy; RELEASE activity_legacy');
+      throw error;
+    }
+  }
+
   /** 保存值（scope=(global) 或 SN）。校验失败返回 null，成功返回新 rev。 */
   setValue(scope: string, key: string, value: unknown): number | null {
     const spec = CONFIG_KEYS[key];
     if(scope===GLOBAL_SCOPE&&key.startsWith('ark_records.'))return null;
     if (!spec || !spec.validate(value)) return null;
     const rev = this.nextSeq();
-    this.db
-      .prepare(
-        `INSERT INTO device_config (scope, key, value_json, rev, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(scope, key) DO UPDATE SET value_json = excluded.value_json,
-           rev = excluded.rev, updated_at = excluded.updated_at`,
-      )
-      .run(scope === GLOBAL_SCOPE ? GLOBAL_SCOPE : scope, key, JSON.stringify(value), rev, Date.now());
+    this.valueUpsert().run(scope, key, JSON.stringify(value), rev, Date.now());
     return rev;
   }
 
@@ -469,6 +501,14 @@ export class ConfigStore {
       }
       node[parts.at(-1)!] = value;
     }
+    // 未指定的设备保持旧快照。恢复必须写入 true，避免删键后沿用上次停用值。
+    const legacy = snByKey.get(THANKSGIVING_KEY);
+    if (legacy) {
+      snapshot.seasonal_activities = {
+        ...(snapshot.seasonal_activities as Record<string, unknown>),
+        [THANKSGIVING_ID]: { enabled: legacy.value_json === 'true' },
+      };
+    }
     return snapshot;
   }
 
@@ -509,9 +549,9 @@ export class ConfigStore {
       this.db
         .prepare(
           `SELECT scope, key, value_json, rev, updated_at FROM device_config
-           WHERE scope != ? AND value_json != 'null' ORDER BY scope, key`,
+           WHERE scope != ? AND key != ? AND value_json != 'null' ORDER BY scope, key`,
         )
-        .all(GLOBAL_SCOPE) as ConfigRow[]
+        .all(GLOBAL_SCOPE, THANKSGIVING_KEY) as ConfigRow[]
     ).map((r) => ({ sn: r.scope, key: r.key, value: JSON.parse(r.value_json), updated_at: r.updated_at }));
     return { keys, overrides };
   }
