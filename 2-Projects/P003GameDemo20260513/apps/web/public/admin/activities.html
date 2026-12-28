@@ -160,6 +160,8 @@
     ambiguous_group:'请检查名单和构建是否与另一渠道冲突。',
     invalid_scope:'请先登记构建，并核对投放范围。'
   };
+  const batches = t => [t, ...(t.retained || [])];
+  const versions = t => [...new Set(batches(t).map(b => b.release_id))].join('、');
   const operation = () => $('action').selectedOptions[0].textContent;
   let state, pending, busy = false;
 
@@ -193,12 +195,14 @@
     if (name) {
       for (const item of release ? state.releases : state.targets) {
         if (!release && !eligible[name].includes(item.status)) continue;
-        $('target').add(new Option(item.activity_id + ' · ' + item.release_id, release ? item.release_id : item.activity_id));
+        $('target').add(new Option(item.activity_id + ' · ' + (release ? item.release_id : versions(item)),
+          release ? item.release_id : item.activity_id));
       }
       if ($('target').options.length === 1) $('target').options[0].textContent = '暂无可操作目标';
     }
     $('hint').textContent = ({
-      publish:'发布后切换默认入口，原活动保留。', rollback:'回滚会推进投放序号。请先确认目标版本可读取现有存档。',
+      publish:'更新同一版本时请填该版本的完整名单。分批换版保留同期次未升级的设备。切换活动时保留原活动。',
+      rollback:'回滚会停用当前主批次。未选中的安全批次继续保留。暂停期间回滚，仍须显式恢复扩量。',
       pause:'已命中设备保留资格，暂停新增命中。', resume:'恢复后允许名单内新设备命中。',
       offline:'普通下架会关闭新入口。', revoke:'紧急撤回将拒发资源，感恩节同时关闭旧版入口。',
       restore:'解除感恩节撤回将恢复旧版入口。新版需重新发布。'
@@ -228,10 +232,24 @@
     $('scope').textContent = '序号 ' + data.revision + '　默认入口 ' + (data.default_activity_id || '未设置');
     $('summary').textContent = '已登记 ' + data.sns.length + ' 台设备，共 ' + data.targets.length + ' 项投放。';
     for (const t of data.targets) {
-      const row = $('targets').insertRow();
-      for (const v of [t.activity_id, t.release_id, statusText[t.status] || t.status, t.all ? '全部已登记' : t.sns.length + ' 台',
-          t.start_ms ? beijing(t.start_ms) : '立即', t.end_ms == null ? '常驻' : beijing(t.end_ms)]) {
-        row.insertCell().textContent = v;
+      const hits = new Set(t.paused_sns || []);
+      for (const b of batches(t)) {
+        const row = $('targets').insertRow();
+        const sns = b.all ? data.sns : b.sns;
+        const label = b.release_id + (b === t ? ' · 主批次' : ' · 保留批次');
+        const paused = t.status === 'paused' ? '，已命中 ' + sns.filter(sn => hits.has(sn)).length + ' 台' : '';
+        row.insertCell().textContent = t.activity_id;
+        row.insertCell().textContent = label;
+        row.insertCell().textContent = statusText[t.status] || t.status;
+        const list = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = (b.all ? '全部已登记 ' : '') + sns.length + ' 台' + paused;
+        const names = document.createElement('pre');
+        names.textContent = sns.map(sn => sn + (paused && hits.has(sn) ? ' · 已命中' : '')).join('\n');
+        list.append(summary, names);
+        row.insertCell().append(list);
+        row.insertCell().textContent = b.start_ms ? beijing(b.start_ms) : '立即';
+        row.insertCell().textContent = b.end_ms == null ? '常驻' : beijing(b.end_ms);
       }
     }
     for (const key of fields) $(key).value = data.build?.[key] ?? '';
@@ -294,11 +312,12 @@
       data.sns = data.all ? [] : list('sns');
       if (data.sns.some(sn => !state.sns.includes(sn))) throw Error('投放名单包含未登记设备。');
       scope = $('target').selectedOptions[0].textContent + '\n' + (value('start') || '立即') + ' 至 ' + (value('end') || '常驻');
+      scope += '\n' + $('hint').textContent;
     } else {
       data.activity_id = value('target');
       const target = state.targets.find(t => t.activity_id === data.activity_id);
-      const count = target.all ? state.sns.length : target.sns.length;
-      scope = data.activity_id + ' · ' + target.release_id + ' · ' + count + ' 台\n' + $('hint').textContent;
+      const count = batches(target).reduce((n,b) => n + (b.all ? state.sns : b.sns).length, 0);
+      scope = data.activity_id + ' · ' + versions(target) + ' · 共 ' + count + ' 台\n' + $('hint').textContent;
     }
     if (data.sns && !data.all && !data.sns.length) throw Error('指定设备名单不能为空。');
     if (data.all) scope += '\n全量投放至全部 ' + state.sns.length + ' 台已登记设备';

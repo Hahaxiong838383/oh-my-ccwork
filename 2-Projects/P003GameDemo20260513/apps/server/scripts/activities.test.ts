@@ -440,7 +440,8 @@ const rollout = {...publish,release_id:'A2',sns:[s1]};
 const rollback = {...publish,action:'rollback'};
 
 test('复审 T02 暂停后紧急回滚保留已命中资格，原名单、扩名单、全量都不能提前放开',async () => {
-  for (const range of [{sns:[s1,s2]},{sns:[s1,s2,s3]},{all:true,sns:[]}]) {
+  const ranges: {all?:boolean,sns:string[]}[] = [{sns:[s1,s2]},{sns:[s1,s2,s3]},{all:true,sns:[]}];
+  for (const range of ranges) {
     const f = setup();
     await f.add(a);
     await f.add(a2);
@@ -547,19 +548,26 @@ test('复审 T02 暂停、下架、紧急撤回和旧版恢复覆盖所有在投
     assert.equal((await f.query({},token)).action,'none');
     assert.equal((await f.request(url,token)).status,403);
   }
-  const legacy = (sn:string) => (f.config.effectiveSnapshot(sn).seasonal_activities as any)?.[thanksgiving]?.enabled;
-  assert.deepEqual([legacy(s1),legacy(s2)],[undefined,undefined]);
-  const receipt = await f.issue(6,cmd('revoke'));
-  assert.deepEqual(receipt.scope.sort(),[s1,s2]);
-  assert.deepEqual([legacy(s1),legacy(s2),legacy(s3)],[false,false,undefined]);
-  for (const [token,url] of [[one,a2Path],[two,path]]) {
-    assert.equal((await f.query({},token)).action,'revoked');
-    assert.equal((await f.request(url,token)).status,410);
+  // Check both immediate withdrawal during play and emergency shutdown after delisting.
+  const live = await splitRollout();
+  await live.query();
+  for (const [env,revision] of [[live,3],[f,6]] as const) {
+    const legacy = () => [s1,s2,s3].map(sn =>
+      (env.config.effectiveSnapshot(sn).seasonal_activities as any)?.[thanksgiving]?.enabled);
+    assert.deepEqual(legacy(),[undefined,undefined,undefined]);
+    const receipt = await env.issue(revision,cmd('revoke'));
+    assert.deepEqual(receipt.scope.sort(),[s1,s2]);
+    assert.deepEqual(legacy(),[false,false,undefined]);
+    for (const [token,url,running_release_id] of [[one,a2Path,'A2'],[two,path,'A']]) {
+      const result = await env.query({trigger:'heartbeat',running_release_id},token);
+      assert.deepEqual([result.action,result.running_action],['revoked','stop']);
+      assert.equal((await env.request(url,token)).status,410);
+    }
+    await env.issue(revision+1,cmd('restore'));
+    assert.deepEqual(legacy(),[true,true,undefined]);
+    await env.issue(revision+2,rollout);
+    assert.equal((await env.query({},two)).action,'none');
   }
-  await f.issue(7,cmd('restore'));
-  assert.deepEqual([legacy(s1),legacy(s2),legacy(s3)],[true,true,undefined]);
-  await f.issue(8,rollout);
-  assert.equal((await f.query({},two)).action,'none');
 });
 
 test('复审 T08 跨渠道同版同序号凭原 offer 区分首报和离线事件，不猜当前渠道',async () => {
@@ -587,6 +595,45 @@ test('复审 T08 跨渠道同版同序号凭原 offer 区分首报和离线事�
   await f.event({...current,event_id:'unknown',revision:3},one,403);
   await f.query({},two);
   await f.event(current,two,403);
+  // SN 2 has a beta grant at revision 3 only. A claimed stable offer cannot substitute.
+  await f.event({...current,revision:3},two,403);
+  assert.equal((await f.event({...current,revision:3,channel:'beta'},two)).status,'accepted');
   assert.deepEqual((await f.state('stable')).reports.map((r:any)=>r.data.event_id),['new']);
-  assert.deepEqual((await f.state()).reports.map((r:any)=>r.data.event_id).sort(),['delayed','legacy']);
+  assert.deepEqual((await f.state()).reports.map((r:any)=>r.data.event_id).sort(),['delayed','legacy','new']);
+});
+
+test('复审 T02 回滚后再次分批发布，旧范围不随登记扩张，原批次独立到期', async () => {
+  const f = setup();
+  await f.start();
+  await f.add(a2);
+  await f.issue(2,{...publish,all:true,sns:[],end_ms:now+1000});
+  await f.query({},two);
+  await f.issue(3,rollout);
+  await f.query();
+  await f.issue(4,{...rollback,sns:[s1],end_ms:now+1000});
+  await f.issue(5,rollout);
+  await f.issue(6,{...register,sns:[s1,s2,s3]});
+  assert.equal((await f.query({},two)).release?.release_id,'A');
+  assert.equal((await f.request(path,two,'HEAD')).status,200);
+  assert.equal((await f.query({},three)).action,'none');
+  f.time.now += 1000;
+  assert.equal((await f.query({},two)).reason,'expired');
+  assert.equal((await f.request(path,two)).status,403);
+  assert.equal((await f.query()).release.release_id,'A2');
+});
+
+test('复审 T02 暂停时移除已命中设备，再登记及全量回滚也须重新准入',async () => {
+  const f = await splitRollout();
+  await f.query();
+  await f.issue(3,cmd('pause'));
+  await f.issue(4,{...register,sns:[s1,s3]});
+  await f.issue(5,{...register,sns:[s1,s2,s3]});
+  await f.issue(6,{...rollback,all:true,sns:[]});
+  assert.equal((await f.query({},two)).reason,'paused');
+  assert.equal((await f.request(path,two)).status,403);
+  const persisted = new ActivityStore(new ConfigStore(f.db),f.dir,()=>now);
+  assert.equal(persisted.resolve(s2,click).action,'none');
+  assert.equal(persisted.resolve(s1,click).action,'offer');
+  await f.issue(7,cmd('resume'));
+  assert.equal((await f.query({},two)).action,'offer');
 });

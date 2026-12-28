@@ -27,6 +27,7 @@ export const resolveRequest = build.extend({
 
 export const reportRequest = z.object({
   schema_version: z.literal(1), event_id: id, release_id: id, revision: positive,
+  channel: channel.optional(), // Echo the original offer. Legacy reports must match exactly one channel.
   stage: z.enum(['download','verify','activate','enter','exit','rollback','revoke']),
   result: z.enum(['ok','failed','cancelled']),
   reason: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/), duration_ms: counter,

@@ -62,8 +62,22 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     json(name+'-draft',s.draft);
   }
   json('click',click);
-  json('offer',sample('A').offer);
+  const offer = sample('A').offer;
+  json('offer',offer);
   json('ready',{...click,trigger:'ready',request_id:'q2',known_revision:2});
-  json('report',report);
+  // Same release and revision after a channel transfer. Queue the original offer fields
+  // with each event and retain the old shape only for legacy replay.
+  json('report-legacy',report);
+  json('report',reportRequest.parse({...report,channel:offer.channel}));
+  json('report-stable',reportRequest.parse({...report,event_id:'e2',channel:'stable'}));
+  const [first,second,third] = [1,2,3].map(n => 'BJP0032601010000000'+n);
+  json('rollout',[
+    {action:'register',build,sns:[first,second,third]},
+    {action:'publish',release_id:'A',all:false,sns:[first,second]},
+    {action:'publish',release_id:'A2',all:false,sns:[first]},
+    {action:'pause',activity_id:thanksgiving},
+    {action:'rollback',release_id:'A',all:true,sns:[]},
+    {action:'resume',activity_id:thanksgiving},
+  ].map((cmd,i) => ({...cmd,operation_id:'demo'+i,expected_revision:i,channel:'beta',reason:'synthetic'})));
   console.log(dir);
 }

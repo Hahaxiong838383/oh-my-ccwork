@@ -19,8 +19,14 @@
 - `POST /v1/device/activities/report` 仅已获版本。stage 为 download / verify / activate / enter / exit / rollback / revoke，result 为 ok / failed / cancelled。reason 为短码，限 1–64 位英数、点、短横线、下划线。禁止身份、档案、凭据或自由文本。按 SN 与 event_id 去重，原样重试。仅诊断，端侧 Rust 单写进度和本地奖励，服务端无发奖或钱包写入。
 
 ```json
-{"schema_version":1,"event_id":"e1","revision":2,"release_id":"A","stage":"download","result":"ok","reason":"resumed","duration_ms":1560}
+{"schema_version":1,"event_id":"e1","revision":2,"release_id":"A","channel":"beta","stage":"download","result":"ok","reason":"resumed","duration_ms":1560}
 ```
+
+**T08 候选增量，待刘子贤确认。** report 增加可选 `channel`（beta / stable），取自**产生该事件的原 offer**。同一 SN 可先后在两个渠道拿到完全相同的 release_id 和 revision，旧报文无法唯一标识这两次授权。resolve 格式、schema_version 和唯一键均不变。
+
+1. 服务端先兼容两种报文。首报按凭据 SN、release_id、revision 和所带 channel 核对真实授权记录。历史授权可证明离线事件归属，不恢复下载或入场权。无对应授权返回 403 forbidden。省略 channel 时只有唯一匹配才接受。多条匹配返回 403 ambiguous_grant，不写事件或成功统计。
+2. 端侧需确认能在事件入队时保存原 offer 的 channel、release_id、revision，切渠道和重启后按原值重传。不得从当前构建、当前登录渠道或新查新结果推断旧归属。部署顺序待另批，旧服务会拒绝新字段。
+3. 旧队列先原样重传。已收录事件按原报文返回 duplicated，增删 channel 也算变更载荷。仅首次明确收到 ambiguous_grant 且可核实原 offer 时才补原渠道重报，否则留本机诊断待核，禁止换号猜测或轮询两个渠道。事件仍是诊断用途，不能据此发奖。
 
 回执 200 `{"status":"accepted"}` 或 `{"status":"duplicated"}`，409 event_conflict 隔离异载荷。错误 JSON 的 error 为短码。400 invalid_request，401 unauthorized，403 forbidden，404 not_found，409 revision_ahead（保留最高序号，联系服务端），410 revoked，413 too_large，416 invalid_range，422 invalid_archive，503 unavailable。异常不签发授权，限频或故障延迟重试。
 
@@ -45,6 +51,10 @@ hotspot 为归一化 x,y,w,h。timeline_v1 用 duration_ms 与 next。节点 ID 
 ## 离线重放
 
 在 apps/server 用 Node 24 和锁定依赖运行 `pnpm install --ignore-workspace --frozen-lockfile --ignore-scripts`、`node --import tsx scripts/activity-samples.ts`。输出为新建的临时目录，含 A/A2/B 六个合成 ZIP、对应 draft、click、offer、ready、report JSON。offer 是固定时钟下登记一次后投 A 的完整 200 示例，真实联调应以同轮生成的 ZIP 与服务端实际时间、revision 为准。取 offer.release.entry.url 和 content.url，逐个 HEAD、GET Range 再拼接验摘要。ready 回应仍为 A 才可激活，最后原样 POST report 两次，再改 duration_ms 重发同号验证冲突。
+
+另有 `report-legacy.json`（旧形状，与 report.json 共用同一事件号，二者择一）、`report-stable.json`（另一事件，需该 SN 的稳定渠道同版同序号授权）。收到首次 accepted 后原样重试应 duplicated，改报文同号应 409。
+
+在另一空隔离库准备 A、A2 双包和草稿后，可按 `rollout.json` 顺序将六条命令分别提交到管理接口。前两条登记三台合成设备并投 A 给前两台。分别查新，再执行第三条仅给第一台 A2，两台 ready 分别得到 A2 和 A。第四条暂停，第五条全量回滚至 A，此时第一台故障局 stop、第二台原 A 可续、第三台 none。执行第六条 resume 后第三台才可查到 A。每个操作号重放都应返回第一次的回执。
 
 客户端可在同一目录只读预检任意本地双包。将最后两个参数换为本地文件，输出身份、原语、两个长度和 SHA-256。失败退出 1。无需登录、启动服务或传输素材。
 
@@ -84,9 +94,12 @@ done
 ```
 
 - register 按渠道整体替换。首版 beta、stable 各一组构建，最多 1000 个 SN，两组 SN 与四元组分别互斥。更换构建先停投，需重新发布。移除设备即停旧授权并缩小定向名单。旧端只识别 SN，感恩节急停期间冻结本渠道登记，避免在恢复前误换归属。
-- publish 或 rollback 以 release_id 指定目标并切默认，按渠道递增 revision。指定 SN 不得为空，只有显式 all=true 且 sns=[] 才覆盖本渠道所有已登记设备。全量跟随登记名单，暂停期间不新增命中。按 β 定向、稳定定向、逐批扩大、另批全量的次序评审，稳定构建目前仅做隔离模拟。稳定投放必须另建，真实发布审批不在本页完成。
-- rollback 限本渠道同活动同期次的其他已投版本，高序号回指旧字节，停止故障局。每次投放都校验可读格式覆盖本期历史写入格式。409 incompatible_save 保持原指针，禁止客户端覆盖新档。故障版不能继续时先 offline 或 revoke，再补兼容版本。实际读档、迁移和本地领奖由 Rust 复核，发布评审核对稳定 node_id + reward_id。
-- pause 冻结新增，原命中可续。resume 恢复。offline 普通下架并停局，保留存档。revoke 急停且拒发，restore 解除后新版保持下架，需另发 publish。上述操作均按 activity_id 操作。感恩节急停与恢复只向对应渠道当前投放范围内 SN 明确写 false、true 并推进设备配置 cfg-N。普通切换、普通下架不触碰旧版键。旧版正常约 30 分钟复核，新版联网前台每 60 秒，离线不保证立即撤回。
+- publish 或 rollback 以 release_id 指定目标并切默认，按渠道递增 revision。指定 SN 不得为空，只有显式 all=true 且 sns=[] 才覆盖本渠道所有已登记设备。当前全量跟随登记名单，分批换版时原全量中未升级的部分固定为当时已登记的剩余 SN，后续登记不会补入该保留批次。按 β 定向、稳定定向、逐批扩大、另批全量的次序评审，稳定构建目前仅做隔离模拟。稳定投放必须另建，真实发布审批不在本页完成。
+- 同渠道、同活动、同期次，publish 指定的是**该版本的完整名单**。换新版本只接管选中的 SN。其他在投版本保留剩余设备、原档期、取包授权和在局租约。同版本收窄时，移出的 SN 立即失去该版准入，不回退到更旧版本。退出登记、下架、失效或换期后不得自动恢复历史批次。重新 publish 已投过的版本也遵循这个规则。
+- GET /state 的每个 targets 项代表一个活动。顶层投放字段为主批次，retained 为仍在投的其他批次，SN 互斥。每个 SN 只能按其所属批次查新、ready 和取包。管理页分批显示，暂停、恢复、下架、撤回按活动操作。审计回执的 batches 保存各批配置，scope 为各批名单并集，paused_sns 为暂停时已命中范围。实际运行仍受状态、档期、设备凭据、构建、能力与授权约束。
+- rollback 限本渠道同活动同期次的其他已投版本，高序号回指旧字节，停掉故障主批次及其在局授权。故障批次中未选入回滚名单的设备停用。已在安全版且未被调整的设备仍用原分配，可继续续传。每次投放都校验可读格式覆盖本期历史写入格式。409 incompatible_save 保持原指针，禁止客户端覆盖新档。故障版不能继续时先 offline 或 revoke，再补兼容版本。实际读档、迁移和本地领奖由 Rust 复核，发布评审核对稳定 node_id + reward_id。
+- pause 按当前各批次有效命中记录冻结 SN，暂停中允许紧急回滚。即便回滚指定更宽名单或 all，暂停名单也只可缩小，未命中者不得拿到 offer 或取包。已命中者可重新查新领取安全版授权。只有显式 resume 才对新名单开放。旧版单批配置无须改表，读取旧暂停状态时按对应版本和批次代次的未停止授权还原命中集合。
+- offline 同时下架所有批次并停局，保留存档。revoke 急停且拒发，restore 解除后新版保持下架，需另发 publish。感恩节急停与恢复只向对应渠道所有当前投放批次的 SN 并集明确写 false、true 并推进设备配置 cfg-N。普通切换、普通下架不触碰旧版键。旧版正常约 30 分钟复核，新版联网前台每 60 秒，离线不保证立即撤回。
 - 使用当前 config.db 内独立 activity_ 表，使旧开关、授权变更、审计同事务。ZIP 独立持久目录 ACTIVITIES_DIR（默认 ./data/activities），须在静态服务之外，仅服务进程可写，支持同目录硬链接。禁止公开映射文件。入库时实测摘要和解压量，出流前复核授权及文件大小，终端仍须核验最终摘要。暂不自动回收资源或历史。隔离入口代理需支持至少 32 MiB PUT、Authorization、Range 和 206，不跨域、不缓存。线上代理和容量未核验。
 
 ## 3+3 提测记录
@@ -96,25 +109,36 @@ done
 | 编号 | 本地可复验证据 | 联测保留项 |
 |---|---|---|
 | T01 | 合成 A → A2 → 回滚 A → B → 下架，逐轮比对清单、序号、无残余取包权限 | 指定 G2 同 APK、主资源、MCU 和进程下验证画面、流程、热区和退出 |
-| T02 | 同号不同构建、渠道与设备交叉、凭据撤销、名单移除、暂停恢复、管理角色 | 获准隔离域、β 真构建四元组及指定 SN，稳定对照只在隔离环境 |
+| T02 | 同号不同构建、渠道与设备交叉、凭据撤销、名单移除、暂停回滚、分批续传、管理角色 | 获准隔离域、β 真构建四元组及指定 SN，稳定对照只在隔离环境 |
 | T03 | 未开始可预取、click 与 ready 复核、摘要复用、HEAD | 合并静默下载与点击、退出丢弃迟到回调 |
 | T04 | 错摘要、截断、非法路径、超限、引用缺失、416。合成 56,033 和 18,329,979 字节通过本机 HTTP 上传、分段拼接和摘要复核 | 真实双包、端侧坏分段、磁盘满和断电恢复。合成填充只验体积 |
 | T05 | 固定测试时钟验证租期和左闭右开截止 | 3 秒超时、可信时钟、长离线、回拨与重启 |
 | T06 | 原局明确 keep、回滚 stop、拒序号倒退、并发旧操作失败 | 客户端迟到响应和无热替换 |
 | T07 | 旧版开关、历史可读格式、拒不兼容投放 | v1.3 改为 10 份模拟旧档，用旧版读写逻辑生成或校验，覆盖未参与、进行中、演出待确认、已完成。逐份记依据、构建、步骤、前后差异。真机迁移、重启、换版、回滚、撤回、补 ID、换档、保档停写与防重均待验。禁用真实用户档案 |
-| T08 | 同 SN 同号去重、异载荷隔离、跨 SN 独立、重开库后不丢回执 | Rust 单写、双击与强杀防重、跨版本不重奖、主钱包不变 |
+| T08 | 同 SN 同号去重、异载荷隔离、跨 SN 独立、跨渠道同版同序号归属、重开库后不丢回执 | Rust 单写、双击与强杀防重、跨版本不重奖、主钱包不变 |
 | T09 | 急停拒发、反馈统计、旧开关恢复、注入事务失败未留半状态 | 联网触达、离线重连、语音和主游戏并行、资源释放 |
 
 12/31 目标冻结两端候选、双包摘要及测试配置。服务端待核授权隔离 HTTPS、代理与存储、β 构建及 SN 登记，刘子贤侧待交付候选元组、六包、指定 G2 和模拟档证据。1/4 验 T01–03、T07 并开始离线计时，1/5 验 T04–06、T08，1/6 验 T09 和全量回归。前置缺口影响冻结时保留三个完整测试日。证据不足、串渠道、丢档、重奖、未授权运行、撤回失效、入口正文错配或主游戏受阻均不申请放量。
 
-## 本地检查记录
+## 12/28 二轮隔离复测
 
-12/28 隔离跑次，以下均退出 0。报告中全部旧版开关和 ZIP 数据为合成数据，未执行客户端 T07 的 10 档迁移。
+基线 `67a54c62`。仅增加复现用例的提交 `6cf568a3` 上运行下表第一条命令，5 项均失败，退出 1。后续修复提交为 task/1 上紧接该提交的下一条，可用 `git rev-list --reverse --ancestry-path 6cf568a3..task/1 | head -1` 核对本轮交付，完整 SHA 见看板回执。
+
+| 项目 | 原实现观察 | 修复后 |
+|---|---|---|
+| T02 暂停中回滚 | 未命中设备拿到 offer，HEAD 200 | 原名单、扩名单及 all 均为 none 和 403，原已命中者可取安全版，重复命令不额外推进 revision |
+| T02 分批换版 | 未升级 SN 的 ready 没有版本，旧局 stop，续传 403，回滚和暂停也丢旧批次 | 仍获 A、keep、206，不能取 A2。扩围后可取 A2，同版缩量后两版都拒绝。下架和旧版开关覆盖两批 |
+| T08 渠道重叠 | 双授权旧报文 403，补 channel 被旧校验拒绝 400 | 带原渠道的新旧事件分别归属各自真实授权。旧格式唯一匹配兼容，多匹配明确拒绝，无授权拒绝 |
+
+另补两项边界回归。回滚后重新发布曾投过的 A2 曾再次误停 A，现按指令区分发布和回滚。暂停期间移出再登记的 SN 在重新打开数据库后仍需等恢复扩量。下表均为本轮隔离检查，退出 0。全部旧版开关和 ZIP 数据为合成数据，未执行客户端 T07 的 10 档迁移。
 
 | 在 apps/server 执行 | 结果 |
 |---|---|
-| `npm run test:activities` | 19/19，含 11 项接口与策略、8 项归档格式及预算 |
+| `node --experimental-sqlite --import tsx --test --test-name-pattern=复审 scripts/activities.test.ts` | 7/7 |
+| `npm run test:activities` | 26/26，含原 19 项和新增 7 项 |
 | `npm run test:device-config` | 47/47 |
 | `node_modules/.bin/tsc --noEmit --pretty false` | 服务端源码通过 |
 | `node_modules/.bin/tsc --noEmit --strict --esModuleInterop --target ES2022 --module NodeNext --moduleResolution NodeNext --types node --skipLibCheck scripts/activities.test.ts scripts/activity-archive.test.ts scripts/activity-inspect.ts` | 测试、样例和验包工具通过 |
-| 上文离线重放命令 | A/A2/B 三组 ZIP 通过，具体摘要由脚本按实测输出 |
+| 上文离线重放命令 | A/A2/B 三组 ZIP 通过，另以 `node --experimental-sqlite --import tsx --input-type=module -` 在临时库重放样例及六条命令 |
+| `node` 标准输入运行本地 Playwright + Chromium，拦截全部请求 | 双批次展示、暂停命中数、单活动撤回合计、取消不提交及回滚提示通过 |
+| 仓库根 `git diff --check 67a54c62..HEAD`、`git diff --check origin/main...HEAD`、`git diff --name-status origin/main...HEAD` | 无空白问题，仍限原任务 17 个文件 |

@@ -5,10 +5,30 @@ import {
   type Draft, type Command, type Query, type Report,
 } from './protocol.js';
 
-type Target = {
-  activity_id: string; release_id: string; status: 'live'|'paused'|'offline'|'revoked';
-  start_ms: number; end_ms: number|null; sns: string[]; all: boolean; generation: number;
+type Batch = {
+  release_id: string; start_ms: number; end_ms: number|null;
+  sns: string[]; all: boolean; generation: number;
 };
+type Target = Batch & {
+  activity_id: string; status: 'live'|'paused'|'offline'|'revoked';
+  // Disjoint, still assigned batches. Never search release history to select a device version.
+  retained?: Batch[];
+  paused_sns?: string[];
+};
+
+function batches(t: Target): Batch[] {
+  const { activity_id, status, retained = [], paused_sns, ...current } = t;
+  return [current,...retained];
+}
+
+function assigned(t: Target, sn: string): Batch|undefined {
+  return t.all || t.sns.includes(sn) ? t : t.retained?.find(b => b.sns.includes(sn));
+}
+
+function scope(p: Policy, t: Target) {
+  return t.all ? p.sns : batches(t).flatMap(b => b.sns);
+}
+
 type Policy = {
   channel: Channel; revision: number; build: Build|null; sns: string[];
   default_activity_id: string|null; targets: Target[];
@@ -71,8 +91,23 @@ export class ActivityStore {
 
   private policy(channel: Channel): Policy {
     const row = this.db.prepare('SELECT data FROM activity_policy WHERE channel=?').get(channel);
-    return row ? decode<Policy>(row) :
-      {channel,revision:0,build:null,sns:[],default_activity_id:null,targets:[]};
+    if (!row) return {channel,revision:0,build:null,sns:[],default_activity_id:null,targets:[]};
+    const p = decode<Policy>(row);
+    // Compatibility with single-batch policies paused before the snapshot field existed.
+    for (const t of p.targets) {
+      if (t.status === 'paused') t.paused_sns ??= this.hits(channel,t);
+    }
+    return p;
+  }
+
+  private hits(channel: Channel, t: Target) {
+    const rows = this.db.prepare(`SELECT DISTINCT sn,release,generation FROM activity_grants
+      WHERE channel=? AND activity=? AND stopped=0`).all(channel,t.activity_id);
+    return rows.flatMap(row => {
+      const sn = String(row.sn);
+      const b = assigned(t,sn);
+      return b && b.release_id === row.release && b.generation === row.generation ? [sn] : [];
+    });
   }
 
   private group(sn: string) {
@@ -147,10 +182,17 @@ export class ActivityStore {
       for (const t of p.targets) if (t.status === 'live' || t.status === 'paused') t.status = 'offline';
       p.default_activity_id = null;
     }
+    const allowed = new Set(sns);
     const stop = this.db.prepare('UPDATE activity_grants SET stopped=1 WHERE channel=? AND sn=? AND stopped=0');
-    for (const sn of p.sns) if (!sns.includes(sn) || changed) stop.run(p.channel,sn);
+    for (const sn of p.sns) if (!allowed.has(sn) || changed) stop.run(p.channel,sn);
     // Removing a device also removes it from targeted rollouts, including the legacy switch scope.
-    for (const t of p.targets) t.sns = t.sns.filter(sn => sns.includes(sn));
+    for (const t of p.targets) {
+      t.sns = t.sns.filter(sn => allowed.has(sn));
+      t.retained = (t.retained ?? []).map(b => ({...b,sns:b.sns.filter(sn => allowed.has(sn))}))
+        .filter(b => b.sns.length);
+      if (t.status === 'paused') t.paused_sns = (t.paused_sns ?? []).filter(sn => allowed.has(sn));
+      else delete t.paused_sns;
+    }
     p.build = build;
     p.sns = sns;
   }
@@ -175,25 +217,64 @@ export class ActivityStore {
     assertFile(this.dir,this.file(d.content_sha256));
     this.db.prepare('INSERT OR IGNORE INTO activity_history VALUES(?,?,?,?,?)')
       .run(p.channel,release_id,activity_id,d.period_id,d.save_schema);
-    const returning = history.some(r => r.release === release_id) && old?.release_id !== release_id;
-    if (returning || (old && this.release(old.release_id).period_id !== d.period_id)) {
-      this.stop(p.channel,activity_id);
+    const next: Target = {
+      activity_id,release_id,start_ms,end_ms:cmd.end_ms,all:cmd.all,sns:cmd.sns,
+      status:old?.status === 'paused' ? 'paused' : 'live',generation:p.revision+1,retained:[],
+    };
+    if (old && (old.status === 'live' || old.status === 'paused')
+        && this.release(old.release_id).period_id === d.period_id) {
+      this.partition(p,old,next,cmd.action === 'rollback');
+      // Retiring faulty grants must not reset or widen the pause snapshot.
+      if (old.status === 'paused') {
+        const active = new Set(scope(p,next));
+        next.paused_sns = (old.paused_sns ?? []).filter(sn => active.has(sn));
+      }
     } else if (old) {
-      // Normal updates preserve running sessions only within the new scope.
-      const eligible = cmd.all ? p.sns : cmd.sns;
-      for (const sn of p.sns) if (!eligible.includes(sn)) this.stop(p.channel,activity_id,sn);
+      this.stop(p.channel,activity_id);
     }
     p.targets = p.targets.filter(t => t !== old);
-    p.targets.push({activity_id,release_id,start_ms,end_ms:cmd.end_ms,all:cmd.all,
-      sns:cmd.sns,status:'live',generation:p.revision+1});
+    p.targets.push(next);
     p.default_activity_id = activity_id;
     return d;
   }
 
-  private stop(channel: Channel, activity: string, sn: string|null = null) {
-    const sql = 'UPDATE activity_grants SET stopped=1 WHERE channel=? AND activity=? AND stopped=0';
-    if (sn) this.db.prepare(sql+' AND sn=?').run(channel,activity,sn);
-    else this.db.prepare(sql).run(channel,activity);
+  private partition(p: Policy, old: Target, next: Target, rollback: boolean) {
+    // Publish replaces the specified version's scope. Rollback retires the faulty
+    // version instead. Only devices still assigned now can stay in another batch.
+    const replace = rollback ? old.release_id : next.release_id;
+    const selected = new Set(next.all ? p.sns : next.sns);
+    const retained: Batch[] = [];
+    for (const b of batches(old)) {
+      const unchanged = b.release_id === next.release_id && b.start_ms === next.start_ms && b.end_ms === next.end_ms;
+      if (unchanged) next.generation = b.generation;
+      if (b.release_id === replace) continue;
+      // A split of all=true retains only the current registered remainder.
+      const remaining = (b.all ? p.sns : b.sns).filter(sn => !selected.has(sn));
+      if (!remaining.length) continue;
+      if (unchanged) next.sns = [...next.sns,...remaining];
+      else retained.push({...b,all:false,sns:remaining});
+    }
+
+    next.retained = retained;
+    for (const sn of scope(p,old)) {
+      const assignedNext = assigned(next,sn);
+      if (!assignedNext) {
+        this.stop(p.channel,old.activity_id,sn);
+      } else if (assignedNext.generation <= p.revision && assigned(old,sn)?.release_id !== assignedNext.release_id) {
+        // New entry always requires a fresh offer. Do not revive a grant from a
+        // previous visit to a batch that still serves other devices.
+        this.stop(p.channel,old.activity_id,sn,assignedNext.release_id);
+      }
+    }
+    if (rollback) this.stop(p.channel,old.activity_id,null,old.release_id);
+  }
+
+  private stop(channel: Channel, activity: string, sn: string|null = null, release?: string) {
+    const args = [channel,activity];
+    let sql = 'UPDATE activity_grants SET stopped=1 WHERE channel=? AND activity=? AND stopped=0';
+    if (sn) { sql += ' AND sn=?'; args.push(sn); }
+    if (release) { sql += ' AND release=?'; args.push(release); }
+    this.db.prepare(sql).run(...args);
   }
 
   command(actor: string, cmd: Command) {
@@ -221,11 +302,13 @@ export class ActivityStore {
         } as const;
         const transition = transitions[cmd.action];
         if (!transition.from.some(s => s === t.status)) conflict('invalid_transition');
+        if (cmd.action === 'pause') t.paused_sns = this.hits(p.channel,t);
+        else delete t.paused_sns;
         t.status = transition.to;
         if (t.status === 'offline' || t.status === 'revoked') this.stop(p.channel,t.activity_id);
         if (t.activity_id === thanksgiving && (cmd.action === 'revoke' || cmd.action === 'restore')) {
-          const scope = t.all ? p.sns : t.sns;
-          if (scope.length) legacyRevision = this.config.setThanksgivingEnabled(scope,cmd.action === 'restore');
+          const sns = scope(p,t);
+          if (sns.length) legacyRevision = this.config.setThanksgivingEnabled(sns,cmd.action === 'restore');
         }
       }
       p.revision++;
@@ -233,7 +316,8 @@ export class ActivityStore {
       const target = p.targets.find(t => t.activity_id === release?.activity_id);
       const receipt = {
         activity_id:target?.activity_id,release_id:target?.release_id,
-        scope:target && !target.all ? target.sns : p.sns,
+        scope:target ? scope(p,target) : p.sns,
+        status:target?.status,paused_sns:target?.paused_sns,batches:target && batches(target),
         channel:p.channel,revision:p.revision,legacy_revision:legacyRevision,
         entry_sha256:release?.entry_sha256,content_sha256:release?.content_sha256,
       };
@@ -254,11 +338,12 @@ export class ActivityStore {
       WHERE channel=? AND sn=? AND release=? AND stopped=0 AND starts<=? AND expires>? LIMIT 1`)
       .get(p.channel,sn,q.running_release_id,now,now);
     const t = grant && p.targets.find(item => item.activity_id === grant.activity);
-    return t && (t.status === 'live' || t.status === 'paused') && (t.end_ms === null || now < t.end_ms)
-      && compatible(q,this.release(q.running_release_id));
+    const batch = t && assigned(t,sn);
+    return batch && (t.status === 'live' || (t.status === 'paused' && t.paused_sns?.includes(sn)))
+      && (batch.end_ms === null || now < batch.end_ms) && compatible(q,this.release(q.running_release_id));
   }
 
-  private manifest(d: Draft, t: Target) {
+  private manifest(d: Draft, t: Batch) {
     const file = (sha: string) => {
       const stored = this.file(sha);
       assertFile(this.dir,stored);
@@ -278,11 +363,12 @@ export class ActivityStore {
       const p = this.group(sn);
       const target = q.activity_id ?? p?.default_activity_id;
       const t = p?.targets.find(item => item.activity_id === target);
+      const batch = t && assigned(t,sn);
       const reply = (action: string, reason: string, release: ReturnType<ActivityStore['manifest']>|null = null,
         lease: number|null = null, keep = false) => {
-        this.count(p?.channel ?? 'unknown',t?.release_id ?? '',q.trigger+'.'+action+'.'+reason);
+        this.count(p?.channel ?? 'unknown',batch?.release_id ?? '',q.trigger+'.'+action+'.'+reason);
         if (p) this.db.prepare('INSERT OR REPLACE INTO activity_last_decision VALUES(?,?,?,?,?,?,?,?,?)')
-          .run(p.channel,sn,now,p.revision,t?.release_id ?? null,q.trigger,action,reason,keep ? 'keep' : 'stop');
+          .run(p.channel,sn,now,p.revision,batch?.release_id ?? null,q.trigger,action,reason,keep ? 'keep' : 'stop');
         return {
           schema_version:1, request_id:q.request_id, server_time_ms:now, channel:p?.channel ?? null,
           revision:p?.revision ?? 0, action,reason,lease_until_ms:lease, running_action:keep ? 'keep' : 'stop', release,
@@ -296,25 +382,22 @@ export class ActivityStore {
       }
       if (t?.status === 'revoked') return reply('revoked','withdrawn');
       if (!t || t.status === 'offline') return reply('none','offline');
-      if (t.end_ms !== null && t.end_ms <= now) return reply('none','expired');
+      if (!batch) return reply('none','not_targeted');
+      if (batch.end_ms !== null && batch.end_ms <= now) return reply('none','expired');
       const keep = !!this.canContinue(p,sn,q,now);
       if (target !== p.default_activity_id) return reply('none','default_changed',null,null,keep);
-      if (!t.all && !t.sns.includes(sn)) return reply('none','not_targeted');
-      const d = this.release(t.release_id);
+      const d = this.release(batch.release_id);
       if (!compatible(q,d)) {
         this.stop(p.channel,t.activity_id,sn);
         return reply('blocked','incompatible');
       }
-      if (t.status === 'paused' && !this.db.prepare(`SELECT 1 FROM activity_grants
-        WHERE sn=? AND channel=? AND release=? AND generation=? AND stopped=0`).get(sn,p.channel,d.release_id,t.generation)) {
-        return reply('none','paused');
-      }
-      const lease = Math.min(now+leaseMs,t.end_ms ?? Infinity);
-      const manifest = this.manifest(d,t);
+      if (t.status === 'paused' && !t.paused_sns?.includes(sn)) return reply('none','paused');
+      const lease = Math.min(now+leaseMs,batch.end_ms ?? Infinity);
+      const manifest = this.manifest(d,batch);
       this.db.prepare(`INSERT INTO activity_grants(sn,channel,activity,release,generation,revision,starts,expires)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(sn,channel,release,revision) DO UPDATE SET expires=excluded.expires,stopped=0`)
-        .run(sn,p.channel,t.activity_id,d.release_id,t.generation,p.revision,t.start_ms,lease);
-      return reply('offer',now < t.start_ms ? 'prefetch' : 'eligible',manifest,lease,keep);
+        .run(sn,p.channel,t.activity_id,d.release_id,batch.generation,p.revision,batch.start_ms,lease);
+      return reply('offer',now < batch.start_ms ? 'prefetch' : 'eligible',manifest,lease,keep);
     });
   }
 
@@ -322,13 +405,15 @@ export class ActivityStore {
     return this.transaction(() => {
       const p = this.group(sn);
       if (!p?.build) throw new ActivityError(403,'forbidden');
-      const t = p.targets.find(item => item.release_id === release);
+      const t = p.targets.find(item => assigned(item,sn)?.release_id === release);
       if (t?.status === 'revoked') throw new ActivityError(410,'revoked');
+      const batch = t && assigned(t,sn);
       const now = this.clock();
-      if (!t || t.status === 'offline' || t.activity_id !== p.default_activity_id || (t.end_ms !== null && t.end_ms <= now)
-        || (!t.all && !t.sns.includes(sn)) || !this.db.prepare(`SELECT 1 FROM activity_grants
+      if (!t || !batch || t.status === 'offline' || t.activity_id !== p.default_activity_id
+        || (t.status === 'paused' && !t.paused_sns?.includes(sn))
+        || (batch.end_ms !== null && batch.end_ms <= now) || !this.db.prepare(`SELECT 1 FROM activity_grants
           WHERE channel=? AND sn=? AND release=? AND generation=? AND stopped=0 AND expires>?`)
-          .get(p.channel,sn,release,t.generation,now)) throw new ActivityError(403,'forbidden');
+          .get(p.channel,sn,release,batch.generation,now)) throw new ActivityError(403,'forbidden');
       const d = this.release(release);
       if (sha !== d.entry_sha256 && sha !== d.content_sha256) missing();
       this.count(p.channel,release,'file.authorized');
@@ -352,10 +437,14 @@ export class ActivityStore {
         this.count(String(prev.channel),original.release_id,'report.duplicate');
         return 'duplicated';
       }
-      const grant = this.db.prepare(`SELECT channel FROM activity_grants WHERE sn=? AND release=? AND revision=?`)
-        .all(sn,r.release_id,r.revision);
-      if (grant.length !== 1) throw new ActivityError(403,'forbidden');
-      const channel = String(grant[0].channel);
+      // A delayed report belongs to the offer that created it, even after withdrawal or
+      // reassignment. Never infer its channel from the device's current registration.
+      const grants = this.db.prepare(`SELECT channel FROM activity_grants
+        WHERE sn=? AND release=? AND revision=? AND (? IS NULL OR channel=?)`)
+        .all(sn,r.release_id,r.revision,r.channel ?? null,r.channel ?? null);
+      if (!grants.length) throw new ActivityError(403,'forbidden');
+      if (grants.length !== 1) throw new ActivityError(403,'ambiguous_grant');
+      const channel = String(grants[0].channel);
       this.db.prepare('INSERT INTO activity_reports(sn,event,channel,at,data) VALUES(?,?,?,?,?)')
         .run(sn,r.event_id,channel,this.clock(),data);
       this.count(channel,r.release_id,r.stage+'.'+r.result,r.duration_ms);
