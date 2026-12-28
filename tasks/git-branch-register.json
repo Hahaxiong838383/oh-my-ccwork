@@ -1,6 +1,11 @@
 {
   "default_branch": "main",
   "branches": {
+    "task/1": {
+      "task": "Codeg d19 · P003 G2 活动独立热更新服务端、最小管理页和隔离测试（2-Projects/P003GameDemo20260513/apps/server、apps/web/public/admin/activities.html）",
+      "state": "active",
+      "worktree": "Mac Studio:/Users/fu-121/mycc-task-1"
+    },
     "ops/nas-hy2-allowlist-20261216": {
       "task": "归档 NAS 双栈中转、HY2 重拨白名单和故障回退经验及回归测试",
       "state": "done"
