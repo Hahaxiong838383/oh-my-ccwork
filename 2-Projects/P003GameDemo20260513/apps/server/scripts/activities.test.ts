@@ -1031,6 +1031,7 @@ async function oldPausedRollback() {
   assert.deepEqual(paused_sns,[s1]);
   const batch = {release_id,start_ms,end_ms,generation,all:true,sns:[]};
   delete p.entries;
+  delete p.running;
   p.targets = [{...batch,activity_id,status,paused_sns,retained:[]}];
   db.prepare('UPDATE activity_policy SET data=? WHERE channel=?').run(JSON.stringify(p),'beta');
   const r = JSON.parse(String(db.prepare("SELECT receipt FROM activity_audit WHERE action='rollback'").get()!.receipt));
@@ -1058,7 +1059,7 @@ test('四审 2 旧服务端暂停中扩大登记再全量回滚，升级重开�
     [s1],['cfg-1','cfg-0'],[s1],['cfg-2','cfg-0']]);
 });
 
-async function pausedSwitch() {
+async function pausedSwitch(sns = [s1,s2]) {
   const f = setup();
   await f.start();
   await f.add(a2);
@@ -1068,7 +1069,7 @@ async function pausedSwitch() {
   await f.issue(3,pairOnly);
   assert.equal((await f.query(boot)).release.release_id,'B');
   await f.issue(4,cmd('pause'));
-  const op = {...rollback,operation_id:'targeted-back'};
+  const op = {...rollback,sns,operation_id:'targeted-back'};
   const receipt = await f.issue(5,op);
   f.reopen();
   assert.deepEqual(await f.issue(5,op),receipt);
@@ -1094,5 +1095,57 @@ test('四审 3 暂停期间定向回滚 A，恢复后两台均切 A，重放不�
     assert.equal((await f.request(path,token,'GET',undefined,range)).status,206);
     assert.equal((await f.request(bPath,token,'HEAD')).status,403);
     assert.equal((await f.query({activity_id:'pair'},token)).action,'none');
+  }
+});
+
+test('四审 1 有效心跳不滚动续租，退出后重新点击可合法入场和取包',async () => {
+  const f = setup();
+  await f.start();
+  f.time.now += leaseMs-1;
+  const active = await f.query({...heartbeat,request_id:'before'});
+  assert.deepEqual([active.running_action,active.lease_until_ms],['keep',now+leaseMs]);
+  f.reopen();
+  f.time.now++;
+  assert.equal((await f.query(heartbeat)).running_action,'stop');
+  assert.equal((await f.request(path,one,'HEAD')).status,403);
+  const refreshed = await f.query({...boot,request_id:'idle-check'});
+  assert.equal(refreshed.lease_until_ms,now+2*leaseMs);
+  assert.equal((await f.query({...heartbeat,request_id:'late'})).running_action,'stop');
+  const entry = await f.query({request_id:'next-click'});
+  assert.equal(entry.action,'offer');
+  f.reopen();
+  assert.equal((await f.query(heartbeat)).running_action,'stop');
+  assert.equal((await f.query({...heartbeat,request_id:'new-round'})).running_action,'keep');
+  assert.equal((await f.request(path,one,'GET',undefined,range)).status,206);
+});
+
+test('四审 2 旧样库证据不足或已过期不补资格，显式恢复才准入新增设备',async () => {
+  for (const mode of ['expired','missing']) {
+    const f = await oldPausedRollback();
+    if (mode === 'expired') f.time.now += leaseMs;
+    else f.config.activityDatabase().exec("UPDATE activity_audit SET receipt='{}' WHERE action='pause'");
+    f.reopen();
+    assert.equal((await f.query()).action,'none');
+    assert.equal((await f.request(path,two,'HEAD')).status,403);
+    await f.issue(6,cmd('resume'));
+    assert.equal((await f.query(boot,two)).release?.release_id,'A');
+  }
+});
+
+test('四审 3 恢复不覆盖漏选设备、已撤权设备或暂停后重新指定的 B',async () => {
+  for (const mode of ['omitted','removed','later']) {
+    const f = await pausedSwitch(mode === 'omitted' ? [s2] : [s1,s2]);
+    let rev = 6;
+    if (mode === 'later') await f.issue(rev++,pairOnly);
+    if (mode === 'removed') {
+      await f.issue(rev++,{...register,sns:[s2]});
+      await f.issue(rev++,register);
+    }
+    f.reopen();
+    await f.issue(rev,cmd('resume'));
+    const next = await f.query(boot);
+    assert.equal(next.release?.release_id,mode === 'removed' ? undefined : 'B',mode);
+    assert.equal((await f.query(boot,two)).release?.release_id,'A');
+    assert.equal((await f.request(path,one,'HEAD')).status,403);
   }
 });

@@ -16,10 +16,11 @@ type Target = Batch & {
   paused_sns?: string[];
   paused_until?: Record<string,number>;
   paused_scope?: string[];
+  pending_sns?: string[]; // Explicit entry switches deferred until resume.
 };
 
 function batches(t: Target): Batch[] {
-  const { activity_id, status, retained = [], paused_sns, paused_until, paused_scope, ...current } = t;
+  const { activity_id, status, retained = [], paused_sns, paused_until, paused_scope, pending_sns, ...current } = t;
   return [current,...retained];
 }
 
@@ -31,7 +32,15 @@ function scope(t: Target) {
   return batches(t).flatMap(b => b.sns);
 }
 
+function cancelPending(p: Policy, sn: string) {
+  for (const t of p.targets) {
+    if (t.pending_sns?.includes(sn)) t.pending_sns = t.pending_sns.filter(id => id !== sn);
+  }
+}
+
 function selectEntry(p: Policy, sn: string, activity_id: string) {
+  // Even re-publishing the same entry supersedes an earlier deferred switch.
+  cancelPending(p,sn);
   if (p.entries[sn]?.activity_id !== activity_id) p.entries[sn] = {activity_id,since:p.revision+1};
 }
 
@@ -39,6 +48,8 @@ type Policy = {
   channel: Channel; revision: number; build: Build|null; sns: string[];
   default_activity_id: string|null; targets: Target[];
   entries: Record<string,{activity_id:string; since:number}>;
+  // One deadline per device, independent of refreshed download offers.
+  running?: Record<string,{release:string; until:number; stopped_request?:string}>;
 };
 const equalBuild = (a: Build, b: Build) => a.package_name === b.package_name
   && a.version_code === b.version_code && a.version_name === b.version_name && a.build_track === b.build_track;
@@ -106,7 +117,7 @@ export class ActivityStore {
     const now = this.clock();
     for (const t of p.targets) {
       if (legacy) {
-        if (t.all) t.sns = this.legacyScope(p,t);
+        if (t.all || t.status === 'paused') this.legacyScope(p,t);
         if (t.activity_id === p.default_activity_id) {
           for (const sn of scope(t)) p.entries[sn] = {activity_id:t.activity_id,since:0};
         }
@@ -122,10 +133,15 @@ export class ActivityStore {
     return p;
   }
 
-  // Pre-snapshot all=true stored an empty list. Recover only the notification
-  // scope, never entry or file authorization, from the original command receipts.
+  // Older candidates stored implicit all and no pause deadlines. A paused
+  // rollback can narrow the original notification scope, never widen it.
   private legacyScope(p: Policy, t: Target) {
-    if (t.status === 'live' && (t.end_ms === null || t.end_ms > this.clock())) return [...p.sns];
+    if (t.status === 'live' && (t.end_ms === null || t.end_ms > this.clock())) {
+      t.sns = [...p.sns];
+      return;
+    }
+    let pause: {revision:number; paused_sns?:string[]; batches?:Batch[]}|undefined;
+    let rolledBack = false;
     let build: Build|undefined;
     let live = false;
     let sns: string[] = [];
@@ -141,11 +157,39 @@ export class ActivityStore {
       } else {
         const receipt = JSON.parse(String(row.receipt));
         if (receipt?.activity_id !== t.activity_id) continue;
-        if ('release_id' in cmd || cmd.action === 'resume' || cmd.action === 'revoke') sns = receipt.scope;
+        if (cmd.action === 'pause') {
+          pause = receipt;
+          rolledBack = false;
+          sns = receipt.scope;
+        } else if (cmd.action === 'rollback' && receipt.status === 'paused') {
+          rolledBack = true;
+          sns = pause ? sns.filter(sn => receipt.scope.includes(sn)) : [];
+        } else if ('release_id' in cmd || cmd.action === 'resume' || cmd.action === 'revoke') {
+          sns = receipt.scope;
+          pause = undefined;
+          rolledBack = false;
+        }
         live = receipt.status === 'live';
       }
     }
-    return sns.filter(sn => p.sns.includes(sn));
+    sns = sns.filter(sn => p.sns.includes(sn));
+    if (t.all) t.sns = sns;
+    if (!rolledBack || t.status !== 'paused') return;
+    t.paused_scope = sns;
+    t.paused_until = {};
+    // Rollback stopped the faulty grant. Its deadline only proves prior
+    // admission when the pause receipt and persisted hit list both agree.
+    const original = this.db.prepare(`SELECT max(expires) AS until_ms FROM activity_grants
+      WHERE channel=? AND activity=? AND sn=? AND release=? AND generation=? AND revision<=?`);
+    for (const sn of t.paused_sns ?? []) {
+      if (!sns.includes(sn) || !pause?.paused_sns?.includes(sn)) continue;
+      const prior = pause.batches?.find(b => b.all || b.sns.includes(sn));
+      if (!prior || !assigned(t,sn)) continue;
+      const row = original.get(p.channel,t.activity_id,sn,prior.release_id,prior.generation,pause.revision);
+      const until = Math.min(Number(row?.until_ms),prior.end_ms ?? Infinity);
+      if (until > this.clock()) t.paused_until[sn] = until;
+    }
+    t.paused_sns = Object.keys(t.paused_until);
   }
 
   private hits(p: Policy, t: Target, safety?: string) {
@@ -238,8 +282,9 @@ export class ActivityStore {
   state(channel: Channel) {
     const audit = this.db.prepare(`SELECT at,actor,action,data,receipt FROM activity_audit
       WHERE channel=? OR channel IS NULL ORDER BY seq DESC LIMIT 50`).all(channel);
+    const {running, ...policy} = this.policy(channel);
     return {
-      ...this.policy(channel),
+      ...policy,
       releases:this.db.prepare('SELECT data FROM activity_releases ORDER BY rowid DESC').all().map(decode<Draft>),
       audit:audit.map(r => ({...r,data:decode(r),receipt:JSON.parse(String(r.receipt))})),
       decisions:this.db.prepare(`SELECT substr(sn,-4) AS sn_suffix,at,revision,release,trigger_name,action,reason,running
@@ -270,6 +315,8 @@ export class ActivityStore {
     for (const sn of p.sns) if (!allowed.has(sn) || changed) {
       stop.run(p.channel,sn);
       delete p.entries[sn];
+      if (p.running) delete p.running[sn];
+      cancelPending(p,sn);
     }
     // Removing a device also removes it from targeted rollouts, including the legacy switch scope.
     for (const t of p.targets) {
@@ -299,6 +346,7 @@ export class ActivityStore {
     }
     delete t.paused_sns;
     delete t.paused_scope;
+    delete t.pending_sns;
     delete t.paused_until;
   }
 
@@ -356,7 +404,10 @@ export class ActivityStore {
       this.stop(p.channel,activity_id);
     }
     for (const sn of selected) {
-      if (!next.paused_sns || next.paused_sns.includes(sn) || !p.entries[sn]) selectEntry(p,sn,activity_id);
+      if (next.paused_sns && !next.paused_sns.includes(sn) && p.entries[sn]) {
+        cancelPending(p,sn);
+        if (p.entries[sn].activity_id !== activity_id) (next.pending_sns ??= []).push(sn);
+      } else selectEntry(p,sn,activity_id);
     }
     p.targets = p.targets.filter(t => t !== old);
     p.targets.push(next);
@@ -438,7 +489,11 @@ export class ActivityStore {
         else {
           if (cmd.action === 'resume' && (t.end_ms === null || t.end_ms > this.clock())) {
             if (t.all) t.sns = [...p.sns];
-            for (const sn of t.sns) if (!t.paused_scope?.includes(sn)) selectEntry(p,sn,t.activity_id);
+            for (const sn of t.sns) {
+              if (t.pending_sns?.includes(sn) || (!p.entries[sn] && !t.paused_scope?.includes(sn))) {
+                selectEntry(p,sn,t.activity_id);
+              }
+            }
           }
           this.clearPause(t,cmd.action === 'resume');
         }
@@ -456,7 +511,7 @@ export class ActivityStore {
         activity_id:target?.activity_id,release_id:target?.release_id,
         scope:target ? scope(target) : p.sns,
         faulty_release_ids:faults?.length ? faults : undefined,
-        status:target?.status,paused_sns:target?.paused_sns,batches:target && batches(target),
+        status:target?.status,paused_sns:target?.paused_sns,pending_sns:target?.pending_sns,batches:target && batches(target),
         channel:p.channel,revision:p.revision,legacy_revision:legacyRevision,
         entry_sha256:release?.entry_sha256,content_sha256:release?.content_sha256,
       };
@@ -471,15 +526,28 @@ export class ActivityStore {
       .run(channel,release,metric,elapsed);
   }
 
-  private canContinue(p: Policy, sn: string, q: Query, now: number) {
-    if (!q.running_release_id) return false;
-    const grant = this.db.prepare(`SELECT activity FROM activity_grants
-      WHERE channel=? AND sn=? AND release=? AND stopped=0 AND starts<=? AND expires>? LIMIT 1`)
-      .get(p.channel,sn,q.running_release_id,now,now);
+  private runningUntil(p: Policy, sn: string, q: Query, now: number) {
+    const release = q.running_release_id;
+    if (!release) return 0;
+    const prior = p.running?.[sn];
+    const mark = prior?.release === release ? prior : undefined;
+    if (mark?.stopped_request === q.request_id && q.trigger === 'heartbeat') return 0;
+    const grant = this.db.prepare(`SELECT activity,expires FROM activity_grants
+      WHERE channel=? AND sn=? AND release=? AND stopped=0 AND starts<=? AND expires>?
+      ORDER BY revision DESC LIMIT 1`).get(p.channel,sn,release,now,now);
     const t = grant && p.targets.find(item => item.activity_id === grant.activity);
     const batch = t && assigned(t,sn);
-    return batch && (t.status === 'live' || t.status === 'paused')
-      && (batch.end_ms === null || now < batch.end_ms) && compatible(q,this.release(q.running_release_id));
+    const deadline = grant && batch && (t.status === 'live' || t.status === 'paused')
+      && compatible(q,this.release(release))
+      ? Math.min(Number(grant.expires),batch.end_ms ?? Infinity,mark?.until ?? Infinity) : 0;
+    const until = deadline > now ? deadline : 0;
+    // A heartbeat can shorten its original deadline, never renew it. Remember
+    // a stop across restarts, including when a later offer updates the same row.
+    if (mark?.until !== until) {
+      (p.running ??= {})[sn] = {release,until,stopped_request:until ? undefined : q.request_id};
+      this.savePolicy(p);
+    }
+    return until;
   }
 
   private manifest(d: Draft, t: Batch) {
@@ -521,7 +589,8 @@ export class ActivityStore {
         this.invalidate(p,sn);
         return reply('blocked',q.product_model !== 'G2' ? 'model_mismatch' : 'build_mismatch');
       }
-      keep = !!this.canContinue(p,sn,q,now);
+      const runningUntil = this.runningUntil(p,sn,q,now);
+      keep = runningUntil > now;
       if (t?.status === 'revoked' && batch) return reply('revoked','withdrawn');
       if (!t || t.status === 'offline') return reply('none','offline');
       if (!batch) return reply('none','not_targeted');
@@ -530,14 +599,24 @@ export class ActivityStore {
       const d = this.release(batch.release_id);
       if (!compatible(q,d)) {
         this.invalidate(p,sn,t.activity_id);
-        keep = !!this.canContinue(p,sn,q,now);
+        keep = this.runningUntil(p,sn,q,now) > now;
         return reply('blocked','incompatible');
       }
       if (t.status === 'paused' && !t.paused_sns?.includes(sn)) return reply('none','paused');
-      const lease = Math.min(now+leaseMs,batch.end_ms ?? Infinity,t.paused_until?.[sn] ?? Infinity);
+      const sameGame = q.running_release_id === d.release_id;
+      if (sameGame && !keep) return reply('none','expired');
+      const lease = Math.min(now+leaseMs,batch.end_ms ?? Infinity,t.paused_until?.[sn] ?? Infinity,
+        sameGame ? runningUntil : Infinity);
       const manifest = this.manifest(d,batch);
+      if (q.trigger === 'click' && !q.running_release_id && now >= batch.start_ms) {
+        const prior = p.running?.[sn];
+        (p.running ??= {})[sn] = {release:d.release_id,until:lease,
+          stopped_request:prior?.release === d.release_id ? prior.stopped_request : undefined};
+        this.savePolicy(p);
+      }
       this.db.prepare(`INSERT INTO activity_grants(sn,channel,activity,release,generation,revision,starts,expires)
-        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(sn,channel,release,revision) DO UPDATE SET expires=excluded.expires,stopped=0`)
+        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(sn,channel,release,revision) DO UPDATE SET
+        expires=CASE WHEN stopped=1 THEN excluded.expires ELSE max(expires,excluded.expires) END,stopped=0`)
         .run(sn,p.channel,t.activity_id,d.release_id,batch.generation,p.revision,batch.start_ms,lease);
       return reply('offer',now < batch.start_ms ? 'prefetch' : 'eligible',manifest,lease);
     });

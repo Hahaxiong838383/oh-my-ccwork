@@ -203,7 +203,7 @@
     $('hint').textContent = ({
       publish:'更新同一版本时请填该版本的完整名单。分批换版保留同期次未升级的设备。切换活动仅影响所选设备。',
       rollback:'将停用所选设备所在的故障版本，包括该版本未选中的设备。其他版本保持原投放。暂停中回滚后仍须显式恢复扩量。',
-      pause:'暂停新增命中，已命中资格受原租期限制。', resume:'恢复后允许名单内新设备命中。',
+      pause:'暂停新增命中，已命中资格受原租期限制。', resume:'恢复后允许名单内新设备命中，并执行仍有效的待切换入口。',
       offline:'关闭本活动所有批次，已切换的设备不会回到旧入口。', revoke:'紧急撤回将拒发资源，感恩节同时关闭旧版入口。',
       restore:'解除感恩节撤回将恢复旧版入口。新版需重新发布。'
     })[name] || '';
@@ -233,6 +233,7 @@
     $('summary').textContent = '已登记 ' + data.sns.length + ' 台设备，共 ' + data.targets.length + ' 项投放。';
     for (const t of data.targets) {
       const hits = new Set(t.paused_sns || []);
+      const pending = new Set(t.pending_sns || []);
       for (const b of batches(t)) {
         const row = $('targets').insertRow();
         const sns = b.sns;
@@ -245,9 +246,11 @@
         const list = document.createElement('details');
         const summary = document.createElement('summary');
         summary.textContent = (b.all ? '全量批次 ' : '') + sns.length + ' 台，入口指向 '
-          + sns.filter(entry).length + ' 台' + paused;
+          + sns.filter(entry).length + ' 台' + paused
+          + (pending.size ? '，待切换 ' + sns.filter(sn => pending.has(sn)).length + ' 台' : '');
         const names = document.createElement('pre');
-        names.textContent = sns.map(sn => sn + (entry(sn) ? ' · 当前入口' : '') + (paused && hits.has(sn) ? ' · 已命中' : '')).join('\n');
+        names.textContent = sns.map(sn => sn + (entry(sn) ? ' · 当前入口' : '')
+          + (paused && hits.has(sn) ? ' · 已命中' : '') + (pending.has(sn) ? ' · 恢复时切换' : '')).join('\n');
         list.append(summary, names);
         row.insertCell().append(list);
         row.insertCell().textContent = b.start_ms ? beijing(b.start_ms) : '立即';
@@ -336,6 +339,9 @@
         ? (target.all && (target.end_ms == null || target.end_ms > Date.now()) ? state.sns : assigned).length
         : (target.paused_scope || assigned).length;
       scope = data.activity_id + ' · ' + versions(target) + ' · 共 ' + count + ' 台\n' + $('hint').textContent;
+      if (action === 'resume' && target.pending_sns?.length) {
+        scope += '\n待切换入口 ' + target.pending_sns.length + ' 台';
+      }
     }
     if (data.sns && !data.all && !data.sns.length) throw Error('指定设备名单不能为空。');
     if (data.all) scope += '\n全量投放至全部 ' + state.sns.length + ' 台已登记设备';
