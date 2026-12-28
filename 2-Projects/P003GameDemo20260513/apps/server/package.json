@@ -16,6 +16,7 @@
     "test:sms": "NODE_OPTIONS=--experimental-sqlite tsx scripts/sms-auth.test.ts",
     "test:sms-login": "node --experimental-sqlite --import tsx scripts/sms-auth.test.ts && node --experimental-sqlite --import tsx scripts/sms-login-hardening.test.ts && node --experimental-sqlite --import tsx scripts/sms-login-http.test.ts && node --experimental-sqlite --import tsx scripts/spug-transport.test.ts",
     "test:ota": "NODE_OPTIONS=--experimental-sqlite tsx scripts/ota.test.ts",
+    "test:activities": "node --experimental-sqlite --import tsx --test scripts/activity-archive.test.ts scripts/activities.test.ts",
     "test:device-config": "NODE_OPTIONS=--experimental-sqlite tsx scripts/device-config.test.ts",
     "test:pairing": "NODE_OPTIONS=--experimental-sqlite tsx scripts/pairing.test.ts",
     "test:interests": "NODE_OPTIONS=--experimental-sqlite tsx scripts/interests.test.ts",

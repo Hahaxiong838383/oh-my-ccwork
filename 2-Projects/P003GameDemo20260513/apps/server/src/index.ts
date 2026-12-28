@@ -33,6 +33,7 @@ import { rtcRoute } from './routes/rtc.js';
 import { deviceSessionRoute } from './routes/device-session.js';
 import { otaDeviceRoute } from './routes/ota.js';
 import { pckDeviceRoute } from './routes/ota-pck.js';
+import { activities } from './routes/activities.js';
 import { deviceConfigRoute } from './routes/device-config.js';
 import { localAudioDeviceRoute } from './routes/local-audio.js';
 import { parentPairingRoute, devicePairingRoute } from './routes/pairing.js';
@@ -70,6 +71,7 @@ app.route('/api/conversation', conversationRoute);
 app.route('/api/vision', visionRoute);
 app.route('/api/profile', profileRoute);
 app.route('/api/memory', memoryRoute);
+app.route('/api/admin/activities', activities.admin);
 app.route('/api/admin', adminDataRoute);
 app.route('/api/admin/search', searchAdminRoute);
 app.route('/api/rtc', rtcRoute);
@@ -81,6 +83,7 @@ app.route('/v1/device/ark', arkRoute);
 app.route('/v1/device/ota', otaDeviceRoute);
 app.route('/v1/device/ota/content', pckDeviceRoute); // PCK 文件接口（双 OTA 合同 §6）
 app.route('/v1/device/config', deviceConfigRoute);
+app.route('/v1/device/activities', activities.device);
 // 本地人格音频（合同 CODEX_P003_LOCAL_AUDIO_CONTRACT_v1.1）：manifest + 音频文件分发
 app.route('/v1/device/local-audio', localAudioDeviceRoute);
 app.route('/v1/device/pairing', devicePairingRoute);

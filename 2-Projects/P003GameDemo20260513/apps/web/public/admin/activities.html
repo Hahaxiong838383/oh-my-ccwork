@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>G2 活动管理 · 小可运营台</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; background:#f3f5f7; color:#203044; font:14px/1.6 "PingFang SC","Microsoft YaHei",sans-serif }
+    header { background:#132c42; color:white; padding:20px max(20px,calc((100% - 1080px)/2)) }
+    header a { color:#bfd8e9; text-decoration:none }
+    h1 { font-size:24px; margin:10px 0 0 }
+    main { max-width:1120px; margin:auto; padding:0 20px 40px }
+    section { background:white; border:1px solid #dce2e8; border-radius:8px; padding:20px; margin-bottom:16px }
+    h2,summary { font-size:16px; font-weight:600; margin:0 }
+    summary,button { cursor:pointer }
+    p { margin:8px 0; color:#53677b }
+    .row { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:14px; margin:14px 0 }
+    fieldset { border:0; min-width:0; padding:0; margin:0 }
+    input,select,textarea,button { padding:8px 10px; font:inherit; border-radius:5px; border:1px solid #aebbc6; color:inherit; background:white }
+    label { display:block; min-width:0 }
+    label :is(input:not([type=checkbox]),textarea,select) { display:block; width:100%; margin-top:5px }
+    textarea { resize:vertical }
+    button { background:#245c83; color:white; border-color:#245c83 }
+    button:disabled { opacity:.5; cursor:default }
+    .warn, #message.error { color:#a32e30 }
+    .scroll { overflow:auto }
+    table { width:100%; border-collapse:collapse; white-space:nowrap; text-align:left }
+    td,th { border-bottom:1px solid #e4e9ee; padding:10px 12px }
+    th { color:#53677b; background:#f5f7f9 }
+    pre { font-size:13px; overflow:auto; max-height:360px; background:#f5f7f9; padding:12px }
+    .bar { position:sticky; top:0; background:#f3f5f7; padding:14px 0 }
+    #message { margin:0; color:#16654e; overflow-wrap:anywhere }
+    #scope { overflow-wrap:anywhere }
+    @media(max-width:600px) { section { padding:14px } main { padding:0 12px 16px } .bar { position:static } }
+  </style>
+</head>
+<body>
+<header><a href="/admin/">← 返回小可运营台</a><h1>G2 活动管理</h1></header>
+<main>
+  <div class="bar">
+    <div class="row">
+      <select id="channel" aria-label="渠道" autocomplete="off"><option value="beta">β 测试渠道</option><option value="stable">稳定渠道</option></select>
+      <button id="refresh">刷新</button>
+      <strong id="scope"></strong>
+    </div>
+    <p id="message" role="status"></p>
+  </div>
+  <section>
+    <h2>渠道投放</h2>
+    <p id="summary">正在获取当前投放…</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>活动</th><th>版本</th><th>状态</th><th>范围</th><th>开始（北京）</th><th>截止（北京）</th></tr></thead>
+        <tbody id="targets"></tbody>
+      </table>
+    </div>
+  </section>
+  <fieldset id="writes" disabled>
+    <section>
+      <details>
+        <summary>构建登记与准入名单</summary>
+        <p>保存将整体替换本渠道的构建与名单。仅在投且未到期的全量批次随登记扩量。暂停、已终止及保留批次不补入新增设备。</p>
+        <form id="register" autocomplete="off">
+          <div class="grid">
+            <label>包名<input id="package_name" required></label>
+            <label>版本号<input id="version_code" type="number" min="1" required></label>
+            <label>版本名<input id="version_name" required></label>
+            <label>构建轨道<input id="build_track" required></label>
+          </div>
+          <label>准入设备 SN，每行一个<textarea id="allowed" rows="3" required></textarea></label>
+          <div class="grid"><label>登记原因<input name="reason" required></label></div>
+          <button>确认登记</button>
+        </form>
+      </details>
+    </section>
+    <section>
+      <details>
+        <summary>上传双包并创建版本</summary>
+        <p>两包必须属于同一活动和期次。版本创建后不可修改，投放需另行操作。感恩节沿用 legacy-20261126 期次。</p>
+        <form id="create" autocomplete="off">
+          <div class="grid">
+            <label>入口 ZIP<input type="file" id="entry" accept=".zip" required></label>
+            <label>正文 ZIP<input type="file" id="content" accept=".zip" required></label>
+          </div>
+          <div class="grid">
+            <label>版本 ID<input id="release_id" required></label>
+            <label>活动 ID<input id="activity_id" required></label>
+            <label>期次 ID<input id="period_id" required></label>
+          </div>
+          <div class="grid">
+            <label>宿主 API 下限<input id="host_api_min" type="number" min="1" value="1" required></label>
+            <label>宿主 API 上限<input id="host_api_max" type="number" min="1" value="1" required></label>
+            <label>写入存档格式<input id="save_schema" type="number" min="1" value="1" required></label>
+            <label>兼容存档格式，用逗号分隔<input id="readable" value="1" required></label>
+          </div>
+          <div class="row">必需能力
+            <label><input type="checkbox" name="requires" value="timeline_v1"> timeline_v1</label>
+            <label><input type="checkbox" name="requires" value="pair_v1"> pair_v1</label>
+          </div>
+          <div class="grid"><label>创建原因<input name="reason" required></label></div>
+          <button>校验双包并创建</button>
+        </form>
+      </details>
+    </section>
+    <section>
+      <h2>投放与撤回</h2>
+      <form id="operate" autocomplete="off">
+        <div class="grid">
+          <label>操作
+            <select id="action" required>
+              <option value="">选择操作</option>
+              <option value="publish">发布并切换所选设备入口</option><option value="rollback">回滚到指定版本</option>
+              <option value="pause">暂停扩量</option><option value="resume">恢复扩量</option>
+              <option value="offline">普通下架</option><option value="revoke">紧急撤回</option>
+              <option value="restore">解除撤回</option>
+            </select>
+          </label>
+          <label>目标<select id="target" required></select></label>
+        </div>
+        <p id="hint" class="warn"></p>
+        <fieldset id="rollout" disabled hidden>
+          <div class="grid">
+            <label>开始（北京时间，留空立即生效）<input id="start" type="datetime-local"></label>
+            <label>截止（北京时间，留空常驻）<input id="end" type="datetime-local"></label>
+          </div>
+          <label>投放设备 SN，每行一个<textarea id="sns" required rows="3"></textarea></label>
+          <label class="warn"><input type="checkbox" id="all"> 全量投放到本渠道全部已登记设备</label>
+        </fieldset>
+        <div class="grid"><label>操作原因<input name="reason" required></label></div>
+        <button>预览并确认</button>
+      </form>
+    </section>
+  </fieldset>
+  <section><details><summary>版本清单与摘要</summary><pre id="releases"></pre></details></section>
+  <section><details><summary>操作审计</summary><pre id="audit"></pre></details></section>
+  <section><details><summary>最近查新决策（每台最新一条）</summary><pre id="decisions"></pre></details></section>
+  <section><details><summary>最近设备回报</summary><pre id="reports"></pre></details></section>
+  <section><details><summary>诊断统计</summary><pre id="stats"></pre></details></section>
+</main>
+<script>
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const value = id => $(id).value.trim();
+  const split = id => value(id).split(/[\s,，]+/).filter(Boolean);
+  const list = id => [...new Set(split(id))];
+  const asTime = id => value(id) ? Date.parse(value(id) + '+08:00') : null;
+  const beijing = ms => new Date(ms).toLocaleString('zh-CN', {timeZone:'Asia/Shanghai', hour12:false});
+  const fields = ['package_name', 'version_code', 'version_name', 'build_track'];
+  const details = ['releases', 'audit', 'decisions', 'reports', 'stats'];
+  const statusText = {live:'已投放', paused:'暂停扩量', offline:'已下架', revoked:'已撤回'};
+  const eligible = {pause:['live'], resume:['paused'], offline:['live','paused'],
+    revoke:['live','paused','offline'], restore:['revoked']};
+  const errors = {
+    revision_conflict:'另一位管理员已更新投放，请刷新并重新核对。',
+    incompatible_save:'目标版本不能读取现有存档，已拒绝操作，当前投放不变。如需停用，请先下架或紧急撤回，再提交兼容版本。',
+    invalid_rollback:'请选择本期已投过的安全版，名单中至少一台设备须在其他版本。',
+    manifest_mismatch:'入口、正文或能力声明与版本信息不符。',
+    ambiguous_group:'请检查名单和构建是否与另一渠道冲突。',
+    invalid_scope:'请先登记构建，并核对投放范围。'
+  };
+  const batches = t => [t, ...(t.retained || [])];
+  const versions = t => [...new Set(batches(t).map(b => b.release_id))].join('、');
+  const operation = () => $('action').selectedOptions[0].textContent;
+  let state, pending, busy = false;
+
+  function message(text, error=false) {
+    $('message').textContent = text;
+    $('message').classList.toggle('error', error);
+  }
+
+  async function api(path, data) {
+    const token = localStorage.getItem('kidshub_admin_token');
+    if (!token) throw Error('请返回小可运营台登录管理员账号。');
+    const upload = data instanceof File;
+    const headers = { Authorization:'Bearer ' + token };
+    if (data) headers['Content-Type'] = upload ? 'application/zip' : 'application/json';
+    const response = await fetch('/api/admin/activities/' + path, {
+      method:upload ? 'PUT' : data ? 'POST' : 'GET', headers,
+      body:upload ? data : JSON.stringify(data), redirect:'error', mode:'same-origin', cache:'no-store'
+    });
+    if (response.status === 401) throw Error('登录已失效，请返回运营台重新登录。');
+    if (response.status === 403) throw Error('仅管理员可以操作活动。');
+    const result = await response.json();
+    if (!response.ok) throw Error((errors[result.error] || result.error || '请求失败') + '（' + response.status + '）');
+    return result;
+  }
+
+  function setAction() {
+    const name = value('action');
+    const release = name === 'publish' || name === 'rollback';
+    $('rollout').hidden = $('rollout').disabled = !release;
+    $('target').replaceChildren(new Option(release ? '选择版本' : '选择活动', ''));
+    if (name) {
+      for (const item of release ? state.releases : state.targets) {
+        if (!release && !eligible[name].includes(item.status)) continue;
+        $('target').add(new Option(item.activity_id + ' · ' + (release ? item.release_id : versions(item)),
+          release ? item.release_id : item.activity_id));
+      }
+      if ($('target').options.length === 1) $('target').options[0].textContent = '暂无可操作目标';
+    }
+    $('hint').textContent = ({
+      publish:'更新同一版本时请填该版本的完整名单。分批换版保留同期次未升级的设备。切换活动仅影响所选设备。',
+      rollback:'将停用所选设备所在的故障版本，包括该版本未选中的设备。其他版本保持原投放。暂停中回滚后仍须显式恢复扩量。',
+      pause:'暂停新增命中，已命中资格受原租期限制。', resume:'恢复后允许名单内新设备命中，并执行仍有效的待切换入口。',
+      offline:'关闭本活动所有批次，已切换的设备不会回到旧入口。', revoke:'紧急撤回将拒发资源，感恩节同时关闭旧版入口。',
+      restore:'解除感恩节撤回将恢复旧版入口。新版需重新发布。'
+    })[name] || '';
+    resetRange();
+  }
+
+  function resetRange() {
+    const selected = state.releases.find(r => r.release_id === value('target'));
+    const legacy = selected?.activity_id === 'thanksgiving-2026';
+    $('start').value = legacy ? '2026-11-26T00:00' : '';
+    $('start').readOnly = legacy;
+    $('end').value = $('sns').value = '';
+    $('all').checked = $('sns').disabled = false;
+  }
+
+  async function load() {
+    state = null;
+    $('scope').textContent = '';
+    $('summary').textContent = '投放状态待核实';
+    $('targets').replaceChildren();
+    for (const id of details) $(id).textContent = '';
+    $('operate').reset();
+    $('register').reset();
+    const data = await api('state?channel=' + value('channel'));
+    if (data.channel !== value('channel') || !Number.isSafeInteger(data.revision)) throw Error('渠道或投放序号异常，请刷新。');
+    $('scope').textContent = '序号 ' + data.revision + '　各设备入口见投放范围';
+    $('summary').textContent = '已登记 ' + data.sns.length + ' 台设备，共 ' + data.targets.length + ' 项投放。';
+    for (const t of data.targets) {
+      const hits = new Set(t.paused_sns || []);
+      const pending = new Set(t.pending_sns || []);
+      for (const b of batches(t)) {
+        const row = $('targets').insertRow();
+        const sns = b.sns;
+        const entry = sn => data.entries[sn]?.activity_id === t.activity_id && ['live','paused'].includes(t.status);
+        const label = b.release_id + (b === t ? ' · 主批次' : ' · 保留批次');
+        const paused = t.status === 'paused' ? '，已命中 ' + sns.filter(sn => hits.has(sn)).length + ' 台' : '';
+        row.insertCell().textContent = t.activity_id;
+        row.insertCell().textContent = label;
+        row.insertCell().textContent = statusText[t.status] || t.status;
+        const list = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = (b.all ? '全量批次 ' : '') + sns.length + ' 台，入口指向 '
+          + sns.filter(entry).length + ' 台' + paused
+          + (pending.size ? '，待切换 ' + sns.filter(sn => pending.has(sn)).length + ' 台' : '');
+        const names = document.createElement('pre');
+        names.textContent = sns.map(sn => sn + (entry(sn) ? ' · 当前入口' : '')
+          + (paused && hits.has(sn) ? ' · 已命中' : '') + (pending.has(sn) ? ' · 恢复时切换' : '')).join('\n');
+        list.append(summary, names);
+        row.insertCell().append(list);
+        row.insertCell().textContent = b.start_ms ? beijing(b.start_ms) : '立即';
+        row.insertCell().textContent = b.end_ms == null ? '常驻' : beijing(b.end_ms);
+      }
+    }
+    for (const key of fields) $(key).value = data.build?.[key] ?? '';
+    $('allowed').value = data.sns.join('\n');
+    for (const id of details) $(id).textContent = JSON.stringify(data[id], null, 2);
+    state = data;
+    setAction();
+  }
+
+  async function run(task) {
+    if (busy) return;
+    busy = $('channel').disabled = $('refresh').disabled = $('writes').disabled = true;
+    try {
+      message('处理中…');
+      await task();
+    } catch (e) {
+      message(e.message + (pending ? '　请核对审计。原参数重试会沿用操作号 ' + pending.id : ''), true);
+    } finally {
+      busy = $('channel').disabled = $('refresh').disabled = false;
+      $('writes').disabled = !state;
+    }
+  }
+
+  async function create(reason) {
+    const release = {release_id:value('release_id'), activity_id:value('activity_id'), period_id:value('period_id'),
+      host_api_min:Number(value('host_api_min')), host_api_max:Number(value('host_api_max')),
+      save_schema:Number(value('save_schema')), readable_save_schemas:split('readable').map(Number),
+      requires:Array.from(document.querySelectorAll('[name=requires]:checked'), item => item.value), reason};
+    if (!release.requires.length) throw Error('请勾选活动所需能力。');
+    if (!release.readable_save_schemas.includes(release.save_schema) ||
+        !release.readable_save_schemas.every(n => Number.isSafeInteger(n) && n > 0)) throw Error('兼容格式应为正整数，并包含写入格式。');
+    if (!confirm('创建不可变版本 ' + release.release_id + '？\n' + release.activity_id + ' / ' + release.period_id + '\n仅创建，不自动投放。')) return false;
+    for (const kind of ['entry', 'content']) {
+      message(kind === 'entry' ? '正在校验入口包…' : '正在校验正文包…');
+      const asset = await api('uploads/' + kind, $(kind).files[0]);
+      if (asset.activity_id !== release.activity_id || asset.period_id !== release.period_id) throw Error('包内活动或期次与表单不一致。');
+      release[kind + '_sha256'] = asset.sha256;
+    }
+    await api('releases', release);
+    $('create').reset();
+    return true;
+  }
+
+  async function command(register, reason) {
+    const action = register ? 'register' : value('action');
+    const data = {channel:state.channel, expected_revision:state.revision, action, reason};
+    let scope;
+    if (register) {
+      data.build = Object.fromEntries(fields.map(k => [k, k === 'version_code' ? Number(value(k)) : value(k)]));
+      data.sns = list('allowed');
+      scope = '整体替换准入范围\n' + Object.values(data.build).join(' / ');
+      if (state.build && fields.some(k => data.build[k] !== state.build[k])) scope += '\n变更构建会停用当前投放，需重新发布。';
+      else if (state.targets.some(t => t.all && t.status === 'live')) scope += '\n未到期的在投全量批次随名单变动。';
+    } else if (action === 'publish' || action === 'rollback') {
+      data.release_id = value('target');
+      data.start_ms = asTime('start') ?? 0;
+      data.end_ms = asTime('end');
+      if (data.end_ms != null && data.end_ms <= data.start_ms) throw Error('截止时间须晚于开始时间。');
+      data.all = $('all').checked;
+      data.sns = data.all ? [] : list('sns');
+      if (data.sns.some(sn => !state.sns.includes(sn))) throw Error('投放名单包含未登记设备。');
+      scope = $('target').selectedOptions[0].textContent + '\n' + (value('start') || '立即') + ' 至 ' + (value('end') || '常驻');
+      scope += '\n' + $('hint').textContent;
+      if (action === 'rollback') {
+        const release = state.releases.find(r => r.release_id === data.release_id);
+        const t = state.targets.find(item => item.activity_id === release.activity_id);
+        const selected = new Set(data.all ? state.sns : data.sns);
+        const faults = new Set(t && ['live','paused'].includes(t.status) ? batches(t)
+          .filter(b => b.release_id !== data.release_id && b.sns.some(sn => selected.has(sn)))
+          .map(b => b.release_id) : []);
+        if (!faults.size || state.releases.find(r => r.release_id === t.release_id).period_id !== release.period_id)
+          throw Error(errors.invalid_rollback);
+        const omitted = batches(t).filter(b => faults.has(b.release_id))
+          .flatMap(b => b.sns).filter(sn => !selected.has(sn));
+        scope += '\n停用故障版 ' + [...faults].join('、') + '，其中未选中并停用 ' + omitted.length + ' 台';
+      }
+    } else {
+      data.activity_id = value('target');
+      const target = state.targets.find(t => t.activity_id === data.activity_id);
+      const assigned = batches(target).flatMap(b => b.sns);
+      const count = action === 'resume'
+        ? (target.all && (target.end_ms == null || target.end_ms > Date.now()) ? state.sns : assigned).length
+        : (target.paused_scope || assigned).length;
+      scope = data.activity_id + ' · ' + versions(target) + ' · 共 ' + count + ' 台\n' + $('hint').textContent;
+      if (action === 'resume' && target.pending_sns?.length) {
+        scope += '\n待切换入口 ' + target.pending_sns.length + ' 台';
+      }
+    }
+    if (data.sns && !data.all && !data.sns.length) throw Error('指定设备名单不能为空。');
+    if (data.all) scope += '\n全量投放至全部 ' + state.sns.length + ' 台已登记设备';
+    else if (data.sns) scope += '\n指定 ' + data.sns.length + ' 台设备';
+    const title = (state.channel === 'stable' ? '稳定渠道' : 'β 测试渠道') + ' · 序号 ' + state.revision;
+    if (!confirm(title + '\n确认' + (register ? '登记' : operation()) + '？\n' + scope + '\n' + reason)) return false;
+    // 响应丢失时以原操作号重发相同命令，服务端据此返回首次结果。
+    const key = JSON.stringify(data);
+    if (pending?.key !== key) pending = { key, id:crypto.randomUUID() };
+    await api('commands', {...data, operation_id:pending.id});
+    pending = null;
+    return true;
+  }
+
+  async function submit(form) {
+    const reason = form.elements.reason.value.trim();
+    if (!reason) throw Error('请填写操作原因。');
+    const done = form.id === 'create' ? await create(reason) : await command(form.id === 'register', reason);
+    if (!done) return message('已取消。');
+    try { await load(); }
+    catch (e) { throw Error('操作已成功，但读取最新状态失败。请刷新。' + e.message); }
+    message('操作已成功，已读取最新状态。');
+  }
+
+  function refresh() {
+    run(async () => { await load(); message('已读取最新状态。'); });
+  }
+  $('all').onchange = () => { $('sns').disabled = $('all').checked; };
+  $('action').onchange = setAction;
+  $('target').onchange = resetRange;
+  $('channel').onchange = refresh;
+  $('refresh').onclick = refresh;
+  for (const form of document.forms) form.onsubmit = event => {
+    event.preventDefault();
+    run(() => submit(form));
+  };
+  refresh();
+</script>
+</body>
+</html>
