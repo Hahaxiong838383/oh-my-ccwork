@@ -50,7 +50,7 @@ macOS 时区自动跳回可能来自 Location Services；Squirrel 在 macOS 27 �
 [迁移与双栈验收](references/migration-dualstack.md)。先核备份与主机身份，再处理运行时引用；
 从实际交付 URI 验证两种地址，电视使用独立有界探针，保留初次失败与正式切换的边界。
 
-SmartTube 开机提示有新版，进入「设置 → 关于 → 检查更新」一直转圈时，分别验证原生检查器读版本清单、原生下载器取完整 APK 两步。前台有人观看时可在盒上后台验证。[SmartTube 原生更新排障](references/tv-gateway-architecture-20261121.md#smarttube-原生更新转圈)
+SmartTube「检查更新」转圈时，先分清清单和整包。若进度 100 后又下载 APK，约 61 秒报 `Install path is null`，先查下载域实际出口和字节增量。X96 两个发布域应跟随 `proxy`，勿恢复固定香港。播放中只读取证。[原生更新分段排查与验收](references/tv-gateway-architecture-20261121.md#smarttube-原生更新转圈)
 
 ## X96 断电后无网、DIYP 断流或 SmartTube 卡住
 
@@ -73,7 +73,7 @@ SmartTube 点开不播、原版 YouTube 也卡住时，先读[起播、认证与
 Magisk 启动链和应用偏好；下面的 `launchctl`、`networksetup`、`~/xray/` 客户端命令不用于电视。
 先核当前前台与用户允许的中断范围，再选择只读取证、下次启动部署或已授权的重启验收。
 
-2026-12-22 `org.smarttube.beta` 已从官方 32.93 原位升级至 32.99（2489，armeabi-v7a），实播通过。现场版本和 UID 用 `dumpsys package` 回读。
+2026-12-28 `org.smarttube.beta` 从官方 32.99 经 33.05 原位升级至 33.06（2496，armeabi-v7a），已验证原生检查及整包下载。现场版本和 UID 用 `dumpsys package` 回读，开机回执只代表当时的检查。
 UID 迁移、观察器重建与更新线取舍见该参考。
 启动慢、桌面联网浮窗或重启截图验收，再读
 [启动耗时与联网提示](references/tv-startup-status.md)：按本 boot 的真实就绪门计时，保留播放归属与验收边界。

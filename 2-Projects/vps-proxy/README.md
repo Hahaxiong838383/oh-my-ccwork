@@ -1,3 +1,5 @@
+> 2026-12-28 [SmartTube 更新转圈复盘与整包验收](tv-gateway/README.md#x96-update-20261228)。清单已读完，固定香港出口导致 APK 下载超时。发布流量已跟随网关择优，33.06 原生下载器用时 7.667 秒取齐整包。
+
 > 2026-12-27 [SmartTube 圣何塞实播与自动救援复盘](tv-gateway/README.md#x96-sj-20261227)。独立探针正常时生产播放器请求仍会超时。单独重建闲置的圣何塞通道后，已验证新视频连接和硬解帧持续推进。
 
 > 2026-12-22 [SmartTube 与原版 YouTube 起播故障、DNS 回退和自动择优](tv-gateway/README.md#x96-playback-20261222)。SmartTube 32.99 已实播确认，桌面空闲时网关自动切到 ZGO。原版 YouTube 待单独验证。
