@@ -434,3 +434,159 @@ test('T03 T04 通过本机 HTTP 按已报体积上传合成双包及分段读回
     listener.close();
   }
 });
+
+const a2Path = a2.offer.release.entry.url;
+const rollout = {...publish,release_id:'A2',sns:[s1]};
+const rollback = {...publish,action:'rollback'};
+
+test('复审 T02 暂停后紧急回滚保留已命中资格，原名单、扩名单、全量都不能提前放开',async () => {
+  for (const range of [{sns:[s1,s2]},{sns:[s1,s2,s3]},{all:true,sns:[]}]) {
+    const f = setup();
+    await f.add(a);
+    await f.add(a2);
+    await f.issue(0,{...register,sns:[s1,s2,s3]});
+    await f.issue(1,publish);
+    await f.issue(2,{...publish,release_id:'A2'});
+    assert.equal((await f.query()).release.release_id,'A2');
+    const pause = {...cmd('pause'),operation_id:'pause'};
+    assert.deepEqual(await f.issue(3,pause),await f.issue(3,pause));
+    assert.equal((await f.query({},two)).reason,'paused');
+    const rollbackOp = {...rollback,...range,operation_id:'back'};
+    const result = await f.issue(4,rollbackOp);
+    assert.equal(result.revision,5);
+    assert.deepEqual(await f.issue(4,rollbackOp),result);
+    const safe = await f.query({running_release_id:'A2'});
+    assert.deepEqual([safe.release?.release_id,safe.running_action,safe.revision],['A','stop',5]);
+    assert.equal((await f.request(path,one,'HEAD')).status,200);
+    assert.equal((await f.request(a2Path,one)).status,403);
+    const unseen = await f.query({},two);
+    assert.deepEqual([unseen.action,(await f.request(path,two,'HEAD')).status],['none',403]);
+    assert.equal((await f.query({},three)).action,'none');
+    assert.equal((await f.request(path,three)).status,403);
+    const state = await f.state();
+    assert.equal(state.targets[0].status,'paused');
+    assert.deepEqual(state.targets[0].paused_sns,[s1]);
+    assert.equal(state.audit.filter((row:any) => row.action === 'rollback').length,1);
+    await f.issue(4,cmd('resume'),409);
+    await f.issue(5,publish,409);
+    const resume = {...cmd('resume'),operation_id:'resume'};
+    assert.deepEqual(await f.issue(5,resume),await f.issue(5,resume));
+    assert.equal((await f.state()).revision,6);
+    assert.equal((await f.query({},two)).release.release_id,'A');
+    assert.equal((await f.request(path,two,'HEAD')).status,200);
+    assert.equal((await f.query({},three)).action,range.all || range.sns.includes(s3) ? 'offer' : 'none');
+  }
+});
+
+async function splitRollout() {
+  const f = setup();
+  await f.add(a);
+  await f.add(a2);
+  await f.issue(0,{...register,sns:[s1,s2,s3]});
+  await f.issue(1,publish);
+  for (const token of [one,two]) assert.equal((await f.query({},token)).release.release_id,'A');
+  await f.issue(2,rollout);
+  return f;
+}
+
+test('复审 T02 定向换版保留未升级旧批次，支持续传和 ready，扩围后同版缩量不能回落',async () => {
+  const f = await splitRollout();
+  const next = await f.query({running_release_id:'A'});
+  assert.deepEqual([next.release?.release_id,next.running_action],['A2','keep']);
+  const partial = await f.request(path,two,'GET',undefined,{range:'bytes=4-7'});
+  const ready = await f.query({trigger:'ready',known_revision:2,current_release_id:'A',running_release_id:'A'},two);
+  assert.deepEqual([ready.release?.release_id,ready.running_action,ready.revision,partial.status],['A','keep',3,206]);
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()),a.entry.subarray(4,8));
+  assert.equal((await f.request(a.offer.release.content.url,two,'HEAD')).status,200);
+  assert.equal((await f.request(a2Path,two)).status,403);
+  assert.equal((await f.request(path,one)).status,403);
+  assert.equal((await f.query({},three)).action,'none');
+  for (const url of [path,a2Path]) assert.equal((await f.request(url,three)).status,403);
+  const state = await f.state();
+  assert.deepEqual(state.audit[0].receipt.scope.sort(),[s1,s2]);
+  assert.deepEqual(state.targets[0].retained.map((r:any) => [r.release_id,r.sns]),[['A',[s2]]]);
+  await f.issue(3,{...rollout,sns:[s1,s2]});
+  assert.equal((await f.request(path,two)).status,403);
+  const promoted = await f.query({trigger:'ready',running_release_id:'A'},two);
+  assert.deepEqual([promoted.release?.release_id,promoted.running_action],['A2','keep']);
+  assert.equal((await f.request(a2Path,two,'HEAD')).status,200);
+  await f.issue(4,rollout);
+  const removed = await f.query({running_release_id:'A2'},two);
+  assert.deepEqual([removed.action,removed.running_action],['none','stop']);
+  for (const url of [path,a2Path]) assert.equal((await f.request(url,two)).status,403);
+  await f.issue(5,cmd('revoke'));
+  assert.equal(f.config.effectiveSnapshot(s2).seasonal_activities,undefined);
+});
+
+test('复审 T02 跨批次回滚停止故障局，未升级设备保持安全版，移除后不再授权',async () => {
+  const f = await splitRollout();
+  await f.query();
+  await f.issue(3,{...rollback,sns:[s1]});
+  const back = await f.query({running_release_id:'A2'});
+  assert.deepEqual([back.release?.release_id,back.running_action],['A','stop']);
+  assert.equal((await f.request(a2Path,one)).status,403);
+  assert.equal((await f.request(path,two,'HEAD')).status,200);
+  const untouched = await f.query({running_release_id:'A'},two);
+  assert.deepEqual([untouched.release?.release_id,untouched.running_action],['A','keep']);
+  assert.equal((await f.query({},three)).action,'none');
+  await f.issue(4,{...register,sns:[s1,s3]});
+  assert.equal((await f.query({},two)).action,'blocked');
+  await f.issue(5,{...register,sns:[s1,s2,s3]});
+  assert.equal((await f.query({},two)).action,'none');
+  assert.equal((await f.request(path,two)).status,403);
+});
+
+test('复审 T02 暂停、下架、紧急撤回和旧版恢复覆盖所有在投批次',async () => {
+  const f = await splitRollout();
+  await f.query();
+  await f.issue(3,cmd('pause'));
+  assert.equal((await f.query({},two)).release?.release_id,'A');
+  await f.issue(4,cmd('resume'));
+  await f.issue(5,cmd('offline'));
+  for (const [token,url] of [[one,a2Path],[two,path]]) {
+    assert.equal((await f.query({},token)).action,'none');
+    assert.equal((await f.request(url,token)).status,403);
+  }
+  const legacy = (sn:string) => (f.config.effectiveSnapshot(sn).seasonal_activities as any)?.[thanksgiving]?.enabled;
+  assert.deepEqual([legacy(s1),legacy(s2)],[undefined,undefined]);
+  const receipt = await f.issue(6,cmd('revoke'));
+  assert.deepEqual(receipt.scope.sort(),[s1,s2]);
+  assert.deepEqual([legacy(s1),legacy(s2),legacy(s3)],[false,false,undefined]);
+  for (const [token,url] of [[one,a2Path],[two,path]]) {
+    assert.equal((await f.query({},token)).action,'revoked');
+    assert.equal((await f.request(url,token)).status,410);
+  }
+  await f.issue(7,cmd('restore'));
+  assert.deepEqual([legacy(s1),legacy(s2),legacy(s3)],[true,true,undefined]);
+  await f.issue(8,rollout);
+  assert.equal((await f.query({},two)).action,'none');
+});
+
+test('复审 T08 跨渠道同版同序号凭原 offer 区分首报和离线事件，不猜当前渠道',async () => {
+  const f = setup();
+  await f.start();
+  const betaOffer = await f.query();
+  assert.equal((await f.event({event_id:'legacy'})).status,'accepted');
+  await f.issue(2,{...register,sns:[s2]});
+  await f.issue(0,{...register,channel:'stable',build:stable,sns:[s1]});
+  await f.issue(1,{...publish,channel:'stable',sns:[s1]});
+  const stableOffer = await f.query(stable);
+  assert.deepEqual([stableOffer.channel,stableOffer.revision,stableOffer.release.release_id],['stable',2,'A']);
+  const send = (data:object) => f.request(base+'/report',one,'POST',{...report,...data});
+  const original = await send({});
+  const current = {channel:stableOffer.channel,event_id:'new'};
+  const accepted = await send(current);
+  assert.deepEqual([original.status,accepted.status],[403,200]);
+  assert.deepEqual(await original.json(),{error:'ambiguous_grant'});
+  assert.deepEqual(await accepted.json(),{status:'accepted'});
+  const delayed = {channel:betaOffer.channel,event_id:'delayed'};
+  assert.equal((await f.event(delayed)).status,'accepted');
+  assert.equal((await f.event(current)).status,'duplicated');
+  assert.equal((await f.event({event_id:'legacy'})).status,'duplicated');
+  await f.event({...current,channel:'beta'},one,409);
+  await f.event({...current,event_id:'unknown',revision:3},one,403);
+  await f.query({},two);
+  await f.event(current,two,403);
+  assert.deepEqual((await f.state('stable')).reports.map((r:any)=>r.data.event_id),['new']);
+  assert.deepEqual((await f.state()).reports.map((r:any)=>r.data.event_id).sort(),['delayed','legacy']);
+});
