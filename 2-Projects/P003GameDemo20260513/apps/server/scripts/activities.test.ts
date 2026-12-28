@@ -52,10 +52,17 @@ function setup() {
   const dir = mkdtempSync(join(tmp,'isolated-'));
   const db = join(dir,'test.db');
   const time = {now};
-  const config = new ConfigStore(db);
-  const store = new ActivityStore(config,dir,()=>time.now);
-  const {device,admin:management} = activityRoutes(store);
-  const app = new Hono().route(base,device).route(admin,management);
+  function open() {
+    const config = new ConfigStore(db);
+    const store = new ActivityStore(config,dir,()=>time.now);
+    const {device,admin:management} = activityRoutes(store);
+    return {config,store,app:new Hono().route(base,device).route(admin,management)};
+  }
+  let {app,config,store} = open();
+  function reopen() {
+    config.activityDatabase().close();
+    ({app,config,store} = open());
+  }
   const request = (url:string,token:string,method='GET',body?:unknown,headers:Record<string,string>={}) =>
     app.request(url,{method,headers:{...jsonHeaders,authorization:'Bearer '+token,...headers},
       body:Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body)});
@@ -93,7 +100,8 @@ function setup() {
     await issue(1,publish);
     assert.deepEqual(await query(),a.offer);
   };
-  return {app,dir,db,config,store,request,expect,state,create,upload,add,issue,query,event,time,start};
+  return {get app(){return app;},get config(){return config;},get store(){return store;},
+    reopen,dir,db,request,expect,state,create,upload,add,issue,query,event,time,start};
 }
 
 test('T01 T06 一套凭据 A → A2 → 回滚 A → B → 下架，拒旧点击、过期代次和混包',async () => {
@@ -636,4 +644,208 @@ test('复审 T02 暂停时移除已命中设备，再登记及全量回滚也须
   assert.equal(persisted.resolve(s1,click).action,'offer');
   await f.issue(7,cmd('resume'));
   assert.equal((await f.query({},two)).action,'offer');
+});
+
+const boot = {trigger:'boot',activity_id:null};
+const runningA = {running_release_id:'A'};
+const pairOnly = {...publish,release_id:'B',sns:[s1]};
+const bPath = b.offer.release.content.url;
+const range = {range:'bytes=3-6'};
+
+test('三审 1 已获 A 未查 A2 即暂停，回滚后仅有效命中可重新授权 A',async () => {
+  const f = setup();
+  await f.start();
+  await f.add(a2);
+  await f.issue(2,{...publish,release_id:'A2'});
+  f.reopen();
+  await f.issue(3,cmd('pause'));
+  await f.issue(4,rollback);
+  f.reopen();
+  assert.equal((await f.request(path,one,'HEAD')).status,403);
+  const safe = await f.query();
+  assert.deepEqual([safe.action,safe.release?.release_id,(await f.query({},two)).action],['offer','A','none']);
+  assert.equal((await f.request(path,one,'HEAD')).status,200);
+  assert.equal((await f.request(path,two,'HEAD')).status,403);
+  await f.issue(5,{...register,sns:[s2]});
+  await f.issue(6,register);
+  assert.equal((await f.query()).action,'none');
+});
+
+test('三审 1 暂停快照排除过期、失效、撤权和换构建前的授权',async () => {
+  for (const mode of ['expired','blocked','revoked','build']) {
+    const f = setup();
+    await f.start();
+    let rev = 2;
+    const next = {...build,version_code:600};
+    if (mode === 'expired') f.time.now += leaseMs;
+    if (mode === 'blocked') await f.query({capabilities:[]});
+    if (mode === 'revoked') {
+      await f.issue(rev++,cmd('revoke'));
+      await f.issue(rev++,cmd('restore'));
+      await f.issue(rev++,publish);
+    }
+    if (mode === 'build') {
+      await f.issue(rev++,{...register,build:next});
+      await f.issue(rev++,publish);
+    }
+    await f.issue(rev,cmd('pause'));
+    f.reopen();
+    assert.equal((await f.query(mode === 'build' ? next : {})).action,'none',mode);
+    assert.equal((await f.request(path,one)).status,403);
+  }
+});
+
+test('三审 2 保留批次 A2 可回滚到已为主批次的 A，A 原设备不受影响',async () => {
+  const f = await splitRollout();
+  await f.query();
+  await f.issue(3,{...publish,sns:[s2]});
+  f.reopen();
+  await f.issue(4,{...rollback,sns:[s2]},409);
+  const op = {...rollback,sns:[s1],operation_id:'retained-fault'};
+  const receipt = await f.issue(4,op);
+  f.reopen();
+  assert.deepEqual(await f.issue(4,op),receipt);
+  assert.deepEqual(receipt.faulty_release_ids,['A2']);
+  assert.equal((await f.request(a2Path,one,'GET',undefined,range)).status,403);
+  assert.equal((await f.request(path,one,'HEAD')).status,403);
+  const back = await f.query({running_release_id:'A2'});
+  assert.deepEqual([back.running_action,back.release.release_id],['stop','A']);
+  assert.equal((await f.query(runningA,two)).running_action,'keep');
+  assert.equal((await f.request(path,two,'HEAD')).status,200);
+});
+
+test('三审 2 A3 主批次时撤掉保留故障版 A2，漏选的故障设备停用，A3 正常',async () => {
+  const f = setup();
+  await f.add(a);
+  await f.add(a2);
+  const a3 = sample('A3');
+  await f.add(a3);
+  await f.issue(0,{...register,sns:[s1,s2,s3]});
+  await f.issue(1,{...publish,all:true,sns:[]});
+  await f.query();
+  await f.issue(2,{...publish,release_id:'A2'});
+  await f.query();
+  await f.query({},two);
+  await f.issue(3,{...publish,release_id:'A3',sns:[s3]});
+  await f.query({},three);
+  f.reopen();
+  const receipt = await f.issue(4,{...rollback,sns:[s1]});
+  f.reopen();
+  const affected = await f.query({running_release_id:'A2'});
+  const untouched = await f.query({running_release_id:'A3'},three);
+  const omitted = await f.query({running_release_id:'A2'},two);
+  assert.deepEqual([affected.running_action,untouched.running_action,omitted.action,omitted.running_action],
+    ['stop','keep','none','stop']);
+  assert.deepEqual(receipt.faulty_release_ids,['A2']);
+  assert.deepEqual(receipt.scope.sort(),[s1,s3]);
+  assert.equal((await f.request(a2Path,two)).status,403);
+  assert.equal((await f.request(a3.offer.release.entry.url,three,'GET',undefined,range)).status,206);
+});
+
+test('三审 3 已终止的全量范围不随扩登记或换构建扩大，撤回恢复不写新增设备配置',async () => {
+  for (const mode of ['offline','build','offline-build','paused','live']) {
+    const f = setup();
+    await f.add(a);
+    await f.issue(0,{...register,sns:[s1]});
+    await f.issue(1,{...publish,all:true,sns:[]});
+    await f.query();
+    const before = f.config.effectiveSnapshot(s2);
+    let rev = 2;
+    if (mode.startsWith('offline')) await f.issue(rev++,cmd('offline'));
+    if (mode === 'paused') await f.issue(rev++,cmd('pause'));
+    f.reopen();
+    await f.issue(rev++,{...register,build:mode.includes('build') ? {...build,version_code:600} : build});
+    f.reopen();
+    for (const action of ['revoke','restore']) {
+      const receipt = await f.issue(rev++,cmd(action));
+      const enabled = action === 'restore';
+      const expected = { [thanksgiving]:{enabled} };
+      assert.deepEqual(f.config.effectiveSnapshot(s1).seasonal_activities,expected);
+      if (mode === 'live') assert.deepEqual(f.config.effectiveSnapshot(s2).seasonal_activities,expected);
+      else assert.deepEqual(f.config.effectiveSnapshot(s2),before,mode+' '+action);
+      assert.deepEqual(receipt.scope.sort(),mode === 'live' ? [s1,s2] : [s1]);
+      f.reopen();
+    }
+  }
+});
+
+test('三审 4 B 局部换入口，未切换的 A 默认查新、点击、ready、在局和下载保持一致',async () => {
+  const f = setup();
+  await f.start();
+  await f.query({},two);
+  await f.add(b);
+  await f.issue(2,pairOnly);
+  f.reopen();
+  const untouched = await f.query({...boot,...runningA},two);
+  assert.deepEqual([untouched.release?.release_id,untouched.running_action],['A','keep']);
+  for (const trigger of ['click','ready']) assert.equal((await f.query({trigger},two)).release.release_id,'A');
+  assert.equal((await f.request(path,two,'HEAD')).status,200);
+  assert.equal((await f.request(path,two,'GET',undefined,range)).status,206);
+  assert.equal((await f.request(bPath,two)).status,403);
+  assert.equal((await f.query({activity_id:'pair'},two)).action,'none');
+  const changed = await f.query({...boot,...runningA});
+  assert.deepEqual([changed.release.release_id,changed.running_action],['B','keep']);
+  assert.equal((await f.query()).reason,'default_changed');
+  assert.equal((await f.request(path,one)).status,403);
+  await f.issue(3,{action:'offline',activity_id:'pair'});
+  f.reopen();
+  assert.equal((await f.query(boot)).action,'none');
+  assert.equal((await f.query()).action,'none');
+  assert.equal((await f.request(path,one)).status,403);
+  assert.equal((await f.query(boot,two)).release.release_id,'A');
+});
+
+test('三审 4 B 各类拒绝独立裁决 A 在局，B 新租期不得续 A，撤回 A 即停',async () => {
+  const f = setup();
+  await f.start();
+  await f.query({},two);
+  await f.add(b);
+  f.time.now += 100;
+  await f.issue(2,{...pairOnly,end_ms:f.time.now+500});
+  const q = {...runningA,activity_id:'pair'};
+  const missed = await f.query(q,two);
+  const incompatible = await f.query({...q,capabilities:['timeline_v1']});
+  await f.issue(3,{action:'pause',activity_id:'pair'});
+  const paused = await f.query(q);
+  f.time.now += 500;
+  const expired = await f.query(q);
+  await f.issue(4,{action:'offline',activity_id:'pair'});
+  const offline = await f.query(q);
+  assert.deepEqual([missed,incompatible,paused,expired,offline].map(r=>[r.action,r.running_action,r.lease_until_ms]),
+    ['none','blocked','none','none','none'].map(action=>[action,'keep',null]));
+  await f.issue(5,pairOnly);
+  assert.equal((await f.query(q)).running_action,'keep');
+  f.reopen();
+  f.time.now = now+leaseMs;
+  assert.equal((await f.query(q)).running_action,'stop');
+  await f.issue(6,cmd('revoke'));
+  assert.equal((await f.query(q)).running_action,'stop');
+  assert.equal((await f.query({...q,version_code:999})).running_action,'stop');
+});
+
+test('三审 5 同版延期扩量保留旧断点和暂停资格，不延长原租约',async () => {
+  const f = setup();
+  await f.add(a);
+  await f.issue(0,register);
+  await f.issue(1,{...publish,sns:[s1],end_ms:now+1000});
+  const original = await f.query();
+  assert.equal(original.lease_until_ms,now+1000);
+  await f.issue(2,{...publish,end_ms:now+2000});
+  f.reopen();
+  const part = await f.request(path,one,'GET',undefined,range);
+  const paused = await f.issue(3,cmd('pause'));
+  assert.deepEqual([part.status,paused.paused_sns],[206,[s1]]);
+  assert.deepEqual(Buffer.from(await part.arrayBuffer()),a.entry.subarray(3,7));
+  assert.equal((await f.query({},two)).action,'none');
+  assert.equal((await f.request(path,two)).status,403);
+  f.reopen();
+  f.time.now += 1000;
+  assert.equal((await f.request(path,one)).status,403);
+  const stale = await f.query(runningA);
+  assert.deepEqual([stale.action,stale.running_action],['none','stop']);
+  await f.issue(4,cmd('resume'));
+  assert.equal((await f.query()).lease_until_ms,now+2000);
+  await f.issue(5,{...publish,sns:[s2],end_ms:null});
+  assert.equal((await f.request(path,one)).status,403);
+  assert.equal((await f.query(runningA)).running_action,'stop');
 });
