@@ -15,6 +15,7 @@
 - trigger 为 boot / idle / click / resume / heartbeat / ready。省略或置空 activity_id 查默认入口。click 和下载后 ready 必带目标 ID。可另加 running_release_id，仅对应当前局。按渠道保存最高 revision，同序号仅接收最新请求代次，绑定当前设备、宿主与目标。切入口后旧点击不得自动进入新活动。
 - 200 回显 request_id，返回 schema_version=1、server_time_ms、channel、revision、action、reason、lease_until_ms、running_action、release。仅 offer 带 release 和租约。其余 none / blocked / revoked 都为 null，禁用对应入场权。未能识别设备渠道时 channel=null，不能清空历史最高序号。keep 仅允许按原局原授权收尾，stop 立即封操作和发奖。高 known_revision 不得回退。
 - release 包含 activity_id、period_id、release_id、start_ms、end_ms、host_api_min/max、requires、save_schema、readable_save_schemas、reward_scope=local、entry 和 content。每包给同源相对 url、sha256（小写 hex）、bytes、unpacked_bytes，按摘要复用。默认常驻 end_ms=null，[start_ms,end_ms) 之外禁入，未开始可预取。感恩节固定 legacy-20261126、1795622400000。两包须同版，先入口再正文，ready 后仍获同版才切。显式改投后失败不能回旧。前台 60 秒、恢复联网立即复核，点击查新 3 秒超时。只有断网或超时、时间可信、同域完整已验且未被拒绝，才沿用剩余授权，最长 24 小时且不跨截止。
+- 感恩节旧档 `thanksgiving-2026` 的设备响应始终显式返回 `release.end_ms=null`，表示活动无自然截止。管理端仍可设置投放批次的 `end_ms`，`lease_until_ms` 不得超过该值。批次到点后停止在局、拒绝下载，查新和点击均不再授予租约。其他限时活动仍返回数字截止时间。
 - `GET/HEAD /v1/device/activities/files/{release_id}/{sha256}.zip`。先 resolve，200 或单段 Range 如 bytes=512-、bytes=0-31、bytes=-32 返回 206。校验 Content-Range、长度、强 ETag 和最终 SHA-256，收到完整 200 从头写。416 清分段重查，404 重查，401/403/410 停用。禁跨渠道取包。
 - `POST /v1/device/activities/report` 仅已获版本。stage 为 download / verify / activate / enter / exit / rollback / revoke，result 为 ok / failed / cancelled。reason 为短码，限 1–64 位英数、点、短横线、下划线。禁止身份、档案、凭据或自由文本。按 SN 与 event_id 去重，原样重试。仅诊断，端侧 Rust 单写进度和本地奖励，服务端无发奖或钱包写入。
 

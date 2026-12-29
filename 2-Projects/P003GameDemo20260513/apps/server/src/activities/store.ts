@@ -559,8 +559,10 @@ export class ActivityStore {
       return {sha256,bytes,unpacked_bytes,url:'/v1/device/activities/files/'+d.release_id+'/'+sha+'.zip'};
     };
     const { entry_sha256,content_sha256,reason,...meta } = d;
+    // The legacy save has no natural expiry. The batch deadline still caps access and leases.
+    const legacy = d.activity_id === thanksgiving && d.period_id === 'legacy-20261126' && t.start_ms === legacyStart;
     return {
-      ...meta,start_ms:t.start_ms,end_ms:t.end_ms,reward_scope:'local',
+      ...meta,start_ms:t.start_ms,end_ms:legacy ? null : t.end_ms,reward_scope:'local',
       entry:file(entry_sha256), content:file(content_sha256),
     };
   }

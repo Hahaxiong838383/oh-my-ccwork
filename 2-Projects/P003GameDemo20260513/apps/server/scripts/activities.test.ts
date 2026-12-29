@@ -198,6 +198,7 @@ test('T03 T05 预取和点击 ready，租期不跨截止，过期不续旧局',a
   await f.issue(1,window);
   const prefetched = await f.query({trigger:'boot',activity_id:null});
   assert.equal(prefetched.reason,'prefetch');
+  assert.equal(prefetched.release.end_ms,window.end_ms);
   assert.equal(prefetched.lease_until_ms,window.end_ms);
   assert.equal((await f.request(prefetched.release.content.url,one)).status,200);
   await f.query({activity_id:null},one,400);
@@ -998,6 +999,38 @@ test('三审边界 回滚安全版与原批次截止日不同，再同版延期�
 
 const heartbeat = {trigger:'heartbeat',...runningA,current_release_id:'A',request_id:'original'};
 
+test('感恩节旧档无自然截止，单机投放到点停止查新、入场、保活和下载',async () => {
+  const f = setup();
+  await f.add(a);
+  await f.issue(0,register);
+  const cutoff = now+1000;
+  await f.issue(1,{...publish,sns:[s1],end_ms:cutoff});
+  const other = await f.query({},two);
+  assert.deepEqual([other.reason,other.release,other.lease_until_ms],['not_targeted',null,null]);
+  assert.equal((await f.request(path,two)).status,403);
+
+  f.time.now = cutoff-1;
+  const queries = [{trigger:'heartbeat',activity_id:null},click,{trigger:'ready'},heartbeat];
+  for (const q of queries) {
+    const offer = await f.query(q);
+    assert.deepEqual([offer.action,offer.reason,offer.lease_until_ms],['offer','eligible',cutoff]);
+    const {activity_id,period_id,start_ms,end_ms} = offer.release;
+    assert.deepEqual([activity_id,period_id,start_ms,end_ms],['thanksgiving-2026','legacy-20261126',1795622400000,null]);
+    if (q === heartbeat) assert.equal(offer.running_action,'keep');
+  }
+  assert.equal((await f.state()).targets[0].end_ms,cutoff);
+  assert.equal((await f.request(path,one)).status,200);
+
+  f.time.now = cutoff;
+  for (const q of queries) {
+    const expired = await f.query(q);
+    assert.deepEqual([expired.action,expired.reason,expired.release,expired.lease_until_ms,expired.running_action],
+      ['none','expired',null,null,'stop']);
+  }
+  assert.equal((await f.request(path,one)).status,403);
+  assert.equal((await f.request(a.offer.release.content.url,one,'GET',undefined,range)).status,403);
+});
+
 test('四审 1 原局到期后重传、换请求号、同版新授权和重开库均不得续旧局', async () => {
   const f = setup();
   await f.start();
@@ -1254,14 +1287,17 @@ test('宿主双包 HTTP 上传、拒绝同期串包与版本错绑、查新下�
       return result;
     }
     await command(register);
+    const cutoff = now+1000;
     for (const [i,draft] of [first,next,first,last].entries()) {
       const rollback = i===2;
-      const result = await command({...publish,action:rollback?'rollback':'publish',release_id:draft.release_id});
+      const result = await command({...publish,action:rollback?'rollback':'publish',release_id:draft.release_id,end_ms:cutoff});
       if (rollback) assert.deepEqual(result.faulty_release_ids,[next.release_id]);
       const query = {...click,activity_id:draft.activity_id,known_revision:revision-1,capabilities:draft.requires,
         running_release_id:rollback ? next.release_id : null};
       const offer = await post(base+'/resolve',query);
       assert.equal(offer.revision,revision);
+      assert.equal(offer.lease_until_ms,cutoff);
+      assert.equal(offer.release.end_ms,draft === last ? cutoff : null);
       assert.equal(offer.release.release_id,draft.release_id);
       assert.deepEqual(offer.release.requires,draft.requires);
       if (rollback) assert.equal(offer.running_action,'stop');
@@ -1274,6 +1310,8 @@ test('宿主双包 HTTP 上传、拒绝同期串包与版本错绑、查新下�
       }
       const ready = await post(base+'/resolve',{...query,trigger:'ready',known_revision:revision});
       assert.equal(ready.release.release_id,draft.release_id);
+      assert.equal(ready.release.end_ms,offer.release.end_ms);
+      assert.equal(ready.lease_until_ms,cutoff);
     }
   } finally {
     listener.close();
