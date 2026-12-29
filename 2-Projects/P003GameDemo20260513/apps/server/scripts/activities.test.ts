@@ -7,12 +7,17 @@ import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
+import { hostPackages } from './activity-host-fixture.js';
+import { loadReleasePairs } from '../src/activities/release-pairs.js';
 import { zipMembers } from './activity-zip-fixture.js';
 import { SignJWT } from 'jose';
 import { now, build, click, report, sample, splitCommands } from './activity-samples.js';
 import { leaseMs, thanksgiving } from '../src/activities/protocol.js';
 import { ActivityStore } from '../src/activities/store.js';
 
+const labDir = process.env.G2_LAB_DIR;
+const labPairs = process.env.ACTIVITIES_RELEASE_PAIRS_FILE;
+delete process.env.ACTIVITIES_RELEASE_PAIRS_FILE;
 const tmp = mkdtempSync(join(tmpdir(),'g2-http-'));
 after(() => rmSync(tmp,{recursive:true,force:true}));
 const [s1,s2,s3,s4,s5] = [1,2,3,4,5].map(n => 'BJP0032601010000000'+n);
@@ -1147,5 +1152,130 @@ test('四审 3 恢复不覆盖漏选设备、已撤权设备或暂停后重新�
     assert.equal(next.release?.release_id,mode === 'removed' ? undefined : 'B',mode);
     assert.equal((await f.query(boot,two)).release?.release_id,'A');
     assert.equal((await f.request(path,one,'HEAD')).status,403);
+  }
+});
+
+const sha = (body:Buffer) => createHash('sha256').update(body).digest('hex');
+function hostFixture(version:string, dir?:string) {
+  const zip = dir ? {
+    entry:readFileSync(join(dir,'G2-20261228-'+version+'-entry.zip')),
+    content:readFileSync(join(dir,'G2-20261228-'+version+'-content.zip')),
+  } : hostPackages(version);
+  const identity = version==='b'
+    ? {activity_id:dir ? 'sample-pairs':'pair',period_id:dir ? 'permanent':'p1'}
+    : target;
+  const draft = {...(version==='b' ? b : a).draft,...identity,release_id:'lab-'+version,
+    entry_sha256:sha(zip.entry),content_sha256:sha(zip.content)};
+  const {release_id,activity_id,period_id,entry_sha256,content_sha256} = draft;
+  return {zip,draft,row:{release_id,activity_id,period_id,entry_sha256,content_sha256}};
+}
+
+function withPairs(path:string) {
+  process.env.ACTIVITIES_RELEASE_PAIRS_FILE = path;
+  try { return setup(); }
+  finally { delete process.env.ACTIVITIES_RELEASE_PAIRS_FILE; }
+}
+
+test('宿主清单独立加载，拒绝缺失、重复、身份错绑、请求自证和双向跨格式',async () => {
+  const {zip,draft,row} = hostFixture('a');
+  const path = join(tmp,'bad-pairs.json');
+  for (const invalid of [[row,row],[{...row,entry_sha256:'bad'}],[{...row,extra:true}]]) {
+    writeFileSync(path,JSON.stringify(invalid));
+    assert.throws(()=>loadReleasePairs(path));
+  }
+  const empty = setup();
+  await empty.upload('entry',zip.entry);
+  await empty.upload('content',zip.content);
+  await empty.create({...draft,pairs:[row]},400);
+  assert.equal((await empty.create(draft,409)).error,'manifest_mismatch');
+
+  const rows = [
+    {...row,activity_id:'other'}, {...row,release_id:'period',period_id:'other'},
+    {...row,release_id:'cross1',entry_sha256:a.draft.entry_sha256},
+    {...row,release_id:'cross2',content_sha256:a.draft.content_sha256},
+  ];
+  writeFileSync(path,JSON.stringify(rows));
+  const f = withPairs(path);
+  for (const kind of ['entry','content'] as const) {
+    await f.upload(kind,zip[kind]);
+    await f.upload(kind,a[kind]);
+  }
+  for (const {release_id,entry_sha256,content_sha256} of rows) {
+    assert.equal((await f.create({...draft,release_id,entry_sha256,content_sha256},409)).error,'manifest_mismatch');
+  }
+  await f.create({...a.draft,release_id:row.release_id},409);
+  assert.deepEqual((await f.state()).releases,[]);
+  // Pre-compatibility rows have no format. Pair one with a newly uploaded generic archive.
+  f.config.activityDatabase().prepare("UPDATE activity_archives SET data=json_remove(data,'$.format') WHERE sha=?")
+    .run(a.draft.entry_sha256);
+  await f.create(a.draft);
+});
+
+test('宿主双包 HTTP 上传、拒绝同期串包与版本错绑、查新下载 A → A2 → 回滚 A → B',async () => {
+  const fixtures = ['a','a2','b'].map(v=>hostFixture(v,labDir));
+  const [first,next,last] = fixtures.map(f=>f.draft);
+  const synthetic = join(tmp,'host-pairs.json');
+  if (labDir) assert(labPairs,'实包回放必须独立提供 ACTIVITIES_RELEASE_PAIRS_FILE');
+  else writeFileSync(synthetic,JSON.stringify(fixtures.map(f=>f.row)));
+  const f = withPairs(labDir ? labPairs! : synthetic);
+  const listener = serve({fetch:f.app.fetch,hostname:'localhost',port:0});
+  try {
+    await once(listener,'listening');
+    const address = listener.address();
+    assert(address && typeof address !== 'string');
+    const origin = 'http://localhost:'+address.port;
+    const post = (url:string,body:object,status=200) => f.expect(fetch(origin+url,{
+      method:'POST',headers:{...jsonHeaders,authorization:'Bearer '+(url.startsWith(admin) ? adminToken : one)},
+      body:JSON.stringify(body),
+    }),status);
+    for (const {zip,draft} of fixtures) {
+      for (const kind of ['entry','content'] as const) {
+        const file = await f.expect(fetch(origin+admin+'/uploads/'+kind,{
+          method:'PUT',headers:{authorization:'Bearer '+adminToken,'content-type':'application/zip'},
+          body:new Uint8Array(zip[kind]),
+        }),201);
+        assert.equal(file.format,'host');
+        assert.equal(file.sha256,draft[kind==='entry'?'entry_sha256':'content_sha256']);
+        if (kind==='content') assert.equal(file.primitive,draft.requires[0]);
+      }
+    }
+    for (const bad of [
+      {...first,content_sha256:next.content_sha256},{...next,content_sha256:first.content_sha256},
+      {...first,release_id:next.release_id},{...next,release_id:first.release_id},
+      {...last,release_id:'unlisted'},{...first,requires:['pair_v1']},
+    ]) assert.equal((await post(admin+'/releases',bad,409)).error,'manifest_mismatch');
+    assert.deepEqual((await f.state()).releases,[]);
+    for (const {draft} of fixtures) await post(admin+'/releases',draft,201);
+    let revision = 0;
+    async function command(data:object) {
+      const result = await post(admin+'/commands',{channel:'beta',operation_id:'lab'+revision,
+        reason:'隔离回放',expected_revision:revision,...data});
+      assert.equal(result.revision,++revision);
+      return result;
+    }
+    await command(register);
+    for (const [i,draft] of [first,next,first,last].entries()) {
+      const rollback = i===2;
+      const result = await command({...publish,action:rollback?'rollback':'publish',release_id:draft.release_id});
+      if (rollback) assert.deepEqual(result.faulty_release_ids,[next.release_id]);
+      const query = {...click,activity_id:draft.activity_id,known_revision:revision-1,capabilities:draft.requires,
+        running_release_id:rollback ? next.release_id : null};
+      const offer = await post(base+'/resolve',query);
+      assert.equal(offer.revision,revision);
+      assert.equal(offer.release.release_id,draft.release_id);
+      assert.deepEqual(offer.release.requires,draft.requires);
+      if (rollback) assert.equal(offer.running_action,'stop');
+      for (const kind of ['entry','content'] as const) {
+        const file = offer.release[kind];
+        assert.equal(file.sha256,draft[kind==='entry'?'entry_sha256':'content_sha256']);
+        const res = await fetch(origin+file.url,{headers:{authorization:'Bearer '+one}});
+        assert.equal(res.status,200);
+        assert.equal(sha(Buffer.from(await res.arrayBuffer())),file.sha256);
+      }
+      const ready = await post(base+'/resolve',{...query,trigger:'ready',known_revision:revision});
+      assert.equal(ready.release.release_id,draft.release_id);
+    }
+  } finally {
+    listener.close();
   }
 });

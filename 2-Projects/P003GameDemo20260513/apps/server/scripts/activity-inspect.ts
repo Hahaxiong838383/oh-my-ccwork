@@ -2,14 +2,17 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import { inspectArchive } from '../src/activities/archive.js';
-import { id, thanksgiving, type Kind } from '../src/activities/protocol.js';
+import { archiveMetadata } from '../src/activities/files.js';
+import { assertReleasePair, loadReleasePairs } from '../src/activities/release-pairs.js';
+import { id, type Kind } from '../src/activities/protocol.js';
 import { ZodError } from 'zod';
 
 async function inspect(path: string, kind: Kind) {
   const {manifest,unpacked_bytes} = await inspectArchive(path,kind);
   const hash = createHash('sha256');
   for await (const data of createReadStream(path)) hash.update(data);
-  return {manifest, stats:{bytes:statSync(path).size,unpacked_bytes,sha256:hash.digest('hex')}};
+  const stats = {bytes:statSync(path).size,unpacked_bytes,sha256:hash.digest('hex')};
+  return {file:archiveMetadata(kind,manifest,stats), stats};
 }
 
 try {
@@ -18,12 +21,8 @@ try {
   const release_id = id.parse(release);
   const entry = await inspect(entryFile,'entry');
   const content = await inspect(contentFile,'content');
-  const {activity_id,period_id,primitive} = content.manifest;
-  for (const {manifest} of [entry,content]) {
-    if (manifest.activity_id !== activity_id || manifest.period_id !== period_id ||
-      (manifest.release_id && manifest.release_id !== release_id) ||
-      (activity_id === thanksgiving && period_id !== 'legacy-20261126')) throw new Error('manifest_mismatch');
-  }
+  const {activity_id,period_id,primitive} = content.file;
+  assertReleasePair(loadReleasePairs(),{release_id,activity_id,period_id},entry.file,content.file);
   console.log(JSON.stringify({release_id,activity_id,period_id,primitive,entry:entry.stats,content:content.stats}));
 } catch (error) {
   console.error(error instanceof ZodError ? error.issues.slice(0,5).map(e => [e.path,e.code]) :

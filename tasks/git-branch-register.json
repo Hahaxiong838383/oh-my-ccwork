@@ -1,6 +1,12 @@
 {
   "default_branch": "main",
   "branches": {
+    "task/3": {
+      "task": "Codeg d32 · P003 G2 宿主双包格式兼容、逐版配对与隔离回归（2-Projects/P003GameDemo20260513/apps/server）",
+      "state": "keep",
+      "until": "保留宿主双包兼容改动供看板审查，待看板落地和隔离联调复核后清理",
+      "worktree": "Mac Studio:/Users/fu-121/mycc-task-3"
+    },
     "task/1": {
       "task": "Codeg d19 · P003 G2 活动独立热更新服务端、最小管理页和隔离测试（2-Projects/P003GameDemo20260513/apps/server、apps/web/public/admin/activities.html）",
       "state": "keep",

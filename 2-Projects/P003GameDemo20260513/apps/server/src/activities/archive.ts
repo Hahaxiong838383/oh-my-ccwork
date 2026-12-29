@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { crc32, createInflateRaw } from 'node:zlib';
 import { z } from 'zod';
 import { id, type Kind } from './protocol.js';
+import { audio, boundedArray, check, image, text } from './manifest-fields.js';
+import { checkHostManifest, isHostManifest } from './host.js';
 
 const MiB = 1024 ** 2;
 export const ZIP_LIMITS = {
@@ -10,23 +13,9 @@ export const ZIP_LIMITS = {
 } as const;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-function check(ok: unknown): asserts ok {
-  if (!ok) throw new Error('invalid_archive');
-}
-
-// Check cardinality before zod walks each item and allocates validation errors.
-function boundedArray<T extends z.ZodTypeAny>(item: T, max: number, min = 1) {
-  return z.preprocess(
-    value => Array.isArray(value) && value.length <= max ? value : undefined,
-    z.array(item).min(min),
-  );
-}
-const text = z.string().min(1).max(4096).refine(s => !!s.trim() && !/(:\/\/|javascript:|data:)/i.test(s));
 const common = {
   schema_version: z.literal(1).optional(), activity_id: id, period_id: id, release_id: id.optional(),
 };
-const image = z.string().regex(/\.(png|webp)$/i);
-const audio = z.string().regex(/\.(wav|ogg)$/i);
 const unit = z.number().min(0).max(1);
 const entries = z.object({
   ...common,
@@ -53,7 +42,8 @@ function reachable(start: string[], edges: Map<string, string[]>): number {
   return seen.size;
 }
 
-function checkManifest(raw: unknown, kind: Kind, files: Set<string>): Record<string, unknown> {
+function checkManifest(raw: unknown, kind: Kind, files: Map<string, string>): Record<string, unknown> {
+  if (isHostManifest(raw)) return checkHostManifest(raw, kind, files);
   if (kind === 'entry') {
     const data = entries.parse(raw);
     const tanks = new Set<string>();
@@ -141,9 +131,10 @@ function checkMedia(name: string, head: Buffer) {
 // Verify all uncompressed bytes, retaining only the JSON or the first 12 media bytes.
 // Never write archive members to the filesystem or allocate the declared expanded size.
 async function verify(data: Buffer, method: number, size: number, crc: number, json: boolean) {
+  const hash = createHash('sha256');
   if (method === 0) {
     check(size === data.length && crc32(data) === crc);
-    return data;
+    return { head: data, sha256: hash.update(data).digest('hex') };
   }
   const inflater = createInflateRaw();
   const head = Buffer.alloc(json ? size : Math.min(12, size));
@@ -153,11 +144,12 @@ async function verify(data: Buffer, method: number, size: number, crc: number, j
   for await (const part of inflater) {
     check(actual + part.length <= size);
     checksum = crc32(part, checksum);
+    hash.update(part);
     if (actual < head.length) part.copy(head, actual);
     actual += part.length;
   }
   check(actual === size && checksum === crc && inflater.bytesWritten === data.length);
-  return head;
+  return { head, sha256: hash.digest('hex') };
 }
 
 /** Inspect a private, completed staging file. Local records must cover the exact bytes
@@ -179,7 +171,7 @@ export async function inspectArchive(path: string, kind: Kind): Promise<{
   check(directory + buf.readUInt32LE(end + 12) === end);
 
   const root = kind === 'entry' ? 'entry.json' : 'activity.json';
-  const files = new Set<string>();
+  const files = new Map<string, string>();
   const paths = new Map<string, 'directory' | 'file'>();
   const explicit = new Set<string>();
   let manifest: unknown;
@@ -233,11 +225,11 @@ export async function inspectArchive(path: string, kind: Kind): Promise<{
       local = start + compressed;
     }
     check(local <= directory);
-    const head = await verify(buf.subarray(start, start + compressed), method, size, crc, name === root);
+    const { head, sha256 } = await verify(buf.subarray(start, start + compressed), method, size, crc, name === root);
     if (name === root) manifest = JSON.parse(utf8.decode(head));
     else if (!isDir) {
       checkMedia(name, head);
-      files.add(name);
+      files.set(name, sha256);
     }
     record += 46 + nameLength + extra;
   }

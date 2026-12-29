@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { inspectArchive, ZIP_LIMITS } from '../src/activities/archive.js';
+import { hostBase, slot, hostEntry, matching, timelineRoot, hostTimeline } from './activity-host-fixture.js';
 import { zipJson, zipMembers, type ZipMember } from './activity-zip-fixture.js';
 
 const common = { activity_id: 'demo', period_id: 'p1' };
@@ -130,4 +131,60 @@ test('graph validation rejects unknown primitives, missing branches, duplicate I
     { ...pair, nodes: [{ ...pair.nodes[0], on_match: 'retry' }, pair.nodes[1]] },
     { ...pair, nodes: [{ ...pair.nodes[0], on_miss: 'missing' }, ...pair.nodes.slice(1)] },
   ]) await assert.rejects(inspect(zipJson('activity.json', manifest), 'content'));
+});
+
+test('宿主入口绘制与命中可不同，要求各自在画内、有交集、图片存在、槽位唯一且不混格式',async () => {
+  const root = {...hostBase,entries:[slot,{...slot,tank:3,rect:[720,432,80,48],hit:[799,479,1,1]}]};
+  assert.deepEqual((await inspect(hostEntry(root))).manifest,root);
+  for (const bad of [
+    {...root,schema_version:undefined}, {...root,schema_version:2}, {...root,entries:[slot,slot]},
+    {...root,entries:[slot,entry]}, {...root,entries:[entry,slot]},
+    ...[{tank:-1},{tank:4},{tank:0.5},{image:undefined},{image:'other.png'},entry,
+      {hit:[80,0,10,10]},{hit:[0,0,1,481]},{rect:[0,0,801,1]},{hit:[0,0,0,1]},{rect:[-1,0,4,4]}]
+      .map(fields=>({...root,entries:[{...slot,...fields}]})),
+  ]) await assert.rejects(inspect(hostEntry(bad)));
+});
+
+test('宿主配对只接受 2–6 对稳定 ID 和各自无重复的左右项，拒绝通用字段',async () => {
+  const read = (root:unknown) => inspect(zipJson('activity.json',root),'content');
+  assert.deepEqual((await read(matching)).manifest,matching);
+  const [a,b] = matching.config.pairs;
+  for (const pairs of [[a],Array.from({length:7},(_,i)=>({id:String(i),left:String(i),right:String(i)})),
+    [a,{...b,id:a.id}],[a,{...b,id:''}],[a,{...b,left:a.left}],[a,{...b,right:a.right}],[a,{...b,next:'x'}]]) {
+    await assert.rejects(read({...matching,config:{...matching.config,pairs}}));
+  }
+  for (const bad of [{...matching,...pair},{...pair,config:matching.config},{...matching,mechanic:'other'},
+    {...matching,config:{...matching.config,title:' '}}]) await assert.rejects(read(bad));
+});
+
+test('宿主时间线保留 4+5+3 节点、相对坐标、小数图层和同图多标识，核对摘要及资源引用',async () => {
+  const read = (root:unknown) => inspect(hostTimeline(root),'content');
+  const root = timelineRoot();
+  assert.deepEqual((await read(root)).manifest,root);
+  for (const mutate of [
+    (r:any)=>r.config.plays[1].node_ids[0]=r.config.plays[0].node_ids[0],
+    (r:any)=>r.config.plays[0].threshold_ms[2]=1,
+    (r:any)=>r.config.plays[0].reveal_counts.pop(),
+    (r:any)=>r.config.plays[0].voice.pop(),
+    (r:any)=>r.config.event_id='other',
+    (r:any)=>r.catalog.assets.alias.sha256='0'.repeat(64),
+    (r:any)=>r.catalog.assets.pic.sha256=r.catalog.assets.alias.sha256='0'.repeat(64),
+    (r:any)=>r.catalog.assets.pic.path='missing.png',
+    (r:any)=>r.catalog.scenes.home.layers[0].asset='missing',
+    (r:any)=>r.catalog.play_art.p0.nodes[0].states.locked.layers[0].asset='missing',
+    (r:any)=>r.catalog.play_art.p0.intro_audio_path='missing.ogg',
+    (r:any)=>r.catalog.play_art.p0.animations[0].audio_path='x.png',
+    (r:any)=>r.catalog.play_art.p0.reveals[0].scene_asset='missing',
+    (r:any)=>r.catalog.play_art.p0.animations[0].actors[0].asset='missing',
+    (r:any)=>r.catalog.play_art.p0.animations[0].actors=[],
+    (r:any)=>r.catalog.play_art.p2.animations[0].scene='missing',
+    (r:any)=>r.catalog.play_art.p0.animations[0].scene='home',
+    (r:any)=>r.catalog.play_art.p0.final_timeline='missing',
+    (r:any)=>r.catalog.play_art.p0.nodes[0].script='unknown',
+    (r:any)=>r.catalog.play_art.p0.animations[0].actors=Array(65).fill({asset:'alias',rect:[1,1,1,1],track:'static'}),
+  ]) {
+    const copy = JSON.parse(JSON.stringify(root));
+    mutate(copy);
+    await assert.rejects(read(copy),String(mutate));
+  }
 });

@@ -1,4 +1,5 @@
 import type { ConfigStore } from '../config-store.js';
+import { assertReleasePair, loadReleasePairs } from './release-pairs.js';
 import { assertFile } from './files.js';
 import {
   ActivityError, thanksgiving, legacyStart, leaseMs, type Archive, type Channel, type Build,
@@ -63,6 +64,7 @@ const decode = <T>(row: unknown): T => JSON.parse((row as {data:string}).data);
 // No filesystem writes, network or async callbacks while holding the write lock.
 export class ActivityStore {
   private readonly db;
+  private readonly releasePairs = loadReleasePairs();
   constructor(private config: ConfigStore, readonly dir: string, private clock = Date.now) {
     this.db = config.activityDatabase();
     this.db.exec(`
@@ -266,13 +268,12 @@ export class ActivityStore {
   create(actor: string, d: Draft) {
     return this.transaction(() => {
       if (this.db.prepare('SELECT 1 FROM activity_releases WHERE id=?').get(d.release_id)) conflict('immutable_release');
-      for (const kind of ['entry','content'] as const) {
-        const f = this.file(d[kind === 'entry' ? 'entry_sha256' : 'content_sha256']);
-        if (f.kind !== kind || f.activity_id !== d.activity_id || f.period_id !== d.period_id
-          || (f.release_id && f.release_id !== d.release_id)
-          || (kind === 'content' && !d.requires.some(v => v === f.primitive))) conflict('manifest_mismatch');
-        assertFile(this.dir,f);
-      }
+      const entry = this.file(d.entry_sha256);
+      const content = this.file(d.content_sha256);
+      assertReleasePair(this.releasePairs,d,entry,content);
+      if (!d.requires.some(v => v === content.primitive)) conflict('manifest_mismatch');
+      assertFile(this.dir,entry);
+      assertFile(this.dir,content);
       this.db.prepare('INSERT INTO activity_releases VALUES(?,?)').run(d.release_id,JSON.stringify(d));
       this.audit(actor,'draft',d);
       return d;

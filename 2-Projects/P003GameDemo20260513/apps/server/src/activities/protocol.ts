@@ -64,6 +64,7 @@ export type Draft = z.infer<typeof draft>;
 export type Command = z.infer<typeof command>;
 export type Kind = 'entry' | 'content';
 export type Archive = {
+  format?: 'generic' | 'host';
   sha256: string; bytes: number; unpacked_bytes: number; kind: Kind;
   activity_id: string; period_id: string; release_id?: string; primitive?: string;
 };
