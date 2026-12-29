@@ -1,0 +1,16 @@
+{
+  "component": "p003-voice",
+  "released_at": "2026-12-29T15:02:48+08:00",
+  "source_commit": "768c09895df1b5c6d4bfd17e146bb74869403e28",
+  "source_root": "2-Projects/P003GameDemo20260513/apps/server",
+  "overrides": {
+    "package.json": {
+      "source_commit": "ec4956ee23d67141dbed6dd2157cc90ca7f8819a",
+      "source_ref": "refs/heads/main",
+      "sha256": "7597bf8b21c93d238a6d8800c45512ea11a6dee66313bfe3669365ff3cbadc3e"
+    }
+  },
+  "manifest": "本证据同一提交的 4-Assets/scripts/git-branch-audit/p003_live.py::manifest_paths()，原 245 项、既有 8 项和 G2 新增 8 项，共 261 项",
+  "readback": "d46 上线后逐文件实测。按相对路径升序逐项拼接 UTF-8 路径、零字节和文件 SHA256 的 32 字节原始值，对整体取 SHA256。",
+  "sha256": "e464765bf44e88eeca3a189421f5934cb8cc6709b6bfac62a47ff063f3c46e27"
+}
