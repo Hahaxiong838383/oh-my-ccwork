@@ -1,6 +1,6 @@
 # G2 活动接口候选 v1 · 会议 000002
 
-供刘子贤和服务端对齐。按 v1、v1.1、v1.2 和 v1.3，开发 12/29–31，保留 1/4–6 三天联测。以下字段细节、预算、原语格式和错误码均为候选。尚未核验客户端的六包内容、隔离 HTTPS 地址、候选构建及白名单。开发机 v582 不代表已登记。无线上投放。
+供刘子贤和服务端对齐。按 v1、v1.1、v1.2 和 v1.3，开发 12/29–31，保留 1/4–6 三天联测。以下字段细节、预算、原语格式和错误码均为候选。12/29 已在本机隔离环境核验客户端六包和配对，隔离 HTTPS 地址、候选构建及白名单仍待核验。开发机 v582 不代表已登记。无线上投放。
 
 ## 客户端接入
 
@@ -37,7 +37,7 @@
 | 入口 | entry.json | 2 MiB | 8 MiB | 64 |
 | 正文 | activity.json | 32 MiB | 96 MiB | 512 |
 
-已报 A 为 56,033 和 18,329,979 字节，解压量待核。每包独立目录，根 JSON ≤1 MiB，资源为包内 PNG/WebP/WAV/Ogg 相对路径。允许纯文字。普通 ZIP store 或 deflate，禁加密、ZIP64、链接、重复路径、脚本和外链。根两项身份必须匹配发行记录，release_id 可省以便复用。B 纯文字最小示例依次为入口、正文。
+实测 A 压缩后为 56,033 和 18,329,979 字节，展开后为 56,064 和 18,976,737 字节。每包独立目录，根 JSON ≤1 MiB，资源为包内 PNG/WebP/WAV/Ogg 相对路径。允许纯文字。普通 ZIP store 或 deflate，禁加密、ZIP64、链接、重复路径、脚本和外链。两种格式都要求根活动与期次匹配发行记录。通用格式可省略 release_id 以便复用。下列通用配对示例依次为入口、正文。
 
 ```json
 {"activity_id":"pair","period_id":"p1","entries":[{"tank_id":"default","label":"进入","hotspot":[0.1,0.2,0.3,0.4]}]}
@@ -46,9 +46,38 @@
 {"activity_id":"pair","period_id":"p1","primitive":"pair_v1","nodes":[{"id":"pair","pairs":[["甲","A"],["乙","B"]],"on_match":"ok","on_miss":"retry"},{"id":"retry","text":"重选","next":"pair"},{"id":"ok","text":"成功"}]}
 ```
 
-hotspot 为归一化 x,y,w,h。timeline_v1 用 duration_ms 与 next。节点 ID 和 reward_id 在同一期跨换版、回滚保持稳定。首节点为起点。A 的完整 3 玩法、12 节点、15 条旁白及演出需端侧确认表达能力和实包校验，合成样例不代表完整迁移。
+hotspot 为归一化 x,y,w,h。timeline_v1 用 duration_ms 与 next。节点 ID 和 reward_id 在同一期跨换版、回滚保持稳定。首节点为起点。通用节点示例只用于协议回归。
 
-## 离线重放
+## 宿主双包与逐版清单
+
+宿主两包均要求 `schema_version=1`、`activity_id`、`period_id`。上传按校验结果记录 `format`（host 或 generic），旧库无此字段按通用处理。两种格式不得混填或交叉建版。ZIP 原样保存，仅将正文 `mechanic` 映射到已有的 `primitive` 元数据，草稿 `requires` 须包含该能力。设备接口不变。
+
+- 入口 `entries` 中 `tank` 是 0–3 的唯一整数，`image` 必须引用包内图片。绘制 `rect` 和命中 `hit` 分别为左上原点像素 [x,y,w,h]，尺寸为正，均在 800×480 内且有面积交集。
+- `pair_v1` 使用 `config.title` 和 `config.pairs`，2–6 对，id、left、right 各自唯一。配对和重选由客户端处理。
+- `timeline_v1` 保留 `config.plays` 的节点、门槛、揭示、提示和 `catalog`。校验各玩法的数组长度、场景、图层、音频和演出引用。正文允许相对坐标和小数。演出使用场景与空 actors，或非空 actors 且无场景。A、A2 均有 4+5+3 个节点、15 条音频、398 个图片标识共用 200 个路径。每个标识的 SHA-256 与对应的解压后文件字节核对。
+
+宿主 ZIP 不含发行号。隔离管理员从**独立核准的逐版交付清单**逐行抄录以下五项到 UTF-8 JSON 数组。摘要取原始 ZIP 字节，不能用本次上传结果、文件名或建版请求生成信任依据。示例仅演示结构，摘要为占位值。
+
+```json
+[{"release_id":"example","activity_id":"demo","period_id":"p1","entry_sha256":"0000000000000000000000000000000000000000000000000000000000000000","content_sha256":"1111111111111111111111111111111111111111111111111111111111111111"}]
+```
+
+清单放在仓库和上传目录外，服务进程只读。将隔离进程的 `ACTIVITIES_RELEASE_PAIRS_FILE` 指向其绝对路径。启动加载一次，更换清单需重启隔离进程。指定文件不可读、行格式错误、重复版本号会阻止启动。未配置时可验包上传，宿主建版返回 409 manifest_mismatch。版本号未登记、身份或双摘要不符也拒绝，通用包不能占用清单内的版本号。已建版本仍不可变，回滚使用原版记录，无需重建。
+
+在 apps/server 将 `G2_LAB_DIR` 指向只读交付目录，按下列命令预检和回放。实包回放只监听 localhost 临时端口，使用临时库与合成身份。不设置这两个变量时，`npm run test:activities` 使用合成夹具。
+
+```sh
+export ACTIVITIES_RELEASE_PAIRS_FILE=/absolute/path/to/approved-pairs.json
+export G2_LAB_DIR=/absolute/path/to/delivery
+for v in a a2 b; do
+  node --import tsx scripts/activity-inspect.ts "lab-$v" "$G2_LAB_DIR/G2-20261228-$v-entry.zip" "$G2_LAB_DIR/G2-20261228-$v-content.zip" || exit 1
+done
+node --experimental-sqlite --import tsx --test --test-name-pattern=宿主 scripts/activities.test.ts
+```
+
+回放先验证同期双向串包和整对错绑在建版前被拒，再创建三版，依次查新、下载校验双摘要和 ready，覆盖 A → A2 → 高修订回滚 A → B。此项不验证客户端解码、演出、存档迁移或真机联测。
+
+## 通用格式离线重放
 
 在 apps/server 用 Node 24 和锁定依赖运行 `pnpm install --ignore-workspace --frozen-lockfile --ignore-scripts`、`node --import tsx scripts/activity-samples.ts`。输出为新建的临时目录，含 A/A2/B 六个合成 ZIP、对应 draft、click、offer、ready、report JSON。offer 是固定时钟下登记一次后投 A 的完整 200 示例，真实联调应以同轮生成的 ZIP 与服务端实际时间、revision 为准。取 offer.release.entry.url 和 content.url，逐个 HEAD、GET Range 再拼接验摘要。ready 回应仍为 A 才可激活，最后原样 POST report 两次，再改 duration_ms 重发同号验证冲突。
 
@@ -80,7 +109,7 @@ done
 |---|---|
 | GET /state?channel=beta | 返回修订号、登记构建及 SN、默认入口、分活动投放、共用的不可变发行、最近 50 条审计、设备最新查新决策和回报（各取 50 条，只显示 SN 后四位）及分版本统计 |
 | PUT /uploads/entry 或 /uploads/content | application/zip 原始字节，可附 X-Content-SHA256。服务端实测、校验后按摘要写不可变文件。201 返回包身份、摘要及大小，422 integrity_mismatch 或 invalid_archive 拒绝入库 |
-| POST /releases | 上传对应的 *-draft.json，201 创建不可变版本，不自动投放。入口和正文须同活动同期次，若声明 release_id 也须一致，requires 必须包含正文原语 |
+| POST /releases | 上传对应的 *-draft.json，201 创建不可变版本，不自动投放。入口和正文须同活动同期次，若声明 release_id 也须一致，requires 必须包含正文原语，宿主格式另核逐版清单 |
 | POST /commands | 以下命令均含 channel、expected_revision、operation_id 和 reason。成功返回新序号和作用范围。相同管理员同号同内容重试返回原回执，异内容 operation_conflict，过期 revision_conflict 都返回 409 |
 
 以下仅为独立测试库的合成参数。每条都发独立请求。实际操作前重新 GET /state 取得当前序号。
@@ -120,7 +149,7 @@ done
 | T08 | 同 SN 同号去重、异载荷隔离、跨 SN 独立、跨渠道同版同序号归属、重开库后不丢回执 | Rust 单写、双击与强杀防重、跨版本不重奖、主钱包不变 |
 | T09 | 急停拒发、反馈统计、旧开关恢复、注入事务失败未留半状态 | 联网触达、离线重连、语音和主游戏并行、资源释放 |
 
-12/31 目标冻结两端候选、双包摘要及测试配置。服务端待核授权隔离 HTTPS、代理与存储、β 构建及 SN 登记，刘子贤侧待交付候选元组、六包、指定 G2 和模拟档证据。1/4 验 T01–03、T07 并开始离线计时，1/5 验 T04–06、T08，1/6 验 T09 和全量回归。前置缺口影响冻结时保留三个完整测试日。证据不足、串渠道、丢档、重奖、未授权运行、撤回失效、入口正文错配或主游戏受阻均不申请放量。
+12/31 目标冻结两端候选、双包摘要及测试配置。服务端待核授权隔离 HTTPS、代理与存储、β 构建及 SN 登记，刘子贤侧待交付候选元组、指定 G2 和模拟档证据。1/4 验 T01–03、T07 并开始离线计时，1/5 验 T04–06、T08，1/6 验 T09 和全量回归。前置缺口影响冻结时保留三个完整测试日。证据不足、串渠道、丢档、重奖、未授权运行、撤回失效、入口正文错配或主游戏受阻均不申请放量。
 
 ## 12/28 二轮隔离复测
 

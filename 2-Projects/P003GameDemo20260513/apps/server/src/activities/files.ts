@@ -6,11 +6,23 @@ import { Readable } from 'node:stream';
 import type { ReadableStream as NodeStream } from 'node:stream/web';
 import { pipeline } from 'node:stream/promises';
 import { inspectArchive, ZIP_LIMITS } from './archive.js';
+import { isHostManifest } from './host.js';
 import { ActivityError, type Archive, type Kind } from './protocol.js';
 
 export function assertFile(dir: string, file: Archive) {
   const stat = lstatSync(join(dir,file.sha256), { throwIfNoEntry:false });
   if (!stat?.isFile() || stat.size !== file.bytes) throw new ActivityError(503,'unavailable');
+}
+
+// Normalize only the metadata. The original ZIP and its client-specific manifest stay intact.
+export function archiveMetadata(kind: Kind, manifest: Record<string,unknown>, stats: Pick<Archive,'sha256'|'bytes'|'unpacked_bytes'>): Archive {
+  const host = isHostManifest(manifest);
+  return {
+    kind, ...stats, format:host ? 'host' : 'generic',
+    activity_id:manifest.activity_id as string, period_id:manifest.period_id as string,
+    release_id:manifest.release_id as string|undefined,
+    primitive:(host ? manifest.mechanic : manifest.primitive) as string|undefined,
+  };
 }
 
 export async function upload(dir: string, kind: Kind, request: Request): Promise<Archive> {
@@ -40,11 +52,7 @@ export async function upload(dir: string, kind: Kind, request: Request): Promise
       if (e.syscall) throw e;
       throw new ActivityError(422,'invalid_archive');
     });
-    const file: Archive = {
-      kind, sha256, bytes, unpacked_bytes,
-      activity_id:manifest.activity_id as string, period_id:manifest.period_id as string,
-      release_id:manifest.release_id as string|undefined, primitive:manifest.primitive as string|undefined,
-    };
+    const file = archiveMetadata(kind,manifest,{sha256,bytes,unpacked_bytes});
     // Hard links publish complete bytes without replacing an existing immutable digest.
     try { await link(tmp,join(dir,sha256)); }
     catch (e: any) {
