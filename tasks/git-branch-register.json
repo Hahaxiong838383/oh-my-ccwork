@@ -1,6 +1,13 @@
 {
   "default_branch": "main",
   "branches": {
+    "task/5": {
+      "task": "Codeg d47 · #752 P003 G2 独立发布登记与采样核验（tasks、4-Assets/scripts/git-branch-audit），开发分支 task/4 已合入 #85",
+      "state": "keep",
+      "until": "保留供看板审查，登记合入且巡检复核后再评估归档",
+      "worktree": "与 task/4 同机:~/mycc-task-5",
+      "handoff": "小可AI开发运维，d46 提供实机回执，d47 核对登记"
+    },
     "task/4": {
       "task": "Codeg d41 · P003 G2 感恩节旧档自然截止与投放期限分离、首屏独立上报及回归（2-Projects/P003GameDemo20260513/apps/server）",
       "state": "keep",
@@ -291,12 +298,23 @@
       }
     },
     "p003-voice": {
-      "source_commit": "ec4956ee23d67141dbed6dd2157cc90ca7f8819a",
-      "source_ref": "refs/heads/codex/p003-v465-data-20261203",
-      "maintainer_branch": "codex/p003-v465-data-20261203",
-      "sha256": "60cc4a66363df69c99917d0cf3a441cfb06732e847b7b5b1f27cb52787780859",
+      "source_commit": "768c09895df1b5c6d4bfd17e146bb74869403e28",
+      "source_ref": "refs/heads/main",
+      "maintainer_branch": "main",
+      "sha256": "e464765bf44e88eeca3a189421f5934cb8cc6709b6bfac62a47ff063f3c46e27",
       "proof": {
-        "kind": "p003-server-manifest"
+        "object": "131f280cf0dc5616141da910ce91cf2761bb2301:tasks/p003-g2-server-evidence-20261229.json",
+        "digest_key": "sha256"
+      }
+    },
+    "p003-admin-activities": {
+      "source_commit": "768c09895df1b5c6d4bfd17e146bb74869403e28",
+      "source_ref": "refs/heads/main",
+      "maintainer_branch": "main",
+      "sha256": "0a8ebc88675bc0ceaa36ccf1072bbf95b4130e0c6c42e8c12db458482c965065",
+      "proof": {
+        "kind": "file",
+        "object": "768c09895df1b5c6d4bfd17e146bb74869403e28:2-Projects/P003GameDemo20260513/apps/web/public/admin/activities.html"
       }
     },
     "p003-admin": {
