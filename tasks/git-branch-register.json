@@ -2,10 +2,10 @@
   "default_branch": "main",
   "branches": {
     "task/4": {
-      "task": "Codeg d41 · P003 G2 感恩节旧档自然截止与投放期限分离，PR #84 后续独立修复与隔离回归（2-Projects/P003GameDemo20260513/apps/server）",
+      "task": "Codeg d41 · P003 G2 感恩节旧档自然截止与投放期限分离、首屏独立上报及回归（2-Projects/P003GameDemo20260513/apps/server）",
       "state": "keep",
-      "until": "保留供小可AI开发运维交接与看板审查，待看板落地和隔离复测后复查",
-      "worktree": "Mac Studio:/Users/fu-121/mycc-task-4"
+      "until": "保留供独立验收和看板审查，待合入及隔离复测后复查",
+      "worktree": "与 task/3 同机:~/mycc-task-4"
     },
     "task/3": {
       "task": "Codeg d32 · P003 G2 宿主双包格式兼容、逐版配对与隔离回归（2-Projects/P003GameDemo20260513/apps/server）",

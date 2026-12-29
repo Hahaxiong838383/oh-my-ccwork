@@ -296,6 +296,26 @@ test('T08 仅获授权的原发行记录可上报，SN 隔离、重复去重、�
   assert.equal(reopened.state('beta').stats.find(row=>row.metric==='download.ok')?.count,2);
 });
 
+test('T08 首屏可见独立上报，重试不重复计时，不计入激活或进场',async () => {
+  const f = setup();
+  await f.start();
+  const first = {...report,channel:'beta',stage:'first_screen',result:'ok',reason:'ready',duration_ms:620};
+  assert.equal((await f.event(first)).status,'accepted');
+  f.reopen();
+  assert.equal((await f.event(first)).status,'duplicated');
+  assert.equal((await f.event({...first,duration_ms:621},one,409)).error,'event_conflict');
+  await f.event({...first,stage:'first_frame'},one,400);
+  await f.event({...first,duration_ms:-1},one,400);
+  await f.event({...first,event_id:'wrong-channel',channel:'stable'},one,403);
+  await f.event(first,two,403);
+
+  const {reports,stats} = await f.state();
+  assert.deepEqual(reports.map((r:any)=>r.data),[first]);
+  assert.equal(reports[0].duplicates,1);
+  assert.deepEqual(stats.filter((r:any)=>['first_screen.ok','activate.ok','enter.ok'].includes(r.metric)),
+    [{channel:'beta',release:'A',metric:'first_screen.ok',count:1,duration_ms:620}]);
+});
+
 test('T09 撤回、旧开关和审计同事务；换入口、旁路构建及其它 SN 隔离',async () => {
   const f = setup();
   await f.start();
