@@ -1,9 +1,27 @@
 #!/usr/bin/env bash
-# 按运行中的 Codeg 版本自动重放移动端全局终端抽屉补丁、构建对应 tag 静态包并免重启热替换（支持本机与 --mac-studio）。
+# 按运行中的 Codeg 版本自动重放移动端全局终端抽屉补丁、构建对应 tag 静态包并免重启热替换（支持本机与 --mac-studio，内置代理自探测与并发文件锁）。
 set -euo pipefail
 
 export PATH="$HOME/local/node/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 export NODE_OPTIONS="--max-old-space-size=4096"
+
+# systemd --user 不加载 ~/.bashrc；自动探测本机 127.0.0.1:10808 代理以访问 GitHub / npm
+if [ -z "${HTTPS_PROXY:-}${https_proxy:-}" ]; then
+  if python3 -c 'import socket; s=socket.create_connection(("127.0.0.1", 10808), 1); s.close()' 2>/dev/null; then
+    export HTTP_PROXY="http://127.0.0.1:10808"
+    export HTTPS_PROXY="http://127.0.0.1:10808"
+    export ALL_PROXY="http://127.0.0.1:10808"
+    export http_proxy="$HTTP_PROXY"
+    export https_proxy="$HTTPS_PROXY"
+    export all_proxy="$ALL_PROXY"
+    export NO_PROXY="localhost,127.0.0.1,::1,[::1],10.0.0.0/8,100.64.0.0/10,192.168.0.0/16"
+    export no_proxy="$NO_PROXY"
+  fi
+fi
+
+LOCK_FILE="/tmp/codeg-mobile-terminal-replay-${UID:-1000}.lock"
+exec 9>"$LOCK_FILE"
+flock -w 900 9
 
 REPO_DIR="$HOME/.local/share/codeg/codeg-upstream"
 ART_ROOT="/data/home-studio/artifacts/codeg"
@@ -21,6 +39,12 @@ Usage:
 EOF
 }
 
+git_fetch_tags() {
+  git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=25 fetch --tags origin || \
+    HTTPS_PROXY="" HTTP_PROXY="" ALL_PROXY="" https_proxy="" http_proxy="" all_proxy="" \
+    git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=25 fetch --tags origin
+}
+
 build_for_version() {
   local ver="$1"
   local tag="v${ver#v}"
@@ -35,7 +59,9 @@ build_for_version() {
   fi
 
   cd "$REPO_DIR"
-  git fetch --tags origin
+  if ! git rev-parse "${tag}^{commit}" >/dev/null 2>&1; then
+    git_fetch_tags
+  fi
 
   if ! git rev-parse "${tag}^{commit}" >/dev/null 2>&1; then
     echo "ERROR: Upstream tag ${tag} not found in ${REPO_DIR}" >&2
@@ -43,7 +69,7 @@ build_for_version() {
   fi
 
   local branch="patch/mobile-terminal-${tag}"
-  local ref_patch_branch="patch/mobile-terminal-v0.61.0"
+  local ref_patch_branch="patch/mobile-terminal-v0.62.0"
   if git show-ref --verify --quiet "refs/heads/${branch}"; then
     git checkout -f "$branch"
   else
@@ -112,6 +138,8 @@ deploy_local() {
   if [ -d "$LOCAL_WEB/_next/static" ]; then
     cp -rn "$LOCAL_WEB/_next/static/"* "$stage/_next/static/" 2>/dev/null || true
   fi
+  # Ensure Last-Modified strictly advances so HTTP If-Modified-Since revalidation always receives 200 OK
+  find "$stage" \( -name "*.html" -o -name "*.txt" -o -name "sw.js" \) -exec touch {} +
   mv "$LOCAL_WEB" "$oldtmp"
   mv "$stage" "$LOCAL_WEB"
   rm -rf "$oldtmp"
@@ -121,7 +149,7 @@ deploy_local() {
 
 deploy_mac_studio() {
   local mac_ver
-  mac_ver="$(ssh -i "$HOME/.ssh/id_ed25519" -o BatchMode=yes "$MAC_HOST" "\"${MAC_REL}/codeg-server\" --version" | tr -d '[:space:]')"
+  mac_ver="$(SSH_AUTH_SOCK="" ssh -i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o ConnectTimeout=8 "$MAC_HOST" "\"${MAC_REL}/codeg-server\" --version" | tr -d '[:space:]')"
   if [ -z "$mac_ver" ]; then
     echo "ERROR: Could not detect running codeg-server version on Mac Studio" >&2
     return 1
@@ -134,7 +162,7 @@ deploy_mac_studio() {
 
   local ts
   ts="$(date +%Y%m%d-%H%M%S)"
-  tar -C "$out_art" -czf - . | ssh -i "$HOME/.ssh/id_ed25519" -o BatchMode=yes "$MAC_HOST" "
+  tar -C "$out_art" -czf - . | SSH_AUTH_SOCK="" ssh -i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o ConnectTimeout=10 "$MAC_HOST" "
     set -euo pipefail
     REAL_REL=\"\$(cd '${MAC_REL}' && pwd -P)\"
     BAK=\"\${REAL_REL}/web.bak-${mac_ver}-${ts}\"
@@ -148,11 +176,12 @@ deploy_mac_studio() {
     if [ -d \"\${REAL_REL}/web/_next/static\" ]; then
       cp -rn \"\${REAL_REL}/web/_next/static/\"* \"\$STAGE/_next/static/\" 2>/dev/null || true
     fi
+    find \"\$STAGE\" \\( -name '*.html' -o -name '*.txt' -o -name 'sw.js' \\) -exec touch {} +
     mv \"\${REAL_REL}/web\" \"\$OLDTMP\"
     mv \"\$STAGE\" \"\${REAL_REL}/web\"
     rm -rf \"\$OLDTMP\"
   "
-  ssh -i "$HOME/.ssh/id_ed25519" -o BatchMode=yes "$MAC_HOST" 'python3 - << "PY"
+  SSH_AUTH_SOCK="" ssh -i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o ConnectTimeout=10 "$MAC_HOST" 'python3 - << "PY"
 import re, urllib.request
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 html = opener.open("http://127.0.0.1:3080/mobile", timeout=12).read().decode()

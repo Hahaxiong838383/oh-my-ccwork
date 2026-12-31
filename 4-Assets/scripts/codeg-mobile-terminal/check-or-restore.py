@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""巡检本机 Codeg Web /mobile 终端入口补丁，若升级后被官方静态包覆盖则按对应版本自动重放恢复或告警（零重启）。"""
+"""巡检 home-studio 与公司 Mac Studio 的 Codeg Web /mobile 终端入口补丁，若升级覆盖则按对应版本自动重放热恢复。"""
 import json
 import os
 from pathlib import Path
@@ -11,10 +11,10 @@ import urllib.request
 
 HOME = Path.home()
 APP = HOME / ".local/share/codeg"
-WEB = APP / "web"
 BASE = "http://127.0.0.1:3080"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 REPLAY = Path(__file__).with_name("replay-mobile-terminal.sh")
+MAC_HOST = "fu-121@100.111.199.5"
 
 
 def get_text(path: str) -> str:
@@ -46,19 +46,59 @@ def running_version() -> str:
     return json.loads(endpoint.read_text())["version"]
 
 
+def check_mac_studio() -> None:
+    env = {**os.environ, "SSH_AUTH_SOCK": ""}
+    probe_code = (
+        "import re, urllib.request; "
+        "o=urllib.request.build_opener(urllib.request.ProxyHandler({})); "
+        "h=o.open('http://127.0.0.1:3080/mobile',timeout=8).read().decode('utf-8','ignore'); "
+        "cs=list(dict.fromkeys(re.findall(r\"/_next/static/chunks/[^\\\"'\\\\\\s<>)]+\\.js\",h))); "
+        "hits=[c for c in cs if 'data-mobile-terminal-drawer' in o.open('http://127.0.0.1:3080'+c,timeout=8).read().decode('utf-8','ignore')]; "
+        "print('HIT:'+hits[0] if hits else 'MISS')"
+    )
+    res = subprocess.run(
+        [
+            "ssh",
+            "-i",
+            str(HOME / ".ssh/id_ed25519"),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            MAC_HOST,
+            f"python3 -c {json.dumps(probe_code)}",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=25,
+        check=False,
+    )
+    if res.returncode != 0:
+        print("SKIP Mac Studio unreachable right now:", res.stderr.strip(), flush=True)
+        return
+    out = res.stdout.strip()
+    if out.startswith("HIT:"):
+        print(f"PASS Mac Studio mobile terminal entry active in {out[4:]}", flush=True)
+        return
+    print("MISSING mobile terminal entry on Mac Studio; invoking --mac-studio replay...", flush=True)
+    subprocess.run(["/usr/bin/bash", str(REPLAY), "--mac-studio"], check=True)
+
+
 def main() -> None:
     version = running_version()
     hits = has_mobile_terminal()
     if hits:
-        print(f"PASS Codeg {version} mobile terminal entry active in {hits[0]}", flush=True)
-        return
+        print(f"PASS home-studio Codeg {version} mobile terminal entry active in {hits[0]}", flush=True)
+    else:
+        print(f"MISSING mobile terminal entry on home-studio Codeg {version}; invoking replay...", flush=True)
+        subprocess.run(["/usr/bin/bash", str(REPLAY), version], check=True)
+        hits = has_mobile_terminal()
+        if not hits:
+            raise RuntimeError(f"Replay finished for Codeg {version} but /mobile still lacks terminal markers")
+        print(f"RESTORED home-studio Codeg {version} mobile terminal entry in {hits[0]}", flush=True)
 
-    print(f"MISSING mobile terminal entry on Codeg {version}; invoking replay...", flush=True)
-    subprocess.run(["/usr/bin/bash", str(REPLAY), version], check=True)
-    hits = has_mobile_terminal()
-    if not hits:
-        raise RuntimeError(f"Replay finished for Codeg {version} but /mobile still lacks terminal markers")
-    print(f"RESTORED Codeg {version} mobile terminal entry in {hits[0]}", flush=True)
+    check_mac_studio()
 
 
 if __name__ == "__main__":
